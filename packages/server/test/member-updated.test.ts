@@ -2,7 +2,10 @@
  * `member.updated` delivery (spec §5.7 "`member.updated` event"):
  *  - it reaches the affected member's own connections, subscribed to nothing,
  *    on a role change and on a nickname change made by someone else;
- *  - an ownership transfer emits it for both members;
+ *  - an ownership transfer emits it for both members, and a non-member
+ *    subscriber of the public group's channel gets both (it may read the
+ *    member list, §5.7; the subscriber filter itself is unit-tested in
+ *    `ws-hub-audience.test.ts`);
  *  - one frame per connection: a connection subscribed to several of the
  *    group's channels, and also the affected member's own, gets it once;
  *  - nothing else emits it: a join, a leave and a kick send no `member.updated`
@@ -135,7 +138,8 @@ describe("member.updated to the affected member's own connections (§5.7)", () =
       signedReq(b, owner, "PATCH", memberPath(groupId, bob.actor), { role: "owner" }),
     );
 
-    // The channel subscriber sees both role changes.
+    // The channel subscriber — a non-member, who may read this public group's
+    // member list — sees both role changes.
     const seen = [await memberUpdated(watcherWs), await memberUpdated(watcherWs)];
     expect(seen.map((d) => [d.member.user, d.member.role]).sort()).toEqual(
       [

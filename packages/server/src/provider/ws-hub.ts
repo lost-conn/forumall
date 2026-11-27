@@ -254,15 +254,33 @@ export class Hub {
    * "every live subscription to a channel in the group and the affected
    * member's own connections"). The delivery gate applies per channel exactly
    * as in {@link publishToChannel}; a connection reached only through channels
-   * it may no longer read gets no frame.
+   * it may no longer read gets no frame. `subscriberMay`, when given, further
+   * limits the channel subscribers to the actors it accepts (asked once per
+   * actor); it does not apply to `actors`.
    */
   publishToChannelsAndActors(
-    audience: { readonly channelIds: readonly string[]; readonly actors: readonly string[] },
+    audience: {
+      readonly channelIds: readonly string[];
+      readonly subscriberMay?: (actor: string) => boolean;
+      readonly actors: readonly string[];
+    },
     event: OutboundEvent,
   ): void {
     const targets = new Set<HubConnection>();
+    const verdicts = new Map<string, boolean>();
+    const may = (actor: string): boolean => {
+      if (!audience.subscriberMay) return true;
+      let ok = verdicts.get(actor);
+      if (ok === undefined) {
+        ok = audience.subscriberMay(actor);
+        verdicts.set(actor, ok);
+      }
+      return ok;
+    };
     for (const channelId of audience.channelIds) {
-      for (const conn of this.deliverableSubscribers(channelId)) targets.add(conn);
+      for (const conn of this.deliverableSubscribers(channelId)) {
+        if (may(conn.actor)) targets.add(conn);
+      }
     }
     for (const actor of audience.actors) {
       for (const conn of this.byActor.get(actor) ?? []) targets.add(conn);

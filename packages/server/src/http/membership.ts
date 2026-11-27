@@ -41,6 +41,7 @@ import {
   getMemberRow,
   listMembersPage,
   listPendingJoinRequests,
+  memberListVisibleTo,
   removeMember,
   requestToJoin,
   rowToMember,
@@ -49,7 +50,7 @@ import {
   transferOwnership,
 } from "../provider/membership.ts";
 import { CANONICAL_ROLES, canActor, getMembership, roleHoldsAll } from "../provider/permissions.ts";
-import { effectiveJoinPolicy, tierReadableBy } from "../provider/tiers.ts";
+import { effectiveJoinPolicy } from "../provider/tiers.ts";
 import type { Hub } from "../provider/ws-hub.ts";
 import { AppError } from "./errors.ts";
 import { requireSignature } from "./signature.ts";
@@ -68,7 +69,9 @@ const MAX_DISPLAY_NAME_OVERRIDE = 64;
  * member lists and chat author names re-render (§5.7): to every live
  * subscription to a channel of the group and to the affected member's own
  * connections, ONE frame per connection however many of those channels it is
- * subscribed to.
+ * subscribed to. A channel subscriber gets it only when `GET …/members` would
+ * list the member to it ({@link memberListVisibleTo}); the affected member's
+ * own connections always do.
  */
 function fanOutMemberUpdated(
   hub: Hub,
@@ -76,9 +79,11 @@ function fanOutMemberUpdated(
   groupId: string,
   member: Member,
 ): void {
+  const tier = getGroupRow(db, groupId)?.tier;
   hub.publishToChannelsAndActors(
     {
       channelIds: listChannelRows(db, groupId).map((channel) => channel.id),
+      subscriberMay: (actor) => tier !== undefined && memberListVisibleTo(db, groupId, tier, actor),
       actors: [member.user],
     },
     { type: "member.updated", data: { groupId, member } },
@@ -192,7 +197,7 @@ export function createMembershipRouter() {
     // caller (§5.7 MAY). A signed non-member of any other group → 403.
     const viewer = c.var.actor?.actor;
     if (viewer === undefined) throw AppError.unauthorized(); // unreachable: `signed`
-    if (!tierReadableBy(db, groupId, group.tier, viewer)) {
+    if (!memberListVisibleTo(db, groupId, group.tier, viewer)) {
       throw AppError.forbidden({ detail: "the member list is visible to members only" });
     }
 

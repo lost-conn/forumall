@@ -106,6 +106,24 @@ export interface MemberPage {
 }
 
 /**
+ * Whether `viewer` may read the member list of `groupId` (tier `tier`) —
+ * `GET /api/groups/{groupId}/members` (§5.7): members always; any signed caller
+ * for a `public`/`discoverable` group (the §5.7 MAY). The same predicate gates
+ * which channel subscribers receive `member.updated` (§5.7: a non-member gets it
+ * only when the listing would show it that member), so the two cannot drift.
+ * Membership hiding (§6) is not implemented, so a viewer who may read the list
+ * sees every member in it (see {@link listMembersPage}).
+ */
+export function memberListVisibleTo(
+  db: Db,
+  groupId: string,
+  tier: string,
+  viewer: string | null | undefined,
+): boolean {
+  return tierReadableBy(db, groupId, tier, viewer);
+}
+
+/**
  * List members of `groupId` ordered by `(joinedAt, user)`, one page at a time
  * (§7.2). `limit` items are returned; if more exist, `nextCursor` is the opaque
  * cursor for the page after the last returned item. A malformed `cursor` is
