@@ -16,16 +16,31 @@
  *    connection's start; the actor stops typing (and a `stop` is due) only
  *    when no other connection of theirs still holds one.
  *
+ * Each start carries how to announce the actor's `stop` there, decided when
+ * the start was accepted (for a DM, the counterparty it went to). Whatever
+ * ends the typing — a `typing.stop`, the last timer expiring, the last typing
+ * connection closing — announces it that way, so a `stop` always reaches
+ * whoever saw the `start`, even if that could no longer be looked up.
+ *
  * Ephemeral, in-memory, never persisted (single-process, like the hub).
  */
 
 /** A connection's identity in the registry (its `ConnState`). */
 export type TypingConnection = object;
 
+/** Delivers the actor's `stop` in a scope to whoever was told of the `start`. */
+export type AnnounceStop = () => void;
+
 type Timer = ReturnType<typeof setTimeout>;
 
-/** One actor's active starts in one scope: each typing connection's timer. */
-type Starts = Map<TypingConnection, Timer>;
+/**
+ * One actor's active starts in one scope: each typing connection's timer, and
+ * the announcement of the most recent start (a refresh replaces it).
+ */
+interface Starts {
+  readonly timers: Map<TypingConnection, Timer>;
+  announceStop: AnnounceStop;
+}
 
 /** The registry key of an actor in a scope (`\n` cannot occur in either). */
 function keyOf(actor: string, scopeId: string): string {
@@ -33,36 +48,38 @@ function keyOf(actor: string, scopeId: string): string {
 }
 
 export class TypingRegistry {
-  /** `actor + scope → connection → timer`, for the actors typing now. */
+  /** `actor + scope → the starts`, for the actors typing now. */
   private readonly starts = new Map<string, Starts>();
   /** `connection → the scopes it holds a start in` (for teardown). */
   private readonly byConnection = new Map<TypingConnection, Set<string>>();
 
   /**
    * Record `conn`'s `typing.start` by `actor` in `scopeId`, replacing its
-   * previous timer there (a refresh). When the timer fires after `timeoutMs`
-   * the start is dropped, and `onStopped` runs if that ended the actor's
-   * typing in the scope (no other connection of theirs still types there).
+   * previous timer there (a refresh). `announceStop` delivers the actor's
+   * `stop` there and replaces the previous start's. When the timer fires after
+   * `timeoutMs` the start is dropped and, if that ended the actor's typing in
+   * the scope (no other connection of theirs still types there), the `stop`
+   * is announced.
    */
   start(
     conn: TypingConnection,
     actor: string,
     scopeId: string,
     timeoutMs: number,
-    onStopped: () => void,
+    announceStop: AnnounceStop,
   ): void {
     const key = keyOf(actor, scopeId);
     let starts = this.starts.get(key);
-    if (!starts) {
-      starts = new Map();
+    if (starts) {
+      starts.announceStop = announceStop;
+    } else {
+      starts = { timers: new Map(), announceStop };
       this.starts.set(key, starts);
     }
-    const previous = starts.get(conn);
+    const previous = starts.timers.get(conn);
     if (previous !== undefined) clearTimeout(previous);
-    const timer = setTimeout(() => {
-      if (this.drop(conn, actor, scopeId)) onStopped();
-    }, timeoutMs);
-    starts.set(conn, timer);
+    const timer = setTimeout(() => this.drop(conn, actor, scopeId)?.(), timeoutMs);
+    starts.timers.set(conn, timer);
     let scopes = this.byConnection.get(conn);
     if (!scopes) {
       scopes = new Set();
@@ -77,51 +94,53 @@ export class TypingRegistry {
   }
 
   /**
-   * End `actor`'s typing in `scopeId` on every connection (a `typing.stop`).
-   * Returns whether there was an active start to end; `false` means the stop
-   * is a no-op.
+   * End `actor`'s typing in `scopeId` on every connection (a `typing.stop`)
+   * and announce the `stop`. Returns whether there was an active start to
+   * end; `false` means the stop is a no-op and nothing was announced.
    */
   stop(actor: string, scopeId: string): boolean {
     const key = keyOf(actor, scopeId);
     const starts = this.starts.get(key);
     if (!starts) return false;
-    for (const [conn, timer] of starts) {
+    for (const [conn, timer] of starts.timers) {
       clearTimeout(timer);
-      this.forgetChannel(conn, scopeId);
+      this.forgetScope(conn, scopeId);
     }
     this.starts.delete(key);
+    starts.announceStop();
     return true;
   }
 
   /**
-   * Drop every start `conn` (authenticated as `actor`) holds, as it closes.
-   * Returns the scopes in which that ended the actor's typing, each of which
-   * is due a `stop`.
+   * Drop every start `conn` (authenticated as `actor`) holds, as it closes,
+   * announcing the `stop` in each scope where that ended the actor's typing.
    */
-  dropConnection(conn: TypingConnection, actor: string): string[] {
-    const scopes = [...(this.byConnection.get(conn) ?? [])];
-    return scopes.filter((scopeId) => this.drop(conn, actor, scopeId));
+  dropConnection(conn: TypingConnection, actor: string): void {
+    for (const scopeId of [...(this.byConnection.get(conn) ?? [])]) {
+      this.drop(conn, actor, scopeId)?.();
+    }
   }
 
   /**
-   * Drop `conn`'s start in `scopeId`. Returns whether the actor no longer
-   * types there (it was the last connection holding a start).
+   * Drop `conn`'s start in `scopeId`. Returns the scope's stop announcement
+   * when that ended the actor's typing there (it was the last connection
+   * holding a start), else `null`.
    */
-  private drop(conn: TypingConnection, actor: string, scopeId: string): boolean {
+  private drop(conn: TypingConnection, actor: string, scopeId: string): AnnounceStop | null {
     const key = keyOf(actor, scopeId);
     const starts = this.starts.get(key);
-    const timer = starts?.get(conn);
-    if (!starts || timer === undefined) return false;
+    const timer = starts?.timers.get(conn);
+    if (!starts || timer === undefined) return null;
     clearTimeout(timer);
-    starts.delete(conn);
-    this.forgetChannel(conn, scopeId);
-    if (starts.size > 0) return false;
+    starts.timers.delete(conn);
+    this.forgetScope(conn, scopeId);
+    if (starts.timers.size > 0) return null;
     this.starts.delete(key);
-    return true;
+    return starts.announceStop;
   }
 
   /** Remove `scopeId` from `conn`'s index entry. */
-  private forgetChannel(conn: TypingConnection, scopeId: string): void {
+  private forgetScope(conn: TypingConnection, scopeId: string): void {
     const scopes = this.byConnection.get(conn);
     if (!scopes) return;
     scopes.delete(scopeId);
