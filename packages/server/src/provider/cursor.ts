@@ -1,6 +1,7 @@
 /**
  * The §7.2 opaque pagination cursor, shared by every keyset-paginated listing
- * (members, messages, reactions, notifications, the discover feed).
+ * (members, messages, reactions, notifications, the discover feed, and the
+ * DM history, DM replies and DM conversation listings).
  *
  * A cursor is a keyset position, JSON-serialized and base64url-encoded: an
  * opaque string to clients (§7.2 "Pagination cursors MUST be opaque strings
