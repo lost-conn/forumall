@@ -65,9 +65,10 @@ const MAX_DISPLAY_NAME_OVERRIDE = 64;
 
 /**
  * Fan out a `member.updated` event for a group-scoped membership change so live
- * member lists and chat author names re-render. The hub fans by channel/actor,
- * not by group, so we publish to every channel of the group (any group
- * subscriber sees it there) and to the affected member's own connections.
+ * member lists and chat author names re-render (§5.7): to every live
+ * subscription to a channel of the group and to the affected member's own
+ * connections, ONE frame per connection however many of those channels it is
+ * subscribed to.
  */
 function fanOutMemberUpdated(
   hub: Hub,
@@ -75,11 +76,13 @@ function fanOutMemberUpdated(
   groupId: string,
   member: Member,
 ): void {
-  const event = { type: "member.updated", data: { groupId, member } } as const;
-  for (const channel of listChannelRows(db, groupId)) {
-    hub.publishToChannel(channel.id, event);
-  }
-  hub.publishToActor(member.user, event);
+  hub.publishToChannelsAndActors(
+    {
+      channelIds: listChannelRows(db, groupId).map((channel) => channel.id),
+      actors: [member.user],
+    },
+    { type: "member.updated", data: { groupId, member } },
+  );
 }
 
 /** Default + max page size for the member listing (§7.2). */
@@ -362,7 +365,11 @@ export function createMembershipRouter() {
     }
 
     const updated = setMemberDisplayName(db, groupId, target, nickname);
-    fanOutMemberUpdated(hub, db, groupId, updated);
+    // §5.7: `member.updated` fires only when `displayNameOverride` changes —
+    // re-setting the same nickname, or clearing an absent one, emits nothing.
+    if (nickname !== targetRow.displayNameOverride) {
+      fanOutMemberUpdated(hub, db, groupId, updated);
+    }
     return c.json(updated, 200);
   });
 

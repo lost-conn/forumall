@@ -230,8 +230,7 @@ export class Hub {
    * ignored when `reply` is given.
    */
   publishToChannel(channelId: string, event: OutboundEvent, reply?: CorrelatedReply): void {
-    const subs = this.byChannel.get(channelId);
-    if (!subs) return;
+    if (!this.byChannel.has(channelId)) return;
     const { correlationId: _ignored, ...base } = event;
     const stamped: OutboundEvent = reply
       ? { ...base, id: event.id ?? mintEventId(), ts: event.ts ?? rfc3339Timestamp() }
@@ -242,15 +241,52 @@ export class Hub {
       : null;
     const frameFor = (conn: HubConnection): string =>
       replyFrame !== null && conn === reply?.conn ? replyFrame : frame;
-    const mayRead = this.gate?.(channelId) ?? null;
-    if (!mayRead) {
-      for (const conn of subs) this.write(conn.socket, frameFor(conn));
-      return;
+    for (const conn of this.deliverableSubscribers(channelId)) {
+      this.write(conn.socket, frameFor(conn));
     }
-    // Defence in depth: re-check readability per subscriber (memoised per actor
-    // for this one event). A subscriber that lost access gets no frame and its
-    // subscription is revoked — after the loop, since revoking mutates `subs`.
+  }
+
+  /**
+   * Fan out `event` ONCE to every connection subscribed to any of `channelIds`
+   * plus every connection of each actor in `actors`. A connection reached
+   * through several channels, or both as a subscriber and as an addressed
+   * actor, gets one frame. Group-scoped events use it (§5.7 `member.updated`:
+   * "every live subscription to a channel in the group and the affected
+   * member's own connections"). The delivery gate applies per channel exactly
+   * as in {@link publishToChannel}; a connection reached only through channels
+   * it may no longer read gets no frame.
+   */
+  publishToChannelsAndActors(
+    audience: { readonly channelIds: readonly string[]; readonly actors: readonly string[] },
+    event: OutboundEvent,
+  ): void {
+    const targets = new Set<HubConnection>();
+    for (const channelId of audience.channelIds) {
+      for (const conn of this.deliverableSubscribers(channelId)) targets.add(conn);
+    }
+    for (const actor of audience.actors) {
+      for (const conn of this.byActor.get(actor) ?? []) targets.add(conn);
+    }
+    if (targets.size === 0) return;
+    const frame = this.frame(event);
+    for (const conn of targets) this.write(conn.socket, frame);
+  }
+
+  /**
+   * The subscribers of `channelId` that may receive an event on it now. Without
+   * a delivery gate (or when the gate passes the channel) that is every
+   * subscriber. Otherwise readability is re-checked per subscriber (memoised per
+   * actor for this one call) as defence in depth: a subscriber that lost access
+   * is left out and its subscription revoked, after the scan, since revoking
+   * mutates the subscriber set.
+   */
+  private deliverableSubscribers(channelId: string): HubConnection[] {
+    const subs = this.byChannel.get(channelId);
+    if (!subs) return [];
+    const mayRead = this.gate?.(channelId) ?? null;
+    if (!mayRead) return [...subs];
     const verdicts = new Map<string, boolean>();
+    const allowed: HubConnection[] = [];
     const denied: HubConnection[] = [];
     for (const conn of subs) {
       let ok = verdicts.get(conn.actor);
@@ -258,10 +294,10 @@ export class Hub {
         ok = mayRead(conn.actor);
         verdicts.set(conn.actor, ok);
       }
-      if (ok) this.write(conn.socket, frameFor(conn));
-      else denied.push(conn);
+      (ok ? allowed : denied).push(conn);
     }
     for (const conn of denied) this.revoke(conn, [channelId]);
+    return allowed;
   }
 
   /** Snapshot of the connections currently subscribed to `channelId`. */

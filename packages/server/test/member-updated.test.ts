@@ -3,8 +3,12 @@
  *  - it reaches the affected member's own connections, subscribed to nothing,
  *    on a role change and on a nickname change made by someone else;
  *  - an ownership transfer emits it for both members;
+ *  - one frame per connection: a connection subscribed to several of the
+ *    group's channels, and also the affected member's own, gets it once;
  *  - nothing else emits it: a join, a leave and a kick send no `member.updated`
- *    on the group's channels.
+ *    on the group's channels, and neither does a nickname "change" that leaves
+ *    `displayNameOverride` as it was (the same value again, or clearing an
+ *    absent one).
  * Channel-subscriber delivery is covered by `display-name.test.ts`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -148,6 +152,41 @@ describe("member.updated to the affected member's own connections (§5.7)", () =
   });
 });
 
+describe("member.updated is one frame per connection (§5.7)", () => {
+  test("a connection subscribed to several of the group's channels gets one copy", async () => {
+    const b = boot("mu-once");
+    const owner = await registerUserWithKey(b, "owner");
+    const bob = await registerUserWithKey(b, "bob");
+    const watcher = await registerUserWithKey(b, "watcher");
+    const { groupId, channelId } = await openGroupChannel(b, owner);
+    const extra = await signedReq(b, owner, "POST", `/api/groups/${groupId}/channels`, {
+      type: "text",
+      name: "random",
+      tier: "public",
+    });
+    expect(extra.status).toBe(201);
+    const otherId = ((await extra.json()) as { id: string }).id;
+    expect((await signedReq(b, bob, "POST", `/api/groups/${groupId}/join`)).status).toBe(201);
+
+    const watcherWs = await connect(b, watcher);
+    const bobWs = await connect(b, bob);
+    for (const ws of [watcherWs, bobWs]) {
+      await subscribe(ws, channelId, "s1");
+      await subscribe(ws, otherId, "s2");
+    }
+
+    await expect200(
+      signedReq(b, owner, "PATCH", memberPath(groupId, bob.actor), { role: "admin" }),
+    );
+
+    // The watcher (two channels) and bob (two channels + his own connection).
+    for (const ws of [watcherWs, bobWs]) {
+      expect((await memberUpdated(ws)).member).toMatchObject({ user: bob.actor, role: "admin" });
+      expect(await ws.none((f) => f.type === "member.updated", 250)).toBe(true);
+    }
+  });
+});
+
 describe("nothing else emits member.updated (§5.7)", () => {
   test("a join, a leave and a kick send no member.updated on the group's channels", async () => {
     const b = boot("mu-none");
@@ -168,6 +207,40 @@ describe("nothing else emits member.updated (§5.7)", () => {
     );
 
     for (const ws of [ownerWs, bobWs, carolWs]) {
+      expect(await ws.none((f) => f.type === "member.updated", 250)).toBe(true);
+    }
+  });
+
+  test("a nickname set to its current value, or an absent one cleared, sends nothing", async () => {
+    const b = boot("mu-nick-noop");
+    const owner = await registerUserWithKey(b, "owner");
+    const bob = await registerUserWithKey(b, "bob");
+    const { groupId, channelId } = await openGroupChannel(b, owner);
+    expect((await signedReq(b, bob, "POST", `/api/groups/${groupId}/join`)).status).toBe(201);
+    const ownerWs = await connect(b, owner);
+    await subscribe(ownerWs, channelId);
+    const bobWs = await connect(b, bob);
+    const nick = (displayNameOverride: string | null) =>
+      expect200(
+        signedReq(b, bob, "PATCH", `${memberPath(groupId, bob.actor)}/display-name`, {
+          displayNameOverride,
+        }),
+      );
+
+    // Clearing a nickname bob never had changes nothing.
+    await nick(null);
+    for (const ws of [ownerWs, bobWs]) {
+      expect(await ws.none((f) => f.type === "member.updated", 250)).toBe(true);
+    }
+
+    // A real change is announced once; repeating it (even with surrounding
+    // whitespace, which is trimmed) is not.
+    await nick("Bobby");
+    for (const ws of [ownerWs, bobWs]) {
+      expect((await memberUpdated(ws)).member.displayNameOverride).toBe("Bobby");
+    }
+    await nick("  Bobby ");
+    for (const ws of [ownerWs, bobWs]) {
       expect(await ws.none((f) => f.type === "member.updated", 250)).toBe(true);
     }
   });

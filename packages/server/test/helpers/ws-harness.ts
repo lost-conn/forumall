@@ -248,7 +248,13 @@ export class WsClient {
     const queued = this.queue.findIndex(pred);
     if (queued !== -1) return Promise.resolve(this.queue.splice(queued, 1)[0] as WsEnvelope);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("timeout waiting for frame")), timeoutMs);
+      // On timeout the waiter must leave the list too, or it would swallow the
+      // next frame after the promise has already rejected (e.g. after `none`).
+      const timer = setTimeout(() => {
+        const at = this.waiters.indexOf(waiter);
+        if (at !== -1) this.waiters.splice(at, 1);
+        reject(new Error("timeout waiting for frame"));
+      }, timeoutMs);
       const waiter = (f: WsEnvelope) => {
         if (!pred(f)) {
           this.queue.push(f); // not ours; requeue and keep waiting
