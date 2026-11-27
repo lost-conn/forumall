@@ -56,7 +56,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "Accept direct-WS connections from remote members — resolve remote keys via §4.6, enforce prior membership + tier at subscribe-time — and advertise `capabilities.federation.realtimeDelivery` (§8.5)",
+    item: "Accept direct-WS connections from remote actors — resolve remote keys via §4.6, enforce effective read access (§11.3) at subscribe-time, requiring membership only where read access does — and advertise `capabilities.federation.realtimeDelivery` (§8.5)",
     level: "provider-must",
     covers: [
       "packages/server/test/federation-realtime.test.ts",
@@ -67,7 +67,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      '"Prior membership" is read as effective read access (§7.1, §11.3; lost-conn/ofscp#46 drops the stale §8.5 wording): a remote non-member is acked a public channel of a public group and refused a `view`-restricted one or any channel of a non-public group (`federation-realtime-access.test.ts`). The `dmId` part of remote subscriptions is tracked under the direct-messages item.',
+      "A remote non-member is acked a public channel of a public group and gets its messages, and is refused a `view`-restricted one or any channel of a non-public group until it joins; a remote member is refused a `view` channel until a role grants it (a demotion revokes) and resumes with `since` (`federation-realtime-access.test.ts`). The `dmId` part of remote subscriptions is tracked under the direct-messages item.",
   },
   {
     item: "Support the follow list (`GET`/`POST`/`DELETE /api/me/follows`) as pointers only — no server-side feed compilation or content replication — with each `groupId` derived from the channel as a ref, never taken from the request (§7.6)",
@@ -81,13 +81,13 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [
       "packages/server/test/ws-resume.test.ts",
+      "packages/server/test/cursor-interchange.test.ts",
       "packages/server/test/ws-envelope-rules.test.ts",
       "packages/server/test/dm-subscriptions.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap: a since-deleted message replays only as a `message.created` carrying the tombstone, with no `message.deleted` after it (`packages/server/src/http/ws/subscriptions.ts:168`; `ws-resume.test.ts:104` asserts just the tombstone). Untested: a channel event cursor used as the REST history or reply-listing `cursor`, a listing cursor used as `since`, and the same for DM cursors (`dm-subscriptions.test.ts:199` covers DM resume only).",
+    status: "covered",
     context:
-      "Channel and DM cursors all encode the one global `seq` (`encodeMessageCursor`), so they should be interchangeable.",
+      "A since-deleted message replays as `message.created` with the tombstone then `message.deleted`, same cursor (`ws-resume.test.ts`). Channel event cursors page history and replies, and both listings' page cursors resume a subscription; likewise for a DM conversation's `dm.message` cursors and listings (`cursor-interchange.test.ts`). `ping`/`pong`: `ws-envelope-rules.test.ts`.",
   },
   {
     item: "Support real-time presence over WebSocket: `presence.subscribe`/`set`, `presence.update` fan-out, connection-derived online/offline, and §6.1 visibility filtering consistent with the REST presence endpoint (§7.5)",

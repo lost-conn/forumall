@@ -219,31 +219,32 @@ export class Hub {
   }
 
   /**
-   * Fan out `event` to every connection subscribed to `channelId`. No-op if the
-   * channel has no subscribers. Used by message/reaction/typing/call cards.
+   * Fan out `event` to every connection subscribed to `channelId`.
    *
-   * `reply` names the connection whose command caused the event: only that
-   * connection's copy carries `reply.correlationId` (§7.1 — "the requesting
-   * connection's copy carries the command's `id`"); every other subscriber,
-   * the same actor's other connections included, gets the event uncorrelated.
-   * Both copies share one frame `id` and `ts`. `event.correlationId` itself is
-   * ignored when `reply` is given.
+   * `reply` names the connection whose command caused the event (§7.1 "The
+   * requester's own copy"): that connection gets exactly one copy, carrying
+   * `reply.correlationId`, whether or not it is subscribed to the channel —
+   * never a second, uncorrelated one. Every other subscriber, the same actor's
+   * other connections included, gets the event uncorrelated. All copies share
+   * one frame `id` and `ts`. `event.correlationId` itself is ignored when
+   * `reply` is given. The requester's copy skips the delivery gate: the
+   * command that produced the event has just checked its read access.
+   *
+   * Without `reply`, a channel with no subscribers is a no-op.
    */
   publishToChannel(channelId: string, event: OutboundEvent, reply?: CorrelatedReply): void {
-    if (!this.byChannel.has(channelId)) return;
     const { correlationId: _ignored, ...base } = event;
     const stamped: OutboundEvent = reply
       ? { ...base, id: event.id ?? mintEventId(), ts: event.ts ?? rfc3339Timestamp() }
       : event;
-    const frame = this.frame(stamped);
-    const replyFrame = reply
-      ? this.frame({ ...stamped, correlationId: reply.correlationId })
-      : null;
-    const frameFor = (conn: HubConnection): string =>
-      replyFrame !== null && conn === reply?.conn ? replyFrame : frame;
-    for (const conn of this.deliverableSubscribers(channelId)) {
-      this.write(conn.socket, frameFor(conn));
+    if (reply) {
+      const replyFrame = this.frame({ ...stamped, correlationId: reply.correlationId });
+      this.write(reply.conn.socket, replyFrame);
     }
+    const others = this.deliverableSubscribers(channelId, reply?.conn);
+    if (others.length === 0) return;
+    const frame = this.frame(stamped);
+    for (const conn of others) this.write(conn.socket, frame);
   }
 
   /**
@@ -291,18 +292,19 @@ export class Hub {
   }
 
   /**
-   * The subscribers of `channelId` that may receive an event on it now. Without
+   * The subscribers of `channelId`, other than `except`, that may receive an
+   * event on it now. Without
    * a delivery gate (or when the gate passes the channel) that is every
    * subscriber. Otherwise readability is re-checked per subscriber (memoised per
    * actor for this one call) as defence in depth: a subscriber that lost access
    * is left out and its subscription revoked, after the scan, since revoking
    * mutates the subscriber set.
    */
-  private deliverableSubscribers(channelId: string): HubConnection[] {
-    const subs = this.byChannel.get(channelId);
-    if (!subs) return [];
+  private deliverableSubscribers(channelId: string, except?: HubConnection): HubConnection[] {
+    const subs = [...(this.byChannel.get(channelId) ?? [])].filter((conn) => conn !== except);
+    if (subs.length === 0) return [];
     const mayRead = this.gate?.(channelId) ?? null;
-    if (!mayRead) return [...subs];
+    if (!mayRead) return subs;
     const verdicts = new Map<string, boolean>();
     const allowed: HubConnection[] = [];
     const denied: HubConnection[] = [];
