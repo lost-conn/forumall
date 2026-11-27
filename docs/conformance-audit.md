@@ -56,7 +56,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 17 | Re-fetch on unknown `key_id`, `503` when unfetchable | covered | — | — |
 | 18 | Identity mismatch rejected; `403` denied, `401` forbidden fetch | covered | — | — |
 | 19 | Group and channel CRUD with permissions (§5.5) | behaviour | `GET` channel the caller can't read → `403` (must be `404`); `PATCH`/`DELETE` channel never check read access. Channel list of an unreadable group: spec question 4. | U3 |
-| 20 | Membership (§5.7) | met (U12) | Nickname limit (now counted in code points), clearing and `404`, the subset rule against the target's current role, `member.updated` to the member's own connections (local and remote) and its absence on join/leave/kick are tested. | U12 |
+| 20 | Membership (§5.7) | met (U12) | Nickname limit (now counted in code points), clearing and `404`, the subset rule against the target's current role, `member.updated` to the member's own connections (local and remote), once per connection however many of the group's channels it subscribes to, and its absence on join/leave/kick and on a nickname left unchanged are tested. | U12 |
 | 21 | Message create, every type, both transports | tests only | WS create: unreadable channel → `not_found`, `post:<type>` / `replyOnly` / `replyOnlyTo` refusals, `memo` and replies over WS; REST create in a missing group. | U9 |
 | 22 | `clientMessageId` idempotency and echo | tests only | Duplicate returns the message as it now stands (edited/deleted); key is per channel; reply-only retry without `reference` → `403`. | U9 |
 | 23 | Full `Message` in `message.created`/`updated`, `dm.message` | covered | — | — |
@@ -74,7 +74,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 35 | Direct messages (§7.4) | behaviour | A remote participant can't subscribe to a `dmId` (known gap), so no `dm.*` delivery or resume for it. Non-participant subscribe → `not_found`, non-participant read → `404` where the spec says `forbidden`/`403` (spec question 8). Untested: `dm.conversation`, non-local `to`, `with` = caller, remote `PUT /api/me/dms`. | U10 |
 | 36 | Contacts (§6.7) | tests only | Federated `remove` untested. | U11 |
 | 37 | Provider keys and provider signing (§8.1) | covered | — | — |
-| 38 | Direct-WS from remote members (§8.5) | met (U12) | `federation-realtime-access.test.ts`: a remote non-member refused by tier until it joins, a remote member refused a `view` channel until promoted (a demotion revokes), remote `since` resume. | U12 |
+| 38 | Direct-WS from remote members (§8.5) | met (U12) | `federation-realtime-access.test.ts`: a remote non-member refused by tier until it joins, but acked a public channel of a public group (read access alone, ofscp#46), a remote member refused a `view` channel until promoted (a demotion revokes), remote `since` resume. | U12 |
 | 39 | Follows as pointers (§7.6) | behaviour | An unreadable channel answers `403` (see L44). | U3 |
 | 40 | WS resume, `ping`/`pong` | covered | — | — |
 | 41 | WS presence (§7.5) | met (U12) | `presence-live.test.ts` (live filtering, allow/deny lists, heartbeat timeout → offline + `lastSeen`, `PUT` fan-out, `presence.unsubscribe`); remote viewers in `federation-realtime-access.test.ts`. | U12 |
@@ -166,7 +166,7 @@ numbers are in the spec at `e94447d`.
 |---|---|---|---|---|
 | 8 (P MUST) | Signature validation, now also both identity headers → step-1 `401` | met (U19) | Step 1 (`http/signature.ts` `readSigningHeaders`) rejects both identity headers with `401` before the deny check, on every route (`provider-signed-routes.test.ts`). The U11 test gaps (full store over HTTP, replayed provider-signed request, concurrent copies) remain. | U19, U11 |
 | 10 (P MUST) | Federation deny `403`, now also for a provider-signed request to a user-signature-only route | met (U22) | A denied provider gets `403` on user-only routes too (`provider-signed-routes.test.ts`). | U22 |
-| 20 (P MUST) | Owner listed as `owner`, `joinedAt` kept, stable member order | met (U12) | `membership-listing.test.ts`. Found and fixed: a forged member-listing cursor answered `500`; the shared cursor codec (`provider/cursor.ts`) now validates the decoded position for every listing. | U12 |
+| 20 (P MUST) | Owner listed as `owner`, `joinedAt` kept, stable member order | met (U12) | `membership-listing.test.ts`. Found and fixed: a forged member-listing cursor answered `500`; the shared cursor codec (`provider/cursor.ts`) now validates the decoded position for every listing, the DM history, reply and conversation listings included (`dm-cursors.test.ts`). | U12 |
 | 21 (P MUST) | Repeat `join` → `202` with the pending request unchanged; `leave` by a non-member → `404`, by the owner → `409` | met (U12) | `membership-rules.test.ts`. | U12 |
 | 22 (P MUST) | Approve/deny on `manage` or `moderate`, no subset rule; approving a member → `200` | met (U12) | `membership-rules.test.ts`. | U12 |
 | 23 (P MUST) | Pending requests survive policy changes; approve → `409` while invite-only, checked first; deny allowed | behaviour | Approve never checks `effectiveJoinPolicy` (`http/membership.ts:424`). Requests do survive. No test. | U18 |

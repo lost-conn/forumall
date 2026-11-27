@@ -66,7 +66,8 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/federation-realtime-access.test.ts",
     ],
     status: "covered",
-    context: "The `dmId` part of remote subscriptions is tracked under the direct-messages item.",
+    context:
+      '"Prior membership" is read as effective read access (§7.1, §11.3; lost-conn/ofscp#46 drops the stale §8.5 wording): a remote non-member is acked a public channel of a public group and refused a `view`-restricted one or any channel of a non-public group (`federation-realtime-access.test.ts`). The `dmId` part of remote subscriptions is tracked under the direct-messages item.',
   },
   {
     item: "Support the follow list (`GET`/`POST`/`DELETE /api/me/follows`) as pointers only — no server-side feed compilation or content replication — with each `groupId` derived from the channel as a ref, never taken from the request (§7.6)",

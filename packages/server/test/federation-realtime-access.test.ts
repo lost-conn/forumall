@@ -7,7 +7,10 @@
  *    non-member is refused a channel of a non-public group (even a `public`
  *    channel in it) until it joins; a member is refused a `view`-restricted
  *    channel (one `not_found` naming it, the readable ones acked) until a role
- *    change grants it, and a demotion ends that subscription;
+ *    change grants it, and a demotion ends that subscription; a non-member is
+ *    acked a public channel of a public group (subscribe is authorized by
+ *    effective read access alone, §7.1/§11.3 — lost-conn/ofscp#46) and
+ *    receives its messages, but not a `view`-restricted channel;
  *  - resume (`since`) works for the remote member as locally: messages posted
  *    while it was away replay in current state;
  *  - `member.updated` reaches the remote member's own direct-WS connection;
@@ -145,6 +148,19 @@ describe("subscribe-time membership + tier for a remote actor (§8.5 step 4)", (
       acked: [w.general],
       refused: null,
     });
+  });
+
+  test("a non-member is acked a public channel of a public group (read access alone) and gets its messages", async () => {
+    const w = await world("public");
+    const aliceWs = await connect(w, w.alice);
+
+    expect(await trySubscribe(aliceWs, [w.general, w.staff], "s1")).toEqual({
+      acked: [w.general],
+      refused: [w.staff],
+    });
+    const id = await post(w, "hello readers");
+    const created = await aliceWs.ofType("message.created");
+    expect((created.data as { message: { id: string } }).message.id).toBe(id);
   });
 
   test("a member is refused a view-restricted channel (readable ones acked) until a role grants it; a demotion ends it", async () => {
