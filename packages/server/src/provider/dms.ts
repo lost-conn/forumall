@@ -19,7 +19,8 @@
  * `dm_messages`. The §7.2 opaque cursor (used by `GET …/messages` paging and the
  * `dm.message` event's `cursor`) is the same `{ seq }` encoding as channel
  * history, so the cursor codec ({@link encodeMessageCursor} /
- * {@link decodeMessageCursor}) is reused directly.
+ * {@link decodeMessageCursor}) is reused directly. The conversation listing's
+ * own `(updatedAt, dmId)` cursor uses the shared §7.2 codec (`cursor.ts`) too.
  */
 import {
   type Attachment,
@@ -33,6 +34,7 @@ import {
   rfc3339Timestamp,
 } from "@forumall/shared";
 import { and, eq, sql } from "drizzle-orm";
+import { z } from "zod";
 
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
@@ -43,6 +45,7 @@ import {
   dmMessages,
   messages,
 } from "../db/schema.ts";
+import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { encodeMessageCursor } from "./messages.ts";
 
 /** `id` prefix per the §5.3 wire examples (`msg_…`). */
@@ -351,10 +354,8 @@ export function isDmThreadParticipant(
 }
 
 /** Keyset position for the conversation listing: `(updatedAt, dmId)` total order. */
-interface ConversationCursor {
-  readonly updatedAt: number;
-  readonly dmId: string;
-}
+const ConversationCursorSchema = z.object({ updatedAt: z.number().int(), dmId: z.string() });
+type ConversationCursor = z.infer<typeof ConversationCursorSchema>;
 
 /** A page of conversation summaries plus the §7.2 cursor pair. */
 export interface DmConversationPage {
@@ -387,7 +388,7 @@ export function listDmConversations(
     opts.limit && Number.isFinite(opts.limit) && opts.limit > 0
       ? Math.min(Math.floor(opts.limit), MAX_PAGE_SIZE)
       : DEFAULT_PAGE_SIZE;
-  const after = opts.cursor ? decodeConversationCursor(opts.cursor) : null;
+  const after = opts.cursor ? decodeCursor(opts.cursor, ConversationCursorSchema) : null;
 
   // Keyset predicate: strictly past (updatedAt, dmId) walking DESC.
   // (updatedAt < a) OR (updatedAt = a AND dmId < d).
@@ -423,18 +424,7 @@ export function listDmConversations(
 }
 
 function encodeConversationCursor(updatedAt: number, dmId: string): string {
-  return toBase64Url(new TextEncoder().encode(JSON.stringify({ updatedAt, dmId })));
-}
-
-function decodeConversationCursor(cursor: string): ConversationCursor | null {
-  try {
-    const b64 = cursor.replace(/-/g, "+").replace(/_/g, "/");
-    const json = Buffer.from(b64, "base64").toString("utf8");
-    const pos = JSON.parse(json) as ConversationCursor;
-    return typeof pos.updatedAt === "number" && typeof pos.dmId === "string" ? pos : null;
-  } catch {
-    return null;
-  }
+  return encodeCursor({ updatedAt, dmId } satisfies ConversationCursor);
 }
 
 /**
