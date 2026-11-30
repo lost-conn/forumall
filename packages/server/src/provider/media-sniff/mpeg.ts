@@ -155,10 +155,18 @@ function sniffProgramStream(bytes: Uint8Array): SniffedType | null {
   return hasBytes(bytes, next, [0x00, 0x00, 0x01]) ? sniffed("video/mpeg") : null;
 }
 
+/** The start codes that may follow a sequence header: picture, user data, extension, GOP. */
+const AFTER_SEQUENCE_HEADER = new Set([0x00, 0xb2, 0xb5, 0xb8]);
+/** The size of a quantizer matrix in a sequence header. */
+const MATRIX_BYTES = 64;
+/** The most zero bytes of stuffing looked past for the start code after a sequence header. */
+const MAX_ZERO_STUFFING = 1024;
+
 /**
  * An MPEG video elementary stream starting with a sequence header (ISO/IEC
  * 11172-2 §2.4.2.3): non-zero dimensions, a defined aspect ratio and frame
- * rate, and the marker bit.
+ * rate, and the marker bit, then any quantizer matrices its flags announce,
+ * zero stuffing, and the start code of something that may come next.
  */
 function sniffVideoSequence(bytes: Uint8Array): SniffedType | null {
   if (!hasBytes(bytes, 0, [0x00, 0x00, 0x01, 0xb3]) || bytes.length < 12) return null;
@@ -169,7 +177,14 @@ function sniffVideoSequence(bytes: Uint8Array): SniffedType | null {
   const frameRate = b(7) & 0x0f;
   if (width === 0 || height === 0 || aspect === 0 || aspect === 0xf) return null;
   if (frameRate === 0 || frameRate > 8 || !(b(10) & 0x20)) return null;
-  return sniffed("video/mpeg");
+  // load_intra_quantiser_matrix, then (after that matrix, if any) the non-intra flag.
+  let at = 12;
+  if (b(11) & 0x02) at += MATRIX_BYTES;
+  if (b(at - 1) & 0x01) at += MATRIX_BYTES;
+  const stuffingEnd = at + MAX_ZERO_STUFFING;
+  while (at < stuffingEnd && bytes[at + 2] === 0 && hasBytes(bytes, at, [0, 0])) at++;
+  if (!hasBytes(bytes, at, [0x00, 0x00, 0x01])) return null;
+  return AFTER_SEQUENCE_HEADER.has(bytes[at + 3] ?? -1) ? sniffed("video/mpeg") : null;
 }
 
 const TS_PACKET = 188;

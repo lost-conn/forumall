@@ -5,15 +5,17 @@
  * content digest) before any route handler runs, so a size check inside a
  * handler protects nothing. Two limits apply earlier:
  *
- *  - **Every route:** `Bun.serve`'s `maxRequestBodySize` is set to
+ *  - **The listener:** `Bun.serve`'s `maxRequestBodySize` is set to
  *    {@link maxRequestBodyBytes} (`app.__maxRequestBodySize`, passed by
  *    `index.ts` and the test/e2e harnesses). Bun answers a larger body `413`
  *    while reading it, whatever the route.
- *  - **`POST /api/media`:** {@link uploadBodyLimit} runs before the signature
- *    middleware and holds the body to {@link maxUploadBodyBytes}: a declared
- *    `Content-Length` over it is a `413` before a byte is read, and a body
- *    without one (chunked) is counted as it streams in and refused as soon as
- *    it passes the limit. Each file part is then held to the exact
+ *  - **Every route:** {@link bodyLimits}, mounted app-wide ahead of every
+ *    route and so of the signature middleware, holds the body to its route's
+ *    limit: {@link maxUploadBodyBytes} for `POST /api/media`,
+ *    {@link maxJsonBodyBytes} for everything else (the unauthenticated routes
+ *    included). A declared `Content-Length` over it is a `413` before a byte
+ *    is read, and a body without one (chunked) is counted as it streams in and
+ *    refused as soon as it passes the limit. Each file part is then held to the exact
  *    `MAX_UPLOAD_BYTES` (§5.8) once parsed.
  */
 import type { MiddlewareHandler } from "hono";
@@ -38,29 +40,43 @@ export function maxUploadBodyBytes(config: Config): number {
   return 2 * config.maxUploadBytes + MULTIPART_ENVELOPE_BYTES;
 }
 
+/** A JSON body this large is accepted however small `WS_MAX_FRAME_BYTES` is set. */
+const MIN_JSON_BODY_LIMIT_BYTES = 1024 * 1024;
+
 /**
- * The largest body any route accepts (`Bun.serve`'s `maxRequestBodySize`): an
- * upload ({@link maxUploadBodyBytes}), or a JSON command as large as the
- * WebSocket frame that may carry the same command (`WS_MAX_FRAME_BYTES`; a
- * REST `message.create` must fit what the WS one does), whichever is larger.
+ * The largest body of any route but the upload's: as large as the WebSocket
+ * frame that may carry the same command (`WS_MAX_FRAME_BYTES`; a REST
+ * `message.create` must fit what the WS one does), but at least 1 MiB.
  */
-export function maxRequestBodyBytes(config: Config): number {
-  return Math.max(maxUploadBodyBytes(config), config.wsMaxFrameBytes);
+export function maxJsonBodyBytes(config: Config): number {
+  return Math.max(config.wsMaxFrameBytes, MIN_JSON_BODY_LIMIT_BYTES);
 }
 
 /**
- * Holds a `POST /api/media` body to {@link maxUploadBodyBytes} before the
- * signature middleware buffers it (see the module doc). Mount it ahead of
- * `requireSignature()`. The limit comes from the request's `c.var.config`.
+ * The largest body any route accepts (`Bun.serve`'s `maxRequestBodySize`): an
+ * upload ({@link maxUploadBodyBytes}) or a JSON body ({@link maxJsonBodyBytes}),
+ * whichever is larger.
  */
-export function uploadBodyLimit(): MiddlewareHandler<AppBindings> {
+export function maxRequestBodyBytes(config: Config): number {
+  return Math.max(maxUploadBodyBytes(config), maxJsonBodyBytes(config));
+}
+
+/**
+ * Holds every request body to its route's limit before anything buffers it (see
+ * the module doc). Mount it ahead of every route. The limits come from the
+ * request's `c.var.config`.
+ */
+export function bodyLimits(): MiddlewareHandler<AppBindings> {
   return (c, next) => {
     const { config } = c.var;
+    const isUpload = c.req.method === "POST" && c.req.path === "/api/media";
     return bodyLimit({
-      maxSize: maxUploadBodyBytes(config),
+      maxSize: isUpload ? maxUploadBodyBytes(config) : maxJsonBodyBytes(config),
       onError: () => {
         throw AppError.payloadTooLarge({
-          detail: `upload exceeds the ${config.maxUploadBytes}-byte limit`,
+          detail: isUpload
+            ? `upload exceeds the ${config.maxUploadBytes}-byte limit`
+            : `request body exceeds the ${maxJsonBodyBytes(config)}-byte limit`,
         });
       },
     })(c, next);

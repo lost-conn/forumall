@@ -30,7 +30,7 @@ import { canonicalAuthority } from "@forumall/shared";
 import type { Config } from "./config.ts";
 import type { Db } from "./db/index.ts";
 import { createApiRouter } from "./http/api.ts";
-import { maxRequestBodyBytes } from "./http/body-limits.ts";
+import { bodyLimits, maxRequestBodyBytes } from "./http/body-limits.ts";
 import { cors } from "./http/cors.ts";
 import { createDiscoveryRouter } from "./http/discovery.ts";
 import { createProblemHandlers } from "./http/errors.ts";
@@ -201,6 +201,10 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
   // mirror, remote join, §4.6 key reads) and sends them cross-origin. The
   // signature is the credential, so a credential-less wildcard CORS is safe.
   app.use("*", cors());
+
+  // Request body size limits, before anything buffers a body. After CORS, so a
+  // cross-origin client can read the 413.
+  app.use("*", bodyLimits());
 
   // Root-level OFSCP discovery (§3.1). Mounted before the SPA static handler so
   // `/.well-known/ofscp-provider` is never shadowed by the index.html fallback.

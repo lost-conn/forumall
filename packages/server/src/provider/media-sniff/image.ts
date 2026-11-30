@@ -8,7 +8,15 @@
  * that a file is confirmed only when it is laid out as that format is. Those
  * structures need zero or high bytes where text has none.
  */
-import { type SniffedType, hasAscii, hasBytes, sniffed, u16, u32 } from "./common.ts";
+import {
+  MAX_STRUCTURES,
+  type SniffedType,
+  hasAscii,
+  hasBytes,
+  sniffed,
+  u16,
+  u32,
+} from "./common.ts";
 import { readBox } from "./iso-bmff.ts";
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -170,7 +178,7 @@ function sniffJxl(bytes: Uint8Array): SniffedType | null {
   const ftyp = readBox(bytes, 12);
   if (ftyp?.type !== "ftyp" || !hasAscii(bytes, ftyp.payload, "jxl ")) return null;
   let at = ftyp.end;
-  while (at < bytes.length) {
+  for (let seen = 0; at < bytes.length && seen < MAX_STRUCTURES; seen++) {
     const box = readBox(bytes, at);
     if (box === null) return null;
     if (box.type === "jxlc" || box.type === "jxlp") return sniffed("image/jxl");

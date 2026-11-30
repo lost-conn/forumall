@@ -1,8 +1,9 @@
 /**
  * The §5.8 upload `mime` guard (`provider/media-type.ts`), as a unit: the
- * magic-byte sniffer and `determineUploadMime`, plus the multipart header
- * reader that supplies the declared type (`provider/multipart-headers.ts`).
- * The upload route's use of them is covered end to end by
+ * sniffer and `determineUploadMime`. Each format's structural checks are in
+ * `media-sniff-structure.test.ts`, the bounds on its work in
+ * `media-sniff-bounds.test.ts`, the multipart parser that supplies the declared
+ * type in `multipart.test.ts`, and the upload route's use of them in
  * `media-target.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
@@ -13,9 +14,7 @@ import {
   mediaTypeEssence,
   sniffMediaType,
 } from "../src/provider/media-type.ts";
-import { multipartPartHeaders } from "../src/provider/multipart-headers.ts";
 import { SAMPLES, SCRIPT_BYTES, fixture, ftyp } from "./helpers/media-samples.ts";
-import { buildMultipart } from "./helpers/media-upload.ts";
 
 describe("sniffMediaType", () => {
   for (const [name, { bytes, primary }] of Object.entries(SAMPLES)) {
@@ -158,63 +157,5 @@ describe("determineUploadMime (§5.8)", () => {
     expect(mediaTypeEssence("")).toBeNull();
     expect(mediaTypeEssence("text")).toBeNull();
     expect(mediaTypeEssence("a/b/c")).toBeNull();
-  });
-});
-
-describe("multipartPartHeaders", () => {
-  test("reads each part's name and declared Content-Type, not a filename guess", () => {
-    const { body, contentType } = buildMultipart(
-      SCRIPT_BYTES,
-      "clip.mp4",
-      "image/png",
-      [["target", "other.test"]],
-      [
-        { name: "thumbnail", filename: "p.png", mime: "", bytes: new Uint8Array([1, 2]) },
-        { name: "extra", filename: 'a";name="file', mime: "text/plain", bytes: SCRIPT_BYTES },
-      ],
-    );
-    expect(multipartPartHeaders(body, contentType)).toEqual([
-      { name: "target", contentType: null },
-      { name: "file", contentType: "image/png" },
-      { name: "thumbnail", contentType: null },
-      { name: "extra", contentType: "text/plain" },
-    ]);
-  });
-
-  test("a quoted boundary works; a body that is not multipart has no parts", () => {
-    const { body, contentType } = buildMultipart(SCRIPT_BYTES, "a.txt", "Text/Plain");
-    const quoted = contentType.replace(/boundary=(.*)$/, 'boundary="$1"');
-    expect(multipartPartHeaders(body, quoted)).toEqual([
-      { name: "file", contentType: "Text/Plain" },
-    ]);
-    expect(multipartPartHeaders(body, "application/json")).toEqual([]);
-    expect(multipartPartHeaders(new Uint8Array(), contentType)).toEqual([]);
-  });
-
-  test("delimiters are exactly RFC 2046's: `--boundary`, optional `--`, padding, CRLF", () => {
-    const B = "XYZ";
-    const type = `multipart/form-data; boundary=${B}`;
-    const part = (name: string, value: string, mime?: string) =>
-      `Content-Disposition: form-data; name="${name}"\r\n${mime ? `Content-Type: ${mime}\r\n` : ""}\r\n${value}`;
-    const read = (body: string) =>
-      multipartPartHeaders(new TextEncoder().encode(body), type).map((p) => p.name);
-    // `--boundary` followed by other text, inside a body, is body text.
-    const fake = `1\r\n--${B}X\r\n${part("file", "fake", "text/html")}`;
-    expect(
-      read(`--${B}\r\n${part("a", fake)}\r\n--${B}\r\n${part("b", "2")}\r\n--${B}--\r\n`),
-    ).toEqual(["a", "b"]);
-    // So is `--boundary--` followed by text on the same line.
-    const dashText = `1\r\n--${B}--junk`;
-    expect(
-      read(`--${B}\r\n${part("a", dashText)}\r\n--${B}\r\n${part("b", "2")}\r\n--${B}--`),
-    ).toEqual(["a", "b"]);
-    // Transport padding before the CRLF is allowed; a preamble is skipped.
-    expect(
-      read(`pre\r\n--${B} \t\r\n${part("a", "1")}\r\n--${B}  \r\n${part("b", "2")}\r\n--${B}--  `),
-    ).toEqual(["a", "b"]);
-    // Nothing after the close delimiter is a part (the epilogue).
-    expect(
-      read(`--${B}\r\n${part("a", "1")}\r\n--${B}--\r\n--${B}\r\n${part("z", "9")}\r\n--${B}--`),
-    ).toEqual(["a"]);
   });
 });

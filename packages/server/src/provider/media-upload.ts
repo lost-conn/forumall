@@ -14,9 +14,8 @@
  *    **remote** upload, recorded with its canonical authority.
  *  - **`mime`** of each stored part comes from {@link determineUploadMime}: the
  *    part's declared `Content-Type`, but an inline type only when the bytes
- *    confirm it. The declared type is read from the raw part headers
- *    (`multipart-headers.ts`), not `File.type`, which Bun derives from the
- *    filename.
+ *    confirm it. (`multipart.ts` reads the part headers; Bun's
+ *    `File.type` would be a guess from the filename.)
  *  - **`thumbnail`** (*Thumbnail*): a second file part, stored as an upload of
  *    its own. Clients show a thumbnail in place of the file, as an image, so
  *    it must be an image whose bytes confirm it: its recorded `mime` must be
@@ -40,7 +39,7 @@ import {
   parseUploaderHints,
   resolveMediaDimensions,
 } from "./media.ts";
-import type { PartHeaders } from "./multipart-headers.ts";
+import { type FormPart, singlePart, textValue } from "./multipart.ts";
 import type { StorageBackend } from "./storage.ts";
 
 /** One file part, read and typed, ready to store. */
@@ -76,32 +75,20 @@ const badRequest = (detail: string): { refusal: UploadRefusal } => ({
 });
 
 /**
- * The single value of form part `name`, `undefined` when absent, or an error
- * when it repeats (one upload has one of each part).
- */
-function singlePart(
-  form: FormData,
-  name: string,
-): { value: FormDataEntryValue | undefined } | { error: string } {
-  const values = form.getAll(name);
-  if (values.length > 1) return { error: `\`${name}\` must be sent at most once` };
-  return { value: values[0] };
-}
-
-/**
  * The upload's target (§5.8 *Target*): `null` (local) when omitted or naming
  * `config.domain`, else the canonical authority of the remote provider; an
  * `error` for a value that is not a valid authority.
  */
 export function parseUploadTarget(
-  form: FormData,
+  form: readonly FormPart[],
   config: Config,
 ): { readonly target: string | null } | { readonly error: string } {
   const part = singlePart(form, "target");
   if ("error" in part) return part;
   if (part.value === undefined) return { target: null };
-  if (typeof part.value !== "string") return { error: "`target` must be a text part" };
-  const canonical = canonicalAuthority(part.value);
+  const text = textValue(part.value);
+  if (text === null) return { error: "`target` must be a short text part" };
+  const canonical = canonicalAuthority(text);
   if (!isCanonicalAuthority(canonical)) {
     return { error: "`target` must be a provider authority (host[:port])" };
   }
@@ -109,13 +96,10 @@ export function parseUploadTarget(
 }
 
 /** Read one file part: its bytes (size-checked), recorded `mime` and filename. */
-async function readFilePart(
-  file: File,
-  name: string,
-  declared: readonly PartHeaders[],
+function readFilePart(
+  { name, bytes, contentType, filename }: FormPart,
   config: Config,
-): Promise<{ file: UploadFile } | { refusal: UploadRefusal }> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
+): { file: UploadFile } | { refusal: UploadRefusal } {
   if (bytes.byteLength > config.maxUploadBytes) {
     return {
       refusal: {
@@ -124,9 +108,13 @@ async function readFilePart(
       },
     };
   }
-  const filename = typeof file.name === "string" && file.name.length > 0 ? file.name : undefined;
-  const declaredType = declared.find((part) => part.name === name)?.contentType ?? "";
-  return { file: { bytes, mime: determineUploadMime(declaredType, bytes), filename } };
+  return {
+    file: {
+      bytes,
+      mime: determineUploadMime(contentType ?? "", bytes),
+      filename: filename || undefined,
+    },
+  };
 }
 
 /**
@@ -137,29 +125,24 @@ async function readFilePart(
 const isConfirmedImage = (mime: string): boolean =>
   mime.startsWith("image/") && rendersInline(mime);
 
-/** `file` with its dimensions:from its own header, else the uploader's hints (§5.8). */
+/** `file` with its dimensions: from its own header, else the uploader's hints (§5.8). */
 function withDimensions(file: UploadFile, hints: UploaderHints): UploadFile {
   return { ...file, ...resolveMediaDimensions(parseImageDimensions(file.bytes), hints) };
 }
 
 /**
- * Read a parsed `POST /api/media` form (see the module doc), with `declared`
- * the part headers of the same body. Nothing is stored here; a refusal means
+ * Read a parsed `POST /api/media` form (see the module doc). Nothing is stored here; a refusal means
  * nothing should be.
  */
-export async function readUploadForm(
-  form: FormData,
-  declared: readonly PartHeaders[],
-  config: Config,
-): Promise<ReadUploadOutcome> {
+export function readUploadForm(form: readonly FormPart[], config: Config): ReadUploadOutcome {
   const filePart = singlePart(form, "file");
   if ("error" in filePart) return badRequest(filePart.error);
-  if (!(filePart.value instanceof File)) {
+  if (filePart.value?.filename == null) {
     return badRequest("multipart body must include a `file` part");
   }
   const thumbPart = singlePart(form, "thumbnail");
   if ("error" in thumbPart) return badRequest(thumbPart.error);
-  if (thumbPart.value !== undefined && !(thumbPart.value instanceof File)) {
+  if (thumbPart.value !== undefined && thumbPart.value.filename === null) {
     return badRequest("`thumbnail` must be a file part");
   }
   const hinted = parseUploaderHints(form);
@@ -167,12 +150,12 @@ export async function readUploadForm(
   const target = parseUploadTarget(form, config);
   if ("error" in target) return badRequest(target.error);
 
-  const file = await readFilePart(filePart.value, "file", declared, config);
+  const file = readFilePart(filePart.value, config);
   if ("refusal" in file) return file;
 
   let thumbnail: UploadFile | null = null;
   if (thumbPart.value !== undefined) {
-    const thumb = await readFilePart(thumbPart.value, "thumbnail", declared, config);
+    const thumb = readFilePart(thumbPart.value, config);
     if ("refusal" in thumb) return thumb;
     if (!isConfirmedImage(thumb.file.mime)) {
       return badRequest("`thumbnail` must be an image (image/*, not SVG) its bytes confirm");

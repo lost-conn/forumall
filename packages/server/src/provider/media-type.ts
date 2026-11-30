@@ -55,8 +55,7 @@ export function rendersInline(mime: string): boolean {
  */
 export function determineUploadMime(declared: string, bytes: Uint8Array): string {
   const essence = mediaTypeEssence(declared);
-  const sniffedType = sniffMediaType(bytes);
-  if (essence === null) return sniffedType?.primary ?? OCTET_STREAM;
+  if (essence === null) return sniffMediaType(bytes)?.primary ?? OCTET_STREAM;
   if (!rendersInline(essence)) return essence;
-  return sniffedType?.types.includes(essence) ? essence : OCTET_STREAM;
+  return sniffMediaType(bytes)?.types.includes(essence) ? essence : OCTET_STREAM;
 }

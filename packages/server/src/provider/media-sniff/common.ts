@@ -3,6 +3,20 @@
  * and bounds-checked readers over the uploaded bytes. Every reader returns
  * `null` / `false` past the end of the input instead of throwing, so a
  * truncated file is simply "not this format".
+ *
+ * ## Bounded work
+ * The bytes are the uploader's, and a check runs on the event loop, so no
+ * check may do work its input can inflate:
+ *  - strings are only ever short: {@link asciiAt} refuses more than
+ *    {@link MAX_ASCII_BYTES}, and no regular expression runs over them;
+ *  - a walk over boxes or chunks stops after {@link MAX_STRUCTURES} of them,
+ *    far more than any real file has before the one that identifies it, and
+ *    one inside a header (EBML elements, `ftyp` brands) is bounded by a cap on
+ *    the header's size;
+ *  - a check that has to visit the file itself (GIF sub-blocks, MPEG-TS
+ *    packets, padding after an ID3 tag) visits each byte at most once, and
+ *    none recurses.
+ * `test/media-sniff-bounds.test.ts` counts the bytes each check reads.
  */
 
 /** A format the bytes were recognized as. */
@@ -28,6 +42,12 @@ export function hasBytes(bytes: Uint8Array, offset: number, sig: readonly number
   return sig.every((b, i) => bytes[offset + i] === b);
 }
 
+/** The most boxes or chunks a check walks before giving up. */
+export const MAX_STRUCTURES = 1024;
+
+/** The longest string {@link asciiAt} reads: every code and name checked is shorter. */
+export const MAX_ASCII_BYTES = 64;
+
 /** Whether `bytes` holds the ASCII string `text` starting at `offset`. */
 export function hasAscii(bytes: Uint8Array, offset: number, text: string): boolean {
   return hasBytes(
@@ -37,9 +57,12 @@ export function hasAscii(bytes: Uint8Array, offset: number, text: string): boole
   );
 }
 
-/** The ASCII text of `bytes[offset, offset + length)`, or `null` past the end. */
+/**
+ * The ASCII text of `bytes[offset, offset + length)`, or `null` past the end
+ * or when it is longer than {@link MAX_ASCII_BYTES}.
+ */
 export function asciiAt(bytes: Uint8Array, offset: number, length: number): string | null {
-  if (offset < 0 || offset + length > bytes.length) return null;
+  if (length > MAX_ASCII_BYTES || offset < 0 || offset + length > bytes.length) return null;
   return String.fromCharCode(...bytes.subarray(offset, offset + length));
 }
 

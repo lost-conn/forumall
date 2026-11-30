@@ -17,7 +17,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "The declared type is the part's own `Content-Type`, read from the raw part headers (Bun's `File.type` is a filename guess); an inline type is confirmed by a pure-JS magic-byte sniffer (`provider/media-type.ts`). A remote `target` is stored canonical; a local one (omitted or this provider) is stored as NULL. The `thumbnail` part is stored as its own upload sharing the target. Forumall offers no pre-signed uploads, so the completion check does not apply.",
+      "The declared type is the part's own `Content-Type`, read by the route's own multipart parser (`provider/multipart.ts`; Bun's `File.type` is a filename guess); an inline type is confirmed by structural checks of bounded cost (`provider/media-sniff/`). A remote `target` is stored canonical; a local one (omitted or this provider) is stored as NULL. The `thumbnail` part is stored as its own upload sharing the target. Forumall offers no pre-signed uploads, so the completion check does not apply.",
   },
   {
     item: "Serve attachments as capability URLs: `https`, at least 128 bits of entropy, unlisted, fetchable unsigned, with the §3.4 CORS headers, from any host the provider chooses (§5.8)",

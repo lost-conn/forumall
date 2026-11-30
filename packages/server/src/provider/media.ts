@@ -16,6 +16,7 @@ import { eq } from "drizzle-orm";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import { type MediaRow, media } from "../db/schema.ts";
+import { type FormPart, singlePart, textValue } from "./multipart.ts";
 
 /** `id` prefix per the §5.8 wire examples (`att_…`). */
 const MEDIA_ID_PREFIX = "att_";
@@ -178,14 +179,14 @@ const NON_NEGATIVE_DECIMAL = /^[0-9]+$/;
  * exactly and is refused the same way.
  */
 export function parseUploaderHints(
-  form: FormData,
+  form: readonly FormPart[],
 ): { readonly hints: UploaderHints } | { readonly error: string } {
   const hints: { width?: number; height?: number; durationMs?: number } = {};
   for (const name of HINT_PARTS) {
-    const values = form.getAll(name);
-    if (values.length === 0) continue;
-    const [value] = values;
-    if (values.length > 1 || typeof value !== "string" || !NON_NEGATIVE_DECIMAL.test(value)) {
+    const part = singlePart(form, name);
+    if (!("error" in part) && part.value === undefined) continue;
+    const value = "error" in part || part.value === undefined ? null : textValue(part.value);
+    if (value === null || !NON_NEGATIVE_DECIMAL.test(value)) {
       return { error: `\`${name}\` must be a single non-negative decimal integer` };
     }
     const n = Number(value);

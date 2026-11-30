@@ -37,17 +37,32 @@ function readVint(bytes: Uint8Array, offset: number, keepMarker: boolean): Vint 
 const EBML_ID = [0x1a, 0x45, 0xdf, 0xa3];
 const EBML_DOCTYPE_ID = 0x4282;
 const SEGMENT_ID = [0x18, 0x53, 0x80, 0x67];
+/**
+ * The largest EBML header accepted, which also bounds the walk over its
+ * elements: real ones are a few dozen bytes.
+ */
+const MAX_EBML_HEADER_BYTES = 4096;
+/** The largest `DocType` element accepted: `matroska` and some NUL padding. */
+const MAX_DOCTYPE_BYTES = 16;
 const EBML_TYPES = ["video/webm", "audio/webm", "video/x-matroska", "audio/x-matroska"];
 
+/** `text` without its trailing NULs, with which a string element may be padded (RFC 8794 §7.4). */
+function withoutNulPadding(text: string): string {
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 0) end--;
+  return text.slice(0, end);
+}
+
 /**
- * Matroska or WebM: an EBML header of known size whose child elements are
+ * Matroska or WebM: an EBML header of known, small size whose child elements are
  * well formed and include a `DocType` of `webm` or `matroska`, followed by
  * the `Segment` element (RFC 8794 §8, RFC 9559).
  */
 function sniffEbml(bytes: Uint8Array): SniffedType | null {
   if (!hasBytes(bytes, 0, EBML_ID)) return null;
   const headerSize = readVint(bytes, 4, false);
-  if (headerSize === null || headerSize.unknown) return null;
+  if (headerSize === null || headerSize.unknown || headerSize.value > MAX_EBML_HEADER_BYTES)
+    return null;
   const start = 4 + headerSize.length;
   const end = start + headerSize.value;
   if (!hasBytes(bytes, end, SEGMENT_ID)) return null;
@@ -59,8 +74,8 @@ function sniffEbml(bytes: Uint8Array): SniffedType | null {
     const data = at + id.length + size.length;
     if (data + size.value > end) return null;
     if (id.value === EBML_DOCTYPE_ID) {
-      // A string element may be padded with trailing NULs (RFC 8794 §7.4).
-      docType = asciiAt(bytes, data, size.value)?.replace(/\0+$/, "") ?? null;
+      if (size.value > MAX_DOCTYPE_BYTES) return null;
+      docType = withoutNulPadding(asciiAt(bytes, data, size.value) ?? "");
     }
     at = data + size.value;
   }

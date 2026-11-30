@@ -21,11 +21,11 @@
  *
  * ## Body buffering + the signature middleware
  * `requireSignature` (§4.5 step 5) reads the raw request body via
- * `c.req.arrayBuffer()` to recompute the content-digest. Hono caches the parsed
- * body, so `c.req.parseBody()` / `c.req.formData()` downstream still work — they
- * re-parse the same cached bytes. The digest is verified over the **raw**
+ * `c.req.arrayBuffer()` to recompute the content-digest. Hono caches those
+ * bytes, and the handler parses the parts from them (`provider/multipart.ts`,
+ * the only multipart parser on this route). The digest is verified over the **raw**
  * multipart bytes (exactly what the client signed), before we touch the parts.
- * Because it buffers, the upload size limit runs before it (`uploadBodyLimit`).
+ * Because it buffers, the body size limits run before it (`bodyLimits`, `app.ts`).
  *
  * ## Read authorization
  * `GET /api/media/:id` is intentionally **unauthenticated**: attachment URLs are
@@ -38,9 +38,8 @@ import { Hono } from "hono";
 
 import { readUploadForm, storeUpload } from "../provider/media-upload.ts";
 import { getMediaRow, hostedAttachment } from "../provider/media.ts";
-import { type PartHeaders, multipartPartHeaders } from "../provider/multipart-headers.ts";
+import { parseMultipartForm } from "../provider/multipart.ts";
 import { FsStorage, type StorageBackend } from "../provider/storage.ts";
-import { uploadBodyLimit } from "./body-limits.ts";
 import { ifNoneMatchMatches } from "./conditional.ts";
 import { AppError } from "./errors.ts";
 import { mediaETag, mediaNotModifiedHeaders, mediaResponseHeaders } from "./media-headers.ts";
@@ -56,12 +55,6 @@ export interface MediaRouterOptions {
   storage?: StorageBackend;
 }
 
-/** Whether `declared` names exactly `form`'s parts, in the same order. */
-function sameParts(declared: readonly PartHeaders[], form: FormData): boolean {
-  const names = [...form.keys()];
-  return names.length === declared.length && names.every((n, i) => declared[i]?.name === n);
-}
-
 export function createMediaRouter(opts: MediaRouterOptions = {}): Hono<AppBindings> {
   const router = new Hono<AppBindings>();
   const signed = requireSignature();
@@ -70,36 +63,19 @@ export function createMediaRouter(opts: MediaRouterOptions = {}): Hono<AppBindin
   const storageFor = (mediaDir: string): StorageBackend => opts.storage ?? new FsStorage(mediaDir);
 
   // -- POST /api/media (§5.8, signed) --------------------------------------
-  // The body limit runs first: the signature middleware buffers the whole body.
-  router.post("/", uploadBodyLimit(), signed, async (c) => {
+  router.post("/", signed, async (c) => {
     const { config, db } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized(); // unreachable: middleware sets it
 
-    // Parse the multipart body. The §4.5 middleware already consumed the request
-    // stream via `c.req.arrayBuffer()` to verify the content-digest; that result
-    // is cached, but the underlying stream is spent, so a direct
-    // `c.req.formData()` here would fail to read. Re-wrap the cached raw bytes in
-    // a fresh `Request` (preserving the multipart content-type + boundary) and
-    // parse that. A non-multipart / fileless body is a 400.
+    // The §4.5 middleware already buffered these bytes to verify the digest.
     const rawBody = await c.req.arrayBuffer();
     const contentType = c.req.header("content-type") ?? "";
-    const form = await new Request("http://x/", {
-      method: "POST",
-      headers: { "content-type": contentType },
-      body: rawBody,
-    })
-      .formData()
-      .catch(() => {
-        throw AppError.badRequest({ detail: "request body must be multipart/form-data" });
-      });
-    const declared = multipartPartHeaders(new Uint8Array(rawBody), contentType);
-    // The declared types are paired with Bun's parts by name, so both parsers
-    // must see the same named parts; a body they read differently is refused.
-    if (!sameParts(declared, form)) {
-      throw AppError.badRequest({ detail: "multipart body is malformed" });
+    const form = parseMultipartForm(new Uint8Array(rawBody), contentType);
+    if (form === null) {
+      throw AppError.badRequest({ detail: "request body must be well-formed multipart/form-data" });
     }
-    const read = await readUploadForm(form, declared, config);
+    const read = readUploadForm(form, config);
     if (read.refusal !== undefined) {
       const { status, detail } = read.refusal;
       throw status === 413 ? AppError.payloadTooLarge({ detail }) : AppError.badRequest({ detail });
