@@ -62,6 +62,8 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/membership-rules.test.ts",
     ],
     status: "covered",
+    context:
+      "Forumall sets no maximum `message` length, so the provider-maximum clause has nothing to check.",
   },
   {
     item: "List only `pending` join requests, paginated per §7.2 and ordered by `requestedAt` then `id`, newest first by default (`join-requests-page.json`); gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",

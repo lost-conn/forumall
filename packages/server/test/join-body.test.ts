@@ -64,13 +64,17 @@ async function setup(name: string, joinPolicy: "open" | "invite" | "request") {
   return { app, db, owner, joiner, group };
 }
 
+async function expectBadRequest(res: Response): Promise<void> {
+  expect(res.status).toBe(400);
+  expect(((await res.json()) as { errorCode: string }).errorCode).toBe("bad_request");
+}
+
 describe("join body: a non-JSON body is 400 on every join (§5.7)", () => {
   for (const policy of ["open", "invite", "request"] as const) {
     test(`${policy} group: body \`abc\` → 400 bad_request`, async () => {
       const { app, joiner, group } = await setup(`nonjson-${policy}`, policy);
       const res = await joinRaw(app, joiner, group.id, "abc");
-      expect(res.status).toBe(400);
-      expect(((await res.json()) as { errorCode: string }).errorCode).toBe("bad_request");
+      await expectBadRequest(res);
     });
   }
 
@@ -78,7 +82,7 @@ describe("join body: a non-JSON body is 400 on every join (§5.7)", () => {
     const { app, db, joiner, group } = await setup("nonjson-member", "open");
     seedMember(db, group.id, joiner.actor, "member");
     const res = await joinRaw(app, joiner, group.id, "abc");
-    expect(res.status).toBe(400);
+    await expectBadRequest(res);
   });
 
   test("the channel join alias answers the same: `abc` → 400, `message: null` → 400", async () => {
@@ -90,10 +94,10 @@ describe("join body: a non-JSON body is 400 on every join (§5.7)", () => {
     expect(created.status).toBe(201);
     const channelId = ((await created.json()) as { id: string }).id;
 
-    expect((await joinRaw(app, joiner, group.id, "abc", channelId)).status).toBe(400);
-    expect(
-      (await joinRaw(app, joiner, group.id, JSON.stringify({ message: null }), channelId)).status,
-    ).toBe(400);
+    await expectBadRequest(await joinRaw(app, joiner, group.id, "abc", channelId));
+    await expectBadRequest(
+      await joinRaw(app, joiner, group.id, JSON.stringify({ message: null }), channelId),
+    );
     expect((await joinRaw(app, joiner, group.id, "", channelId)).status).toBe(202);
   });
 });
@@ -104,11 +108,11 @@ describe("join body: the schema is checked only under the request policy (§5.7)
     const nul = await signedRequest(app, joiner, "POST", `/api/groups/${group.id}/join`, {
       message: null,
     });
-    expect(nul.status).toBe(400);
+    await expectBadRequest(nul);
     const num = await signedRequest(app, joiner, "POST", `/api/groups/${group.id}/join`, {
       message: 5,
     });
-    expect(num.status).toBe(400);
+    await expectBadRequest(num);
   });
 
   test("request group: absent body, zero-length body and `{}` → 202", async () => {
@@ -135,7 +139,7 @@ describe("join body: the schema is checked only under the request policy (§5.7)
     const repeat = await signedRequest(app, joiner, "POST", `/api/groups/${group.id}/join`, {
       message: null,
     });
-    expect(repeat.status).toBe(400);
+    await expectBadRequest(repeat);
   });
 
   test("open group: a JSON body is ignored (`message: null` still joins, 201)", async () => {
