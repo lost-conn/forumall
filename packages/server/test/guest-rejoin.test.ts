@@ -73,6 +73,15 @@ function approve(b: MembershipApp, signer: Signer, groupId: string, requestId: s
   return signedRequest(b.app, signer, "POST", path);
 }
 
+/** The channel-join alias of a channel `owner` creates in the group (§8.2). */
+async function channelJoinPath(b: MembershipApp, owner: Signer, groupId: string) {
+  const path = `/api/groups/${groupId}/channels`;
+  const body = { name: "general", type: "text" };
+  const created = await signedRequest(b.app, owner, "POST", path, body);
+  expect(created.status).toBe(201);
+  return `${path}/${((await created.json()) as Channel).id}/join`;
+}
+
 async function fileRequest(b: MembershipApp, signer: Signer, groupId: string) {
   const res = await joinGroup(b, signer, groupId);
   expect(res.status).toBe(202);
@@ -125,12 +134,7 @@ describe("a departed guest rejoins its own group as `guest` (§4.8)", () => {
 
   test("the channel-join alias under `open` → 201 as `guest`; 403 once expired", async () => {
     const b = await departedGuest("alias", OPEN);
-    const path = `/api/groups/${b.group.id}/channels`;
-    const body = { name: "general", type: "text" };
-    const created = await signedRequest(b.app, b.alice, "POST", path, body);
-    const channel = (await created.json()) as Channel;
-
-    const alias = `${path}/${channel.id}/join`;
+    const alias = await channelJoinPath(b, b.alice, b.group.id);
     setExpiry(b, b.guest, Date.now() - 1);
     await expectForbidden(await signedRequest(b.app, b.guest, "POST", alias));
     setExpiry(b, b.guest, Date.now() + 60_000);
@@ -246,6 +250,65 @@ describe("an expired guest (§4.8)", () => {
 
     expect((await approve(b, b.alice, b.group.id, request.id)).status).toBe(409);
     expect(requestState(b, request.id)).toBe("pending");
+  });
+});
+
+// Provisional: §4.8 refuses an expired guest every join, while §5.6/§5.7 answer
+// an existing member `200` unchanged, and the spec does not say which wins for an
+// expired guest that is STILL a member. These pin the latter.
+describe("an expired guest that is still a member keeps its membership (provisional)", () => {
+  /** An expired guest that never left its `request`-policy group. */
+  async function expiredMember(name: string) {
+    const b = freshApp(name);
+    const alice = await registerUserWithKey(b.app, "alice");
+    const group = await createGroup(b.app, alice, { name: "Own", ...REQUEST });
+    const first = await createInviteToken(b.app, alice, group.id, { grantsGuest: true });
+    const guest = await provisionGuest(b.app, first.token);
+    setExpiry(b, guest, Date.now() - 1);
+    const before = getMemberRow(b.db, group.id, guest.actor);
+    expect(before?.role).toBe("guest");
+    const expectUnchanged = () => expect(getMemberRow(b.db, group.id, guest.actor)).toEqual(before);
+    return { ...b, alice, group, guest, expectUnchanged };
+  }
+  type ExpiredMember = Awaited<ReturnType<typeof expiredMember>>;
+
+  test("redeem → 200 with its current role, consuming no use", async () => {
+    const b = await expiredMember("expired-member-redeem");
+    const invite = await createInviteToken(b.app, b.alice, b.group.id, { role: "admin" });
+
+    const res = await redeem(b, b.guest, invite.token);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ groupId: b.group.id, role: "guest" });
+    expect(usesOf(b, invite.id)).toBe(0);
+    b.expectUnchanged();
+  });
+
+  for (const [name, pathOf] of [
+    ["join", async (b) => `/api/groups/${b.group.id}/join`],
+    ["channel-join alias", (b) => channelJoinPath(b, b.alice, b.group.id)],
+  ] satisfies [string, (b: ExpiredMember) => Promise<string>][]) {
+    test(`${name} → 200 with the existing Member, filing no request`, async () => {
+      const b = await expiredMember(`expired-member-${name}`);
+      const res = await signedRequest(b.app, b.guest, "POST", await pathOf(b));
+      expect(res.status).toBe(200);
+      const member = (await res.json()) as Member;
+      expect([member.user, member.role]).toEqual([b.guest.actor, "guest"]);
+      expect(b.db.drizzle.select().from(joinRequests).all()).toEqual([]);
+      b.expectUnchanged();
+    });
+  }
+
+  test("approval of its pending request → 200 with the existing Member", async () => {
+    const b = await expiredMember("expired-member-approve");
+    const row = { id: "req_member", groupId: b.group.id, user: b.guest.actor, state: "pending" };
+    b.db.drizzle.insert(joinRequests).values(row).run();
+
+    const res = await approve(b, b.alice, b.group.id, row.id);
+    expect(res.status).toBe(200);
+    const member = (await res.json()) as Member;
+    expect([member.user, member.role]).toEqual([b.guest.actor, "guest"]);
+    expect(requestState(b, row.id)).toBe("approved");
+    b.expectUnchanged();
   });
 });
 

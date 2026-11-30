@@ -60,7 +60,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/membership.test.ts",
     ],
     status: "partial",
-    note: "Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership.test.ts:678`).",
+    note: "Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership.test.ts:678`). Provisional, pending a spec answer: approving an expired guest that is still a member answers `200` with the existing `Member` rather than `403` (pinned in `guest-rejoin.test.ts`), and approving a guest's request for a group it is not bound to, or of a guest with no recorded binding, answers `403` and leaves the request pending.",
     context:
       "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`); the owner's approval → `member` is tested (`membership.test.ts:611`). A guest requester is approved as `guest`, an expired one answers `403` with the request left pending, and an approval for someone already a member is tested (`guest-rejoin.test.ts`).",
   },
@@ -93,7 +93,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role (`guest-rejoin.test.ts`).",
+      "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role (`guest-rejoin.test.ts`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets the already-a-member `200` or §4.8's `403` on redeem; `200` is pinned there.",
   },
   {
     item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel; let a guest that left or was removed rejoin its own group (redeem or join) only as `guest`, and refuse with `403` a guest's join or redemption into any other group or after its `expiresAt` (§4.8, §5.6, §5.7)",
@@ -106,7 +106,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join after its `expiresAt`, answers `403` (`http/guest-binding.ts`).",
+      "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets `403` or the already-a-member `200`; redeem, join, the channel-join alias and approve answer `200` with the membership unchanged (pinned in `guest-rejoin.test.ts`).",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',
