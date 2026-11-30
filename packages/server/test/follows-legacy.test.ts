@@ -1,6 +1,6 @@
 /**
  * Follows stored before channel refs were checked (§2.2, §7.6), served by the
- * current routes without migration 0046 having rewritten them (it defers while
+ * current routes without migration 0047 having rewritten them (it defers while
  * DOMAIN is unset and leaves what it cannot place): every spelling of one
  * channel is one follow, every listed follow can be unfollowed, and none tells
  * its owner whether a channel hidden from them still exists (§11.3).
@@ -166,14 +166,14 @@ describe("rows that name no followable channel", () => {
     expect(stored()).toEqual([]);
   });
 
-  test("they survive migration 0046 and stay listed and unfollowable", async () => {
+  test("they survive migration 0047 and stay listed and unfollowable", async () => {
     const refs = unplaceable();
     for (const [i, ref] of refs.entries()) store(ref, 1000 + i);
     b.db.sqlite
       .query("DELETE FROM _migrations WHERE id = ?")
-      .run("0046_follows_canonical_channel_refs");
+      .run("0047_follows_canonical_channel_refs");
     expect(migrate(b.db, { domain: DOMAIN, log: () => {} })).toEqual([
-      "0046_follows_canonical_channel_refs",
+      "0047_follows_canonical_channel_refs",
     ]);
     expect((await list()).map((f) => f.channel)).toEqual(refs);
     for (const ref of refs) expect({ ref, status: await del(ref) }).toEqual({ ref, status: 204 });

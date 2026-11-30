@@ -350,10 +350,10 @@ test("a deferred INDEPENDENT migration is skipped: later ones still apply; it re
   expect(runMigrations(db, list)).toEqual(["t1_independent_defers"]);
 });
 
-test("only the data migrations 0036 and 0046 are independent, and a later migration applies while 0036 defers", async () => {
+test("only the data migrations 0036 and 0047 are independent, and a later migration applies while 0036 defers", async () => {
   expect(migrations.filter((m) => m.independent).map((m) => m.id)).toEqual([
     MIGRATION,
-    "0046_follows_canonical_channel_refs",
+    "0047_follows_canonical_channel_refs",
   ]);
   const { db } = freshApp("hygiene-0036-defers-later-applies");
   insertRawConversation(db, "alice", "dm_x", "bob@remote.example");

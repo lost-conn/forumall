@@ -92,28 +92,28 @@ export const m0019Follows: Migration = {
   },
 };
 
-export const m0045FollowsDropGroupId: Migration = {
+export const m0046FollowsDropGroupId: Migration = {
   // §7.6: a `Follow`'s `groupId` MUST be derived from the channel and a body
   // `groupId` ignored. The column held the client-supplied value, so it goes;
   // `provider/follows.ts` derives the group whenever a follow is rendered.
-  id: "0045_follows_drop_group_id",
+  id: "0046_follows_drop_group_id",
   up: (sqlite) => {
     sqlite.exec("ALTER TABLE follows DROP COLUMN group_id;");
   },
 };
 
-/** 0046: a canonical channel URI path (§2.2), capturing the group and channel ids. */
-const M0046_CHANNEL_URI_PATH =
+/** 0047: a canonical channel URI path (§2.2), capturing the group and channel ids. */
+const M0047_CHANNEL_URI_PATH =
   /^\/api\/groups\/([A-Za-z0-9_-]{1,128})\/channels\/([A-Za-z0-9_-]{1,128})$/;
 
 /**
- * 0046: the spelling to store for a legacy follow `channel` URI under this
+ * 0047: the spelling to store for a legacy follow `channel` URI under this
  * provider's canonical `domain` (§2.2); `channel` itself when it must stay as
  * it is. `inGroup` tells whether a stored channel is in a group. Kept here, not
  * imported from `provider/follows.ts`, so the migration's behaviour never
  * changes with the runtime code.
  */
-function m0046StoredSpelling(
+function m0047StoredSpelling(
   domain: string,
   channel: string,
   inGroup: (channelId: string, groupId: string) => boolean,
@@ -128,7 +128,7 @@ function m0046StoredSpelling(
   }
   const authority = canonicalAuthority(url.host);
   if (authority === domain) {
-    const [, groupId, channelId] = url.pathname.match(M0046_CHANNEL_URI_PATH) ?? [];
+    const [, groupId, channelId] = url.pathname.match(M0047_CHANNEL_URI_PATH) ?? [];
     return groupId !== undefined && channelId !== undefined && inGroup(channelId, groupId)
       ? channelId
       : channel;
@@ -139,7 +139,7 @@ function m0046StoredSpelling(
   return `https://${authority}${m[3] ?? ""}`;
 }
 
-export const m0046FollowsCanonicalChannelRefs: Migration = {
+export const m0047FollowsCanonicalChannelRefs: Migration = {
   // §2.2 for follows stored before the ref rules were enforced: a provider
   // MUST treat its own object URI exactly like the local id, and object URIs
   // are HTTPS with no query or fragment. Each URI row's `channel` is rewritten
@@ -162,7 +162,7 @@ export const m0046FollowsCanonicalChannelRefs: Migration = {
   // same channel. Deferred, or run under a wrong DOMAIN, the rows left over are
   // still matched by the channel they name (`storedKey`). Data-only and
   // idempotent; logs what it rewrote, folded and left.
-  id: "0046_follows_canonical_channel_refs",
+  id: "0047_follows_canonical_channel_refs",
   independent: true,
   up: (sqlite, ctx) => {
     // Bare local ids hold no ':'; every other stored ref was accepted as a URI.
@@ -195,7 +195,7 @@ export const m0046FollowsCanonicalChannelRefs: Migration = {
     let folded = 0;
     let unchanged = 0;
     for (const r of legacy) {
-      const spelling = m0046StoredSpelling(domain, r.channel, inGroup);
+      const spelling = m0047StoredSpelling(domain, r.channel, inGroup);
       if (spelling === r.channel) {
         unchanged++;
       } else if (stored.get(r.owner, spelling)) {
@@ -208,7 +208,7 @@ export const m0046FollowsCanonicalChannelRefs: Migration = {
       }
     }
     (ctx.log ?? console.log)(
-      `0046: follows — ${rewritten} channel ref(s) rewritten, ${folded} folded into an existing follow, ${unchanged} left as stored`,
+      `0047: follows — ${rewritten} channel ref(s) rewritten, ${folded} folded into an existing follow, ${unchanged} left as stored`,
     );
   },
 };

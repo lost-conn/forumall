@@ -22,7 +22,7 @@
  * (a non-`https` URI, one with a query or fragment, a value that is not a local
  * id) is `invalid` and the HTTP layer answers `400`.
  *
- * Rows stored before these rules hold other spellings, and migration 0046
+ * Rows stored before these rules hold other spellings, and migration 0047
  * rewrites only those it can prove, and only once DOMAIN is configured. So every
  * operation here works on the key of each stored row, not its spelling
  * ({@link followEntries}): spellings of one channel are one follow. A row with
@@ -132,7 +132,7 @@ export function followKey(
 /**
  * The valid ref a STORED `channel` stands for, or `null` when it stands for
  * none. A row stored before refs were checked (and not yet rewritten by
- * migration 0046, which may defer or leave it) can be this provider's own
+ * migration 0047, which may defer or leave it) can be this provider's own
  * URI, over `http:` too, a URI with a query or fragment, or one whose authority
  * is not canonical: each stands for the object URI without those. A remote
  * `http:` URI, one with userinfo and an unparsable one stand for nothing.

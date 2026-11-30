@@ -1,8 +1,8 @@
 /**
  * Follows migrations on existing data:
- *  - 0045 drops the client-supplied `group_id` column (§7.6: the `Follow`
+ *  - 0046 drops the client-supplied `group_id` column (§7.6: the `Follow`
  *    `groupId` is derived from the channel), keeping every row and the index;
- *  - 0046 rewrites legacy channel refs to the one stored spelling (§2.2): this
+ *  - 0047 rewrites legacy channel refs to the one stored spelling (§2.2): this
  *    provider's own channel URI → the bare id (folding duplicates into the
  *    earliest follow), a remote URI → canonical authority, no query/fragment.
  *    It deletes nothing it cannot place, does no harm under a wrong DOMAIN and
@@ -50,10 +50,10 @@ function followRows(db: Db): Row[] {
     .all();
 }
 
-describe("migration 0045_follows_drop_group_id", () => {
+describe("migration 0046_follows_drop_group_id", () => {
   test("drops group_id, keeping every row and the owner index", () => {
-    const id = "0045_follows_drop_group_id";
-    const db = dbBefore("m0045", id);
+    const id = "0046_follows_drop_group_id";
+    const db = dbBefore("m0046", id);
     db.sqlite.exec(`
       INSERT INTO follows (owner, channel, group_id, created_at, metadata) VALUES
         ('alice', 'chn_a', 'grp_evil', 10, '[]'),
@@ -89,8 +89,8 @@ describe("migration 0045_follows_drop_group_id", () => {
   });
 });
 
-describe("migration 0046_follows_canonical_channel_refs", () => {
-  const id = "0046_follows_canonical_channel_refs";
+describe("migration 0047_follows_canonical_channel_refs", () => {
+  const id = "0047_follows_canonical_channel_refs";
   const local = (g: string, c: string) => `https://${DOMAIN}/api/groups/${g}/channels/${c}`;
   const remote = "https://remote.example/api/groups/grp_x/channels/chn_r";
 
@@ -142,19 +142,19 @@ describe("migration 0046_follows_canonical_channel_refs", () => {
     rows.map((r) => ({ ...r, metadata: "[]" }));
 
   test("rewrites and folds what it can place, and leaves every other row as stored", () => {
-    const db = dbBefore("m0046", id);
+    const db = dbBefore("m0047", id);
     seed(db);
     const log: string[] = [];
     expect(migrate(db, { domain: DOMAIN, log: (l) => log.push(l) })).toEqual([id]);
     expect(followRows(db)).toEqual(withMetadata(migrated()));
     // Left: carol's seven and alice's already canonical remote URI.
     expect(log).toEqual([
-      "0046: follows — 2 channel ref(s) rewritten, 3 folded into an existing follow, 8 left as stored",
+      "0047: follows — 2 channel ref(s) rewritten, 3 folded into an existing follow, 8 left as stored",
     ]);
   });
 
   test("is idempotent", () => {
-    const db = dbBefore("m0046-twice", id);
+    const db = dbBefore("m0047-twice", id);
     seed(db);
     migrate(db, { domain: DOMAIN, log: () => {} });
     db.sqlite.query("DELETE FROM _migrations WHERE id = ?").run(id);
@@ -163,7 +163,7 @@ describe("migration 0046_follows_canonical_channel_refs", () => {
   });
 
   test("under a wrong DOMAIN no row is lost or made local, and every URI keeps its channel", () => {
-    const db = dbBefore("m0046-wrong-domain", id);
+    const db = dbBefore("m0047-wrong-domain", id);
     seed(db);
     expect(migrate(db, { domain: "remote.example", log: () => {} })).toEqual([id]);
     const channels = (owner: string) =>
@@ -186,7 +186,7 @@ describe("migration 0046_follows_canonical_channel_refs", () => {
   });
 
   test("defers without a configured DOMAIN, leaving rows untouched; runs once it is set", () => {
-    const db = dbBefore("m0046-deferred", id);
+    const db = dbBefore("m0047-deferred", id);
     seed(db);
     const before = followRows(db);
     const deferred: string[] = [];
@@ -199,7 +199,7 @@ describe("migration 0046_follows_canonical_channel_refs", () => {
   });
 
   test("with only bare ids it needs no DOMAIN and changes nothing", () => {
-    const db = dbBefore("m0046-bare", id);
+    const db = dbBefore("m0047-bare", id);
     db.sqlite.exec(
       "INSERT INTO follows (owner, channel, created_at, metadata) VALUES ('alice', 'chn_a', 1, '[]')",
     );
