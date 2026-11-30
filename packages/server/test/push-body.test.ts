@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MessageSchema, PushPayloadSchema, deriveDmId } from "@forumall/shared";
 
+import { fireMessageNotifications } from "../src/provider/message-notifications.ts";
 import { setPref } from "../src/provider/notification-prefs.ts";
 import { addSubscription } from "../src/provider/push.ts";
 import { withRecordingGlobalFetch } from "./helpers/global-fetch-recorder.ts";
@@ -147,5 +148,47 @@ describe("a push body is at most 120 Unicode code points (§10.3)", () => {
         expect(payload.body).toBe(body);
       });
     }
+  }
+});
+
+describe("the preview is made once per message", () => {
+  const recipients: Signer[] = [];
+  beforeAll(async () => {
+    for (const handle of ["carol", "dave", "erin"]) {
+      const recipient = await registerUserWithKey(b, handle);
+      addMember(b, ids.groupId, recipient, "member");
+      recipients.push(recipient);
+    }
+  });
+
+  for (const { live, previews } of [
+    { live: 0, previews: 1 },
+    { live: 1, previews: 0 },
+  ]) {
+    test(`three recipients, each with ${live} live connections: previews made = ${previews}`, () => {
+      // `mentions` is given, so only the preview reads the text: by iterating it.
+      let iterations = 0;
+      const text: unknown = {
+        *[Symbol.iterator]() {
+          iterations += 1;
+          yield* "hello";
+        },
+      };
+      const notified = fireMessageNotifications(
+        b.db,
+        b.config,
+        { publishToActor() {}, liveConnectionCount: () => live },
+        {
+          text: text as string,
+          mentions: recipients.map((r) => r.actor),
+          author: alice.actor,
+          sourceMessageId: `once-${live}`,
+          channelId: ids.channelId,
+          groupId: ids.groupId,
+        },
+      );
+      expect(notified.filter((n) => n.type === "mention")).toHaveLength(3);
+      expect(iterations).toBe(previews);
+    });
   }
 });

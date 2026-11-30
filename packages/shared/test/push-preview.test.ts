@@ -50,3 +50,59 @@ describe("previewText (§10.3)", () => {
     }
   });
 });
+
+/**
+ * `text` as a string whose only operation is iteration, and a count of the code
+ * points read. Any other use (a whole-text method or a coercion) throws.
+ */
+function countedText(text: string): { text: string; read: () => number } {
+  let read = 0;
+  function* codePoints() {
+    for (const codePoint of text) {
+      read += 1;
+      yield codePoint;
+    }
+  }
+  const counted: unknown = new Proxy(
+    {},
+    {
+      get(_target, key) {
+        if (key === Symbol.iterator) return codePoints;
+        throw new Error(`previewText used the whole text: ${String(key)}`);
+      },
+    },
+  );
+  return { text: counted as string, read: () => read };
+}
+
+describe("previewText reads no more of the text than the preview needs", () => {
+  const LONG = 10_000;
+
+  for (const unit of ["x", EMOJI, LONE_HIGH]) {
+    test(`stops at the code point that decides the cut (${JSON.stringify(unit)})`, () => {
+      const { text, read } = countedText(unit.repeat(LONG));
+      expect(previewText(text)).toBe(`${unit.toWellFormed().repeat(119)}…`);
+      expect(read()).toBe(121);
+    });
+  }
+
+  test("counts a whitespace run as the one space it becomes", () => {
+    const { text, read } = countedText("x \n".repeat(LONG));
+    expect(previewText(text)).toBe(`${"x ".repeat(59)}x…`);
+    // 61 characters and the 60 two-character runs between them.
+    expect(read()).toBe(61 + 60 * 2);
+  });
+
+  test("reads a long whitespace run once, and nothing after the cut", () => {
+    const run = " ".repeat(LONG);
+    const { text, read } = countedText(`${run}a${run}${"x".repeat(LONG)}`);
+    expect(previewText(text)).toBe(`a ${"x".repeat(117)}…`);
+    expect(read()).toBe(LONG + 1 + LONG + 119);
+  });
+
+  test("reads a trailing whitespace run once, and does not cut for it", () => {
+    const { text, read } = countedText("x".repeat(120) + " ".repeat(LONG));
+    expect(previewText(text)).toBe("x".repeat(120));
+    expect(read()).toBe(120 + LONG);
+  });
+});
