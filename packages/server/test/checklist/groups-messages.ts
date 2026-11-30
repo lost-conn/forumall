@@ -53,13 +53,16 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "`requestToJoin` returns the existing pending row as stored (`packages/server/src/provider/membership.ts:355`); the owner's `409` is tested (`membership.test.ts:257`).",
   },
   {
-    item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member`, and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
+    item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
     level: "provider-must",
-    covers: ["packages/server/test/membership.test.ts"],
+    covers: [
+      "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/membership.test.ts",
+    ],
     status: "partial",
     note: "Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership.test.ts:678`).",
     context:
-      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts:439`, `:474`); the owner's approval → `member` is tested (`membership.test.ts:611`). A guest requester is approved as `guest`, an expired one answers `403` with the request left pending, and an approval for someone already a member is tested (`guest-rejoin.test.ts`).",
+      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`); the owner's approval → `member` is tested (`membership.test.ts:611`). A guest requester is approved as `guest`, an expired one answers `403` with the request left pending, and an approval for someone already a member is tested (`guest-rejoin.test.ts`).",
   },
   {
     item: "Keep pending join requests across tier and `joinPolicy` changes; reject an approval with `409` `conflict` while the effective join policy is `invite` (including a group whose tier makes it invite-only, such as `private`), leaving the request `pending`, and check this first, before the already-a-member case, so a requester who is already a member still gets `409`; still allow deny (§5.7)",
@@ -81,9 +84,10 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts`) and stored only as a SHA-256 digest (`invites.token_digest`, migration 0043 converted plaintext rows). `invite-token-logging.test.ts` captures console and stdout/stderr across create, list, the join-link page, redeem, `/guest` and the 404/409/403/500 paths and finds neither a token nor its digest.",
   },
   {
-    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId` (§5.6)",
+    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId`; refuse a non-member's redemption of an invite whose `role` the group no longer defines with `403`, consuming no use and creating no membership (§5.6)",
     level: "provider-must",
     covers: [
+      "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/invite-redemption.test.ts",
       "packages/server/test/invites.test.ts",
     ],
@@ -92,7 +96,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role (`guest-rejoin.test.ts`).",
   },
   {
-    item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel (§4.8, §5.6)",
+    item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel; let a guest that left or was removed rejoin its own group (redeem or join) only as `guest`, and refuse with `403` a guest's join or redemption into any other group or after its `expiresAt` (§4.8, §5.6, §5.7)",
     level: "provider-must",
     covers: [
       "packages/server/test/guest-binding.test.ts",
