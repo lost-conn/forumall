@@ -72,6 +72,8 @@ interface Harness {
   readonly cache: RemoteUserKeysCache;
   /** Fetches the fake has answered (any outcome). */
   fetches: number;
+  /** How many more readings of the cache clock are from just before its last tick. */
+  lateReads: number;
   script: Script;
   /** `cache_until` offset from the cache clock for the next `ok` answer, ms. */
   ttlMs: number;
@@ -117,13 +119,18 @@ function boot(
   const config: Config = { ...base, argon2: FAST_ARGON2, federationDeny: [] };
   const timers = new ManualTimers();
   const bootedAt = Date.now();
-  const now = () => bootedAt + timers.now();
+  const now = () => {
+    const late = h.lateReads > 0 ? 1 : 0;
+    h.lateReads -= late;
+    return bootedAt + timers.now() - late;
+  };
   let gate: Promise<void> | null = null;
 
   const h: Harness = {
     config,
     cache: undefined as unknown as RemoteUserKeysCache,
     fetches: 0,
+    lateReads: 0,
     script: "ok",
     ttlMs: opts.ttlMs ?? TTL_MS,
     advance: (ms) => timers.advance(ms),
@@ -421,6 +428,21 @@ describe("remote WS key re-check — key unconfirmed → 4001 at expiry (§7.1)"
     // 4001 at 2 s would have been sent.
     await h.advance(2_000);
     await expectStaysOpen(h, alice);
+  });
+
+  test("the refresh point is not missed when the clock ticks past it during the wake", async () => {
+    // A timer may wake a little before the refresh point on the cache's clock,
+    // which can then pass it at any reading within the wake.
+    for (let reads = 1; reads <= 8; reads++) {
+      const h = boot({ timings: { pingIntervalMs: 100_000, remoteKeyRevalidateMs: 3_600_000 } });
+      await connectAlice(h);
+      const fetchesAtAuth = h.fetches;
+      await h.advance(TTL_MS / 2 - 1);
+      expect(h.fetches).toBe(fetchesAtAuth);
+      h.lateReads = reads;
+      await h.advance(1 + 10);
+      expect(`${reads}: ${h.fetches}`).toBe(`${reads}: ${fetchesAtAuth + 1}`);
+    }
   });
 
   test("a successful re-fetch before expiry keeps the connection past it", async () => {
