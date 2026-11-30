@@ -54,19 +54,20 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "The listing pages by the total order (`joinedAt`, `user`); `membership-listing.test.ts` pages through it while members join, leave and change role between pages. A forged cursor reads as the first page (`provider/cursor.ts` validates the decoded position).",
   },
   {
-    item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; under the `request` policy, check a JSON `join` body against `join-create-request.json` (absent, empty and `{}` valid; a `null` `message` invalid) and answer a mismatch, or a `message` over any provider maximum, with `400` `bad_request`, and ignore a JSON body on any other join; answer a non-empty non-JSON `join` body with `400` on every join; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
+    item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; under the `request` policy, check a JSON `join` body against `join-create-request.json` (absent, empty and `{}` valid; a `null` `message` invalid) and answer a mismatch, or a `message` over any provider maximum, with `400` `bad_request`, and ignore a JSON body on any other join; answer a non-empty non-JSON `join` body with `400` on every join; refuse a guest's join with `403` (§4.8) before the schema and length checks, but after the non-JSON `400` and the already-a-member `200`; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
     level: "provider-must",
     covers: [
+      "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/join-body.test.ts",
       "packages/server/test/membership.test.ts",
       "packages/server/test/membership-rules.test.ts",
     ],
     status: "covered",
     context:
-      "Forumall sets no maximum `message` length, so the provider-maximum clause has nothing to check.",
+      "Forumall sets no maximum `message` length, so the provider-maximum clause has nothing to check. A refused guest's `403` comes after the non-JSON `400` and the already-a-member `200`, and before the schema check, on `/join` and the channel-join alias (`http/group-join.ts`; `join-body.test.ts`, `guest-rejoin.test.ts`).",
   },
   {
-    item: "List only `pending` join requests, paginated per §7.2 and ordered by `requestedAt` then `id`, newest first by default (`join-requests-page.json`); gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
+    item: "List only `pending` join requests, paginated per §7.2 and ordered by `requestedAt` then `id`, newest first by default (`join-requests-page.json`); gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403`, with the request left `pending` and deniable, for a guest who is not a member and is past its `expiresAt`, bound to a different group or without a recorded binding), and answer an approval for someone already a member, a guest past its `expiresAt` included, with `200` and the existing `Member`, marking the request `approved` (§5.7)",
     level: "provider-must",
     covers: [
       "packages/server/test/group-listings.test.ts",
@@ -74,9 +75,10 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/membership-requests.test.ts",
       "packages/server/test/membership-rules.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap: the approval of a guest with no recorded binding (`403`, request left pending) and the denial of a request by a guest bound to a different group or unbound are not asserted; the code does all three (`packages/server/src/http/membership.ts`, `packages/server/src/http/guest-binding.ts`).",
     context:
-      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`): the moderate-only approver in `membership-rules.test.ts` lacks a permission the approved `member` role holds. A guest requester is approved as `guest`, and an expired one answers `403` with the request left pending (`guest-rejoin.test.ts`). Provisional, pending a spec answer: approving an expired guest that is still a member answers `200` with the existing `Member` rather than `403` (pinned in `guest-rejoin.test.ts`), and approving a guest's request for a group it is not bound to, or of a guest with no recorded binding, answers `403` and leaves the request pending.",
+      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`): the moderate-only approver in `membership-rules.test.ts` lacks a permission the approved `member` role holds. `guest-rejoin.test.ts` asserts that a guest requester is approved as `guest`, that approving an expired non-member guest answers `403` with the request left pending and deniable, that approving a guest bound to another group answers `403` with the request left pending, and that approving an expired guest who is still a member answers `200` with the existing `Member` and marks the request `approved`.",
   },
   {
     item: "Keep pending join requests across tier and `joinPolicy` changes; reject an approval with `409` `conflict` while the effective join policy is `invite` (including a group whose tier makes it invite-only, such as `private`), leaving the request `pending`, and check this first, before the already-a-member case, so a requester who is already a member still gets `409`; still allow deny (§5.7)",
@@ -99,7 +101,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts`) and stored only as a SHA-256 digest (`invites.token_digest`, migration 0043 converted plaintext rows). The paged listing carries neither the token nor its digest (`group-listings.test.ts`). `invite-token-logging.test.ts` captures console and stdout/stderr across create, list, the join-link page, redeem, `/guest` and the 404/409/403/500 paths and finds neither a token nor its digest.",
   },
   {
-    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId`; refuse a non-member's redemption of an invite whose `role` the group no longer defines with `403`, consuming no use and creating no membership (§5.6)",
+    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner and a guest past its `expiresAt` included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId`; refuse a non-member's redemption (other than a guest rejoining its own group, which joins as `guest`) of an invite whose `role` the group no longer defines with `403`, consuming no use and creating no membership (§5.6)",
     level: "provider-must",
     covers: [
       "packages/server/test/guest-rejoin.test.ts",
@@ -108,21 +110,30 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role (`guest-rejoin.test.ts`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets the already-a-member `200` or §4.8's `403` on redeem; `200` is pinned there.",
+      "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role and joins as `guest`, and an expired guest that is still a member gets the already-a-member `200` with its current role, consuming no use (`guest-rejoin.test.ts`).",
   },
   {
-    item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel; let a guest that left or was removed rejoin its own group (redeem or join) only as `guest`, and refuse with `403` a guest's join or redemption into any other group or after its `expiresAt` (§4.8, §5.6, §5.7)",
+    item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel; let a guest that left or was removed rejoin its own group (redeem or join) only as `guest`, and refuse with `403` a join or redemption by a guest who is not a member of the group and is bound to another group, has no recorded binding or is past its `expiresAt`, while a guest who is already a member gets the usual already-a-member `200` even past its `expiresAt` (§4.8, §5.6, §5.7, §8.2)",
     level: "provider-must",
     covers: [
+      "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/guest-binding.test.ts",
       "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/invite-redemption.test.ts",
       "packages/server/test/invites.test.ts",
       "packages/server/test/join-body.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap: the `403` of a guest with no recorded binding is asserted only for `/join` of an `open` group (`guest-rejoin.test.ts`), not for a redemption or the channel-join alias; `admitJoiner` (`packages/server/src/http/guest-binding.ts`) refuses it on every path.",
     context:
-      "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`; `/join` and the channel-join alias apply it in the shared `http/group-join.ts`, after the non-JSON body `400`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets `403` or the already-a-member `200`; redeem, join, the channel-join alias and approve answer `200` with the membership unchanged (pinned in `guest-rejoin.test.ts`). Nor does it order a refused guest's `403` against the `request` policy's schema `400`: the `403` comes first (pinned in `join-body.test.ts`).",
+      "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`; `/join` and the channel-join alias apply it in the shared `http/group-join.ts`). An expired guest that is still a member gets `200` with the membership unchanged from redeem, join and the channel-join alias (`guest-rejoin.test.ts`).",
+  },
+  {
+    item: "Refuse with `403`, after the authorization checks and changing nothing, a role change that gives a guest account a role other than `guest` (an ownership transfer or a role the group does not define included), and any role change of a guest owner other than by a transfer, to `guest` included; refuse with `403` the creation of a group by a guest account; on a transfer by a guest who already owned a group, make the former owner `guest` rather than `admin`; and, when adopting this, reset to `guest` the non-owner guests that hold another role (SHOULD) (§4.8, §5.5, §5.7)",
+    level: "provider-must",
+    covers: ["packages/server/test/guest-binding.test.ts"],
+    status: "partial",
+    note: "Behaviour gap: only the refusal of group creation by a guest is implemented and asserted (`refuseGuestGroupCreation`, `packages/server/src/http/guest-binding.ts`). The role change (`PATCH …/members/{userRef}`, `packages/server/src/http/membership.ts:197`) never looks at whether the member is a guest: a guest can be given any role the subset rule allows, an ownership transfer to a guest succeeds, and a role the group does not define answers a guest's role change `400`, checked before the subset rule, rather than `403`. `transferOwnership` (`packages/server/src/provider/membership.ts:292`) always makes the former owner `admin`, a guest included, and no migration resets non-owner guests that hold another role. A role change of a guest owner to a role other than `owner` already answers `403` (the single-owner guard, for any owner), but no test has a guest owner; a guest owner naming `owner` for itself gets `200`, unchanged.",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',
@@ -140,7 +151,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "Treat a `reference.provider` as a canonical authority (§2.2), and one equal to its own authority as absent; reject (`400`) a channel reply whose `provider` is not the channel's own provider (§7.1, §7.2)",
+    item: "Treat a `reference.provider` as a canonical authority (§2.2), and one equal to its own authority as absent, except in a conversation pointer's `lastMessage`, where it is kept and need not name a participant's home provider; reject (`400`) a channel reply whose `provider` is not the channel's own provider (§7.1, §7.2, §7.4)",
     level: "provider-must",
     covers: [
       "packages/server/test/message-reference.test.ts",
@@ -151,7 +162,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "A non-canonical `provider` is rejected (`400`) for channel replies, DM replies and the DM reply listing. In a channel, only the channel's own provider is accepted, over REST and WS, at step 5 (after the duplicate lookup).",
+      "A non-canonical `provider` is rejected (`400`) for channel replies, DM replies and the DM reply listing. In a channel, only the channel's own provider is accepted, over REST and WS, at step 5 (after the duplicate lookup). A conversation pointer's `lastMessage.reference.provider` is stored and served as given, whether it names this provider, the counterparty's or neither, and only a non-canonical one is rejected (`400`) (`dm-replies.test.ts`).",
   },
   {
     item: "Serve a `Reaction` whose `reference.provider`, if present, is its own authority, since a reaction is stored with its message (§7.1)",
