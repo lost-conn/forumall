@@ -1,7 +1,7 @@
 # OFSCP §12 conformance audit
 
 Audit of Forumall `main` at `1b336ef` against the §12 Compliance Checklist of
-OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, and ofscp#48, `3f8f0cb`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
+OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, ofscp#48, `3f8f0cb`, and ofscp#49, `0cc8314`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
 was split into its sub-requirements and checked for (a) the behaviour in the
 code and (b) a test that asserts it. The per-item coverage map itself (which
 test files cover which item) lives in `packages/server/test/checklist/` and is
@@ -258,10 +258,36 @@ above, updated there.
 | 27 (P MUST) | A guest's role stays `guest`: role change, transfer, group creation; a guest owner's transfer; reset (SHOULD) | behaviour | Group creation → `403` is met (`guest-binding.test.ts`). `PATCH …/members/{userRef}` (`http/membership.ts:197`) never checks for a guest: promotion and transfer to a guest succeed, and an undefined role is `400`, before the subset rule. `transferOwnership` (`provider/membership.ts:292`) makes a former guest owner `admin`. No reset of existing guests. A guest owner's other role changes are `403` already, except `owner` for itself (`200`, unchanged); untested. | U24 |
 | 29 (P MUST) | `reference.provider` canonical, own authority as absent except in a pointer's `lastMessage`; channel reply naming another provider → `400` | met | Done (U16): `message-reference.test.ts`; a pointer's `lastMessage.reference.provider` is stored and served as given, and a non-canonical one is `400` (`dm-replies.test.ts`). | U16 |
 | 60 (P MUST) | `private` tier; a non-member's join or channel-join alias → `403` whatever the `joinPolicy`, a member's → `200` | tests only | Met (`http/group-join.ts`). Asserted: `403` with a stored `open` on both routes, `200` on `/join`. Untested: a stored `request` or `invite`, and a member's `200` on the alias. | U24 |
-| 81 (P MAY) | DM replies: `reference.type` must be `"reply"`; the rest as before | met | Done (U16, forumall#65): any other `type` in a well-formed reference is `400` after the duplicate lookup, so a retry with the same `clientMessageId` still gets the existing message (`dm-replies.test.ts`). A malformed reference (an empty or non-string `type`, or a bad `id` or `provider`) is still refused before the lookup; its check moves after it separately. | U16, forumall#65 |
+| 81 (P MAY) | DM replies: `reference.type` must be `"reply"`; the rest as before | met | Done (U16, forumall#65): any other `type` is `400` after the duplicate lookup, so a retry with the same `clientMessageId` still gets the existing message. Since forumall#67 only `clientMessageId` and `to` are checked before the lookup, so a malformed reference also refuses a new send but not a retry (`dm-replies.test.ts`, `dm-send-order.test.ts`). | U16, forumall#65, forumall#67 |
 
 L22, L26 and L60 were `covered` before; they are now `partial`. New unit: U24
 (a guest's role stays `guest`; the missing guest and `private` join tests).
+
+## ofscp#49 (`0cc8314`): replay store capacity, Web Push, remote guests
+
+ofscp#49 reworded three items and added six: where a full replay store or a
+quota is answered, the federation policy on push endpoints, the push routes
+when Web Push is not offered, guest rules only for the provider's own accounts,
+and the Web Push subscription, send, payload and re-subscribe rules. The `L`
+numbers are in ofscp#49 at `0cc8314` merged with ofscp#48 at `3f8f0cb`; the new
+items shift later lines. L9, L11 and L13 were audited above under the same numbers.
+
+| L | Item (short) | Status | Gap | Unit |
+|---|---|---|---|---|
+| 9 (P MUST) | Full replay store → `503` before any key fetch and again when recording; a quota (`429`) counts only verified entries | behaviour | Checked only when recording, after step 7 (`http/signature.ts`), so a forged request to a full store gets `401` (asserted by `replay-store-http.test.ts`). The check at the recording is met and tested. No quota (a MAY). | U26 |
+| 11 (P MUST) | Federation policy, push endpoint hosts included | behaviour (U23 part) | Push part met: refused at subscribe (`canonical-authority.test.ts`), never contacted when denied later (`push-delivery-egress.test.ts`). Left: the provider-signed DM forwarding routes. | U23 |
+| 13 (P MUST) | WS handshake never fails for a full store or a quota | behaviour | A full store refuses the handshake (`unauthorized`, `4001`; `http/ws/authenticate.ts`). Untested. | U26 |
+| 63 (P MUST) | Web Push not offered → `404` on the three `/api/push` routes | missing (not applicable) | Forumall always offers Web Push: no switch, no `404` path, no test. | U26, if a switch is added |
+| 64 (P MUST) | Guest rules only for the provider's own accounts | tests only | Met: guests are looked up by local handle only (`http/guest-binding.ts`). Asserted only for the binding backfill (`guest-rejoin.test.ts`); no test of a remote guest's joins, group creation, or claimed or merged actor. | U24 |
+| 80 (P MAY) | Push subscriptions: denied host, converted endpoint, takeover `409`, device key, bound, revoke, claim and merge | behaviour | Met: `400`s then `403` (`canonical-authority.test.ts`). Takeover by anyone, no device key, no deletion on revoke, registration time not renewed, `unsubscribe` unconverted (`provider/push.ts`, `http/push.ts`). Moving on claim or merge is untested. No bound (a MAY). | U26 |
+| 81 (P MAY) | Push sends: re-check before every attempt, payload built after it | behaviour | The sender checks only the federation policy (tested). The rest is checked when the notification is created, or, for the device key, an inactive account and a deleted message, never. One attempt, no retries. | U26 |
+| 82 (P MAY) | Push payloads: full actor for a remote author, 120 code points, HTML preview (SHOULD) | behaviour | Bare handle for every author; markup kept; neither tested. The `body` limit is met (forumall#66): 120 code points on every route (`push-body.test.ts`), and in the payload schema (`push.test.ts`, `schemas.test.ts`). | U29 (forumall#66), U26 |
+| 117 (C SHOULD) | Re-subscribe at start, and before revoking the old key | missing | `enablePush` (`lib/push.ts`) runs only when the user enables push; the client never rotates keys. | U33 |
+
+L9 and L13 were `covered` before; they are now `partial`. New units: U26 (replay
+store capacity and the handshake; the rest of Web Push on the server), U29
+(forumall#66: push body length) and U33 (client re-subscribe). U24 takes the
+remote-guest tests.
 
 ## Units of work
 
@@ -294,7 +320,10 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U21 | Server follows and unread counts (ofscp#41): derive the `Follow` `groupId` from the channel, ignore the body's; tests for derivation and a tombstone counted as unread. | 52, 81 (at `31100ef`) |
 | U22 | Verifier (ofscp#42): a provider signature on a route that does not take one → `401` after steps 1–5 and the deny `403`, with no discovery fetch, verification or nonce; the deny check and these answers before the warm-up `503`; tests on public, anonymous-reader and user-only routes. Pairs with U19. | 10, 58 (at `8ffa97b`) |
 | U23 | DM edits, deletes and reactions to a remote counterparty (§7.4, §8.3: no provider forwards them): the web client sends them user-signed straight to the counterparty's provider (`/api/federation/dms/…`); remove `http/dm-forwarding.ts`, the home routes' forwarding branch and provider-signature acceptance (`requireActorOrProviderSignature`) on the federation DM routes, which then answer a permitted provider `401`; tests (server, web, two-provider e2e). Follows U22. | 10 (at `8ffa97b`) |
-| U24 | Guests (ofscp#48): a role change gives a guest no role but `guest` (`403` after the authorization checks, before the known-role check); no transfer to a guest; a guest owner's role changes only by a transfer, which makes it `guest`; reset of non-owner guests holding another role; tests, with the unbound-guest approve, deny, redeem and alias cases and the `private` join cases. | 22, 26, 27, 60 (at `3f8f0cb`) |
+| U24 | Guests (ofscp#48): a role change gives a guest no role but `guest` (`403` after the authorization checks, before the known-role check); no transfer to a guest; a guest owner's role changes only by a transfer, which makes it `guest`; reset of non-owner guests holding another role; tests, with the unbound-guest approve, deny, redeem and alias cases and the `private` join cases; a remote guest is any remote actor (tests). | 22, 26, 27, 60 (at `3f8f0cb`); 64 (at `0cc8314`) |
+| U26 | Replay store capacity checked after the warm-up and before any key fetch, and a full store skipped by the WS handshake; Web Push: subscription device key (revoke, claim, merge), takeover `409`, registration time, converted endpoints in `unsubscribe`, re-check before every send, full actor in `title`, HTML preview; tests. | 9, 13, 63, 80–82 (at `0cc8314`) |
+| U29 | Push payload `body` at most 120 Unicode code points (forumall#66). | 82 (at `0cc8314`) |
+| U33 | Client re-subscribes to Web Push at start (key rotation when the client has one). | 117 (at `0cc8314`) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7
