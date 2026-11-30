@@ -8,45 +8,23 @@
  * `helpers/membership-app.ts`.
  */
 import { describe, expect, test } from "bun:test";
-import { type Channel, InviteCreateResponseSchema, generateKeyPair } from "@forumall/shared";
+import type { Channel } from "@forumall/shared";
 import { eq } from "drizzle-orm";
 
 import { groupMembers, groups, invites, joinRequests } from "../src/db/schema.ts";
 import {
-  type App,
   type MembershipApp,
   type Signer,
   createGroup,
+  createInviteToken,
+  expectForbidden,
+  provisionGuest,
   registerUserWithKey,
   signedRequest,
   useMembershipApp,
 } from "./helpers/membership-app.ts";
 
 const freshApp = useMembershipApp("guest-binding");
-
-async function createInviteToken(
-  app: App,
-  signer: Signer,
-  groupId: string,
-  body: Record<string, unknown> = {},
-): Promise<{ id: string; token: string }> {
-  const res = await signedRequest(app, signer, "POST", `/api/groups/${groupId}/invites`, body);
-  expect(res.status).toBe(201);
-  return InviteCreateResponseSchema.parse(await res.json());
-}
-
-/** Provision a guest through `/guest` and return it as a signer. */
-async function provisionGuest(app: App, token: string): Promise<Signer> {
-  const { publicKey, privateKey } = generateKeyPair();
-  const res = await app.request(`/api/invites/${token}/guest`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ public_key: publicKey, algorithm: "Ed25519", device_name: "dev" }),
-  });
-  expect(res.status).toBe(201);
-  const body = (await res.json()) as { actor: string; key_id: string };
-  return { actor: body.actor, keyId: body.key_id, privateKey };
-}
 
 function groupsOf({ db }: MembershipApp, actor: string): string[] {
   return db.drizzle
@@ -55,11 +33,6 @@ function groupsOf({ db }: MembershipApp, actor: string): string[] {
     .where(eq(groupMembers.user, actor))
     .all()
     .map((m) => m.groupId);
-}
-
-async function expectForbidden(res: Response): Promise<void> {
-  expect(res.status).toBe(403);
-  expect(((await res.json()) as { errorCode: string }).errorCode).toBe("forbidden");
 }
 
 /** A guest of group G, plus a second group H run by the same owner. */

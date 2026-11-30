@@ -24,6 +24,7 @@
  *  - `POST /requests/{requestId}/approve` (signed; `manage`/`moderate`): →
  *    200 Member; `409` while the group's effective join policy is `invite`
  *    (checked before the already-a-member case; the request stays pending).
+ *    A guest requester joins as `guest`; an expired one → `403`, still pending.
  *    `POST /requests/{requestId}/deny`: → 204, under any policy.
  *
  * Authorization decisions delegate to `provider/permissions.ts`; storage/shape
@@ -31,7 +32,7 @@
  */
 import { type Context, Hono } from "hono";
 
-import type { Member } from "@forumall/shared";
+import { type Member, canonicalAuthority } from "@forumall/shared";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { listChannelRows } from "../provider/channels.ts";
 import { getGroupRow, rowToGroup } from "../provider/groups.ts";
@@ -43,6 +44,7 @@ import {
   getMemberRow,
   listMembersPage,
   listPendingJoinRequests,
+  markJoinRequestApproved,
   removeMember,
   requestToJoin,
   rowToMember,
@@ -58,9 +60,10 @@ import {
   roleHoldsAll,
 } from "../provider/permissions.ts";
 import { effectiveJoinPolicy, tierReadableBy } from "../provider/tiers.ts";
+import { localHandleOfUserRef } from "../provider/user-refs.ts";
 import type { Hub } from "../provider/ws-hub.ts";
 import { AppError } from "./errors.ts";
-import { refuseGuestOutsideItsGroup } from "./guest-binding.ts";
+import { joinPolicyRole } from "./guest-binding.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -129,9 +132,9 @@ export function createMembershipRouter() {
     // Already a member → return their membership (idempotent, 200).
     const existing = getMemberRow(db, groupId, actor.actor);
     if (existing) return c.json(rowToMember(existing), 200);
-    // A guest is bound to the group it joined (§4.8): no joining, and no join
-    // request, anywhere else.
-    refuseGuestOutsideItsGroup(db, actor);
+    // A guest may rejoin the group it is bound to, as `guest`; no joining, and
+    // no join request, anywhere else or once it has expired (§4.8) → 403.
+    const role = joinPolicyRole(db, actor, groupId);
 
     // The body is optional; only the `request` policy reads `{ message }`.
     const raw = await c.req.json().catch(() => undefined as Record<string, unknown> | undefined);
@@ -140,7 +143,7 @@ export function createMembershipRouter() {
 
     switch (effectiveJoinPolicy(group.tier, group.joinPolicy)) {
       case "open": {
-        const member = addMember(db, groupId, actor.actor, "member");
+        const member = addMember(db, groupId, actor.actor, role);
         return c.json(member, 201);
       }
       case "request": {
@@ -430,7 +433,7 @@ export function createMembershipRouter() {
 
   // -- POST .../requests/{requestId}/approve (§5.7, signed; manage/moderate) -
   router.post("/requests/:requestId/approve", signed, (c) => {
-    const { db } = c.var;
+    const { db, config } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized(); // unreachable
     const groupId = requireParam(c, "groupId");
@@ -461,7 +464,18 @@ export function createMembershipRouter() {
       });
     }
 
-    return c.json(approveJoinRequest(db, row), 200);
+    // Already a member: the request is approved, the membership unchanged.
+    const existing = getMemberRow(db, groupId, row.user);
+    if (existing) {
+      markJoinRequestApproved(db, requestId);
+      return c.json(rowToMember(existing), 200);
+    }
+
+    // A guest requester joins as `guest`; one whose `expiresAt` has passed
+    // cannot be approved → 403, the request left pending (§4.8, §5.7).
+    const handle = localHandleOfUserRef(db, canonicalAuthority(config.domain), row.user);
+    const role = joinPolicyRole(db, handle === null ? {} : { localHandle: handle }, groupId);
+    return c.json(approveJoinRequest(db, row, role), 200);
   });
 
   // -- POST .../requests/{requestId}/deny (§5.7, signed; manage/moderate) ---

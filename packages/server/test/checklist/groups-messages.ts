@@ -57,9 +57,9 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: ["packages/server/test/membership.test.ts"],
     status: "partial",
-    note: "Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership.test.ts:678`); an approval for a requester who is already a member → `200` with the existing `Member` unchanged and the request `approved` (`packages/server/src/provider/membership.ts:395`).",
+    note: "Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership.test.ts:678`).",
     context:
-      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts:439`, `:474`); the owner's approval → `member` is tested (`membership.test.ts:611`).",
+      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts:439`, `:474`); the owner's approval → `member` is tested (`membership.test.ts:611`). A guest requester is approved as `guest`, an expired one answers `403` with the request left pending, and an approval for someone already a member is tested (`guest-rejoin.test.ts`).",
   },
   {
     item: "Keep pending join requests across tier and `joinPolicy` changes; reject an approval with `409` `conflict` while the effective join policy is `invite` (including a group whose tier makes it invite-only, such as `private`), leaving the request `pending`, and check this first, before the already-a-member case, so a requester who is already a member still gets `409`; still allow deny (§5.7)",
@@ -88,16 +88,21 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/invites.test.ts",
     ],
     status: "covered",
+    context:
+      "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role (`guest-rejoin.test.ts`).",
   },
   {
     item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel (§4.8, §5.6)",
     level: "provider-must",
     covers: [
       "packages/server/test/guest-binding.test.ts",
+      "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/invite-redemption.test.ts",
       "packages/server/test/invites.test.ts",
     ],
     status: "covered",
+    context:
+      "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join after its `expiresAt`, answers `403` (`http/guest-binding.ts`).",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',

@@ -1,15 +1,17 @@
 /**
  * Guest binding (spec §4.8): a guest account is created on the group's provider
- * and **bound to the group it joined**. It therefore never becomes a member of
- * any other group, whichever path it tries: redeeming another group's invite
+ * and **bound to the group it joined** (`users.guest_group_id`). The binding
+ * outlives the membership: a guest that left or was removed may rejoin that
+ * group, always as `guest`, and never becomes a member of any other group,
+ * whichever path it tries: redeeming an invite
  * (`POST /api/invites/{token}/redeem`), `POST /api/groups/{groupId}/join`, the
- * channel-join alias (which answers as a group join, §8.2) — which would also
- * file a join request under the `request` policy — or creating a group of its
- * own (`POST /api/groups`, which would make it that group's owner).
+ * channel-join alias (which answers as a group join, §8.2), approval of a join
+ * request, or creating a group of its own (`POST /api/groups`, which would make
+ * it that group's owner).
  *
- * Each such refusal is `403` `forbidden`, the "provider/group policy forbids"
- * answer §5.6 lists for `/redeem`. Callers check it only after the
- * already-a-member case, so a guest's requests about its own group keep their
+ * Each refusal is `403` `forbidden`, and so is any join by a guest whose
+ * `expiresAt` has passed, its own group included. Callers check only after the
+ * already-a-member case, so a guest's requests about a group it is in keep their
  * normal answers (e.g. a `/redeem` of its own group's invite → `200` with its
  * current role).
  *
@@ -22,23 +24,44 @@ import { getUserRow } from "../provider/guests.ts";
 import { AppError } from "./errors.ts";
 import type { AuthenticatedActor } from "./types.ts";
 
-/** Whether `actor` is one of this provider's guest accounts (§4.8). */
-export function isLocalGuest(db: Db, actor: Pick<AuthenticatedActor, "localHandle">): boolean {
-  const handle = actor.localHandle;
-  return handle !== undefined && getUserRow(db, handle)?.guest === true;
+type LocalIdentity = Pick<AuthenticatedActor, "localHandle">;
+
+/** The account row of `actor` when it is one of this provider's guests (§4.8). */
+function guestRow(db: Db, actor: LocalIdentity) {
+  const row = actor.localHandle === undefined ? null : getUserRow(db, actor.localHandle);
+  return row?.guest === true ? row : null;
 }
 
 /**
- * Throw `403` when `actor` is a guest: it is bound to the group it joined and
- * may not join, request to join, or create another one (§4.8).
+ * Admit `actor` (not yet a member) to `groupId` and return whether it joins as a
+ * guest, in which case its role is `guest` whatever the path would grant (§4.8).
+ * Throws `403` for a guest past its `expiresAt` or bound to another group (or
+ * with no recorded binding: an account from before it was stored).
  */
-export function refuseGuestOutsideItsGroup(
-  db: Db,
-  actor: Pick<AuthenticatedActor, "localHandle">,
-): void {
-  if (isLocalGuest(db, actor)) {
+export function admitJoiner(db: Db, actor: LocalIdentity, groupId: string): { guest: boolean } {
+  const row = guestRow(db, actor);
+  if (!row) return { guest: false };
+  if (row.expiresAt !== null && Date.now() >= row.expiresAt) {
+    throw AppError.forbidden({ detail: "this guest account has expired (§4.8)" });
+  }
+  if (row.guestGroupId !== groupId) {
     throw AppError.forbidden({
       detail: "a guest account is bound to the group it joined and cannot join another (§4.8)",
+    });
+  }
+  return { guest: true };
+}
+
+/** The role a join under the group's `joinPolicy` grants `actor` (§5.7); see {@link admitJoiner}. */
+export function joinPolicyRole(db: Db, actor: LocalIdentity, groupId: string): "guest" | "member" {
+  return admitJoiner(db, actor, groupId).guest ? "guest" : "member";
+}
+
+/** Throw `403` when `actor` is a guest: it may not own a group of its own (§4.8). */
+export function refuseGuestGroupCreation(db: Db, actor: LocalIdentity): void {
+  if (guestRow(db, actor)) {
+    throw AppError.forbidden({
+      detail: "a guest account is bound to the group it joined and cannot create another (§4.8)",
     });
   }
 }

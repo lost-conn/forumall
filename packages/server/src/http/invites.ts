@@ -20,8 +20,9 @@
  *        checked first (404 unknown/expired, 409 exhausted), whoever the
  *        caller is; an existing member then gets their current role and
  *        consumes no use. A since-deleted `channelId` is omitted. A guest
- *        redeeming another group's invite → 403 (§4.8, `guest-binding.ts`);
- *        an invite whose custom role the group no longer defines → 400.
+ *        rejoins its own group as `guest`; another group's invite, or any
+ *        once it has expired, → 403 (§4.8, `guest-binding.ts`). For anyone
+ *        else, an invite whose custom role the group no longer defines → 403.
  *      - `POST /invites/{token}/guest`  (**unsigned**): provision a guest
  *        account (§4.8) + bind its first device key → 201. The guest's role
  *        is always `guest`, whatever the invite's `role`.
@@ -60,7 +61,7 @@ import {
 import { addMember, getMemberRow } from "../provider/membership.ts";
 import { canActor, getMembership, isKnownRole, roleHoldsAll } from "../provider/permissions.ts";
 import { AppError } from "./errors.ts";
-import { refuseGuestOutsideItsGroup } from "./guest-binding.ts";
+import { admitJoiner } from "./guest-binding.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -247,21 +248,20 @@ export function createInvitesRouter() {
     const existing = getMemberRow(db, invite.groupId, actor.actor);
     if (existing) return c.json(redeemBody(db, invite, existing.role), 200);
 
-    // A guest is bound to the group it joined (§4.8): another group's invite
-    // is refused (`403`, "provider/group policy forbids").
-    refuseGuestOutsideItsGroup(db, actor);
+    // A guest may redeem only an invite to the group it is bound to, and only
+    // before its `expiresAt` (§4.8) → 403 otherwise.
+    const { guest } = admitJoiner(db, actor, invite.groupId);
 
     // The invite's role is re-validated against the group as it is NOW: a
     // custom role removed from the `roles` catalogue since the invite was
-    // created is no longer one the invite may grant. The spec defines no
-    // redeem-time answer for this, so it is refused with the same `400` an
-    // invite naming an unknown role gets at creation (§5.6). Checked before a
-    // use is consumed.
-    if (!isKnownRole(invite.role, rowToGroup(groupRow))) {
-      throw AppError.badRequest({
+    // created is no longer one the invite may grant → 403 (§5.6), before a use
+    // is consumed. A guest joins as `guest` without regard to that role.
+    if (!guest && !isKnownRole(invite.role, rowToGroup(groupRow))) {
+      throw AppError.forbidden({
         detail: `this invite grants role \`${invite.role}\`, which the group no longer defines`,
       });
     }
+    const role = guest ? "guest" : invite.role;
 
     // Consume a use atomically, respecting maxUses → 409 if a concurrent
     // redemption took the last one since the check above (§5.6).
@@ -269,8 +269,8 @@ export function createInvitesRouter() {
       throw AppError.conflict({ detail: "this invite has reached its maximum uses" });
     }
 
-    addMember(db, invite.groupId, actor.actor, invite.role);
-    return c.json(redeemBody(db, invite, invite.role), 200);
+    addMember(db, invite.groupId, actor.actor, role);
+    return c.json(redeemBody(db, invite, role), 200);
   });
 
   // -- POST /api/invites/{token}/guest (§5.6, §4.8, UNSIGNED) -------------
@@ -328,6 +328,7 @@ export function createInvitesRouter() {
     // not block the join.
     const guestRole = "guest";
     const user = createGuestUser(db, {
+      groupId: invite.groupId,
       displayName: parsed.data.displayName,
       expiresAt: invite.expiresAt ?? undefined,
     });

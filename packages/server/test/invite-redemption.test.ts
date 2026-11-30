@@ -208,10 +208,9 @@ describe("/guest always grants role `guest` (§4.8, §5.6)", () => {
 });
 
 describe("an invite whose custom role the group no longer defines (§5.6)", () => {
-  // The spec defines no redeem-time answer, so the invite is refused with the
-  // `400` an unknown role gets at creation; no use is consumed and nobody
-  // joins with a role the group's catalogue no longer lists.
-  test("redeem → 400 for a non-member, no use consumed; a member still gets 200", async () => {
+  // No use is consumed and nobody joins with a role the group's catalogue no
+  // longer lists. A guest rejoining its own group: `guest-rejoin.test.ts`.
+  test("redeem → 403 for a non-member, no use consumed; a member still gets 200", async () => {
     const b = freshApp("removed-role");
     const alice = await registerUserWithKey(b.app, "alice");
     const bob = await registerUserWithKey(b.app, "bob");
@@ -226,8 +225,8 @@ describe("an invite whose custom role the group no longer defines (§5.6)", () =
     expect(patch.status).toBe(200);
 
     const res = await redeem(b.app, bob, invite.token);
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { errorCode: string }).errorCode).toBe("bad_request");
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { errorCode: string }).errorCode).toBe("forbidden");
     expect(roleOf(b, group.id, bob.actor)).toBeUndefined();
     expect(usesOf(b, invite.id)).toBe(0);
 

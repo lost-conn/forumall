@@ -48,6 +48,7 @@ import {
   m0008UsersGuestColumns,
   m0016UsersProfileColumns,
   m0032ProviderAdmin,
+  m0044UsersGuestGroup,
 } from "./migrations/identity.ts";
 import {
   m0010Messages,
@@ -137,6 +138,7 @@ export const migrations: readonly Migration[] = [
   m0041DmReactionsUnicodeImage,
   m0042MessagesEditUntilNullable,
   m0043InvitesTokenDigest,
+  m0044UsersGuestGroup,
 ];
 
 const LEDGER_DDL = `

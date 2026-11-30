@@ -144,3 +144,26 @@ export const m0032ProviderAdmin: Migration = {
     }
   },
 };
+
+export const m0044UsersGuestGroup: Migration = {
+  // The group a guest account is bound to (§4.8), which must outlive its
+  // membership. Existing guests are backfilled from the membership `/guest`
+  // created with the account: it is written right after the `users` row, and a
+  // membership's `joined_at` never changes, so it is the earliest one, within a
+  // second of `created_at`. The time match also needs no provider domain: a
+  // remote `guest_x@elsewhere` cannot have joined in the instant the local
+  // `guest_x` was minted. A guest without such a row (it left, and may since
+  // have joined another group) keeps NULL and cannot rejoin anywhere.
+  id: "0044_users_guest_group",
+  up: (sqlite) => {
+    sqlite.exec("ALTER TABLE users ADD COLUMN guest_group_id TEXT;");
+    sqlite.exec(`
+      UPDATE users SET guest_group_id = (
+        SELECT m.group_id FROM group_members m
+         WHERE substr(m.user, 1, length(users.handle) + 1) = users.handle || '@'
+           AND m.joined_at BETWEEN users.created_at AND users.created_at + 1000
+         ORDER BY m.joined_at LIMIT 1
+      ) WHERE guest = 1;
+    `);
+  },
+};
