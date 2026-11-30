@@ -102,20 +102,14 @@ function deliverDmTyping(
 /**
  * Drop every DM typing start a closing connection holds. Where that ends the
  * actor's typing in a conversation (no other connection of theirs still types
- * there) a `stop` is delivered to the counterparty, so a dropped connection
- * never leaves an indicator stuck (§7.4, mirrors {@link clearAllTyping}).
+ * there) a `stop` is delivered to the counterparty the start went to — kept
+ * with the start, not looked up again — so a dropped connection never leaves
+ * an indicator stuck (§7.4, mirrors {@link clearAllTyping}).
  */
 export function clearAllDmTyping(ctx: WsCtx, state: ConnState): void {
-  const { hub, authority, dmTyping } = ctx;
   const actor = state.actor;
   if (!actor) return; // an unauthenticated connection never typed
-  for (const dmId of dmTyping.dropConnection(state, actor)) {
-    // The actor typed here, so it is a participant and the lookup succeeds.
-    const counterparty = dmTypingCounterparty(ctx, state, dmId);
-    if (counterparty !== null) {
-      deliverDmTyping(hub, authority, dmId, counterparty, dmTypingEvent(dmId, actor, "stop"));
-    }
-  }
+  ctx.dmTyping.dropConnection(state, actor);
 }
 
 /**
@@ -125,12 +119,9 @@ export function clearAllDmTyping(ctx: WsCtx, state: ConnState): void {
  * stuck (§7.1).
  */
 export function clearAllTyping(ctx: WsCtx, state: ConnState): void {
-  const { hub, channelTyping } = ctx;
   const actor = state.actor;
   if (!actor) return; // an unauthenticated connection never typed
-  for (const channelId of channelTyping.dropConnection(state, actor)) {
-    hub.publishToChannel(channelId, typingEvent(channelId, actor, "stop"));
-  }
+  ctx.channelTyping.dropConnection(state, actor);
 }
 /**
  * §7.1 Typing indicators: signal that the connection's actor started typing in
@@ -181,6 +172,7 @@ export function handleTypingStart(
   // (Re)arm this connection's auto-expiry timer: a refreshing `typing.start`
   // resets it. When it lapses with no other connection of the actor's still
   // typing here, auto-emit a `stop` (§7.1).
+  // The same `stop` ends it on a `typing.stop` or when the connection closes.
   ctx.channelTyping.start(state, actor, channelId, config.typingTimeoutMs, () => {
     hub.publishToChannel(channelId, typingEvent(channelId, actor, "stop"));
   });
@@ -220,9 +212,7 @@ export function handleTypingStop(
   }
   // End the actor's typing here, on every connection of theirs. Only a start
   // that was active is announced as stopped: otherwise nothing is sent.
-  if (ctx.channelTyping.stop(actor, channelId)) {
-    hub.publishToChannel(channelId, typingEvent(channelId, actor, "stop"));
-  }
+  ctx.channelTyping.stop(actor, channelId);
   if (!getReadableChannel(db, channelId, actor)) {
     hub.send(ws, errorEvent(CHANNEL_NOT_FOUND.code, CHANNEL_NOT_FOUND.message, frameId));
   }
@@ -257,16 +247,21 @@ function dmTypingStart(
     return;
   }
   deliverDmTyping(hub, authority, dmId, counterparty, dmTypingEvent(dmId, actor, "start"));
+  // The `stop` — on expiry, a `typing.stop` or the connection closing — goes
+  // to the counterparty this start went to.
   ctx.dmTyping.start(state, actor, dmId, config.typingTimeoutMs, () => {
     deliverDmTyping(hub, authority, dmId, counterparty, dmTypingEvent(dmId, actor, "stop"));
   });
 }
 
 /**
- * §7.4 DM typing stop: a non-participant gets `not_found`, as for an unknown
- * `dmId`. A participant's stop ends the actor's typing in the conversation on
- * every connection of theirs and delivers a `stop` to the counterparty; with
- * no active start it is a no-op that sends nothing.
+ * §7.4 DM typing stop: an active start of the actor's in the conversation is
+ * ended on every connection of theirs and a `stop` delivered to the
+ * counterparty that start went to; with no active start it is a no-op that
+ * sends nothing. A non-participant gets `not_found`, as for an unknown `dmId`
+ * — after any active start is ended, so an actor who can no longer be matched
+ * to the conversation does not leave an indicator stuck (as §7.1 does for a
+ * channel reader who lost access).
  */
 function dmTypingStop(
   ctx: WsCtx,
@@ -276,13 +271,8 @@ function dmTypingStop(
   dmId: string,
   frameId: string,
 ): void {
-  const { hub, authority } = ctx;
-  const counterparty = dmTypingCounterparty(ctx, state, dmId);
-  if (counterparty === null) {
-    hub.send(ws, errorEvent("not_found", "No such conversation", frameId));
-    return;
-  }
-  if (ctx.dmTyping.stop(actor, dmId)) {
-    deliverDmTyping(hub, authority, dmId, counterparty, dmTypingEvent(dmId, actor, "stop"));
+  ctx.dmTyping.stop(actor, dmId);
+  if (dmTypingCounterparty(ctx, state, dmId) === null) {
+    ctx.hub.send(ws, errorEvent("not_found", "No such conversation", frameId));
   }
 }

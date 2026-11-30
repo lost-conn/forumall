@@ -4,7 +4,7 @@
  * signed.
  */
 import {
-  DmMessageCreateRequestSchema,
+  DmMessageCreateBodySchema,
   MessageSchema,
   ReactionSchema,
   canonicalAuthority,
@@ -31,6 +31,7 @@ import {
   publishDmConversation,
   publishDmMessage,
 } from "./dm-events.ts";
+import { assertDmReplyReference } from "./dm-reply-reference.ts";
 import {
   assertValidReactionKey,
   domainOf,
@@ -59,7 +60,8 @@ export function createFederationDmsRouter() {
     const dmId = requireParam(c, "dmId");
     const author = actor.actor;
 
-    const body = parseRequestBody(DmMessageCreateRequestSchema, await c.req.json());
+    // Any `reference.type` passes here: it is checked after the duplicate lookup.
+    const body = parseRequestBody(DmMessageCreateBodySchema, await c.req.json());
 
     // --- Recipient resolution + §8.3 {dmId} verification -------------------
     // With `to` (OFSCP §7.4), the recipient is named: it must be a LOCAL user
@@ -108,6 +110,14 @@ export function createFederationDmsRouter() {
     const checked = checkCreateFields(db, config, author, "message", body);
     if (checked.error) throw AppError.badRequest({ detail: checked.error.message });
     const { fields } = checked;
+    // --- The reply checks (§7.4 "Replies", new only) -----------------------
+    if (body.reference !== undefined) {
+      assertDmReplyReference(
+        db,
+        { dmId, participants: [author, recipientActor], ownAuthority: authority },
+        body.reference,
+      );
+    }
 
     // --- Store in the recipient's inbox (only here — no sender copy) -------
     const record = storeDmMessage(db, config, {

@@ -110,6 +110,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     level: "provider-may",
     covers: [
       "packages/server/test/dm-typing.test.ts",
+      "packages/server/test/typing-registry.test.ts",
       "packages/server/test/dm-subscriptions.test.ts",
     ],
     status: "covered",
@@ -119,9 +120,14 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: 'Support DM replies: reject (`400`) a `reference` whose `type` is not `"reply"`; check the parent only when `reference.provider` is absent or its own (`400` if it is not in the conversation), otherwise require (`400`) a participant\'s home provider; and serve the reply listing with its `provider` parameter, listing the replies it holds to (`provider`, `{messageId}`) (§7.4)',
     level: "provider-may",
-    covers: ["packages/server/test/dm-reactions.test.ts"],
-    status: "partial",
-    note: 'Behaviour gap: a DM send (`packages/server/src/http/dms-federation.ts:55`) stores `body.reference` unchecked (`:119`): a `type` other than `"reply"` is accepted (`MessageReferenceSchema`, `packages/shared/src/schemas/messaging.ts:37`, takes any string), and there is no parent lookup in the conversation, no participant-home-provider check of `reference.provider` and no §2.2 canonicalization. The reply listing (`packages/server/src/http/dms.ts:97`) takes no `provider` query parameter, and `listDmReplies` matches on `reference.id` alone (`packages/server/src/provider/dm-reactions.ts:307`), so it also lists replies whose parent another provider holds under the same id. Only same-provider listing is tested (`dm-reactions.test.ts:414`).',
+    covers: [
+      "packages/server/test/dm-replies.test.ts",
+      "packages/server/test/legacy-references.test.ts",
+      "packages/server/test/dm-reactions.test.ts",
+    ],
+    status: "covered",
+    context:
+      'A `reference.type` other than `"reply"` is refused with the other reply checks, after the duplicate lookup (§7.4), from a local sender and from another provider; a retry of a stored message gets that message (`dm-replies.test.ts`).',
   },
   {
     item: "Keep read markers and unread counts by message id, with `unreadCount` exact and counting tombstones (§7.7)",
