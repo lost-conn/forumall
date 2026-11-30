@@ -38,6 +38,7 @@ import {
   m0024GroupRoles,
   m0025GroupMembersDisplayNameOverride,
   m0027GroupsAvatar,
+  m0043InvitesTokenDigest,
 } from "./migrations/groups.ts";
 import {
   m0001AppMeta,
@@ -47,6 +48,7 @@ import {
   m0008UsersGuestColumns,
   m0016UsersProfileColumns,
   m0032ProviderAdmin,
+  m0044UsersGuestGroup,
 } from "./migrations/identity.ts";
 import {
   m0010Messages,
@@ -135,6 +137,8 @@ export const migrations: readonly Migration[] = [
   m0040DmMessagesTagsMentions,
   m0041DmReactionsUnicodeImage,
   m0042MessagesEditUntilNullable,
+  m0043InvitesTokenDigest,
+  m0044UsersGuestGroup,
 ];
 
 const LEDGER_DDL = `

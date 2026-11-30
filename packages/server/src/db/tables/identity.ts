@@ -85,6 +85,12 @@ export const users = sqliteTable("users", {
   metadata: text("metadata"),
   /** Optional account expiry (epoch millis); guests MAY carry one (§4.8). */
   expiresAt: integer("expires_at", { mode: "number" }),
+  /**
+   * The group a guest is bound to (§4.8), kept when it leaves or is removed so
+   * it may rejoin that group and no other. NULL for a full account, and for a
+   * guest from before migration 0044 whose original membership was gone.
+   */
+  guestGroupId: text("guest_group_id"),
   /** Creation time (epoch millis). */
   createdAt: integer("created_at", { mode: "number" })
     .notNull()

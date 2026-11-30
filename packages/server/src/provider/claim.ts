@@ -175,6 +175,7 @@ export function claimGuestAccount(
         passwordHash,
         guest: false,
         expiresAt: null,
+        guestGroupId: null,
         updatedAt: Date.now(),
         ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
       })

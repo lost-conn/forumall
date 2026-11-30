@@ -57,6 +57,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     level: "provider-may",
     covers: [
       "packages/server/test/guest-claim.test.ts",
+      "packages/server/test/guest-merge-join-requests.test.ts",
       "packages/server/test/guest-merge.test.ts",
       "packages/server/test/ws-access-revocation.test.ts",
     ],
