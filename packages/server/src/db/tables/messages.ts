@@ -214,9 +214,9 @@ export const media = sqliteTable(
     durationMs: integer("duration_ms", { mode: "number" }),
     /** Uploading actor (`handle@domain`). */
     owner: text("owner").notNull(),
-    /** Remote target's canonical authority (§5.8); NULL = local upload. Added in 0045. */
+    /** Remote target's canonical authority (§5.8); NULL = local upload. Added in 0048. */
     target: text("target"),
-    /** The `thumbnail` part's own `media` row; NULL = none. Added in 0045. */
+    /** The `thumbnail` part's own `media` row; NULL = none. Added in 0048. */
     thumbnailId: text("thumbnail_id").references((): AnySQLiteColumn => media.id),
     /** Creation time (epoch millis); rendered as RFC 3339 when needed. */
     createdAt: integer("created_at", { mode: "number" })

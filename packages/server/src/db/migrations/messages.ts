@@ -270,14 +270,14 @@ export const m0042MessagesEditUntilNullable: Migration = {
   },
 };
 
-export const m0045MediaTargetThumbnail: Migration = {
+export const m0048MediaTargetThumbnail: Migration = {
   // Upload target and thumbnail (§5.8): `target` is the canonical authority of
   // a REMOTE upload's target provider, NULL for a local upload — every
   // existing row was uploaded with no target, so NULL (local) is exactly
   // right for it. `thumbnail_id` names the uploader's `thumbnail` part, stored
   // as a `media` row of its own; existing rows have none. Guarded per column so
   // a re-run is a no-op.
-  id: "0045_media_target_thumbnail",
+  id: "0048_media_target_thumbnail",
   up: (sqlite) => {
     const cols = sqlite
       .query<{ name: string }, []>("PRAGMA table_info(media)")

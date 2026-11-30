@@ -326,10 +326,10 @@ describe("PATCH /api/me/profile avatar (§6.3)", () => {
   });
 });
 
-describe("migration 0045_media_target_thumbnail", () => {
+describe("migration 0048_media_target_thumbnail", () => {
   test("adds nullable media.target and media.thumbnail_id; existing rows are local, unthumbnailed", () => {
-    const db = openDb(join(tmp, "m0045.sqlite"));
-    const id = "0045_media_target_thumbnail";
+    const db = openDb(join(tmp, "m0048.sqlite"));
+    const id = "0048_media_target_thumbnail";
     runMigrations(
       db,
       migrations.filter((m) => m.id !== id),
