@@ -137,6 +137,9 @@ Highlights:
 | `DATA_DIR` | `./data` (`/data` in Docker) | Root of all state (DB + media). |
 | `SERVE_STATIC` | `true` | Serve the web client (combined mode); `false` = provider-only. See [Deployment modes](#deployment-modes). |
 | `MAX_UPLOAD_BYTES` | `26214400` (25 MiB) | Max attachment size (advertised + enforced). |
+| `MEDIA_PENDING_SECONDS` | `86400` (24 h) | How long an upload nothing has used yet is kept before it is removed (at least 24 h). |
+| `MEDIA_RELEASE_GRACE_SECONDS` | `3600` | How long an upload outlives the last message or profile that used it. |
+| `MEDIA_SWEEP_INTERVAL_SECONDS` | `900` | How often uploads due for removal are looked for. |
 | `CONTACT` | _(unset)_ | Admin contact published in discovery. |
 | `FEDERATION_ALLOW` / `FEDERATION_DENY` | empty (open) | Federation allow/deny lists. |
 | `ENABLE_KNOWN_PROVIDERS` / `ENABLE_DISCOVER_FEED` | `false` | Optional discovery features. |

@@ -158,6 +158,23 @@ const RawEnvFields = z.object({
   ),
 
   /**
+   * How long an upload nothing has referenced yet is kept, in seconds (§5.8:
+   * at least 24 hours, so a smaller value is rejected). Default 86400.
+   */
+  MEDIA_PENDING_SECONDS: z.coerce.number().int().min(86_400).default(86_400),
+
+  /**
+   * How long an upload outlives its last reference, in seconds, counted from
+   * the sweep that first sees it unreferenced; a sweep after that removes it.
+   * The maxima of this and the sweep interval keep the total within the 24
+   * hours §5.8 RECOMMENDS. Default 3600.
+   */
+  MEDIA_RELEASE_GRACE_SECONDS: z.coerce.number().int().min(0).max(43_200).default(3600),
+
+  /** How often unreferenced uploads are looked for, in seconds. Default 900. */
+  MEDIA_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(1).max(21_600).default(900),
+
+  /**
    * Max number of post-cursor messages the WS resume path will replay per
    * channel on `subscribe` with a `since` cursor (§7.1 "Resuming after a
    * disconnect"). If the gap exceeds this cap the channel is reported in the
@@ -410,6 +427,12 @@ export interface Config {
   readonly messageEditWindowSeconds: number;
   /** `article` edit window in seconds (§7.1); `null` = no limit (no `editUntil`). */
   readonly articleEditWindowSeconds: number | null;
+  /** Minimum age at which a never-referenced upload is removed, seconds (§5.8). */
+  readonly mediaPendingSeconds: number;
+  /** How long an upload outlives its last reference, seconds (§5.8). */
+  readonly mediaReleaseGraceSeconds: number;
+  /** Interval between sweeps for unreferenced uploads, seconds. */
+  readonly mediaSweepIntervalSeconds: number;
   /** Max post-cursor messages the WS resume path replays per channel (§7.1). */
   readonly maxResumeReplay: number;
   /** Typing-indicator auto-expiry window in ms (§7.1 "Typing indicators"). */
@@ -508,6 +531,9 @@ export function loadConfig(env: Env = process.env): Config {
     userKeysCacheSeconds: raw.USER_KEYS_CACHE_SECONDS,
     messageEditWindowSeconds: raw.MESSAGE_EDIT_WINDOW_SECONDS,
     articleEditWindowSeconds: raw.ARTICLE_EDIT_WINDOW_SECONDS ?? null,
+    mediaPendingSeconds: raw.MEDIA_PENDING_SECONDS,
+    mediaReleaseGraceSeconds: raw.MEDIA_RELEASE_GRACE_SECONDS,
+    mediaSweepIntervalSeconds: raw.MEDIA_SWEEP_INTERVAL_SECONDS,
     maxResumeReplay: raw.MAX_RESUME_REPLAY,
     typingTimeoutMs: raw.TYPING_TIMEOUT_MS,
     wsMaxFrameBytes: raw.WS_MAX_FRAME_BYTES,

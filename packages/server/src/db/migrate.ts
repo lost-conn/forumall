@@ -17,6 +17,7 @@ import { canonicalAuthority } from "@forumall/shared";
 
 import type { Config } from "../config.ts";
 import type { Db } from "./index.ts";
+import { dropMediaTriggers, syncMediaReferences } from "./media-references.ts";
 import type { Migration, MigrationContext } from "./migration-types.ts";
 import { MigrationDeferred } from "./migration-types.ts";
 import { m0021KnownProviders, m0033DiscoverFeatures } from "./migrations/discovery.ts";
@@ -50,6 +51,7 @@ import {
   m0032ProviderAdmin,
   m0044UsersGuestGroup,
 } from "./migrations/identity.ts";
+import { m0049MediaLifecycle } from "./migrations/media.ts";
 import {
   m0010Messages,
   m0011MessagesClientMessageIdUnique,
@@ -143,6 +145,7 @@ export const migrations: readonly Migration[] = [
   m0044UsersGuestGroup,
   m0045MessageReferences,
   m0048MediaTargetThumbnail,
+  m0049MediaLifecycle,
 ];
 
 const LEDGER_DDL = `
@@ -157,9 +160,18 @@ const LEDGER_DDL = `
  * Returns the ids that were applied during this call (empty if up to date).
  * `ctx.domain` is the provider's canonical authority (needed by data migrations
  * that reason about local actors, e.g. 0036). See {@link runMigrations}.
+ *
+ * The upload-reference triggers are taken down while migrations run (a table
+ * rebuild would trip over or lose them), then reinstalled and the references
+ * reconciled with the data (`db/media-references.ts`).
  */
 export function migrate(db: Db, ctx: MigrationContext = {}): string[] {
-  return runMigrations(db, migrations, ctx);
+  dropMediaTriggers(db.sqlite);
+  try {
+    return runMigrations(db, migrations, ctx);
+  } finally {
+    syncMediaReferences(db.sqlite);
+  }
 }
 
 /**

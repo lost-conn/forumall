@@ -60,9 +60,10 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/media-target.test.ts",
       "packages/server/test/media-target-federation.test.ts",
+      "packages/server/test/media-lifecycle.test.ts",
+      "packages/server/test/media-references.test.ts",
     ],
-    status: "partial",
-    note: "The removal clauses (never treat a remote upload as unreferenced; keep a pending local upload postable for at least 24 hours before removing it) cannot be tested until upload removal exists (unit U7): today no upload is ever removed, so they hold vacuously. U7 must skip remote uploads (`media.target` non-NULL) and honour the 24-hour window, with tests.",
+    status: "covered",
     context:
       "Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested).",
   },

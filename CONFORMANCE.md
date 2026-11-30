@@ -52,12 +52,12 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 | Level | Items | Covered | Partial | Missing |
 |---|---|---|---|---|
-| Provider MUST | 59 | 49 | 9 | 1 |
-| Provider SHOULD | 4 | 1 | 1 | 2 |
+| Provider MUST | 59 | 50 | 8 | 1 |
+| Provider SHOULD | 4 | 2 | 0 | 2 |
 | Provider MAY (optional) | 10 | 7 | 3 | 0 |
 | Client MUST | 14 | 11 | 3 | 0 |
 | Client SHOULD | 8 | 3 | 2 | 3 |
-| **Total** | 95 | 71 | 18 | 6 |
+| **Total** | 95 | 73 | 16 | 6 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -179,9 +179,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 40. **covered**: Serve attachments with `Content-Disposition: attachment` (or `Content-Security-Policy: sandbox` where the host can send it) for types other than images (or for SVG), video and audio, and with `X-Content-Type-Options: nosniff` where the host can send it (§5.8)
     - Tests: `packages/server/test/media-serving.test.ts`
     - Context: Both `Content-Disposition: attachment` and `Content-Security-Policy: sandbox` are sent (the sandbox on every type, as defence in depth), plus `nosniff` on every response.
-41. **partial**: Give remote uploads a stable `url` without `expiresAt`, and never treat one as unreferenced because no message or profile it holds references it; use short-lived URLs (such as pre-signed `GET` URLs, with `expiresAt`) only for local uploads in messages; keep a pending local upload postable for at least 24 hours before removing it (§5.8)
-    - Tests: `packages/server/test/media-target.test.ts`, `packages/server/test/media-target-federation.test.ts`
-    - Note: The removal clauses (never treat a remote upload as unreferenced; keep a pending local upload postable for at least 24 hours before removing it) cannot be tested until upload removal exists (unit U7): today no upload is ever removed, so they hold vacuously. U7 must skip remote uploads (`media.target` non-NULL) and honour the 24-hour window, with tests.
+41. **covered**: Give remote uploads a stable `url` without `expiresAt`, and never treat one as unreferenced because no message or profile it holds references it; use short-lived URLs (such as pre-signed `GET` URLs, with `expiresAt`) only for local uploads in messages; keep a pending local upload postable for at least 24 hours before removing it (§5.8)
+    - Tests: `packages/server/test/media-target.test.ts`, `packages/server/test/media-target-federation.test.ts`, `packages/server/test/media-lifecycle.test.ts`, `packages/server/test/media-references.test.ts`
     - Context: Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested).
 42. **missing**: Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated` (§5.7)
     - Note: Not implemented: no `/api/me/groups` route, pointer storage or `groups.updated` emission in the server; only the shared schemas exist (`packages/shared/test/edits-media-groups.test.ts`).
@@ -234,9 +233,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 1. **missing**: Include the caller's `membership` in `GET /api/groups/{groupId}` for a signed member, never marking that answer publicly cacheable (§5.5)
     - Note: `GET /api/groups/{groupId}` never includes `membership` and sets no `Cache-Control`; once it does, it must omit it for unsigned/non-members and send `private` or `no-store`.
-2. **partial**: Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version or profile it holds references it: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)
-    - Tests: `packages/server/test/media-serving.test.ts`
-    - Note: Caching is done (`Cache-Control: private, max-age=31536000, immutable`, never public). Nothing tracks references or removes a local upload once unreferenced, and no short-lived URLs are minted.
+2. **covered**: Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version or profile it holds references it: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)
+    - Tests: `packages/server/test/media-serving.test.ts`, `packages/server/test/media-lifecycle.test.ts`, `packages/server/test/media-references.test.ts`
+    - Context: An unreferenced local upload is removed (no short-lived URLs). Uploads from before references were kept that cannot be fully accounted for are kept for good (migration 0049).
 3. **missing**: Serve attachments from an origin other than the web client's (§5.8)
     - Note: Attachment URLs are on the web client's own origin (`https://{domain}/api/media/{id}`); there is no setting for a separate media origin.
 4. **covered**: Give `article` messages a longer edit window than chat, or none (§7.1)

@@ -255,6 +255,9 @@ export function insertMediaRow(db: Db, input: StoreMediaInput): MediaRow {
     owner: input.owner,
     target: input.target ?? null,
     thumbnailId: input.thumbnailId ?? null,
+    retained: false,
+    released: false,
+    releasedAt: null,
     createdAt: Date.now(),
   };
   db.drizzle.insert(media).values(row).run();
