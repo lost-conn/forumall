@@ -15,7 +15,13 @@
  * the `dm_` id as the channel; these REST calls list conversations + backfill
  * received history.
  */
-import type { Attachment, DmConversation, Message, Reaction } from "@forumall/shared";
+import {
+  type Attachment,
+  type DmConversation,
+  type Message,
+  type Reaction,
+  withReadableReference,
+} from "@forumall/shared";
 import { newClientMessageId } from "./chat-api.ts";
 import type { OfscpClient, RequestOptions } from "./ofscp-client.ts";
 
@@ -79,7 +85,7 @@ export interface SendDmMessageOptions {
   /** The recipient actor (OFSCP §7.4 `to`), so the provider need not search. */
   to?: string;
   attachments?: Attachment[];
-  reference?: { type: string; id: string };
+  reference?: { type: string; id: string; provider?: string };
   /** The canonical actors the message mentions (§5.3); omitted when empty. */
   mentions?: string[];
   /**
@@ -126,8 +132,10 @@ export async function sendDmMessage(
 }
 
 /**
- * Read one page of the replies to a DM message (§7.2), oldest-first. Same shape
- * as the channel replies endpoint; returns the reply messages + the next cursor.
+ * Read one page of the replies the queried provider holds to a DM message
+ * (§7.4), oldest-first by default. `provider` names the provider holding the
+ * parent when that is not the queried one. Same shape as the channel replies
+ * endpoint; returns the reply messages + the next cursor.
  * The server embeds each reply's `reactions` aggregate onto the message.
  */
 export async function fetchDmReplies(
@@ -138,11 +146,14 @@ export async function fetchDmReplies(
     cursor?: string;
     limit?: number;
     direction?: "backward" | "forward";
+    /** The provider holding the parent; omitted = the queried provider (§7.4). */
+    provider?: string;
     /** Aborts the request (the open conversation it was made for ended). */
     signal?: AbortSignal;
   } = {},
 ): Promise<DmMessagesPageResult> {
   const params = new URLSearchParams();
+  if (opts.provider) params.set("provider", opts.provider);
   if (opts.cursor) params.set("cursor", opts.cursor);
   if (opts.limit) params.set("limit", String(opts.limit));
   params.set("direction", opts.direction ?? "forward");
@@ -222,7 +233,9 @@ export type { Reaction };
  * `PUT /api/me/dms/{dmId}`): "I have a conversation with `counterparty`", with
  * the message just sent as a non-authoritative preview. Makes conversations the
  * user started list on every device and fans `dm.conversation` to their other
- * connections. Best-effort: a failure only costs that convenience.
+ * connections. `lastMessage` is the counterparty's provider's answer; an unusable
+ * `reference` in it would be refused, so it is left out. Best-effort: a failure
+ * only costs that convenience.
  */
 export async function putDmConversation(
   client: OfscpClient,
@@ -232,6 +245,6 @@ export async function putDmConversation(
 ): Promise<void> {
   await client.put(`/api/me/dms/${dmId}`, {
     with: counterparty,
-    ...(lastMessage ? { lastMessage } : {}),
+    ...(lastMessage ? { lastMessage: withReadableReference(lastMessage) } : {}),
   });
 }

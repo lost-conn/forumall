@@ -61,11 +61,11 @@ export async function fetchHistory(
 }
 
 /**
- * Read one page of the replies to a message (§7.2) — the thread under a parent,
- * oldest-first unless `opts.direction` says otherwise. The provider's default is
- * `backward`, so the direction is always sent. Returns messages + the next cursor. Used to nest
- * replies under a memo/article and to expand a thread whose parent is outside
- * the loaded window.
+ * Read one page of the replies to a message (§7.2) — the thread under a parent —
+ * in `opts.direction` order: `forward` (oldest first) when omitted, `backward`
+ * newest first. The provider's own default is `backward`, so the direction is
+ * always sent. Returns messages + the next cursor. Used to nest replies under a
+ * memo/article and to expand a thread whose parent is outside the loaded window.
  */
 export async function fetchReplies(
   client: OfscpClient,

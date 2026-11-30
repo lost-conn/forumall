@@ -31,6 +31,7 @@ import {
   publishDmConversation,
   publishDmMessage,
 } from "./dm-events.ts";
+import { assertDmReplyReference } from "./dm-reply-reference.ts";
 import {
   assertValidReactionKey,
   domainOf,
@@ -108,6 +109,14 @@ export function createFederationDmsRouter() {
     const checked = checkCreateFields(db, config, author, "message", body);
     if (checked.error) throw AppError.badRequest({ detail: checked.error.message });
     const { fields } = checked;
+    // --- A reply's parent (§7.4 "Replies", new only) ------------------------
+    if (body.reference !== undefined) {
+      assertDmReplyReference(
+        db,
+        { dmId, participants: [author, recipientActor], ownAuthority: authority },
+        body.reference,
+      );
+    }
 
     // --- Store in the recipient's inbox (only here — no sender copy) -------
     const record = storeDmMessage(db, config, {
