@@ -88,9 +88,8 @@ function fanOutMemberUpdated(
   hub.publishToActor(member.user, event);
 }
 
-/** Default + max page size for the member listing (§7.2). */
+/** Default page size for the member listing (§7.2). */
 const DEFAULT_PAGE_SIZE = 50;
-const MAX_PAGE_SIZE = 100;
 
 /**
  * Read a path param guaranteed present by the mounted route (`:groupId` from the
@@ -172,12 +171,7 @@ export function createMembershipRouter() {
       throw AppError.forbidden({ detail: "the member list is visible to members only" });
     }
 
-    const cursor = c.req.query("cursor") ?? null;
-    const rawLimit = Number.parseInt(c.req.query("limit") ?? "", 10);
-    const limit =
-      Number.isFinite(rawLimit) && rawLimit > 0
-        ? Math.min(rawLimit, MAX_PAGE_SIZE)
-        : DEFAULT_PAGE_SIZE;
+    const { cursor, limit = DEFAULT_PAGE_SIZE } = pageQuery(c);
 
     // P6 hook: membership-visibility hiding (§6) is applied inside
     // listMembersPage once a profile/visibility store exists; all members are

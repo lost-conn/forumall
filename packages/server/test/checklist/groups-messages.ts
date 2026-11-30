@@ -41,34 +41,37 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: ["packages/server/test/membership.test.ts", "packages/server/test/groups.test.ts"],
     status: "partial",
-    note: "Untested: `GET …/members` lists the owner with role `owner` (`membership.test.ts:290` checks users only; `groups.test.ts:145` reads the stored row), the creator's `joinedAt` equals the group's `createdAt`, and `joinedAt` is unchanged after a role change or an ownership transfer (`membership.test.ts:372`, `:412` check roles only).",
+    note: "Untested: `GET …/members` lists the owner with role `owner` (`membership.test.ts:188` checks users only; `groups.test.ts:145` reads the stored row), the creator's `joinedAt` equals the group's `createdAt`, and `joinedAt` is unchanged after a role change or an ownership transfer (`membership.test.ts:295`, `:335` check roles only).",
     context:
-      "The behaviour is there: the creator's row is stamped with the group's `createdAt` (`packages/server/src/provider/groups.ts:122`, `:130`), role changes and transfers update only `role` (`provider/membership.ts:240`, `:275`), and the listing pages by the total order (`joinedAt`, `user`) (`provider/membership.ts:152`), which `membership.test.ts:290` walks without skip or repeat.",
+      "The behaviour is there: the creator's row is stamped with the group's `createdAt` (`packages/server/src/provider/groups.ts:122`, `:130`), role changes and transfers update only `role` (`provider/membership.ts:240`, `:275`), and the listing pages by the total order (`joinedAt`, `user`) (`provider/membership.ts:152`), which `membership.test.ts:188` walks without skip or repeat.",
   },
   {
     item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
     level: "provider-must",
     covers: ["packages/server/test/membership.test.ts"],
     status: "partial",
-    note: "Untested: a repeat `join` carrying a different `message` leaves the pending request unchanged (`membership.test.ts:178` repeats with no body and compares `id` only), and `leave` from a non-member → `404` (`packages/server/src/http/membership.ts:141`).",
+    note: "Untested: a repeat `join` carrying a different `message` leaves the pending request unchanged (`membership.test.ts:76` repeats with no body and compares `id` only), and `leave` from a non-member → `404` (`packages/server/src/http/membership.ts:140`).",
     context:
-      "`requestToJoin` returns the existing pending row as stored (`packages/server/src/provider/membership.ts:354`); the owner's `409` is tested (`membership.test.ts:257`).",
+      "`requestToJoin` returns the existing pending row as stored (`packages/server/src/provider/membership.ts:354`); the owner's `409` is tested (`membership.test.ts:155`).",
   },
   {
     item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
     level: "provider-must",
-    covers: ["packages/server/test/membership.test.ts"],
+    covers: [
+      "packages/server/test/membership.test.ts",
+      "packages/server/test/membership-requests.test.ts",
+    ],
     status: "partial",
-    note: "Behaviour gap: approval always adds the requester as `member` (`packages/server/src/provider/membership.ts:415`), so a guest account is given `member`, not `guest`, and nothing checks a guest's `expiresAt`, so an expired guest's request is approved rather than refused with `403` and left unchanged. Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership.test.ts:678`); an approval for a requester who is already a member → `200` with the existing `Member` unchanged and the request `approved` (`packages/server/src/provider/membership.ts:415`).",
+    note: "Behaviour gap: approval always adds the requester as `member` (`packages/server/src/provider/membership.ts:415`), so a guest account is given `member`, not `guest`, and nothing checks a guest's `expiresAt`, so an expired guest's request is approved rather than refused with `403` and left unchanged. Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership-requests.test.ts:92`); an approval for a requester who is already a member → `200` with the existing `Member` unchanged and the request `approved` (`packages/server/src/provider/membership.ts:415`).",
     context:
-      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts:409`, `:433`); the owner's approval → `member` is tested (`membership.test.ts:611`).",
+      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts:403`, `:427`); the owner's approval → `member` is tested (`membership-requests.test.ts:25`).",
   },
   {
     item: "Keep pending join requests across tier and `joinPolicy` changes; reject an approval with `409` `conflict` while the effective join policy is `invite` (including a group whose tier makes it invite-only, such as `private`), leaving the request `pending`, and check this first, before the already-a-member case, so a requester who is already a member still gets `409`; still allow deny (§5.7)",
     level: "provider-must",
     covers: [],
     status: "missing",
-    note: "Not implemented: approve (`packages/server/src/http/membership.ts:409`) never checks `effectiveJoinPolicy`, so a request is approved after the group becomes invite-only or `private`. No test of any part: approve after a tier or `joinPolicy` change, the `409`, deny after such a change.",
+    note: "Not implemented: approve (`packages/server/src/http/membership.ts:403`) never checks `effectiveJoinPolicy`, so a request is approved after the group becomes invite-only or `private`. No test of any part: approve after a tier or `joinPolicy` change, the `409`, deny after such a change.",
     context:
       "Pending requests already survive tier and `joinPolicy` changes: only deleting the group removes them (`packages/server/src/provider/groups.ts:173`).",
   },

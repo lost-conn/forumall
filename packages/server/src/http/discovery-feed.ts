@@ -22,6 +22,7 @@ import { Hono } from "hono";
 import { compileDiscoverPage } from "../provider/discover.ts";
 import { listKnownProviders } from "../provider/known-providers.ts";
 import { AppError } from "./errors.ts";
+import { pageQuery } from "./page-query.ts";
 import { optionalSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -56,13 +57,11 @@ export function createDiscoverRouter() {
       throw AppError.notFound({ detail: "this provider does not offer a discovery feed" });
     }
 
-    const cursor = c.req.query("cursor") ?? null;
-    const limitRaw = c.req.query("limit");
-    const limit = limitRaw != null ? Number(limitRaw) : undefined;
+    const { cursor, limit } = pageQuery(c);
 
     const page = compileDiscoverPage(db, config, {
       cursor,
-      ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
+      ...(limit !== undefined ? { limit } : {}),
     });
     return c.json(page, 200);
   });
