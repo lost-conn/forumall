@@ -1,7 +1,7 @@
 # OFSCP §12 conformance audit
 
 Audit of Forumall `main` at `1b336ef` against the §12 Compliance Checklist of
-OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, ofscp#48, `3f8f0cb`, and ofscp#49, `0cc8314`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
+OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, ofscp#48, `3f8f0cb`, ofscp#49, `0cc8314`, and ofscp#50, `07d1157`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
 was split into its sub-requirements and checked for (a) the behaviour in the
 code and (b) a test that asserts it. The per-item coverage map itself (which
 test files cover which item) lives in `packages/server/test/checklist/` and is
@@ -289,6 +289,27 @@ store capacity and the handshake; the rest of Web Push on the server), U29
 (forumall#66: push body length) and U32 (client re-subscribe). U24 takes the
 remote-guest tests.
 
+## ofscp#50 (`07d1157`): optional bodies, join and invite bodies, notification marks
+
+ofscp#50 reworded four items and added one (L22): what an absent optional body
+is, join bodies and a missing or unreadable group, invite creation bodies and
+the invite listing, the `private` join's `400`, and `ids` of a notification
+mark. The `L` numbers are in ofscp#50 at `07d1157` merged with ofscp#49 at
+`0cc8314` and ofscp `main` at `7b31590` (ofscp#48); the new item shifts later
+lines by one. Audited against `main` with forumall#69.
+
+| L | Item (short) | Status | Gap | Unit |
+|---|---|---|---|---|
+| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | behaviour | Whitespace counts as absent on the reaction `PUT`s (`http/optional-body.ts`; `reaction-put-body.test.ts` asserts it) and on notification `seen`/`read` (`http/notifications-feed.ts`). Joins are right; whitespace untested there, as are non-JSON and zero-length `seen`/`read` bodies. No `/api/me/groups` (U8). | U33 |
+| 23 (P MUST) | Join: missing group `404` first; non-JSON `400` on any existing group, readable or not; a refused guest's `403` order | tests only | Met (`http/group-join.ts`). The missing-group `404` with a non-JSON body is tested on both routes (`channel-join-alias.test.ts`); a non-JSON body to an unreadable group is not. | U33 |
+| 26 (P MUST) | Invite creation: zero-length or non-JSON body → `400`; the listing includes exhausted invites | tests only | Met (`http/invites.ts`, `provider/invites.ts`). Neither is tested. | U33 |
+| 62 (P MUST) | `private` join `403` after the non-JSON `400` | tests only | Met (`http/group-join.ts`). Beside the earlier gaps, the `400` is untested in a `private`-tier group. | U24 |
+| 80 (P MAY) | Notification feed: `ids` not an array of strings → `400`, after the remote-actor `403` | tests only | The `400` is met and tested on both routes (`notifications-mark.test.ts`, forumall#69). The `403` first is met and untested. | U33 |
+
+L23, L26 and L80 were `covered` before; they are now `partial`. New unit: U33
+(optional bodies and the missing body, listing and order tests). U24 takes the
+`private` join's `400` test.
+
 ## Units of work
 
 Each unit is one pull request to `main`. Each updates its area's entries in
@@ -320,10 +341,11 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U21 | Server follows and unread counts (ofscp#41): derive the `Follow` `groupId` from the channel, ignore the body's; tests for derivation and a tombstone counted as unread. | 52, 81 (at `31100ef`) |
 | U22 | Verifier (ofscp#42): a provider signature on a route that does not take one → `401` after steps 1–5 and the deny `403`, with no discovery fetch, verification or nonce; the deny check and these answers before the warm-up `503`; tests on public, anonymous-reader and user-only routes. Pairs with U19. | 10, 58 (at `8ffa97b`) |
 | U23 | DM edits, deletes and reactions to a remote counterparty (§7.4, §8.3: no provider forwards them): the web client sends them user-signed straight to the counterparty's provider (`/api/federation/dms/…`); remove `http/dm-forwarding.ts`, the home routes' forwarding branch and provider-signature acceptance (`requireActorOrProviderSignature`) on the federation DM routes, which then answer a permitted provider `401`; tests (server, web, two-provider e2e). Follows U22. | 10 (at `8ffa97b`) |
-| U24 | Guests (ofscp#48): a role change gives a guest no role but `guest` (`403` after the authorization checks, before the known-role check); no transfer to a guest; a guest owner's role changes only by a transfer, which makes it `guest`; reset of non-owner guests holding another role; tests, with the unbound-guest approve, deny, redeem and alias cases and the `private` join cases; a remote guest is any remote actor (tests). | 22, 26, 27, 60 (at `3f8f0cb`); 64 (at `0cc8314`) |
+| U24 | Guests (ofscp#48): a role change gives a guest no role but `guest` (`403` after the authorization checks, before the known-role check); no transfer to a guest; a guest owner's role changes only by a transfer, which makes it `guest`; reset of non-owner guests holding another role; tests, with the unbound-guest approve, deny, redeem and alias cases and the `private` join cases; a remote guest is any remote actor (tests). | 22, 26, 27, 60 (at `3f8f0cb`); 64 (at `0cc8314`); 62 (at `07d1157`) |
 | U26 | Replay store capacity checked after the warm-up and before any key fetch, and a full store skipped by the WS handshake; Web Push: subscription device key (revoke, claim, merge), takeover `409`, registration time, converted endpoints in `unsubscribe`, re-check before every send, full actor in `title`, HTML preview; tests. | 9, 13, 63, 80–82 (at `0cc8314`) |
 | U29 | Push payload `body` at most 120 Unicode code points (forumall#66). | 82 (at `0cc8314`) |
 | U32 | Client re-subscribes to Web Push at start (key rotation when the client has one). | 117 (at `0cc8314`) |
+| U33 | Optional bodies (ofscp#50): only a zero-length body is absent, so whitespace is `400` on the reaction `PUT`s and notification `seen`/`read`; tests for it on those routes and both joins, for a non-JSON join to an unreadable group, invite creation bodies, an exhausted invite listed, and the remote-actor `403` before a mark's `400`. | 22, 23, 26, 80 (at `07d1157`) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7

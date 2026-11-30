@@ -54,15 +54,30 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "The listing pages by the total order (`joinedAt`, `user`); `membership-listing.test.ts` pages through it while members join, leave and change role between pages. A forged cursor reads as the first page (`provider/cursor.ts` validates the decoded position).",
   },
   {
-    item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; under the `request` policy, check a JSON `join` body against `join-create-request.json` (absent, empty and `{}` valid; a `null` `message` invalid) and answer a mismatch, or a `message` over any provider maximum, with `400` `bad_request`, and ignore a JSON body on any other join; answer a non-empty non-JSON `join` body with `400` on every join; refuse a guest's join with `403` (§4.8) before the schema and length checks, but after the non-JSON `400` and the already-a-member `200`; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
+    item: "Treat an optional request body as absent only when it is zero-length, and answer any other non-JSON body, one of only whitespace included, with `400` `bad_request` (§2.5)",
     level: "provider-must",
     covers: [
+      "packages/server/test/channel-join-alias.test.ts",
+      "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/join-body.test.ts",
+      "packages/server/test/notifications-mark.test.ts",
+      "packages/server/test/reaction-put-body.test.ts",
+    ],
+    status: "partial",
+    note: "A whitespace-only body is taken as absent on every reaction `PUT` (channel, DM and federation DM; `packages/server/src/http/optional-body.ts`, asserted by `reaction-put-body.test.ts`) and on notification `seen` and `read`, where it marks all entries (`packages/server/src/http/notifications-feed.ts`). Both joins answer it `400`, as required, but untested. Non-JSON bodies to `seen` and `read` are refused, untested; a zero-length one is accepted there, untested. `PUT /api/me/groups/{groupRef}` is not implemented.",
+  },
+  {
+    item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; under the `request` policy, check a JSON `join` body against `join-create-request.json` (absent and `{}` valid; a `null` `message` invalid) and answer a mismatch, or a `message` over any provider maximum, with `400` `bad_request`, and ignore a JSON body on any other join; answer a join to a missing group with `404`, whether or not the body is JSON, and a non-JSON `join` body with `400` on every join to a group that exists, readable by the caller or not; refuse a guest's join with `403` (§4.8) before the schema and length checks, but after the missing-group `404`, the non-JSON `400` and the already-a-member `200`; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
+    level: "provider-must",
+    covers: [
+      "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/join-body.test.ts",
       "packages/server/test/membership.test.ts",
       "packages/server/test/membership-rules.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap: a non-JSON body to a group the caller cannot read is asserted on neither route (`join-body.test.ts` uses only `public` groups). The code answers `400` there (`packages/server/src/http/group-join.ts`).",
     context:
       "Forumall sets no maximum `message` length, so the provider-maximum clause has nothing to check. A refused guest's `403` comes after the non-JSON `400` and the already-a-member `200`, and before the schema check, on `/join` and the channel-join alias (`http/group-join.ts`; `join-body.test.ts`, `guest-rejoin.test.ts`).",
   },
@@ -87,7 +102,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "On invite creation, reject a `role` that is `owner` or neither canonical nor in the group's `roles`, and a `channelId` that is not a channel of the group, with `400`, and an invite whose role holds a permission the creator lacks with `403`; return the invite's `token` in the `201` (it may be omitted elsewhere, including the invite listing, which is paginated per §7.2 and ordered by `createdAt` then `id`, newest first by default, `invites-page.json`), mint tokens with at least 128 bits of entropy from a cryptographically secure random source, and store them so that a database leak does not reveal them, e.g. as a SHA-256 digest looked up by digesting the presented token; send `Referrer-Policy: no-referrer` from any join-link page and do not log tokens (§5.6)",
+    item: "On invite creation, reject a zero-length or non-JSON body (`{}` is valid), a `role` that is `owner` or neither canonical nor in the group's `roles`, and a `channelId` that is not a channel of the group, with `400`, and an invite whose role holds a permission the creator lacks with `403`; return the invite's `token` in the `201` (it may be omitted elsewhere, including the invite listing, which is paginated per §7.2 and ordered by `createdAt` then `id`, newest first by default, and includes every unrevoked invite that has not expired, exhausted ones included (expired ones may be omitted), `invites-page.json`), mint tokens with at least 128 bits of entropy from a cryptographically secure random source, and store them so that a database leak does not reveal them, e.g. as a SHA-256 digest looked up by digesting the presented token; send `Referrer-Policy: no-referrer` from any join-link page and do not log tokens (§5.6)",
     level: "provider-must",
     covers: [
       "packages/server/test/conformance.test.ts",
@@ -96,7 +111,8 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/invite-token-logging.test.ts",
       "packages/server/test/invites.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap: a zero-length or non-JSON body to invite creation (answered `400`) and an exhausted invite in the listing (listed) are asserted nowhere. The code does both (`packages/server/src/http/invites.ts`, `packages/server/src/provider/invites.ts`).",
     context:
       "Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts`) and stored only as a SHA-256 digest (`invites.token_digest`, migration 0043 converted plaintext rows). The paged listing carries neither the token nor its digest (`group-listings.test.ts`). `invite-token-logging.test.ts` captures console and stdout/stderr across create, list, the join-link page, redeem, `/guest` and the 404/409/403/500 paths and finds neither a token nor its digest.",
   },

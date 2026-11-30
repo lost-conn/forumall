@@ -66,17 +66,19 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially.',
   },
   {
-    item: "Offer a notification feed with mentions, per-scope notification settings, and Web Push (§10.1–§10.3)",
+    item: "Offer a notification feed with mentions (answering `seen` or `read` whose `ids` is present but not an array of strings with `400`, after the remote-actor `403`), per-scope notification settings, and Web Push (§10.1–§10.3)",
     level: "provider-may",
     covers: [
       "packages/server/test/notifications-feed.test.ts",
+      "packages/server/test/notifications-mark.test.ts",
       "packages/server/test/notification-prefs.test.ts",
       "packages/server/test/push.test.ts",
       "packages/server/test/web-push.test.ts",
       "packages/server/test/push-egress-check.test.ts",
       "packages/shared/test/push.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap: the remote-actor `403` before the body's `400` on `seen` and `read` is asserted nowhere (`packages/server/src/http/notifications-feed.ts` does it). The `400` for a bad `ids` is (`notifications-mark.test.ts`).",
   },
   {
     item: "For Web Push subscriptions: reject a denied host with `403` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",
