@@ -1,8 +1,10 @@
 /**
  * The checks on a DM reply's `reference` at the provider receiving the reply
- * (§7.4 "Replies"). Each DM is stored only in its recipient's inbox, so a
- * reply and its parent are often held by different providers, and the
- * reference's `provider` names the one holding the parent (§7.2):
+ * (§7.4 "Replies"). They apply to a new message only, after the duplicate
+ * lookup. A `type` other than `"reply"` is rejected. Each DM is stored only in
+ * its recipient's inbox, so a reply and its parent are often held by different
+ * providers, and the reference's `provider` names the one holding the parent
+ * (§7.2):
  *
  *  - absent, or this provider's own authority: the parent must be a message of
  *    the same conversation that this provider holds (a tombstone counts);
@@ -30,12 +32,15 @@ export interface DmReplyConversation {
   readonly ownAuthority: string;
 }
 
-/** Throw `400` unless `reference` is an acceptable reply parent in `conversation`. */
+/** Throw `400` unless `reference` is an acceptable reply reference in `conversation`. */
 export function assertDmReplyReference(
   db: Db,
   conversation: DmReplyConversation,
   reference: MessageReference,
 ): void {
+  if (reference.type !== "reply") {
+    throw AppError.badRequest({ detail: 'a message reference must have type "reply"' });
+  }
   const holder = resolveHoldingProvider(reference.provider, conversation.ownAuthority);
   switch (holder.kind) {
     case "non_canonical":
