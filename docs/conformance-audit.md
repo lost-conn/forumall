@@ -1,7 +1,7 @@
 # OFSCP §12 conformance audit
 
 Audit of Forumall `main` at `1b336ef` against the §12 Compliance Checklist of
-OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, and ofscp#44, `da8ccd9`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
+OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, and ofscp#48, `3f8f0cb`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
 was split into its sub-requirements and checked for (a) the behaviour in the
 code and (b) a test that asserts it. The per-item coverage map itself (which
 test files cover which item) lives in `packages/server/test/checklist/` and is
@@ -167,12 +167,12 @@ numbers are in the spec at `e94447d`.
 | 8 (P MUST) | Signature validation, now also both identity headers → step-1 `401` | met (U19) | Step 1 (`http/signature.ts` `readSigningHeaders`) rejects both identity headers with `401` before the deny check, on every route (`provider-signed-routes.test.ts`). The U11 test gaps (full store over HTTP, replayed provider-signed request, concurrent copies) are closed (`replay-store-http.test.ts`). | U19, U11 |
 | 10 (P MUST) | Federation deny `403`, now also for a provider-signed request to a user-signature-only route | met (U22) | A denied provider gets `403` on user-only routes too (`provider-signed-routes.test.ts`). | U22 |
 | 20 (P MUST) | Owner listed as `owner`, `joinedAt` kept, stable member order | met (U12) | `membership-listing.test.ts`. Found and fixed: a forged member-listing cursor answered `500`; the shared cursor codec (`provider/cursor.ts`) now validates the decoded position for every listing, the DM history, reply and conversation listings included (`dm-cursors.test.ts`). | U12 |
-| 21 (P MUST) | Repeat `join` → `202` with the pending request unchanged; join body checked only under the `request` policy, non-JSON always `400` (ofscp#44); `leave` by a non-member → `404`, by the owner → `409` | met (U12) | `membership-rules.test.ts`; the join body in `join-body.test.ts` (no provider `message` maximum). | U12, ofscp#44 |
-| 22 (P MUST) | Paged listing of `pending` requests (ofscp#44); approve/deny on `manage` or `moderate`, no subset rule; approving a member → `200`; a guest approved as `guest`, an expired one `403` (ofscp#47) | covered | Met (U12, U18): a `moderate`-only approver and the role `403`s in `membership-rules.test.ts`; a guest's approval as `guest` and an expired guest's `403` in `guest-rejoin.test.ts`; the already-a-member approval in both (an expired guest still a member keeps the already-a-member `200`: provisional, spec question open); the listing's filter, order and paging in `group-listings.test.ts` (forumall#56). | U12, U18, ofscp#44 |
+| 21 (P MUST) | Repeat `join` → `202` with the pending request unchanged; join body checked only under the `request` policy, non-JSON always `400` (ofscp#44), a refused guest's `403` before the schema check (ofscp#48); `leave` by a non-member → `404`, by the owner → `409` | met (U12) | `membership-rules.test.ts`; the join body in `join-body.test.ts` (no provider `message` maximum), the guest's `403` order included. | U12, ofscp#44, ofscp#48 |
+| 22 (P MUST) | Paged listing of `pending` requests (ofscp#44); approve/deny on `manage` or `moderate`, no subset rule; approving a member → `200`; a guest approved as `guest`, an expired, differently bound or unbound non-member `403` (ofscp#47, ofscp#48) | tests only | Met (U12, U18): a `moderate`-only approver and the role `403`s in `membership-rules.test.ts`; a guest's approval as `guest` and an expired guest's `403` in `guest-rejoin.test.ts`; a differently bound guest's `403` there too; the already-a-member approval in both (an expired guest still a member gets the already-a-member `200`, ofscp#48); the listing's filter, order and paging in `group-listings.test.ts` (forumall#56). Untested: approving an unbound guest, and denying the request of an unbound or differently bound one. | U12, U18, ofscp#44, U24 |
 | 23 (P MUST) | Pending requests survive policy changes; approve → `409` while invite-only, checked first; deny allowed | covered | Met (U18): approve checks the effective join policy before the already-a-member case (`http/membership.ts`); `join-request-policy.test.ts`. | U18 |
 | 24 (P MUST) | Invite creation: `role`/`channelId` `400`s, subset `403`; `token` in the `201`; ≥128-bit CSPRNG tokens stored as a digest; `Referrer-Policy: no-referrer`; no token logs; paged invite listing (ofscp#44) | covered | Met (U18): field and subset checks in `http/invites.ts`; tokens stored only as SHA-256 `invites.token_digest` (migration 0043 converts plaintext rows); listings omit `token`; `/invite/{token}` served with `no-referrer`; `invite-creation.test.ts`; no token or digest in logs on any invite path, error paths included (`invite-token-logging.test.ts`); the paged listing in `group-listings.test.ts` (forumall#56). | U18, ofscp#44 |
-| 25 (P MUST) | Redeem checks the invite first; a member's redeem → `200`, current role, no use consumed | covered | Met (U18): exhausted → `409` before the membership check; a deleted channel's id is omitted; an invite whose custom role the group has since dropped → `403` for a non-member, no use consumed (ofscp#47); an expired guest still a member keeps the already-a-member `200` (provisional, spec question open; `guest-rejoin.test.ts`); `invite-redemption.test.ts`. | U18 |
-| 26 (P MUST) | Guest via `/guest` always gets role `guest` | covered | Met (U18): `/guest` always grants `guest`; a deleted channel does not block it; a guest is bound to its group (§4.8): another group's redeem, `/join`, channel-join alias or group creation → `403` (`guest-binding.test.ts`); the binding is stored (migration 0044), so a guest that left or was removed rejoins its own group as `guest`, and an expired non-member guest's joins → `403` (an expired guest still a member keeps the already-a-member `200`: provisional, spec question open) (ofscp#47, `guest-rejoin.test.ts`); `invite-redemption.test.ts`. | U18 |
+| 25 (P MUST) | Redeem checks the invite first; a member's redeem → `200`, current role, no use consumed | covered | Met (U18): exhausted → `409` before the membership check; a deleted channel's id is omitted; an invite whose custom role the group has since dropped → `403` for a non-member, no use consumed (ofscp#47); an expired guest still a member gets the already-a-member `200`, and a guest rejoining its own group ignores the invite's dead role (ofscp#48; `guest-rejoin.test.ts`); `invite-redemption.test.ts`. | U18, ofscp#48 |
+| 26 (P MUST) | Guest via `/guest` always gets role `guest`; a non-member guest's join into another group, expired or unbound → `403` (ofscp#48) | tests only | Met (U18): `/guest` always grants `guest`; a deleted channel does not block it; a guest is bound to its group (§4.8): another group's redeem, `/join`, channel-join alias or group creation → `403` (`guest-binding.test.ts`); the binding is stored (migration 0044), so a guest that left or was removed rejoins its own group as `guest`, and an expired non-member guest's joins → `403` (an expired guest still a member gets the already-a-member `200`, ofscp#48) (ofscp#47, `guest-rejoin.test.ts`); `invite-redemption.test.ts`. Untested: an unbound guest's redemption and channel-join alias. | U18, U24 |
 | 32 (P MUST) | Edit; delete by author or `moderate` | partial | Delete rule implemented and tested (`message-edit-delete.test.ts:481`); the old "no `editUntil`" gap stays. | U9 |
 | 33 (P MUST) | Tombstone edit → `404`; repeated delete → `204`, no second fan-out | covered | Fixed by U20: `authorizeMessageEdit` checks `deletedAt`; `deleteChannelMessage` (`http/message-delete.ts`) answers a repeat without fan-out. `message-tombstone-rules.test.ts`. | U20 |
 | 34 (P MUST) | Channel reactions: tombstone `404`, repeated add and no-op remove to the requester only | covered | Fixed by U20: tombstone add `404` before the body check; `addChannelReaction`/`removeChannelReaction` (`http/reaction-mutations.ts`) fan out only changes. `message-tombstone-rules.test.ts`. | U20 |
@@ -244,6 +244,27 @@ route that takes provider signatures (§8), and "No provider forwards it" (§7.4
 New unit: U23 (client-direct DM edits, deletes and reactions; forwarding
 removed).
 
+## ofscp#48 (`3f8f0cb`): guests, private joins, DM reply type, pointer previews
+
+ofscp#48 reworded seven items and added one (L27): which joins refuse a guest
+and in what order, a guest's role staying `guest`, `private` joins by members
+and non-members, `reference.type` of a DM reply, and `reference.provider` in a
+conversation pointer's `lastMessage`. The `L` numbers are in the spec at
+`3f8f0cb`; L21, L22, L25 and L26 are the rows of the same number at `e94447d`
+above, updated there.
+
+| L | Item (short) | Status | Gap | Unit |
+|---|---|---|---|---|
+| 27 (P MUST) | A guest's role stays `guest`: role change, transfer, group creation; a guest owner's transfer; reset (SHOULD) | behaviour | Group creation → `403` is met (`guest-binding.test.ts`). `PATCH …/members/{userRef}` (`http/membership.ts:197`) never checks for a guest: promotion and transfer to a guest succeed, and an undefined role is `400`, before the subset rule. `transferOwnership` (`provider/membership.ts:292`) makes a former guest owner `admin`. No reset of existing guests. A guest owner's other role changes are `403` already, except `owner` for itself (`200`, unchanged); untested. | U24 |
+| 29 (P MUST) | `reference.provider` canonical, own authority as absent except in a pointer's `lastMessage`; channel reply naming another provider → `400` | behaviour | As L21 at `300f6fa`. A pointer's `lastMessage.reference.provider` is kept, but only because it is ignored; a non-canonical one is neither rejected nor converted. No test. | U16 |
+| 60 (P MUST) | `private` tier; a non-member's join or channel-join alias → `403` whatever the `joinPolicy`, a member's → `200` | tests only | Met (`http/group-join.ts`). Asserted: `403` with a stored `open` on both routes, `200` on `/join`. Untested: a stored `request` or `invite`, and a member's `200` on the alias. | U24 |
+| 81 (P MAY) | DM replies: `reference.type` must be `"reply"`; the rest as before | behaviour | As L65 at `300f6fa`; any `reference.type` is accepted as well. | U16 |
+
+L22, L26 and L60 were `covered` before; they are now `partial`. New unit: U24
+(a guest's role stays `guest`; the missing guest and `private` join tests). The
+DM `reference.type` check must run after the duplicate lookup (§7.4), so a retry
+with the same `clientMessageId` still gets the existing message.
+
 ## Units of work
 
 Each unit is one pull request to `main`. Each updates its area's entries in
@@ -267,7 +288,7 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U13 | Client protocol: commands wait for `authenticated`; registration-mode errors; upload `target`; `mentions`; duplicate-create and reconnect tests. | 69, 70, 75, 77, 86, 89 |
 | U14 | Client rendering by `mime`, `attachment:` links, article title, untrusted attachments. | 78, 79, 80 |
 | U15 | Client remote channels and groups, cross-provider DM history, remote-author attachments, attachment refresh. | 72, 87, 88, 90, 91 |
-| U16 | Server `reference.provider`: shared schema field, §2.2 canonicalization, channel `400`, DM reply checks, DM reply listing `provider` parameter, DM `Reaction.reference` test. | 21, 22, 65 (at `300f6fa`) |
+| U16 | Server `reference.provider`: shared schema field, §2.2 canonicalization, channel `400`, DM reply checks, DM reply listing `provider` parameter, DM `Reaction.reference` test. | 21, 22, 65 (at `300f6fa`); 29, 81 (at `3f8f0cb`) |
 | U17 | Client keying by (holding provider, `id`), DM reply `provider`, unresolved-parent test. Follows U15. | 74 (at `300f6fa`) |
 | U18 | Server invites and join requests: creation `role`/`channelId` `400`s and subset `403`; token digest and `Referrer-Policy: no-referrer`; redeem checks the invite before membership and omits a deleted `channelId`; `/guest` always `guest`; approve `409` while invite-only; tests. | 23–26 (at `e94447d`) |
 | U19 | Verifier: a request carrying both `X-OFSCP-Actor` and `X-OFSCP-Provider` → step-1 `401`, before the deny check; tests. | 8 (at `e94447d`) |
@@ -275,6 +296,7 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U21 | Server follows and unread counts (ofscp#41): derive the `Follow` `groupId` from the channel, ignore the body's; tests for derivation and a tombstone counted as unread. | 52, 81 (at `31100ef`) |
 | U22 | Verifier (ofscp#42): a provider signature on a route that does not take one → `401` after steps 1–5 and the deny `403`, with no discovery fetch, verification or nonce; the deny check and these answers before the warm-up `503`; tests on public, anonymous-reader and user-only routes. Pairs with U19. | 10, 58 (at `8ffa97b`) |
 | U23 | DM edits, deletes and reactions to a remote counterparty (§7.4, §8.3: no provider forwards them): the web client sends them user-signed straight to the counterparty's provider (`/api/federation/dms/…`); remove `http/dm-forwarding.ts`, the home routes' forwarding branch and provider-signature acceptance (`requireActorOrProviderSignature`) on the federation DM routes, which then answer a permitted provider `401`; tests (server, web, two-provider e2e). Follows U22. | 10 (at `8ffa97b`) |
+| U24 | Guests (ofscp#48): a role change gives a guest no role but `guest` (`403` after the authorization checks, before the known-role check); no transfer to a guest; a guest owner's role changes only by a transfer, which makes it `guest`; reset of non-owner guests holding another role; tests, with the unbound-guest approve, deny, redeem and alias cases and the `private` join cases. | 22, 26, 27, 60 (at `3f8f0cb`) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7
