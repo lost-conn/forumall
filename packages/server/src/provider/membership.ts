@@ -10,11 +10,12 @@
  * `join_requests` row lifecycle and the single-owner invariant on transfer.
  *
  * ## Pagination
- * The member listing pages with the shared §7.2 cursor (`cursor.ts`). Its keyset
- * is `(joinedAt, user)` — a stable, total order (the unique `user` breaks
+ * Listings page with the shared §7.2 cursor (`cursor.ts`). The member listing's
+ * keyset is `(joinedAt, user)` — a stable, total order (the unique `user` breaks
  * `joinedAt` ties), so paging never overlaps or skips even when many members
  * share a `joinedAt`, and a role change (which keeps `joinedAt`) never moves a
- * member.
+ * member. Pending join requests page over `(requestedAt, id)` with the shared
+ * `keyset-page.ts` pager.
  */
 import {
   type JoinRequest,
@@ -35,6 +36,12 @@ import {
   joinRequests,
 } from "../db/schema.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
+import {
+  type KeysetPageInfo,
+  type KeysetPageOptions,
+  keysetPage,
+  keysetQuery,
+} from "./keyset-page.ts";
 import { tierReadableBy } from "./tiers.ts";
 
 /** `id` prefix for a join request per the §5.2 id convention (`jrq_…`). */
@@ -375,15 +382,35 @@ export function requestToJoin(
   return rowToJoinRequest(row);
 }
 
-/** All pending join requests for `groupId`, oldest first. */
-export function listPendingJoinRequests(db: Db, groupId: string): JoinRequest[] {
-  return db.drizzle
+/** A page of pending join requests plus the §7.2 cursor pair. */
+export interface JoinRequestPage {
+  readonly items: JoinRequest[];
+  readonly page: KeysetPageInfo;
+}
+
+/**
+ * One §7.2 page of `groupId`'s pending join requests, ordered by
+ * `(requestedAt, id)`: newest first for `backward` (the default), oldest first
+ * for `forward`. Approved and denied requests are never listed.
+ */
+export function listPendingJoinRequestsPage(
+  db: Db,
+  groupId: string,
+  opts: KeysetPageOptions,
+): JoinRequestPage {
+  const query = keysetQuery(joinRequests.requestedAt, joinRequests.id, opts);
+  const rows = db.drizzle
     .select()
     .from(joinRequests)
-    .where(and(eq(joinRequests.groupId, groupId), eq(joinRequests.state, "pending")))
-    .orderBy(joinRequests.requestedAt)
-    .all()
-    .map(rowToJoinRequest);
+    .where(and(eq(joinRequests.groupId, groupId), eq(joinRequests.state, "pending"), query.where))
+    .orderBy(...query.orderBy)
+    .limit(query.fetch)
+    .all();
+  const { rows: pageRows, page } = keysetPage(rows, query, (r) => ({
+    t: r.requestedAt,
+    id: r.id,
+  }));
+  return { items: pageRows.map(rowToJoinRequest), page };
 }
 
 /** Mark `requestId` `approved`. Caller guarantees it exists + is pending. */

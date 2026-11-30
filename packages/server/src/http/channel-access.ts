@@ -14,7 +14,8 @@
  * channel but lacks a permission (`post:<type>`, `react`, `manage`, …).
  *
  * The channel-join alias (`POST …/channels/{id}/join`, §8.2) deliberately does
- * not use this gate: it answers as a group join.
+ * not use this gate: it never looks the channel up and answers exactly as a
+ * group join, so a hidden, foreign or missing channel id changes nothing.
  */
 import type { Db } from "../db/index.ts";
 import type { ChannelRow } from "../db/schema.ts";

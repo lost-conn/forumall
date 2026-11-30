@@ -9,8 +9,10 @@
  *                                      with its `token` (+ a shareable `link`).
  *                                      The only response that carries the
  *                                      token: only its digest is stored.
- *      - `GET    /invites`            (signed): list the group's invites
- *                                      (without tokens).
+ *      - `GET    /invites`            (signed): the group's invites (without
+ *                                      tokens) as a §7.2 page (`invites-page`),
+ *                                      by `createdAt` newest first for
+ *                                      `backward` (default), ties by id.
  *      - `DELETE /invites/{inviteId}` (signed): revoke → 204.
  *
  *  - {@link createInvitesRouter} is mounted at **`/api/invites`** and handles
@@ -39,6 +41,7 @@ import {
   GuestCreateRequestSchema,
   InviteCreateRequestSchema,
   type InviteCreateResponse,
+  InvitesPageSchema,
 } from "@forumall/shared";
 import { type Context, Hono } from "hono";
 
@@ -55,13 +58,14 @@ import {
   getInviteRow,
   isInviteExhausted,
   isInviteExpired,
-  listInvites,
+  listInvitesPage,
   rowToInvite,
 } from "../provider/invites.ts";
 import { addMember, getMemberRow } from "../provider/membership.ts";
 import { canActor, getMembership, isKnownRole, roleHoldsAll } from "../provider/permissions.ts";
 import { AppError } from "./errors.ts";
 import { admitJoiner } from "./guest-binding.ts";
+import { pageQuery } from "./page-query.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -186,7 +190,8 @@ export function createGroupInvitesRouter() {
       throw AppError.forbidden({ detail: "you may not view this group's invites" });
     }
 
-    return c.json({ items: listInvites(db, groupId) });
+    const page = listInvitesPage(db, groupId, pageQuery(c));
+    return c.json(InvitesPageSchema.parse(page));
   });
 
   // -- DELETE /api/groups/{groupId}/invites/{inviteId} (§5.6, signed) ------
