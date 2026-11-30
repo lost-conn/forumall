@@ -57,6 +57,7 @@ import {
 import { mentionedActors } from "../../lib/mentions.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../../lib/ofscp-ws.ts";
+import { optimisticId } from "../../lib/optimistic-id.ts";
 import type { ChatMessage } from "../../stores/chat.ts";
 import {
   addOptimistic,
@@ -380,7 +381,7 @@ export function sendMessage(args: SendArgs): string {
   const kind = type ?? "message";
   const clientMessageId = args.clientMessageId ?? newClientMessageId();
   addOptimistic(channelId, {
-    id: `optimistic:${clientMessageId}`,
+    id: optimisticId(clientMessageId),
     author,
     type: kind,
     content: { mime: mime ?? "text/plain", text },

@@ -15,6 +15,7 @@ import {
 } from "solid-js";
 import { fetchDmReplies } from "../../lib/dm-api.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
+import { isStoredId } from "../../lib/optimistic-id.ts";
 import { formatFullTime, formatTime } from "../../lib/time.ts";
 import { type DmMessage, dmReactionsFor, upsertDmMessage } from "../../stores/dms.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
@@ -50,6 +51,8 @@ export const DmMessageRow: Component<{
   const mine = () => m().mine === true || m().author === session.actor;
   const isDeleted = () => m().deletedAt !== undefined;
   const body = useParsedBody(m);
+  // A pending or failed send has no id yet that a request could name.
+  const stored = () => isStoredId(m().id);
   const [editing, setEditing] = createSignal(false);
   const [editText, setEditText] = createSignal("");
   const [editError, setEditError] = createSignal<string | null>(null);
@@ -333,11 +336,12 @@ export const DmMessageRow: Component<{
                 type="button"
                 class="btn-action"
                 data-testid="dm-reply-button"
+                disabled={!stored()}
                 onClick={() => props.onReply(m())}
               >
                 Reply
               </button>
-              <ReactionPicker onPick={toggleReaction} />
+              <ReactionPicker disabled={!stored()} onPick={toggleReaction} />
               <Show when={loadedReplies().length > 0}>
                 <button
                   type="button"
@@ -353,6 +357,7 @@ export const DmMessageRow: Component<{
                   type="button"
                   class="btn-action"
                   data-testid="dm-edit-message"
+                  disabled={!stored()}
                   onClick={startEdit}
                 >
                   Edit
@@ -361,6 +366,7 @@ export const DmMessageRow: Component<{
                   type="button"
                   class="btn-action-danger"
                   data-testid="dm-delete-message"
+                  disabled={!stored()}
                   onClick={doDelete}
                 >
                   Delete
