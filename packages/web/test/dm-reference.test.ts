@@ -66,7 +66,7 @@ describe("DM reply reference (§7.4)", () => {
       metadata: [],
     };
     const usable = { type: "reply", id: "msg_1", provider: "a.test" };
-    const served = [{ ...usable, id: "optimistic:x" }, { ...usable, provider: "A.TEST" }, usable];
+    const served = [{ ...usable, id: "optimistic:x" }, { ...usable, provider: "a.test." }, usable];
     for (const reference of served) {
       await putDmConversation(client, "dm_x", REMOTE, { ...message, reference });
     }

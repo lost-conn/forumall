@@ -234,7 +234,8 @@ export type { Reaction };
  * the message just sent as a non-authoritative preview. Makes conversations the
  * user started list on every device and fans `dm.conversation` to their other
  * connections. `lastMessage` is the counterparty's provider's answer; an unusable
- * `reference` in it would be refused, so it is left out. Best-effort: a failure only costs that convenience.
+ * `reference` in it would be refused, so it is left out. Best-effort: a failure
+ * only costs that convenience.
  */
 export async function putDmConversation(
   client: OfscpClient,

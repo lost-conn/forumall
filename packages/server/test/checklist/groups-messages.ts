@@ -129,6 +129,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/message-reference.test.ts",
       "packages/server/test/dm-replies.test.ts",
+      "packages/server/test/legacy-references.test.ts",
       "packages/server/test/channel-permissions.test.ts",
       "packages/shared/test/message-create-schema.test.ts",
     ],

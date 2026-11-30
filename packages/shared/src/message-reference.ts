@@ -1,13 +1,13 @@
-import {
-  type Message,
-  type MessageReference,
-  MessageReferenceSchema,
-} from "./schemas/messaging.ts";
 /**
  * Reading a message `reference` someone else wrote (§5.3, §7.2): one read back
  * from storage, or served by a peer. A create is checked strictly, but a stored
  * row may predate those checks and a peer may have none.
  */
+import {
+  type Message,
+  type MessageReference,
+  MessageReferenceSchema,
+} from "./schemas/messaging.ts";
 import { isCanonicalAuthority } from "./signing.ts";
 
 /**

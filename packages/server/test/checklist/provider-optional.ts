@@ -122,6 +122,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     level: "provider-may",
     covers: [
       "packages/server/test/dm-replies.test.ts",
+      "packages/server/test/legacy-references.test.ts",
       "packages/server/test/dm-reactions.test.ts",
     ],
     status: "covered",
