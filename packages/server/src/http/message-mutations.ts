@@ -28,7 +28,7 @@
  * `provider/messages.ts` store) or `{ error }` carrying the right status/code so
  * the WS path can build an `error` event and the REST path an {@link AppError}.
  */
-import type { ChannelPermissions } from "@forumall/shared";
+import type { ChannelPermissions, MessageReference } from "@forumall/shared";
 
 import type { Db } from "../db/index.ts";
 import type { ChannelRow, MessageRow } from "../db/schema.ts";
@@ -46,6 +46,7 @@ import {
   isReplyRestricted,
   replyOnlyToTypes,
 } from "../provider/permissions.ts";
+import { resolveHoldingProvider } from "../provider/reference-provider.ts";
 import { CHANNEL_NOT_FOUND } from "./channel-access.ts";
 import type { RegistryErrorCode } from "./errors.ts";
 
@@ -259,20 +260,39 @@ export function authorizePostAccess(
 
 /**
  * Step 5 of a create (§7.1), for a new message only: a supplied `reference` must
- * be a reply (`type: "reply"`) whose `id` is a message in the same channel
- * (§7.2) — else `bad_request` (400) — and, for a reply-restricted actor with a
- * `replyOnlyTo` list, the parent's `type` must be listed — else `forbidden`
- * (403). Returns `null` when the reply target is acceptable (or there is none).
+ * be a reply (`type: "reply"`) whose `provider`, if present, is a canonical
+ * authority (§2.2) naming this, the channel's own, provider, and whose `id` is
+ * a message in the same channel (§7.2) — else `bad_request` (400) — and, for a
+ * reply-restricted actor with a `replyOnlyTo` list, the parent's `type` must be
+ * listed — else `forbidden` (403). Returns `null` when the reply target is
+ * acceptable (or there is none). `ownAuthority` is this provider's canonical
+ * authority.
  */
 export function authorizeReplyTarget(
   db: Db,
   channelId: string,
   grant: PostGrant,
-  reference: { readonly type: string; readonly id: string } | undefined,
+  reference: MessageReference | undefined,
+  ownAuthority: string,
 ): MutationError | null {
   if (!reference) return null;
   if (reference.type !== "reply") {
     return { code: "bad_request", message: 'a message reference must have type "reply"' };
+  }
+  // Every message of a channel is held by the channel's provider, so a reply's
+  // `provider` may only name it, or be absent, which means the same (§7.2).
+  const holder = resolveHoldingProvider(reference.provider, ownAuthority);
+  if (holder.kind === "non_canonical") {
+    return {
+      code: "bad_request",
+      message: "reference.provider must be a canonical provider authority (OFSCP §2.2)",
+    };
+  }
+  if (holder.kind === "other") {
+    return {
+      code: "bad_request",
+      message: "a channel reply's reference.provider must name the channel's own provider",
+    };
   }
   const parent: MessageRow | null = getMessageRow(db, channelId, reference.id);
   if (!parent) {

@@ -2,6 +2,8 @@
  * Migrations for channel messages, reactions, media and read markers. The run order is the
  * `migrations` list in `../migrate.ts`; never edit or rename a shipped one.
  */
+import { canonicalAuthority, isCanonicalAuthority } from "@forumall/shared";
+
 import type { Migration } from "../migration-types.ts";
 
 export const m0010Messages: Migration = {
@@ -267,5 +269,119 @@ export const m0042MessagesEditUntilNullable: Migration = {
     sqlite.exec(
       "CREATE INDEX idx_messages_channel_reply_to ON messages (channel_id, reply_to, seq);",
     );
+  },
+};
+
+/**
+ * 0045: whether a stored reference is one §5.3 allows: a `type`, a local id
+ * (§2.2) and, if present, a canonical `provider`. The patterns are written out
+ * so the migration does not change with the live schemas.
+ */
+function isValidReference0045(value: unknown): boolean {
+  const { type, id, provider } = asObject0045(value) ?? {};
+  return (
+    typeof type === "string" &&
+    type !== "" &&
+    typeof id === "string" &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(id) &&
+    (provider === undefined ||
+      (typeof provider === "string" &&
+        /^[a-z0-9.-]+(:[0-9]{1,5})?$/.test(provider) &&
+        isCanonicalAuthority(provider)))
+  );
+}
+
+/**
+ * 0045: `value` as a valid reference ({@link isValidReference0045}), or
+ * `undefined` if it cannot be made one. A `provider` that is another spelling of
+ * a canonical authority becomes that authority (§2.2); a null one is removed, as
+ * null says the same as absent. A valid reference is returned as it is (the same
+ * object), so a caller can tell whether anything was converted.
+ */
+function convertReference0045(value: unknown): Record<string, unknown> | undefined {
+  const reference = asObject0045(value);
+  if (reference === undefined) return undefined;
+  if (isValidReference0045(reference)) return reference;
+  const { provider, ...local } = reference;
+  const converted =
+    provider === null
+      ? local
+      : typeof provider === "string"
+        ? { ...reference, provider: canonicalAuthority(provider) }
+        : reference;
+  return isValidReference0045(converted) ? converted : undefined;
+}
+
+function asObject0045(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function parseObject0045(json: string): Record<string, unknown> | undefined {
+  try {
+    return asObject0045(JSON.parse(json));
+  } catch {
+    return undefined;
+  }
+}
+
+export const m0045MessageReferences: Migration = {
+  // Creates used to accept any non-empty `reference.id` and did not look at
+  // `reference.provider`, so stored references may violate §5.3 (e.g. the web
+  // client's unsent `optimistic:…` id as a DM reply's parent). One whose only
+  // fault is its provider's spelling, or a null provider, is converted. Any other
+  // names no message, so it is removed from the message or cached pointer
+  // preview that carries it. In a channel the provider was always this one
+  // (§7.2) whatever a row says, so there the `provider` is removed in any
+  // spelling, and the reply keeps its parent.
+  id: "0045_message_references",
+  up: (sqlite) => {
+    const setMessage = sqlite.prepare("UPDATE messages SET reference = ? WHERE rowid = ?");
+    const clearMessage = sqlite.prepare(
+      "UPDATE messages SET reference = NULL, reply_to = NULL WHERE rowid = ?",
+    );
+    const messages = sqlite
+      .query<{ row: number; reference: string }, []>(
+        "SELECT rowid AS row, reference FROM messages WHERE reference IS NOT NULL",
+      )
+      .all();
+    for (const { row, reference } of messages) {
+      const { provider, ...local } = parseObject0045(reference) ?? {};
+      if (!isValidReference0045(local)) clearMessage.run(row);
+      else if (provider !== undefined) setMessage.run(JSON.stringify(local), row);
+    }
+
+    const setDm = sqlite.prepare("UPDATE dm_messages SET reference = ? WHERE rowid = ?");
+    const dms = sqlite
+      .query<{ row: number; reference: string }, []>(
+        "SELECT rowid AS row, reference FROM dm_messages WHERE reference IS NOT NULL",
+      )
+      .all();
+    for (const { row, reference } of dms) {
+      const stored = parseObject0045(reference);
+      const converted = convertReference0045(stored);
+      if (converted === undefined) setDm.run(null, row);
+      else if (converted !== stored) setDm.run(JSON.stringify(converted), row);
+    }
+
+    const setPointer = sqlite.prepare(
+      "UPDATE dm_conversations SET last_sent_message = ? WHERE rowid = ?",
+    );
+    const pointers = sqlite
+      .query<{ row: number; message: string }, []>(
+        `SELECT rowid AS row, last_sent_message AS message FROM dm_conversations
+          WHERE last_sent_message IS NOT NULL`,
+      )
+      .all();
+    for (const { row, message } of pointers) {
+      const { reference, ...rest } = parseObject0045(message) ?? {};
+      if (reference === undefined) continue;
+      const converted = convertReference0045(reference);
+      if (converted === undefined) setPointer.run(JSON.stringify(rest), row);
+      else if (converted !== reference) {
+        setPointer.run(JSON.stringify({ ...rest, reference: converted }), row);
+      }
+    }
   },
 };

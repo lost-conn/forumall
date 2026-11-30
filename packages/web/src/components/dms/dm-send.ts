@@ -42,7 +42,7 @@ export interface SendDmArgs {
   /** Media attachments to send with the message (parity with channel sends). */
   attachments?: Attachment[];
   /** §5.3 reply pointer to the message being replied to. */
-  reference?: { type: string; id: string };
+  reference?: { type: string; id: string; provider?: string };
   /**
    * Re-send under an EXISTING idempotency key instead of minting a fresh one —
    * how {@link retrySendDm} makes a retry safe. Omitted for a first send.
