@@ -2,7 +2,8 @@
  * Message `reference`s read back from storage. One row stored before creates
  * were checked strictly (or restored from such a backup) must not make the reads
  * around it fail, and must not be served in a form §5.3 forbids: an unusable
- * reference is read as absent. Migration 0045 removes the ones already stored.
+ * reference is read as absent. Migration 0045 converts (a provider's spelling, a
+ * null provider) or removes the ones already stored.
  */
 import { type MessageReference, readMessageReference } from "@forumall/shared";
 

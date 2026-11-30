@@ -2,7 +2,7 @@
  * Migrations for channel messages, reactions, media and read markers. The run order is the
  * `migrations` list in `../migrate.ts`; never edit or rename a shipped one.
  */
-import { isCanonicalAuthority } from "@forumall/shared";
+import { canonicalAuthority, isCanonicalAuthority } from "@forumall/shared";
 
 import type { Migration } from "../migration-types.ts";
 
@@ -291,6 +291,27 @@ function isValidReference0045(value: unknown): boolean {
   );
 }
 
+/**
+ * 0045: `value` as a valid reference ({@link isValidReference0045}), or
+ * `undefined` if it cannot be made one. A `provider` that is another spelling of
+ * a canonical authority becomes that authority (§2.2); a null one is removed, as
+ * null says the same as absent. A valid reference is returned as it is (the same
+ * object), so a caller can tell whether anything was converted.
+ */
+function convertReference0045(value: unknown): Record<string, unknown> | undefined {
+  const reference = asObject0045(value);
+  if (reference === undefined) return undefined;
+  if (isValidReference0045(reference)) return reference;
+  const { provider, ...local } = reference;
+  const converted =
+    provider === null
+      ? local
+      : typeof provider === "string"
+        ? { ...reference, provider: canonicalAuthority(provider) }
+        : reference;
+  return isValidReference0045(converted) ? converted : undefined;
+}
+
 function asObject0045(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null
     ? (value as Record<string, unknown>)
@@ -308,11 +329,12 @@ function parseObject0045(json: string): Record<string, unknown> | undefined {
 export const m0045MessageReferences: Migration = {
   // Creates used to accept any non-empty `reference.id` and did not look at
   // `reference.provider`, so stored references may violate §5.3 (e.g. the web
-  // client's unsent `optimistic:…` id as a DM reply's parent). Such a reference
+  // client's unsent `optimistic:…` id as a DM reply's parent). One whose only
+  // fault is its provider's spelling, or a null provider, is converted. Any other
   // names no message, so it is removed from the message or cached pointer
   // preview that carries it. In a channel the provider was always this one
-  // (§7.2) whatever a row says, so there only the `provider` is removed, and
-  // the reply keeps its parent.
+  // (§7.2) whatever a row says, so there the `provider` is removed in any
+  // spelling, and the reply keeps its parent.
   id: "0045_message_references",
   up: (sqlite) => {
     const setMessage = sqlite.prepare("UPDATE messages SET reference = ? WHERE rowid = ?");
@@ -330,14 +352,17 @@ export const m0045MessageReferences: Migration = {
       else if (provider !== undefined) setMessage.run(JSON.stringify(local), row);
     }
 
-    const clearDm = sqlite.prepare("UPDATE dm_messages SET reference = NULL WHERE rowid = ?");
+    const setDm = sqlite.prepare("UPDATE dm_messages SET reference = ? WHERE rowid = ?");
     const dms = sqlite
       .query<{ row: number; reference: string }, []>(
         "SELECT rowid AS row, reference FROM dm_messages WHERE reference IS NOT NULL",
       )
       .all();
     for (const { row, reference } of dms) {
-      if (!isValidReference0045(parseObject0045(reference))) clearDm.run(row);
+      const stored = parseObject0045(reference);
+      const converted = convertReference0045(stored);
+      if (converted === undefined) setDm.run(null, row);
+      else if (converted !== stored) setDm.run(JSON.stringify(converted), row);
     }
 
     const setPointer = sqlite.prepare(
@@ -351,8 +376,11 @@ export const m0045MessageReferences: Migration = {
       .all();
     for (const { row, message } of pointers) {
       const { reference, ...rest } = parseObject0045(message) ?? {};
-      if (reference !== undefined && !isValidReference0045(reference)) {
-        setPointer.run(JSON.stringify(rest), row);
+      if (reference === undefined) continue;
+      const converted = convertReference0045(reference);
+      if (converted === undefined) setPointer.run(JSON.stringify(rest), row);
+      else if (converted !== reference) {
+        setPointer.run(JSON.stringify({ ...rest, reference: converted }), row);
       }
     }
   },

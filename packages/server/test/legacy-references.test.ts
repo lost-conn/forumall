@@ -3,7 +3,8 @@
  * (the web client's unsent `optimistic:…` parent), a bad `provider`, or no JSON
  * object at all. Every read of such a row — and of the rows around it — works and
  * serves the message without the reference, so no answer violates the schema;
- * migration 0045 removes them from storage. A create is still checked strictly.
+ * migration 0045 converts those only their `provider`'s spelling (or a null one)
+ * makes unusable, and removes the rest from storage. A create is still checked strictly.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -27,16 +28,46 @@ import {
 
 const MIGRATION = "0045_message_references";
 
-/** Stored `reference` column values no create accepts. */
-const BAD: [name: string, json: string][] = [
-  ["an optimistic id", JSON.stringify({ type: "reply", id: "optimistic:cmsg_1" })],
-  ["an overlong id", JSON.stringify({ type: "reply", id: "x".repeat(129) })],
-  ["no id", JSON.stringify({ type: "reply" })],
-  ["a URL provider", JSON.stringify({ type: "reply", id: "msg_1", provider: "https://b.test" })],
-  ["a non-canonical provider", JSON.stringify({ type: "reply", id: "msg_1", provider: "b.test." })],
-  ["a non-string provider", JSON.stringify({ type: "reply", id: "msg_1", provider: 7 })],
-  ["a non-object", '"msg_1"'],
-  ["no JSON", "{"],
+const reply = { type: "reply", id: "msg_1" };
+const named = (provider: unknown, extra: object = {}) =>
+  JSON.stringify({ ...reply, provider, ...extra });
+
+/**
+ * Stored `reference` column values no create accepts, and what migration 0045
+ * makes of each in a DM or a pointer (`null`: it is removed).
+ */
+const BAD: [name: string, json: string, migrated: object | null][] = [
+  ["an optimistic id", JSON.stringify({ type: "reply", id: "optimistic:cmsg_1" }), null],
+  ["an overlong id", JSON.stringify({ type: "reply", id: "x".repeat(129) }), null],
+  ["no id", JSON.stringify({ type: "reply" }), null],
+  [
+    "a URL provider",
+    JSON.stringify({ type: "reply", id: "msg_1", provider: "https://b.test" }),
+    null,
+  ],
+  ["an uppercase provider", named("B.TEST"), { ...reply, provider: "b.test" }],
+  ["a default-port provider", named("b.test:443"), { ...reply, provider: "b.test" }],
+  ["a trailing-dot provider", named("b.test."), { ...reply, provider: "b.test" }],
+  [
+    "a provider misspelt in every way, beside another field",
+    named(" B.Test.:08443 ", { note: "n" }),
+    { ...reply, provider: "b.test:8443", note: "n" },
+  ],
+  ["this provider misspelt", named("PROVIDERA.TEST"), { ...reply, provider: "providera.test" }],
+  ["a null provider", named(null, { note: "n" }), { ...reply, note: "n" }],
+  ["an empty provider", named(""), null],
+  ["an unparseable provider", named("B.TEST:65536"), null],
+  ["an IPv6 provider", named("[::1]:443"), null],
+  ["a misspelt provider and a bad id", named("B.TEST", { id: "optimistic:cmsg_1" }), null],
+  ["a null provider and a bad id", named(null, { id: "optimistic:cmsg_1" }), null],
+  ["no type", JSON.stringify({ id: "msg_1" }), null],
+  ["an empty type", JSON.stringify({ type: "", id: "msg_1" }), null],
+  ["a non-string type", JSON.stringify({ type: 7, id: "msg_1" }), null],
+  ["a list", "[]", null],
+  ["null", "null", null],
+  ["a non-string provider", JSON.stringify({ type: "reply", id: "msg_1", provider: 7 }), null],
+  ["a non-object", '"msg_1"', null],
+  ["no JSON", "{", null],
 ];
 
 /** The JSON value in `column`; a column that holds no JSON stands for that string. */
@@ -155,7 +186,7 @@ function upgrade(b: Booted): void {
   expect(migrate(b.db)).toEqual([MIGRATION]);
 }
 
-describe.each(BAD)("a stored reference with %s", (_name, reference) => {
+describe.each(BAD)("a stored reference with %s", (_name, reference, migrated) => {
   test("DM: every read, echo and event serves the message without it", async () => {
     const { b, alice, bob, dmId, parent, good, bad } = await dmWithLegacyReply(reference);
     for (const who of [alice, bob]) {
@@ -246,19 +277,61 @@ describe.each(BAD)("a stored reference with %s", (_name, reference) => {
     const row = b.db.sqlite
       .query<{ m: string }, []>("SELECT last_sent_message AS m FROM dm_conversations")
       .get();
-    expect(JSON.parse(row?.m ?? "null")).toEqual(lastMessage);
+    const expected = migrated ? { ...lastMessage, reference: migrated } : lastMessage;
+    expect(JSON.parse(row?.m ?? "null")).toEqual(expected);
+    expect<unknown>(await listed()).toEqual(expected);
   });
 
-  test("migration 0045 removes it from a DM and leaves a valid one alone", async () => {
+  test("migration 0045 converts or removes it in a DM and leaves a valid one alone", async () => {
     const { b, good, bad, parent } = await dmWithLegacyReply(reference);
     upgrade(b);
-    expect(dmReference(b, bad.id)).toBeNull();
+    expect(JSON.parse(dmReference(b, bad.id) ?? "null")).toEqual(migrated);
     expect(JSON.parse(dmReference(b, good.id) ?? "null")).toEqual({
       type: "reply",
       id: parent.id,
     });
   });
+
+  test("migration 0045 changes no other column, and nothing when run again", async () => {
+    const { b, bad } = await dmWithLegacyReply(reference);
+    setPreview(b, JSON.stringify({ id: "msg_2", reference: columnValue(reference) }));
+    const before = tables(b);
+    upgrade(b);
+    const once = tables(b);
+    const parsed = {
+      dms: once.dms.map((row) =>
+        row.id === bad.id ? { ...row, reference: JSON.parse(String(row.reference)) } : row,
+      ),
+      pointers: once.pointers.map((row) => ({
+        ...row,
+        last_sent_message: JSON.parse(String(row.last_sent_message)),
+      })),
+    };
+    const preview = { id: "msg_2", ...(migrated ? { reference: migrated } : {}) };
+    expect(parsed).toEqual({
+      dms: before.dms.map((row) => (row.id === bad.id ? { ...row, reference: migrated } : row)),
+      pointers: before.pointers.map((row) => ({ ...row, last_sent_message: preview })),
+    });
+    upgrade(b);
+    expect(tables(b)).toEqual(once);
+  });
 });
+
+/** Store `preview` as every conversation pointer's cached message. */
+function setPreview(b: Booted, preview: string): void {
+  b.db.sqlite.query("UPDATE dm_conversations SET last_sent_message = ?").run(preview);
+}
+
+/** Every column of every stored DM and conversation pointer. */
+function tables(b: Booted) {
+  type Row = Record<string, unknown>;
+  const all = (table: string) =>
+    b.db.sqlite.query<Row, []>(`SELECT * FROM ${table} ORDER BY rowid`).all();
+  const rows = { dms: all("dm_messages"), pointers: all("dm_conversations") };
+  expect(rows.dms.length).toBeGreaterThan(0);
+  expect(rows.pointers.length).toBeGreaterThan(0);
+  return rows;
+}
 
 /** The `reference` column of a stored DM. */
 function dmReference(b: Booted, id: string): string | null | undefined {
@@ -295,6 +368,37 @@ describe("migration 0045", () => {
     });
     const page = await json<Page>(await signedReq(b, alice, "GET", path));
     expect(page.items.find((m) => m.id === bad.id)?.reference).toEqual(reference);
+  });
+
+  test("channel: a bad type is removed, with its reply_to", async () => {
+    for (const type of [undefined, "", 7]) {
+      const { b, bad } = await channelWithLegacyReply((id) => JSON.stringify({ type, id }));
+      upgrade(b);
+      expect(channelRow(b, bad.id)).toEqual({ reference: null, reply_to: null });
+    }
+  });
+
+  test("channel: a provider in any spelling, or null, is removed and the rest kept", async () => {
+    for (const provider of ["B.TEST", "providera.test.", null]) {
+      const { b, bad, parent } = await channelWithLegacyReply((id) =>
+        JSON.stringify({ type: "reply", id, provider, note: "n" }),
+      );
+      upgrade(b);
+      expect(channelRow(b, bad.id)).toEqual({
+        reference: JSON.stringify({ type: "reply", id: parent.id, note: "n" }),
+        reply_to: parent.id,
+      });
+    }
+  });
+
+  test("a cached pointer that is unparseable or has no reference is left as stored", async () => {
+    const { b } = await dmWithLegacyReply("{");
+    for (const stored of ["{", "", "null", "7", '"msg_1"', "[]", '{ "id": "msg_2" }']) {
+      setPreview(b, stored);
+      const before = tables(b).pointers;
+      upgrade(b);
+      expect(tables(b).pointers).toEqual(before);
+    }
   });
 
   test("a valid DM or pointer reference naming a provider is kept, this provider's own included", async () => {

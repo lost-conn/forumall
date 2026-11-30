@@ -365,12 +365,16 @@ describe("a conversation pointer's lastMessage.reference (§7.4)", () => {
   /** alice on a; `put` records a pointer to her message, held by bob's provider b. */
   async function pointer(fed: Federation) {
     const alice = await registerOn(fed.a, "alice");
-    const put = (reference: unknown, counterparty = `bob@${fed.b.domain}`) =>
+    const put = (
+      reference: unknown,
+      counterparty = `bob@${fed.b.domain}`,
+      author: string = alice.actor,
+    ) =>
       signedTo(fed.a, alice, "PUT", `/api/me/dms/${deriveDmId(alice.actor, counterparty)}`, {
         with: counterparty,
         lastMessage: {
           id: "msg_1",
-          author: alice.actor,
+          author,
           type: "message",
           content: { mime: "text/plain", text: "hi" },
           attachments: [],
@@ -431,6 +435,15 @@ describe("a conversation pointer's lastMessage.reference (§7.4)", () => {
     const { put } = await pointer(fed);
     const eve = "eve@denied.test";
     expect(await refusal(await put({ ...reply, provider: "b.test." }, eve))).toEqual(badRequest);
+    expect((await put(reply, eve)).status).toBe(403);
+  });
+
+  test("the 400 for another author's message comes before the federation policy's 403", async () => {
+    const fed = startFederation(tmp, { envA: { FEDERATION_DENY: "denied.test" } });
+    open.push(fed);
+    const { put } = await pointer(fed);
+    const eve = "eve@denied.test";
+    expect(await refusal(await put(reply, eve, eve))).toEqual(badRequest);
     expect((await put(reply, eve)).status).toBe(403);
   });
 });
