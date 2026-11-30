@@ -54,18 +54,22 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "The listing pages by the total order (`joinedAt`, `user`); `membership-listing.test.ts` pages through it while members join, leave and change role between pages. A forged cursor reads as the first page (`provider/cursor.ts` validates the decoded position).",
   },
   {
-    item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
+    item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; under the `request` policy, check a JSON `join` body against `join-create-request.json` (absent, empty and `{}` valid; a `null` `message` invalid) and answer a mismatch, or a `message` over any provider maximum, with `400` `bad_request`, and ignore a JSON body on any other join; answer a non-empty non-JSON `join` body with `400` on every join; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
     level: "provider-must",
     covers: [
+      "packages/server/test/join-body.test.ts",
       "packages/server/test/membership.test.ts",
       "packages/server/test/membership-rules.test.ts",
     ],
     status: "covered",
+    context:
+      "Forumall sets no maximum `message` length, so the provider-maximum clause has nothing to check.",
   },
   {
-    item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
+    item: "List only `pending` join requests, paginated per §7.2 and ordered by `requestedAt` then `id`, newest first by default (`join-requests-page.json`); gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
     level: "provider-must",
     covers: [
+      "packages/server/test/group-listings.test.ts",
       "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/membership-requests.test.ts",
       "packages/server/test/membership-rules.test.ts",
@@ -81,7 +85,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "On invite creation, reject a `role` that is `owner` or neither canonical nor in the group's `roles`, and a `channelId` that is not a channel of the group, with `400`, and an invite whose role holds a permission the creator lacks with `403`; return the invite's `token` in the `201` (it may be omitted elsewhere, including the invite listing), mint tokens with at least 128 bits of entropy from a cryptographically secure random source, and store them so that a database leak does not reveal them, e.g. as a SHA-256 digest looked up by digesting the presented token; send `Referrer-Policy: no-referrer` from any join-link page and do not log tokens (§5.6)",
+    item: "On invite creation, reject a `role` that is `owner` or neither canonical nor in the group's `roles`, and a `channelId` that is not a channel of the group, with `400`, and an invite whose role holds a permission the creator lacks with `403`; return the invite's `token` in the `201` (it may be omitted elsewhere, including the invite listing, which is paginated per §7.2 and ordered by `createdAt` then `id`, newest first by default, `invites-page.json`), mint tokens with at least 128 bits of entropy from a cryptographically secure random source, and store them so that a database leak does not reveal them, e.g. as a SHA-256 digest looked up by digesting the presented token; send `Referrer-Policy: no-referrer` from any join-link page and do not log tokens (§5.6)",
     level: "provider-must",
     covers: [
       "packages/server/test/conformance.test.ts",
