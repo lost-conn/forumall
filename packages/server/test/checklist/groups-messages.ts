@@ -39,7 +39,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "A nickname's 64-character limit counts code points (JSON Schema's string length), so 64 emoji fit. `member.updated` goes to the group's channel subscribers and the member's own connections, local or remote over direct-WS (`federation-realtime-access.test.ts`), one frame per connection; a non-member subscriber gets it only when `GET …/members` would list the member to it (the same `memberListVisibleTo` predicate; membership hiding is not implemented, so that is any reader of a public/discoverable group, `ws-hub-audience.test.ts`); join, leave, kick and an unchanged nickname emit none.",
+      "A nickname's 64-character limit counts code points (JSON Schema's string length), so 64 emoji fit. `member.updated` goes to the group's channel subscribers and the member's own connections, local or remote over direct-WS (`federation-realtime-access.test.ts`), one frame per connection; a non-member subscriber gets it only when `GET …/members` would list the member to it (the same `memberListVisibleTo` predicate; membership hiding is not implemented, so that is any reader of a public/discoverable group; the hub's filter in `ws-hub-audience.test.ts`, its wiring in `member-updated.test.ts`); join, leave, kick and an unchanged nickname emit none.",
   },
   {
     item: "List the owner among the members with role `owner`, keep `joinedAt` across role changes and ownership transfers, and keep the member list's order stable for cursor paging (§5.7)",
