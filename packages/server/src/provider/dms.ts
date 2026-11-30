@@ -31,6 +31,7 @@ import {
   canonicalActor,
   deriveDmId,
   rfc3339Timestamp,
+  withReadableReference,
 } from "@forumall/shared";
 import { and, eq, sql } from "drizzle-orm";
 
@@ -44,6 +45,7 @@ import {
   messages,
 } from "../db/schema.ts";
 import { encodeMessageCursor } from "./messages.ts";
+import { storedReference } from "./stored-reference.ts";
 
 /** `id` prefix per the §5.3 wire examples (`msg_…`). */
 const MESSAGE_ID_PREFIX = "msg_";
@@ -82,7 +84,7 @@ function mintMessageId(): string {
 export function rowToDmMessage(row: DmMessageRow): Message {
   const content = JSON.parse(row.content) as Content;
   const attachments = JSON.parse(row.attachments) as Attachment[];
-  const reference = row.reference ? (JSON.parse(row.reference) as MessageReference) : undefined;
+  const reference = storedReference(row.reference);
   const tags = JSON.parse(row.tags) as string[];
   const mentions = row.mentions != null ? (JSON.parse(row.mentions) as string[]) : undefined;
   return MessageSchema.parse({
@@ -487,7 +489,8 @@ function conversationItem(db: Db, row: DmConversationRow) {
 function parseCachedMessage(json: string | null | undefined): Message | undefined {
   if (!json) return undefined;
   try {
-    return JSON.parse(json) as Message;
+    const message = JSON.parse(json) as Message | null;
+    return message ? withReadableReference(message) : undefined;
   } catch {
     return undefined;
   }

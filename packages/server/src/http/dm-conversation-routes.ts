@@ -12,7 +12,7 @@ import {
 import { Hono } from "hono";
 import { listDmConversations, upsertDmPointer } from "../provider/dms.ts";
 import { isProviderAllowed } from "../provider/federation/policy.ts";
-import { assertCanonicalActorField } from "./canonical-fields.ts";
+import { assertCanonicalActorField, assertCanonicalAuthorityField } from "./canonical-fields.ts";
 import { publishDmConversation, wireConversation } from "./dm-events.ts";
 import { pageQuery, requireParam } from "./dm-request.ts";
 import { AppError } from "./errors.ts";
@@ -79,18 +79,26 @@ export function createMeDmsRouter() {
         detail: "{dmId} does not match a conversation between the caller and `with`",
       });
     }
+    // The cached preview must be a message the CALLER sent in this conversation.
+    if (lastMessage !== undefined && lastMessage.author !== actor.actor) {
+      throw AppError.badRequest({ detail: "`lastMessage` must be authored by the caller" });
+    }
+    // Its `reference` is relative to the counterparty's provider, which holds the
+    // message (§7.4), so a `provider` naming THIS provider is not redundant: it
+    // is stored and served as given. Only its spelling is checked (§2.2).
+    const holder = lastMessage?.reference?.provider;
+    if (holder !== undefined) {
+      assertCanonicalAuthorityField(holder, "lastMessage.reference.provider");
+    }
     // A pointer row makes this provider send provider-signed requests to the
     // counterparty's host (reaction/edit/delete forwards), so it must obey the
-    // same federation policy as an inbound remote sender (§8).
+    // same federation policy as an inbound remote sender (§8),
+    // checked after every 400 (§7.4).
     if (
       withDomain !== canonicalAuthority(config.domain) &&
       !isProviderAllowed(config, withDomain)
     ) {
       throw AppError.forbidden({ detail: "federation with that provider is not allowed" });
-    }
-    // The cached preview must be a message the CALLER sent in this conversation.
-    if (lastMessage !== undefined && lastMessage.author !== actor.actor) {
-      throw AppError.badRequest({ detail: "`lastMessage` must be authored by the caller" });
     }
 
     const handle = requireLocalHandle(c);

@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Message, MessagesPageSchema, deriveDmId } from "@forumall/shared";
 
-import { type FedUser, registerOn, signedTo } from "./helpers/federation-users.ts";
+import { type FedUser, connectTo, registerOn, signedTo } from "./helpers/federation-users.ts";
 import { type Federation, type Provider, startFederation } from "./helpers/two-provider.ts";
 
 let tmp: string;
@@ -211,6 +211,23 @@ describe("DM reply checks at the receiving provider (§7.4)", () => {
     expect(retry.status).toBe(200);
     expect(((await retry.json()) as Message).id).toBe(first.id);
   });
+
+  test("a retry after the stored parent was removed still gets the stored message", async () => {
+    const { a } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(a, "bob");
+
+    const parent = await sent(a, alice, bob, "parent");
+    const reference = { type: "reply", id: parent.id };
+    const first = await sent(a, alice, bob, "reply", reference);
+    a.db.sqlite.query("DELETE FROM dm_messages WHERE id = ?").run(parent.id);
+
+    const retry = await sendDm(a, alice, bob, "reply", reference);
+    expect(retry.status).toBe(200);
+    expect((await retry.json()) as Message).toMatchObject({ id: first.id, reference });
+    // A new reply to it is refused: the parent really is gone.
+    expect(await refusal(await sendDm(a, alice, bob, "new", reference))).toEqual(badRequest);
+  });
 });
 
 describe("DM reply listing with its provider parameter (§7.4)", () => {
@@ -252,6 +269,75 @@ describe("DM reply listing with its provider parameter (§7.4)", () => {
     }
   });
 
+  test("only references of type reply are listed", async () => {
+    const { a, b } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    const parent = await sent(b, alice, bob, "parent");
+    for (const provider of [b.domain, a.domain]) {
+      const link = { id: parent.id, provider };
+      const reply = await sent(b, alice, bob, `r-${provider}`, { type: "reply", ...link });
+      // Not a reply, though it refers to the same message.
+      await sent(b, alice, bob, `f-${provider}`, { type: "forward", ...link });
+      expect(
+        await replyIds(await listReplies(b, bob, dmId, parent.id, `?provider=${provider}`)),
+      ).toEqual([reply.id]);
+    }
+  });
+
+  test("cursor paging stays within one (provider, id), others interleaved", async () => {
+    const { a, b } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    const parent = await sent(b, alice, bob, "parent");
+    const other = await sent(b, alice, bob, "other");
+
+    const local: string[] = [];
+    const remote: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const reply = (name: string, id: string, provider?: string) =>
+        sent(b, alice, bob, `${name}-${i}`, {
+          type: "reply",
+          id,
+          ...(provider !== undefined ? { provider } : {}),
+        });
+      local.push((await reply("local", parent.id, i % 2 === 0 ? undefined : b.domain)).id);
+      await reply("other-local", other.id);
+      remote.push((await reply("remote", parent.id, a.domain)).id);
+      await reply("other-remote", other.id, a.domain);
+    }
+
+    const pagesOf = async (provider: string, direction: string): Promise<string[][]> => {
+      const pages: string[][] = [];
+      let cursor: string | undefined;
+      do {
+        const query = new URLSearchParams({ provider, direction, limit: "2" });
+        if (cursor !== undefined) query.set("cursor", cursor);
+        const res = await listReplies(b, bob, dmId, parent.id, `?${query}`);
+        expect(res.status).toBe(200);
+        const page = MessagesPageSchema.parse(await res.json());
+        pages.push(page.items.map((m) => m.id));
+        cursor = page.page.nextCursor;
+      } while (cursor !== undefined && pages.length < 10);
+      return pages;
+    };
+    for (const [provider, ids] of [
+      [b.domain, local],
+      [a.domain, remote],
+    ] as const) {
+      for (const direction of ["forward", "backward"]) {
+        const all = direction === "forward" ? ids : ids.toReversed();
+        expect(await pagesOf(provider, direction)).toEqual([
+          all.slice(0, 2),
+          all.slice(2, 4),
+          all.slice(4),
+        ]);
+      }
+    }
+  });
+
   test("a non-canonical provider is a 400; a non-participant is a 404 first", async () => {
     const { a } = boot();
     const alice = await registerOn(a, "alice");
@@ -272,5 +358,79 @@ describe("DM reply listing with its provider parameter (§7.4)", () => {
       `?provider=${encodeURIComponent("B.TEST")}`,
     );
     expect(stranger.status).toBe(404);
+  });
+});
+
+describe("a conversation pointer's lastMessage.reference (§7.4)", () => {
+  /** alice on a; `put` records a pointer to her message, held by bob's provider b. */
+  async function pointer(fed: Federation) {
+    const alice = await registerOn(fed.a, "alice");
+    const put = (reference: unknown, counterparty = `bob@${fed.b.domain}`) =>
+      signedTo(fed.a, alice, "PUT", `/api/me/dms/${deriveDmId(alice.actor, counterparty)}`, {
+        with: counterparty,
+        lastMessage: {
+          id: "msg_1",
+          author: alice.actor,
+          type: "message",
+          content: { mime: "text/plain", text: "hi" },
+          attachments: [],
+          createdAt: "2026-01-05T18:42:00Z",
+          metadata: [],
+          reference,
+        },
+      });
+    return { alice, put };
+  }
+  const reply = { type: "reply", id: "msg_0" };
+
+  test("any canonical provider is stored and served as given, this provider's own included", async () => {
+    const fed = boot();
+    const { alice, put } = await pointer(fed);
+    const ws = await connectTo(fed.a, alice);
+    // The message is held on b: naming a says a holds the parent, an absent
+    // provider says b does, so neither may be served as the other.
+    for (const reference of [
+      { ...reply, provider: fed.a.domain },
+      { ...reply, provider: fed.b.domain },
+      { ...reply, provider: "c.test:8443" },
+      reply,
+    ]) {
+      const res = await put(reference);
+      expect(res.status).toBe(200);
+      const answer = (await res.json()) as { lastMessage: Message };
+      const list = await signedTo(fed.a, alice, "GET", "/api/me/dms");
+      const { items } = (await list.json()) as { items: { lastMessage: Message }[] };
+      const event = (await ws.ofType("dm.conversation")).data as {
+        conversation: { lastMessage: Message };
+      };
+      expect(answer.lastMessage.reference).toEqual(reference);
+      expect(items.map((i) => i.lastMessage.reference)).toEqual([reference]);
+      expect(event.conversation.lastMessage.reference).toEqual(reference);
+    }
+    ws.close();
+  });
+
+  test("a malformed reference or a non-canonical provider is a 400, nothing stored", async () => {
+    const fed = boot();
+    const { alice, put } = await pointer(fed);
+    const providers = ["b.test.", "b.test:443", "B.TEST", "https://b.test", "", 7];
+    for (const reference of [
+      ...providers.map((provider) => ({ ...reply, provider })),
+      { ...reply, id: "optimistic:cmsg_1" },
+      { type: "reply" },
+    ]) {
+      expect(await refusal(await put(reference))).toEqual(badRequest);
+    }
+    const list = await signedTo(fed.a, alice, "GET", "/api/me/dms");
+    expect(((await list.json()) as { items: unknown[] }).items).toEqual([]);
+  });
+
+  test("its 400 comes before the federation policy's 403", async () => {
+    const fed = startFederation(tmp, { envA: { FEDERATION_DENY: "denied.test" } });
+    open.push(fed);
+    const { put } = await pointer(fed);
+    const eve = "eve@denied.test";
+    expect(await refusal(await put({ ...reply, provider: "b.test." }, eve))).toEqual(badRequest);
+    expect((await put(reply, eve)).status).toBe(403);
   });
 });

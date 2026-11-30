@@ -15,7 +15,13 @@
  * the `dm_` id as the channel; these REST calls list conversations + backfill
  * received history.
  */
-import type { Attachment, DmConversation, Message, Reaction } from "@forumall/shared";
+import {
+  type Attachment,
+  type DmConversation,
+  type Message,
+  type Reaction,
+  withReadableReference,
+} from "@forumall/shared";
 import { newClientMessageId } from "./chat-api.ts";
 import type { OfscpClient, RequestOptions } from "./ofscp-client.ts";
 
@@ -227,7 +233,8 @@ export type { Reaction };
  * `PUT /api/me/dms/{dmId}`): "I have a conversation with `counterparty`", with
  * the message just sent as a non-authoritative preview. Makes conversations the
  * user started list on every device and fans `dm.conversation` to their other
- * connections. Best-effort: a failure only costs that convenience.
+ * connections. `lastMessage` is the counterparty's provider's answer; an unusable
+ * `reference` in it would be refused, so it is left out. Best-effort: a failure only costs that convenience.
  */
 export async function putDmConversation(
   client: OfscpClient,
@@ -237,6 +244,6 @@ export async function putDmConversation(
 ): Promise<void> {
   await client.put(`/api/me/dms/${dmId}`, {
     with: counterparty,
-    ...(lastMessage ? { lastMessage } : {}),
+    ...(lastMessage ? { lastMessage: withReadableReference(lastMessage) } : {}),
   });
 }

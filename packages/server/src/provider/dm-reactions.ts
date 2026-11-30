@@ -21,10 +21,7 @@
  * aggregate counts exactly as it does for channels.
  */
 import {
-  type Attachment,
-  type Content,
   type Message,
-  type MessageReference,
   MessageSchema,
   type MetadataList,
   type Reaction,
@@ -34,9 +31,9 @@ import {
 import { and, eq, or, sql } from "drizzle-orm";
 
 import type { Db } from "../db/index.ts";
-import { type DmMessageRow, type DmReactionRow, dmMessages, dmReactions } from "../db/schema.ts";
+import { type DmReactionRow, dmMessages, dmReactions } from "../db/schema.ts";
 import type { ListDmMessagesOptions } from "./dm-history.ts";
-import type { DmViewer } from "./dms.ts";
+import { type DmViewer, rowToDmMessage } from "./dms.ts";
 import { type PageDirection, encodeMessageCursor } from "./messages.ts";
 
 /** `id` prefix per the §5.3 wire examples (`rct_…`). */
@@ -243,26 +240,6 @@ export function withDmReactions(db: Db, dmId: string, items: Message[]): Message
 // ---------------------------------------------------------------------------
 // Reply listing (§7.2 thread) over the DM inbox timeline
 // ---------------------------------------------------------------------------
-
-/** Map a stored DM row to a canonical `Message` (local copy of the dms mapper). */
-function rowToDmMessage(row: DmMessageRow): Message {
-  const content = JSON.parse(row.content) as Content;
-  const attachments = JSON.parse(row.attachments) as Attachment[];
-  const reference = row.reference ? (JSON.parse(row.reference) as MessageReference) : undefined;
-  return MessageSchema.parse({
-    id: row.id,
-    author: row.author,
-    type: "message",
-    content,
-    attachments,
-    ...(reference ? { reference } : {}),
-    createdAt: rfc3339Timestamp(new Date(row.createdAt)),
-    ...(row.editedAt != null ? { editedAt: rfc3339Timestamp(new Date(row.editedAt)) } : {}),
-    ...(row.deletedAt != null ? { deletedAt: rfc3339Timestamp(new Date(row.deletedAt)) } : {}),
-    permissions: { editUntil: rfc3339Timestamp(new Date(row.editUntil)) },
-    metadata: [] as MetadataList,
-  });
-}
 
 /** Decode a §7.2 opaque cursor to its seq, or null (local copy of the codec). */
 function decodeMessageSeqCursor(cursor: string): number | null {

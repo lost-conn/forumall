@@ -1,7 +1,8 @@
 /** Which provider holds a DM, what a reply names as `reference.provider`, and the listing's parameter (§7.4). */
 import { describe, expect, test } from "bun:test";
+import type { Message } from "@forumall/shared";
 
-import { fetchDmReplies } from "../src/lib/dm-api.ts";
+import { fetchDmReplies, putDmConversation } from "../src/lib/dm-api.ts";
 import { dmHolder, dmReplyReference } from "../src/lib/dm-reference.ts";
 import { OfscpClient } from "../src/lib/ofscp-client.ts";
 
@@ -44,5 +45,32 @@ describe("DM reply reference (§7.4)", () => {
     await fetchDmReplies(client, "dm_x", "msg_1");
     const providers = urls.map((u) => new URL(u).searchParams.get("provider"));
     expect(providers).toEqual(["b.test:8443", null]);
+  });
+
+  test("a pointer leaves out an unusable reference a peer served, and keeps a usable one", async () => {
+    const bodies: string[] = [];
+    const client = new OfscpClient({
+      baseUrl: "https://a.test",
+      fetch: ((_url: string, init: RequestInit) => {
+        bodies.push(String(init.body));
+        return Promise.resolve(Response.json({}));
+      }) as unknown as typeof fetch,
+    });
+    const message: Message = {
+      id: "msg_2",
+      author: ME,
+      type: "message",
+      content: { mime: "text/plain", text: "hi" },
+      attachments: [],
+      createdAt: "2026-01-01T00:00:00Z",
+      metadata: [],
+    };
+    const usable = { type: "reply", id: "msg_1", provider: "a.test" };
+    const served = [{ ...usable, id: "optimistic:x" }, { ...usable, provider: "A.TEST" }, usable];
+    for (const reference of served) {
+      await putDmConversation(client, "dm_x", REMOTE, { ...message, reference });
+    }
+    const references = bodies.map((body) => JSON.parse(body).lastMessage.reference);
+    expect(references).toEqual([undefined, undefined, usable]);
   });
 });

@@ -9,7 +9,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { readMessageReference, withReadableReference } from "../src/message-reference.ts";
 import {
+  DmConversationPointerRequestSchema,
   MessageCreateRequestSchema,
   MessageSchema,
   WsDmMessageSchema,
@@ -198,5 +200,39 @@ describe("events carry the full Message (§7.1, §7.4)", () => {
     const { clientMessageId: _omit, ...without } = fullMessage;
     expect(MessageSchema.safeParse(without).success).toBe(true);
     expect(MessageSchema.safeParse({ ...fullMessage, clientMessageId: "" }).success).toBe(false);
+  });
+});
+
+describe("a malformed reference: rejected in a request, absent when read (§2.3, §5.3)", () => {
+  const message = MessageSchema.parse(fullMessage);
+  const good = { type: "reply", id: "msg_0", provider: "b.com" };
+  const malformed: unknown[] = [
+    { ...good, id: "optimistic:cmsg_1" },
+    { ...good, provider: "https://b.com" },
+    { ...good, provider: 7 },
+    { type: "reply" },
+    "msg_0",
+  ];
+
+  test("malformed", () => {
+    for (const reference of malformed) {
+      const bad = { ...fullMessage, reference };
+      expect(MessageCreateRequestSchema.safeParse({ content, reference }).success).toBe(false);
+      const pointer = { with: "bob@b.com", lastMessage: bad };
+      expect(DmConversationPointerRequestSchema.safeParse(pointer).success).toBe(false);
+      expect(MessageSchema.parse(bad)).toEqual(message);
+      expect(readMessageReference(reference)).toBeUndefined();
+    }
+  });
+
+  test("a valid one is kept as given; one with a non-canonical provider is not usable", () => {
+    const reply = { ...message, reference: good };
+    expect(MessageSchema.parse(reply).reference).toEqual(good);
+    expect(readMessageReference(good)).toEqual(good);
+    expect(withReadableReference(reply)).toEqual(reply);
+    const nonCanonical = { ...good, provider: "b.com." };
+    expect(readMessageReference(nonCanonical)).toBeUndefined();
+    const read = withReadableReference({ ...message, reference: nonCanonical });
+    expect("reference" in read).toBe(false);
   });
 });
