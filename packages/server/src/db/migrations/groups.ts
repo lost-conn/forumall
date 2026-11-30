@@ -2,6 +2,7 @@
  * Migrations for groups, members, channels, join requests, invites, channel permissions and roles. The run order is the
  * `migrations` list in `../migrate.ts`; never edit or rename a shipped one.
  */
+import type { Database } from "bun:sqlite";
 import { sha256 } from "@noble/hashes/sha2";
 
 import { canonicalAuthority } from "@forumall/shared";
@@ -231,32 +232,42 @@ export const m0050GuestRolesReset: Migration = {
   //  - A guest is a LOCAL account with `users.guest = 1`. A claimed or merged one
   //    is a full account (its memberships carry that account's actor) and keeps
   //    its role; so does a remote actor whose handle equals a local guest's.
-  // Telling a remote namesake apart needs the provider's domain, so when there
-  // is a row to judge the migration DEFERS if no domain is configured, or if no
-  // local user is a member of anything as `handle@domain`: the data was then
-  // written under another domain, and it would reset nothing and never run
-  // again. Nothing depends on it: role changes already refuse. Idempotent.
+  // Telling a remote namesake apart needs the authority this provider had when it
+  // created the guest ({@link guestHomes}). DOMAIN alone does not do: it may be
+  // mistyped, and members under the wrong name (users who joined meanwhile, or
+  // remote namesakes) prove nothing. So when there is a row to judge it DEFERS
+  //  - if no domain is configured, or any provable home is not that domain;
+  //  - if a guest to judge has no provable home and either no other guest proves
+  //    the domain or the row is under another authority.
+  // Nothing depends on it: role changes already refuse. Idempotent.
   id: "0050_guest_roles_reset",
   independent: true,
   up: (sqlite, { domain, log = console.log }) => {
-    const rows = sqlite
-      .query<{ groupId: string; user: string; role: string; guest: number }, []>(
-        `SELECT m.group_id AS groupId, m.user, m.role, u.guest FROM group_members m
-           JOIN users u ON u.handle = substr(m.user, 1, instr(m.user, '@') - 1)`,
+    const toReset = sqlite
+      .query<{ groupId: string; user: string; handle: string }, []>(
+        `SELECT m.group_id AS groupId, m.user, u.handle FROM group_members m
+           JOIN users u ON u.handle = substr(m.user, 1, instr(m.user, '@') - 1)
+          WHERE u.guest = 1 AND m.role NOT IN ('owner', 'guest')`,
       )
       .all();
-    const toReset = rows.filter((m) => m.guest === 1 && m.role !== "owner" && m.role !== "guest");
     if (toReset.length === 0) return;
     if (domain === undefined) {
       throw new MigrationDeferred(
         "DOMAIN is not configured, so guest accounts cannot be told from remote members. Set DOMAIN to this provider's public hostname; guests keep their stored roles meanwhile",
       );
     }
-    const isLocal = ({ user }: { user: string }) =>
-      canonicalAuthority(user.slice(user.indexOf("@") + 1)) === domain;
-    if (!rows.some(isLocal)) {
+    const homes = guestHomes(sqlite);
+    const otherHome = [...homes.values()].find((home) => home !== domain);
+    if (otherHome !== undefined) {
       throw new MigrationDeferred(
-        `no stored membership belongs to a local user of "${domain}", so it does not look like the domain this data was written under; guests keep their stored roles until DOMAIN is corrected`,
+        `a guest account was created under "${otherHome}", not "${domain}"; guests keep their stored roles until DOMAIN is corrected`,
+      );
+    }
+    const isLocal = ({ user }: { user: string }) => authorityOf(user) === domain;
+    const unproven = toReset.find((m) => !homes.has(m.handle) && (homes.size === 0 || !isLocal(m)));
+    if (unproven !== undefined) {
+      throw new MigrationDeferred(
+        `the data does not show whether ${unproven.user} is this provider's guest or a remote member; guests keep their stored roles meanwhile`,
       );
     }
     const reset = sqlite.prepare(
@@ -268,17 +279,77 @@ export const m0050GuestRolesReset: Migration = {
   },
 };
 
+function authorityOf(actor: string): string | null {
+  return canonicalAuthority(actor.slice(actor.indexOf("@") + 1));
+}
+
+/**
+ * The authority this provider had when it created each guest, by handle. A
+ * guest's account and its membership of the group it is bound to are written in
+ * one request, so a membership of that group which began within a second of the
+ * account names the actor it was created as. (A remote namesake cannot join so
+ * early except on purpose.) A guest with no such membership left, or with two
+ * under different authorities, is absent.
+ */
+function guestHomes(sqlite: Database): Map<string, string> {
+  const rows = sqlite
+    .query<{ handle: string; user: string }, []>(
+      `SELECT u.handle, m.user FROM users u
+         JOIN group_members m ON m.group_id = u.guest_group_id
+          AND substr(m.user, 1, instr(m.user, '@') - 1) = u.handle
+        WHERE u.guest = 1 AND m.joined_at BETWEEN u.created_at AND u.created_at + 1000`,
+    )
+    .all();
+  const authorities = new Map<string, Set<string | null>>();
+  for (const { handle, user } of rows) {
+    const seen = authorities.get(handle) ?? new Set();
+    authorities.set(handle, seen.add(authorityOf(user)));
+  }
+  const homes = new Map<string, string>();
+  for (const [handle, [home, ...others]] of authorities) {
+    if (home != null && others.length === 0) homes.set(handle, home);
+  }
+  return homes;
+}
+
 export const m0051GroupsOwnerSync: Migration = {
   // `groups.owner` (the served `Group.owner`, and who may delete the group) was
   // not updated by an ownership transfer, so a former owner could still delete
-  // the group. Point it at the member who holds role `owner`; a group with no
-  // such member keeps its value. Idempotent.
+  // the group. Point it at the new owner, but only where one member alone can be
+  // that. Several members can hold role `owner`: before invites were validated
+  // one could grant it. So a group keeps its value when
+  //  - the stored owner holds role `owner`, whoever else does;
+  //  - no member, or more than one, holds role `owner`;
+  //  - an invite of the group that grants `owner` was redeemed: the one member
+  //    may have the role from it, not from the stored owner;
+  //  - the stored owner is a member, but joined after the group was created. It
+  //    may be an account a guest owner was merged into: it kept its own
+  //    membership, and its claim, but did not get the role (§4.8.1).
+  // Extra `owner` memberships are left alone. Idempotent.
   id: "0051_groups_owner_sync",
-  up: (sqlite) => {
-    sqlite.exec(`
-      UPDATE groups SET owner = m.user
-        FROM group_members m
-       WHERE m.group_id = groups.id AND m.role = 'owner' AND groups.owner <> m.user;
-    `);
+  up: (sqlite, { log = console.log }) => {
+    const stale = sqlite
+      .query<{ id: string; owners: number; heir: string; disputed: number }, []>(
+        `SELECT g.id, COUNT(*) AS owners, MIN(m.user) AS heir,
+                EXISTS (SELECT 1 FROM invites i
+                         WHERE i.group_id = g.id AND i.role = 'owner' AND i.uses > 0)
+                OR EXISTS (SELECT 1 FROM group_members s
+                            WHERE s.group_id = g.id AND s.user = g.owner
+                              AND s.joined_at <> g.created_at) AS disputed
+           FROM groups g JOIN group_members m ON m.group_id = g.id AND m.role = 'owner'
+          WHERE NOT EXISTS (SELECT 1 FROM group_members o
+                             WHERE o.group_id = g.id AND o.user = g.owner AND o.role = 'owner')
+          GROUP BY g.id ORDER BY g.id`,
+      )
+      .all();
+    const update = sqlite.prepare("UPDATE groups SET owner = ? WHERE id = ?");
+    const kept: string[] = [];
+    for (const g of stale) {
+      if (g.owners === 1 && !g.disputed) update.run(g.heir, g.id);
+      else kept.push(g.id);
+    }
+    if (kept.length > 0) {
+      log(`[migrate] left the owner of ${kept.length} group(s) unsettled: ${kept.join(", ")}`);
+    }
   },
 };

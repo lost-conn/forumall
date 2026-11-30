@@ -49,6 +49,7 @@ import {
   denyJoinRequest,
   getJoinRequestRow,
   getMemberRow,
+  isGroupOwner,
   listMembersPage,
   listPendingJoinRequestsPage,
   markJoinRequestApproved,
@@ -232,25 +233,27 @@ export function createMembershipRouter() {
     // Transferring `owner` is owner-only and demotes the current owner to admin,
     // or to guest when it is a guest account (single-owner invariant).
     if (role === "owner") {
-      if (getMembership(db, groupId, actor.actor)?.role !== "owner") {
+      if (!isGroupOwner(db, groupRow, actor.actor)) {
         throw AppError.forbidden({
           detail: "only the current owner may transfer ownership",
         });
       }
       // Never to a guest, a guest owner naming itself included (§4.8, §5.7).
       refuseGuestRoleChange(db, targetIdentity, role);
-      if (targetRow.role === "owner") {
+      if (targetRow.user === actor.actor) {
         // Target is already the owner — nothing to transfer.
         return c.json(rowToMember(targetRow), 200);
       }
-      const formerOwnerRole = isGuest(db, actor) ? "guest" : "admin";
-      const newOwner = transferOwnership(db, groupId, target, formerOwnerRole);
+      const { formerOwner, newOwner } = transferOwnership(db, groupId, {
+        owner: actor.actor,
+        formerOwnerRole: isGuest(db, actor) ? "guest" : "admin",
+        newOwner: targetRow.user,
+      });
       // The previous owner is demoted: re-check `view`-restricted channels.
       revalidateGroupSubscriptions(db, hub, groupId);
       // Both members' roles changed (§5.7 `member.updated`).
       fanOutMemberUpdated(hub, db, groupId, newOwner);
-      const formerOwner = getMemberRow(db, groupId, actor.actor);
-      if (formerOwner) fanOutMemberUpdated(hub, db, groupId, rowToMember(formerOwner));
+      fanOutMemberUpdated(hub, db, groupId, formerOwner);
       return c.json(newOwner, 200);
     }
 

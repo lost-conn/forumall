@@ -135,10 +135,11 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/guest-binding.test.ts",
       "packages/server/test/guest-role-migration.test.ts",
       "packages/server/test/guest-role-rules.test.ts",
+      "packages/server/test/ownership-transfer.test.ts",
     ],
     status: "covered",
     context:
-      "`PATCH …/members/{userRef}` (`packages/server/src/http/membership.ts`) refuses with `refuseGuestRoleChange` (`packages/server/src/http/guest-binding.ts`) after `manage`, the owner rules and the subset rule on the current role, and before the known-role check. Migration 0050 resets the non-owner guests; it defers while `DOMAIN` is unset or does not match the stored members. A guest owner naming `owner` for itself is refused too.",
+      "`PATCH …/members/{userRef}` (`packages/server/src/http/membership.ts`) refuses with `refuseGuestRoleChange` (`packages/server/src/http/guest-binding.ts`) after `manage`, the owner rules and the subset rule on the current role, and before the known-role check. Migration 0050 resets the non-owner guests; it defers while `DOMAIN` is unset or is not shown to be the authority the guests were created under. Only the group's owner transfers (the member `groups.owner` names, holding role `owner`), which changes that membership and the new owner's, whatever others hold role `owner`. A guest owner naming `owner` for itself is refused too.",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',
