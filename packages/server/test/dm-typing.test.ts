@@ -18,6 +18,7 @@
 import { describe, expect, test } from "bun:test";
 import { type WsEnvelope, deriveDmId, rfc3339Timestamp } from "@forumall/shared";
 
+import { ManualTimers } from "./helpers/manual-timers.ts";
 import {
   type Booted,
   type Signer,
@@ -29,8 +30,8 @@ import {
 
 const boot = useWsBoot("forumall-dm-typing-");
 
-/** Short enough to watch an auto-expiry happen within a test. */
-const TYPING_TIMEOUT_MS = 300;
+/** The auto-expiry window, on the clock the tests move. */
+const TYPING_TIMEOUT_MS = 6_000;
 
 const isDmTyping = (f: WsEnvelope) => f.type === "dm.typing";
 const correlated = (id: string) => (f: WsEnvelope) => f.correlationId === id;
@@ -47,18 +48,22 @@ interface Fixture {
   dmId: string;
   aliceConn: WsClient;
   bobConn: WsClient;
+  /** The clock typing expires on. */
+  timers: ManualTimers;
 }
 
 /** alice and bob converse (no messages yet); carol is a third local user. */
 async function fixture(name: string): Promise<Fixture> {
-  const b = boot(name, undefined, { TYPING_TIMEOUT_MS: String(TYPING_TIMEOUT_MS) });
+  const timers = new ManualTimers();
+  const env = { TYPING_TIMEOUT_MS: String(TYPING_TIMEOUT_MS) };
+  const b = boot(name, {}, env, { wsTimers: timers });
   const alice = await registerUserWithKey(b, "alice");
   const bob = await registerUserWithKey(b, "bob");
   const carol = await registerUserWithKey(b, "carol");
   const aliceConn = await connectAuthenticated(b, alice);
   const bobConn = await connectAuthenticated(b, bob);
   const dmId = deriveDmId(alice.actor, bob.actor);
-  return { b, alice, bob, carol, dmId, aliceConn, bobConn };
+  return { b, alice, bob, carol, dmId, aliceConn, bobConn, timers };
 }
 
 describe("DM typing targets the dmId in channelId (§7.4)", () => {
@@ -135,9 +140,8 @@ describe("DM typing targets the dmId in channelId (§7.4)", () => {
     // Expiry: no refreshing start within the timeout → an automatic stop.
     typing(f.aliceConn, "start", "typing.start", f.dmId);
     await f.bobConn.next(isDmTyping);
-    expect((await f.bobConn.next(isDmTyping, TYPING_TIMEOUT_MS * 5)).data).toMatchObject({
-      state: "stop",
-    });
+    await f.timers.advance(TYPING_TIMEOUT_MS);
+    expect((await f.bobConn.next(isDmTyping)).data).toMatchObject({ state: "stop" });
 
     // Close: both connections type; closing one leaves the actor typing, closing
     // the other delivers the stop.
@@ -146,7 +150,8 @@ describe("DM typing targets the dmId in channelId (§7.4)", () => {
     await f.bobConn.next(isDmTyping);
     await f.bobConn.next(isDmTyping);
     f.aliceConn.close();
-    expect(await f.bobConn.none(isDmTyping, TYPING_TIMEOUT_MS / 3)).toBe(true);
+    await f.aliceConn.waitClosed();
+    expect(await f.bobConn.noneSent(isDmTyping)).toBe(true);
     aliceOther.close();
     expect((await f.bobConn.next(isDmTyping)).data).toMatchObject({
       user: f.alice.actor,

@@ -85,6 +85,7 @@ import {
 import { handleReactionAdd, handleReactionRemove } from "./ws/reactions.ts";
 import { checkRemoteKey, stopRemoteKeyWatch } from "./ws/remote-key-watch.ts";
 import { handleSubscribe, handleUnsubscribe } from "./ws/subscriptions.ts";
+import { REAL_WS_TIMERS, type WsTimers } from "./ws/timers.ts";
 import { TypingRegistry } from "./ws/typing-registry.ts";
 import {
   clearAllDmTyping,
@@ -133,6 +134,8 @@ export interface WsHandlerDeps {
   readonly nonceStore: NonceStore;
   /** Heartbeat/handshake timings; defaults to {@link DEFAULT_WS_TIMINGS}. */
   readonly timings?: Partial<WsTimings>;
+  /** The timers those run on; the runtime's own unless a test injects its clock. */
+  readonly timers?: WsTimers;
   /**
    * Override the challenge-nonce generator. Test-only: lets a test force two
    * connections to receive the SAME challenge nonce, to exercise the
@@ -184,6 +187,7 @@ export interface WsHandlers {
  * straight to the route, while the closure captures `deps` + per-socket state.
  */
 export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
+  const timers = deps.timers ?? REAL_WS_TIMERS;
   const ctx: WsCtx = {
     config: deps.config,
     db: deps.db,
@@ -193,10 +197,11 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
     federationFetch: deps.federationFetch,
     nonceStore: deps.nonceStore,
     timings: { ...DEFAULT_WS_TIMINGS, ...deps.timings },
+    timers,
     authority: canonicalAuthority(deps.config.domain),
     issueChallengeNonce: deps.mintChallengeNonce ?? mintChallengeNonce,
-    channelTyping: new TypingRegistry(),
-    dmTyping: new TypingRegistry(),
+    channelTyping: new TypingRegistry(timers),
+    dmTyping: new TypingRegistry(timers),
   };
   const { config, db, hub, presenceRegistry, nonceStore, timings } = ctx;
 
@@ -221,8 +226,8 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
   function teardown(state: ConnState | undefined): void {
     if (!state) return;
     state.closed = true;
-    if (state.authTimer) clearTimeout(state.authTimer);
-    if (state.heartbeatTimer) clearInterval(state.heartbeatTimer);
+    state.authTimer?.cancel();
+    state.heartbeatTimer?.cancel();
     // Drop this connection's typing starts BEFORE removing it from the hub, so
     // the `stop` fanned out where the actor no longer types still reaches the
     // channel's other subscribers (§7.1: a dropped connection must not leave a
@@ -279,12 +284,12 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
       });
 
       // Close if no valid `authenticate` within the window (§7.1).
-      state.authTimer = setTimeout(() => {
+      state.authTimer = timers.after(timings.authTimeoutMs, () => {
         if (!state.authenticated) ws.close(WS_CLOSE_AUTH_FAILED, "authenticate timeout");
-      }, timings.authTimeoutMs);
+      });
 
       // Heartbeat: periodically ping and close on idle (§7.1 Heartbeat).
-      state.heartbeatTimer = setInterval(() => {
+      state.heartbeatTimer = timers.every(timings.pingIntervalMs, () => {
         if (Date.now() - state.lastSeen > timings.idleTimeoutMs) {
           // §7.1: an idle close is a normal close, never 4001 (which would
           // tell the client its authentication failed).
@@ -295,7 +300,7 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
         // auth-timeout's job.
         if (state.authenticated) send(ws, { type: "ping", data: {} });
         checkRemoteKey(ctx, ws, state);
-      }, timings.pingIntervalMs);
+      });
     },
 
     /** On every inbound frame: decode it and dispatch by phase. */

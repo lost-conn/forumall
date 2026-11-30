@@ -18,14 +18,13 @@
  *
  * Ephemeral, in-memory, never persisted (single-process, like the hub).
  */
+import type { WsTimer, WsTimers } from "./timers.ts";
 
 /** A connection's identity in the registry (its `ConnState`). */
 export type TypingConnection = object;
 
-type Timer = ReturnType<typeof setTimeout>;
-
 /** One actor's active starts in one scope: each typing connection's timer. */
-type Starts = Map<TypingConnection, Timer>;
+type Starts = Map<TypingConnection, WsTimer>;
 
 /** The registry key of an actor in a scope (`\n` cannot occur in either). */
 function keyOf(actor: string, scopeId: string): string {
@@ -37,6 +36,8 @@ export class TypingRegistry {
   private readonly starts = new Map<string, Starts>();
   /** `connection → the scopes it holds a start in` (for teardown). */
   private readonly byConnection = new Map<TypingConnection, Set<string>>();
+
+  constructor(private readonly timers: WsTimers) {}
 
   /**
    * Record `conn`'s `typing.start` by `actor` in `scopeId`, replacing its
@@ -58,10 +59,10 @@ export class TypingRegistry {
       this.starts.set(key, starts);
     }
     const previous = starts.get(conn);
-    if (previous !== undefined) clearTimeout(previous);
-    const timer = setTimeout(() => {
+    previous?.cancel();
+    const timer = this.timers.after(timeoutMs, () => {
       if (this.drop(conn, actor, scopeId)) onStopped();
-    }, timeoutMs);
+    });
     starts.set(conn, timer);
     let scopes = this.byConnection.get(conn);
     if (!scopes) {
@@ -86,7 +87,7 @@ export class TypingRegistry {
     const starts = this.starts.get(key);
     if (!starts) return false;
     for (const [conn, timer] of starts) {
-      clearTimeout(timer);
+      timer.cancel();
       this.forgetChannel(conn, scopeId);
     }
     this.starts.delete(key);
@@ -112,7 +113,7 @@ export class TypingRegistry {
     const starts = this.starts.get(key);
     const timer = starts?.get(conn);
     if (!starts || timer === undefined) return false;
-    clearTimeout(timer);
+    timer.cancel();
     starts.delete(conn);
     this.forgetChannel(conn, scopeId);
     if (starts.size > 0) return false;

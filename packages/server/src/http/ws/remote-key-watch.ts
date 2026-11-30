@@ -56,6 +56,7 @@ import {
   type WsCtx,
   terminate,
 } from "./connection.ts";
+import type { WsTimer } from "./timers.ts";
 
 /** The largest delay `setTimeout` honours (2³¹−1 ms); longer ones fire at once. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -84,7 +85,7 @@ export interface RemoteKeyWatch {
   /** A lookup is in flight (don't start another). */
   inFlight: boolean;
   /** Wakes the watch at its refresh point, retry points and expiry. */
-  timer?: ReturnType<typeof setTimeout>;
+  timer?: WsTimer;
 }
 
 /**
@@ -290,7 +291,7 @@ function unconfirmedReason(kind: "fetch_failed" | "rate_limited" | "refused"): s
 /** Clear a watch's timer, if armed. */
 function clearTimer(watch: RemoteKeyWatch | undefined): void {
   if (watch?.timer !== undefined) {
-    clearTimeout(watch.timer);
+    watch.timer.cancel();
     watch.timer = undefined;
   }
 }
@@ -315,12 +316,12 @@ function armTimer(ctx: WsCtx, ws: WsContext, state: ConnState, watch: RemoteKeyW
     wakeAt = remaining > 2 * MIN_RETRY_SPACING_MS ? now + remaining / 2 : until;
   }
   const delay = Math.min(Math.max(0, wakeAt - now), MAX_TIMER_DELAY_MS);
-  watch.timer = setTimeout(() => {
+  watch.timer = ctx.timers.after(delay, () => {
     watch.timer = undefined;
     checkRemoteKey(ctx, ws, state);
     // A lookup that completes re-arms through `confirm`; otherwise wake again.
     if (!state.terminated && state.remoteKey === watch && watch.timer === undefined) {
       armTimer(ctx, ws, state, watch);
     }
-  }, delay);
+  });
 }

@@ -34,7 +34,6 @@ const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism:
 const DOMAIN = "providera.test";
 
 const FAST_TIMINGS = {
-  authTimeoutMs: 300,
   challengeTtlMs: 10_000,
   // Keep the heartbeat ping out of the way of presence assertions.
   pingIntervalMs: 100_000,
