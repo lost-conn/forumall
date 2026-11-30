@@ -116,9 +116,9 @@ and only local channels are compiled.
 | 75 | Duplicate-create `message.created` | tests only | No controller-level test of a correlated, cursor-less duplicate; WS client cursor unchanged by a cursor-less event untested. | U13 |
 | 76 | Avatar upload then `PATCH` | covered | — | — |
 | 77 | Attachments to home with `target` | behaviour | `uploadMedia` never sends `target`; no reuse-by-target tracking. | U13 |
-| 78 | Rendering by `mime`, link allow-list | behaviour | Rendering follows the message type, not `content.mime`: `text/plain` gets inline Markdown, `text/html` is neither sanitized nor stripped, `attachment:` links are inactive, `mailto:` untested. Relative links: spec question 6. | U14 |
-| 79 | `attachment:<id>`, unreferenced attachments, article title | behaviour | No `attachment:` resolution; the `title` field is ignored; title taken from any heading anywhere; reading pane shows no attachments. | U14 |
-| 80 | Attachments untrusted | partial | No test that html/svg attachments never render inline; new-tab links: spec question 7. | U14 |
+| 78 | Rendering by `mime`, link allow-list | covered | Met by U14 (#44): bodies render by `content.mime` (`lib/content/`), `text/html` through the §5.3 allow-list, only `http`/`https`/`mailto`/`attachment:` links active, scheme-less/relative inactive (spec question 6). | U14 |
+| 79 | `attachment:<id>`, unreferenced attachments, article title | covered | Met by U14 (#44): `attachment:` resolves to the message's own attachments, unreferenced ones follow the body, article title = `title` field, else a first-block level-1 heading, else untitled. | U14 |
+| 80 | Attachments untrusted | covered | Met by U14 (#44): only `http`/`https` URLs, as plain links or media elements; html/svg never framed, no `blob:`/`data:`/`srcdoc` (asserted in the browser, spec question 7). | U14 |
 
 ## Client SHOULD
 
@@ -144,7 +144,7 @@ lines after L20 in the tables above, which keep their audited numbers.
 |---|---|---|---|---|
 | 21 (P MUST) | Canonical `reference.provider`; channel reply naming another provider → `400` | behaviour | `MessageReferenceSchema` has no `provider`; `authorizeReplyTarget` (`http/message-mutations.ts:254`) ignores it, so another provider is accepted and stored verbatim. No test. | U16 |
 | 22 (P MUST) | Served `Reaction.reference.provider` is own authority | tests only | Never set (SHOULD omit), so met; the DM `Reaction` `reference` is never asserted (channel one is, `reactions.test.ts:337`, `:571`). | U16 |
-| 65 (P MAY) | DM replies: parent check or participant home provider; listing `provider` parameter | behaviour | DM send stores `reference` unchecked (`http/dms-federation.ts:119`); listing has no `provider` and matches bare `reference.id` (`provider/dm-reactions.ts:318`). Same-provider listing tested only. | U16 |
+| 65 (P MAY) | DM replies: parent check or participant home provider; listing `provider` parameter | behaviour | DM send stores `reference` unchecked (`http/dms-federation.ts:119`); listing has no `provider` and matches bare `reference.id` (`provider/dm-reactions.ts:306`). Same-provider listing tested only. | U16 |
 | 74 (C MUST) | Key by (holding provider, `id`); set `reference.provider`; show unresolved parents | behaviour | DM store keys messages and reactions by bare id (`stores/dms.ts:148`, `:162`, `:317`); replies sent without `provider` (`DmsPage.tsx:1257`). An unresolved parent renders as "a message", untested. | U17 |
 
 U16 (server: `reference.provider` in the shared schema, canonicalization, the
@@ -168,8 +168,8 @@ numbers are in the spec at `e94447d`.
 | 10 (P MUST) | Federation deny `403`, now also for a provider-signed request to a user-signature-only route | met (U22) | A denied provider gets `403` on user-only routes too (`provider-signed-routes.test.ts`). | U22 |
 | 20 (P MUST) | Owner listed as `owner`, `joinedAt` kept, stable member order | met (U12) | `membership-listing.test.ts`. Found and fixed: a forged member-listing cursor answered `500`; the shared cursor codec (`provider/cursor.ts`) now validates the decoded position for every listing, the DM history, reply and conversation listings included (`dm-cursors.test.ts`). | U12 |
 | 21 (P MUST) | Repeat `join` → `202` with the pending request unchanged; `leave` by a non-member → `404`, by the owner → `409` | met (U12) | `membership-rules.test.ts`. | U12 |
-| 22 (P MUST) | Approve/deny on `manage` or `moderate`, no subset rule; approving a member → `200` | met (U12) | `membership-rules.test.ts`. | U12 |
-| 23 (P MUST) | Pending requests survive policy changes; approve → `409` while invite-only, checked first; deny allowed | behaviour | Approve never checks `effectiveJoinPolicy` (`http/membership.ts:424`). Requests do survive. No test. | U18 |
+| 22 (P MUST) | Approve/deny on `manage` or `moderate`, no subset rule; approving a member → `200`; a guest approved as `guest`, an expired one `403` (ofscp#47) | partial | All but the guest parts met by U12 (`membership-rules.test.ts`). Approval always adds `member` (`provider/membership.ts:405`), so a guest is not given `guest`, and a guest's `expiresAt` is never checked, so an expired guest's request is approved. | U12, U18 |
+| 23 (P MUST) | Pending requests survive policy changes; approve → `409` while invite-only, checked first; deny allowed | behaviour | Approve never checks `effectiveJoinPolicy` (`http/membership.ts:439`). Requests do survive. No test. | U18 |
 | 24 (P MUST) | Invite creation: `role`/`channelId` `400`s, subset `403`; `token` in the `201`; ≥128-bit CSPRNG tokens stored as a digest; `Referrer-Policy: no-referrer`; no token logs | behaviour | None of the `400`/`403` checks exists (`http/invites.ts:94`); tokens stored in plaintext (`db/tables/groups.ts:199`); no `Referrer-Policy` anywhere. Token in the `201` and 256-bit CSPRNG tokens are fine (`provider/invites.ts:21`). | U18 |
 | 25 (P MUST) | Redeem checks the invite first; a member's redeem → `200`, current role, no use consumed | behaviour | A member redeeming an exhausted invite gets `200`, not `409` (`http/invites.ts:181` before `:194`). A deleted channel's id is still echoed (`:186`, `:203`). Member redeem untested. | U18 |
 | 26 (P MUST) | Guest via `/guest` always gets role `guest` | behaviour | Only `member` maps to `guest` (`http/invites.ts:261`); an `admin` invite makes an `admin` guest. A deleted channel does not block the join. | U18 |

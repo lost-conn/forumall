@@ -61,13 +61,14 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member`, and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
+    item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
     level: "provider-must",
     covers: [
       "packages/server/test/membership-requests.test.ts",
       "packages/server/test/membership-rules.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Behaviour gap, guests only: approval always adds the requester as `member` (`packages/server/src/provider/membership.ts:405`), so a guest account is given `member`, not `guest`; and nothing checks a guest's `expiresAt`, so an expired guest's request is approved rather than refused with `403` and left unchanged.",
     context:
       "The moderate-only approver in `membership-rules.test.ts` lacks a permission the approved `member` role holds, so the approval shows the subset rule is not applied.",
   },
@@ -76,7 +77,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [],
     status: "missing",
-    note: "Not implemented: approve (`packages/server/src/http/membership.ts:424`) never checks `effectiveJoinPolicy`, so a request is approved after the group becomes invite-only or `private`. No test of any part: approve after a tier or `joinPolicy` change, the `409`, deny after such a change.",
+    note: "Not implemented: approve (`packages/server/src/http/membership.ts:439`) never checks `effectiveJoinPolicy`, so a request is approved after the group becomes invite-only or `private`. No test of any part: approve after a tier or `joinPolicy` change, the `409`, deny after such a change.",
     context:
       "Pending requests already survive tier and `joinPolicy` changes: only deleting the group removes them (`packages/server/src/provider/groups.ts:173`).",
   },
@@ -90,20 +91,20 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "The `201` carries `token`, validated against `invite-create-response.json` (`conformance.test.ts:413`). Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts:21`, `:40`). No code logs a token. The listing also returns `token`, which the spec allows.",
   },
   {
-    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId` (§5.6)",
+    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId`; refuse a non-member's redemption of an invite whose `role` the group no longer defines with `403`, consuming no use and creating no membership (§5.6)",
     level: "provider-must",
     covers: ["packages/server/test/invites.test.ts"],
     status: "partial",
-    note: "Behaviour gap: an exhausted invite redeemed by an existing member gets `200`, not `409`, because the membership short-circuit (`packages/server/src/http/invites.ts:181`) runs before `consumeInviteUse` (`:194`). A redemption whose channel was since deleted still echoes its `channelId` (`:186`, `:203`): deleting a channel leaves `invites.channel_id` set. Untested: a member's or the owner's redeem → `200` with the invite's `channelId` and their current role, role and `uses` unchanged; the deleted-channel case.",
+    note: "Behaviour gap: an exhausted invite redeemed by an existing member gets `200`, not `409`, because the membership short-circuit (`packages/server/src/http/invites.ts:181`) runs before `consumeInviteUse` (`:194`). A redemption whose channel was since deleted still echoes its `channelId` (`:186`, `:203`): deleting a channel leaves `invites.channel_id` set. A non-member redeeming an invite whose `role` the group no longer defines is not refused: the use is consumed and the membership added with the dead role (`:194`, `:198`), not `403`. Untested: a member's or the owner's redeem → `200` with the invite's `channelId` and their current role, role and `uses` unchanged; the deleted-channel case.",
     context:
       "Tested: an expired invite → `404` (`invites.test.ts:241`), a revoked (so unknown) token → `404` (`:157`), an exhausted one → `409` for a non-member (`:222`).",
   },
   {
-    item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel (§4.8, §5.6)",
+    item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel; let a guest that left or was removed rejoin its own group (redeem or join) only as `guest`, and refuse with `403` a guest's join or redemption into any other group or after its `expiresAt` (§4.8, §5.6, §5.7)",
     level: "provider-must",
     covers: ["packages/server/test/invites.test.ts"],
     status: "partial",
-    note: "Behaviour gap: `/guest` maps only `member` to `guest` and otherwise keeps the invite's role (`packages/server/src/http/invites.ts:261`), so an invite with role `admin` or a custom role provisions a guest holding it. Only the default-role case is tested (`invites.test.ts:263`); so is no invite naming a since-deleted channel.",
+    note: "Behaviour gap: `/guest` maps only `member` to `guest` and otherwise keeps the invite's role (`packages/server/src/http/invites.ts:261`), so an invite with role `admin` or a custom role provisions a guest holding it. Neither `redeem` nor `/join` knows about guest accounts: a guest that left or was removed rejoins with the invite's role (`http/invites.ts:198`) or `member` (`packages/server/src/http/membership.ts:144`), not `guest`; a guest's redeem or join into another group is accepted, not `403`; and a guest's `expiresAt` is stored (`packages/server/src/provider/guests.ts:140`) but never enforced, so an expired guest is not refused. The channel-join alias (`packages/server/src/http/channels.ts:233`, `:237`) has the same guest gaps. Only the default-role case is tested (`invites.test.ts:263`); so is no invite naming a since-deleted channel.",
     context:
       "`/guest` joins the group without looking at the invite's channel (`http/invites.ts:275`), so a deleted channel does not block it.",
   },
@@ -127,7 +128,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [],
     status: "missing",
-    note: "Not implemented: `MessageReferenceSchema` (`packages/shared/src/schemas/messaging.ts:37`) has no `provider` field, so it passes through unchecked; `authorizeReplyTarget` (`packages/server/src/http/message-mutations.ts:254`) looks the parent up by `reference.id` alone, so a channel reply naming another provider is accepted, and the reference is stored and served verbatim, never canonicalized (`packages/server/src/provider/messages.ts:255`). No test sends a `reference.provider`.",
+    note: "Not implemented: `MessageReferenceSchema` (`packages/shared/src/schemas/messaging.ts:37`) has no `provider` field, so it passes through unchecked; `authorizeReplyTarget` (`packages/server/src/http/message-mutations.ts:254`) looks the parent up by `reference.id` alone, so a channel reply naming another provider is accepted, and the reference is stored and served verbatim, never canonicalized (`packages/server/src/provider/messages.ts:254`). No test sends a `reference.provider`.",
     context:
       "A `provider` equal to the channel's own authority already behaves as absent, but only because the field is ignored.",
   },
@@ -138,7 +139,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     status: "partial",
     note: "Untested for DM reactions: no test asserts the `reference` of a served DM `Reaction` (`rowToDmReaction`, `packages/server/src/provider/dm-reactions.ts:82`); `dm-reactions.test.ts` checks keys and authors only.",
     context:
-      "Both mappers build `reference` as `{ type: \"message\", id }` with no `provider` (`provider/reactions.ts:71`, `provider/dm-reactions.ts:89`), taking the spec's SHOULD-omit option. The channel `Reaction`'s exact `reference` is asserted over WS and REST (`reactions.test.ts:337`, `:571`).",
+      "Both mappers build `reference` as `{ type: \"message\", id }` with no `provider` (`provider/reactions.ts:72`, `provider/dm-reactions.ts:89`), taking the spec's SHOULD-omit option. The channel `Reaction`'s exact `reference` is asserted over WS and REST (`reactions.test.ts:337`, `:571`).",
   },
   {
     item: "Treat `(author, channelId, clientMessageId)` as idempotent, running only authentication, visibility and the actor's permission checks before the duplicate lookup and returning the existing message on a duplicate (over WebSocket as a `message.created` with no `cursor`); echo `clientMessageId` on the author's `message.created`, live or replayed, and on every create response (§7.1, §7.4)",
