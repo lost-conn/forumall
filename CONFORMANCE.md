@@ -52,12 +52,12 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 | Level | Items | Covered | Partial | Missing |
 |---|---|---|---|---|
-| Provider MUST | 58 | 31 | 23 | 4 |
+| Provider MUST | 58 | 33 | 22 | 3 |
 | Provider SHOULD | 4 | 1 | 1 | 2 |
-| Provider MAY (optional) | 10 | 6 | 4 | 0 |
+| Provider MAY (optional) | 10 | 7 | 3 | 0 |
 | Client MUST | 14 | 11 | 2 | 1 |
 | Client SHOULD | 8 | 3 | 2 | 3 |
-| **Total** | 94 | 52 | 32 | 10 |
+| **Total** | 94 | 55 | 30 | 9 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -139,13 +139,12 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Context: `/guest` joins the group without looking at the invite's channel (`http/invites.ts:275`), so a deleted channel does not block it.
 24. **covered**: Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)
     - Tests: `packages/server/test/message-create.test.ts`, `packages/server/test/message-create-fields.test.ts`, `packages/server/test/ws-message-create.test.ts`, `packages/server/test/channel-permissions.test.ts`, `packages/server/test/ws-correlation.test.ts`, `packages/server/test/conformance.test.ts`, `packages/shared/test/message-create-schema.test.ts`, `packages/server/test/message-create-semantics.test.ts`
-25. **missing**: Treat a `reference.provider` as a canonical authority (§2.2), and one equal to its own authority as absent; reject (`400`) a channel reply whose `provider` is not the channel's own provider (§7.1, §7.2)
-    - Note: Not implemented: `MessageReferenceSchema` (`packages/shared/src/schemas/messaging.ts:37`) has no `provider` field, so it passes through unchecked; `authorizeReplyTarget` (`packages/server/src/http/message-mutations.ts:254`) looks the parent up by `reference.id` alone, so a channel reply naming another provider is accepted, and the reference is stored and served verbatim, never canonicalized (`packages/server/src/provider/messages.ts:255`). No test sends a `reference.provider`.
-    - Context: A `provider` equal to the channel's own authority already behaves as absent, but only because the field is ignored.
-26. **partial**: Serve a `Reaction` whose `reference.provider`, if present, is its own authority, since a reaction is stored with its message (§7.1)
-    - Tests: `packages/server/test/reactions.test.ts`, `packages/server/test/dm-reactions.test.ts`
-    - Note: Untested for DM reactions: no test asserts the `reference` of a served DM `Reaction` (`rowToDmReaction`, `packages/server/src/provider/dm-reactions.ts:82`); `dm-reactions.test.ts` checks keys and authors only.
-    - Context: Both mappers build `reference` as `{ type: "message", id }` with no `provider` (`provider/reactions.ts:71`, `provider/dm-reactions.ts:89`), taking the spec's SHOULD-omit option. The channel `Reaction`'s exact `reference` is asserted over WS and REST (`reactions.test.ts:337`, `:571`).
+25. **covered**: Treat a `reference.provider` as a canonical authority (§2.2), and one equal to its own authority as absent; reject (`400`) a channel reply whose `provider` is not the channel's own provider (§7.1, §7.2)
+    - Tests: `packages/server/test/message-reference.test.ts`, `packages/server/test/dm-replies.test.ts`, `packages/server/test/channel-permissions.test.ts`, `packages/shared/test/message-create-schema.test.ts`
+    - Context: A non-canonical `provider` is rejected (`400`) for channel replies, DM replies and the DM reply listing. In a channel, only the channel's own provider is accepted, over REST and WS, at step 5 (after the duplicate lookup).
+26. **covered**: Serve a `Reaction` whose `reference.provider`, if present, is its own authority, since a reaction is stored with its message (§7.1)
+    - Tests: `packages/server/test/reactions.test.ts`, `packages/server/test/message-reference.test.ts`
+    - Context: Both mappers build `reference` as `{ type: "message", id }` with no `provider` (the spec's SHOULD-omit option). The exact `reference` is asserted over WS and REST for channels (`reactions.test.ts`) and, for DMs, on the PUT answer, `dm.reaction` and the history aggregate (`message-reference.test.ts`).
 27. **covered**: Treat `(author, channelId, clientMessageId)` as idempotent, running only authentication, visibility and the actor's permission checks before the duplicate lookup and returning the existing message on a duplicate (over WebSocket as a `message.created` with no `cursor`); echo `clientMessageId` on the author's `message.created`, live or replayed, and on every create response (§7.1, §7.4)
     - Tests: `packages/server/test/message-create.test.ts`, `packages/server/test/ws-message-create.test.ts`, `packages/server/test/dms-send.test.ts`, `packages/server/test/conformance.test.ts`, `packages/server/test/message-create-semantics.test.ts`
 28. **covered**: Carry the full canonical `Message` in `message.created`, `message.updated` and `dm.message` (§7.1, §7.4)
@@ -272,9 +271,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 8. **covered**: Support DM typing for any participant (no `post` grant), answering a non-participant `not_found`, sending no acknowledgement of a successful `typing.start` and nothing for a `typing.stop` with no active `start` (§7.4)
     - Tests: `packages/server/test/dm-typing.test.ts`, `packages/server/test/dm-subscriptions.test.ts`
     - Context: The DM is the command's `channelId` (`dm_…`), per §7.4 and `ws/typing-start.json`; a frame with only the non-spec `dmId` field is `bad_request`. Any participant may type with no group permission; a successful start is unacknowledged and not echoed; a stop with no active start, from this connection or another of the actor's, sends nothing; a non-participant's start and stop are `not_found` (`dm-typing.test.ts`); a remote participant types both ways and is answered as an unknown `dmId` when not a participant (`dm-subscriptions.test.ts`).
-9. **partial**: Support DM replies: check the parent only when `reference.provider` is absent or its own (`400` if it is not in the conversation), otherwise require (`400`) a participant's home provider; and serve the reply listing with its `provider` parameter, listing the replies it holds to (`provider`, `{messageId}`) (§7.4)
-    - Tests: `packages/server/test/dm-reactions.test.ts`
-    - Note: Behaviour gap: a DM send (`packages/server/src/http/dms-federation.ts:55`) stores `body.reference` unchecked (`:119`): no parent lookup in the conversation, no participant-home-provider check of `reference.provider`, no §2.2 canonicalization. The reply listing (`packages/server/src/http/dms.ts:96`) takes no `provider` query parameter, and `listDmReplies` matches on `reference.id` alone (`packages/server/src/provider/dm-reactions.ts:318`), so it also lists replies whose parent another provider holds under the same id. Only same-provider listing is tested (`dm-reactions.test.ts:414`).
+9. **covered**: Support DM replies: check the parent only when `reference.provider` is absent or its own (`400` if it is not in the conversation), otherwise require (`400`) a participant's home provider; and serve the reply listing with its `provider` parameter, listing the replies it holds to (`provider`, `{messageId}`) (§7.4)
+    - Tests: `packages/server/test/dm-replies.test.ts`, `packages/server/test/dm-reactions.test.ts`
 10. **covered**: Keep read markers and unread counts by message id, with `unreadCount` exact and counting tombstones (§7.7)
     - Tests: `packages/server/test/read-markers.test.ts`, `packages/server/test/read-markers-http.test.ts`, `packages/server/test/read-markers-conformance.test.ts`, `packages/server/test/guest-claim.test.ts`
 

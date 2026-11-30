@@ -38,11 +38,14 @@ export async function fetchDmMessages(
     cursor?: string;
     limit?: number;
     direction?: "backward" | "forward";
+    /** The provider holding the parent; omitted = the queried provider (§7.4). */
+    provider?: string;
     /** Aborts the request (the open conversation it was made for ended). */
     signal?: AbortSignal;
   } = {},
 ): Promise<DmMessagesPageResult> {
   const params = new URLSearchParams();
+  if (opts.provider) params.set("provider", opts.provider);
   if (opts.cursor) params.set("cursor", opts.cursor);
   if (opts.limit) params.set("limit", String(opts.limit));
   params.set("direction", opts.direction ?? "forward");
@@ -79,7 +82,7 @@ export interface SendDmMessageOptions {
   /** The recipient actor (OFSCP §7.4 `to`), so the provider need not search. */
   to?: string;
   attachments?: Attachment[];
-  reference?: { type: string; id: string };
+  reference?: { type: string; id: string; provider?: string };
   /** The canonical actors the message mentions (§5.3); omitted when empty. */
   mentions?: string[];
   /**
@@ -126,8 +129,10 @@ export async function sendDmMessage(
 }
 
 /**
- * Read one page of the replies to a DM message (§7.2), oldest-first. Same shape
- * as the channel replies endpoint; returns the reply messages + the next cursor.
+ * Read one page of the replies the queried provider holds to a DM message
+ * (§7.4), oldest-first by default. `provider` names the provider holding the
+ * parent when that is not the queried one. Same shape as the channel replies
+ * endpoint; returns the reply messages + the next cursor.
  * The server embeds each reply's `reactions` aggregate onto the message.
  */
 export async function fetchDmReplies(
@@ -138,11 +143,14 @@ export async function fetchDmReplies(
     cursor?: string;
     limit?: number;
     direction?: "backward" | "forward";
+    /** The provider holding the parent; omitted = the queried provider (§7.4). */
+    provider?: string;
     /** Aborts the request (the open conversation it was made for ended). */
     signal?: AbortSignal;
   } = {},
 ): Promise<DmMessagesPageResult> {
   const params = new URLSearchParams();
+  if (opts.provider) params.set("provider", opts.provider);
   if (opts.cursor) params.set("cursor", opts.cursor);
   if (opts.limit) params.set("limit", String(opts.limit));
   params.set("direction", opts.direction ?? "forward");
