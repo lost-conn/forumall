@@ -22,14 +22,15 @@ import { Hono } from "hono";
 import { compileDiscoverPage } from "../provider/discover.ts";
 import { listKnownProviders } from "../provider/known-providers.ts";
 import { AppError } from "./errors.ts";
-import { optionalActorOrProviderSignature } from "./signature.ts";
+import { pageQuery } from "./page-query.ts";
+import { optionalSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
 /** `GET /api/providers` — the known-providers list (§8.6). */
 export function createProvidersRouter() {
   const router = new Hono<AppBindings>();
 
-  router.get("/", optionalActorOrProviderSignature(), (c) => {
+  router.get("/", optionalSignature(), (c) => {
     const { config, db } = c.var;
     // Off → the provider maintains no shareable list: 404 (§8.6). Matches the
     // discovery doc's `sharesKnownProviders: false`.
@@ -48,7 +49,7 @@ export function createProvidersRouter() {
 export function createDiscoverRouter() {
   const router = new Hono<AppBindings>();
 
-  router.get("/", optionalActorOrProviderSignature(), (c) => {
+  router.get("/", optionalSignature(), (c) => {
     const { config, db } = c.var;
     // Off → no discovery feed offered: 404 (§11.2). Matches the discovery doc's
     // `discoverFeed: false`.
@@ -56,13 +57,11 @@ export function createDiscoverRouter() {
       throw AppError.notFound({ detail: "this provider does not offer a discovery feed" });
     }
 
-    const cursor = c.req.query("cursor") ?? null;
-    const limitRaw = c.req.query("limit");
-    const limit = limitRaw != null ? Number(limitRaw) : undefined;
+    const { cursor, limit } = pageQuery(c);
 
     const page = compileDiscoverPage(db, config, {
       cursor,
-      ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
+      ...(limit !== undefined ? { limit } : {}),
     });
     return c.json(page, 200);
   });

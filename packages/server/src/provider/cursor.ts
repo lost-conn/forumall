@@ -1,40 +1,35 @@
 /**
- * The opaque §7.2 cursor codec shared by every keyset-paginated listing
- * (members, messages, DMs, reactions, notifications, discover, invites, join
- * requests): a keyset position is JSON-serialized then base64url-encoded, so a
- * cursor is opaque to clients but a stable, decodable keyset to the server.
+ * The §7.2 opaque pagination cursor, shared by every keyset-paginated listing
+ * (members, invites, join requests, messages, reactions, notifications, the
+ * discover feed, and the DM history, DM replies and DM conversation listings).
+ *
+ * A cursor is a keyset position, JSON-serialized and base64url-encoded: an
+ * opaque string to clients (§7.2 "Pagination cursors MUST be opaque strings
+ * returned by the server"), a decodable position to the server. Because the
+ * client hands it back, a cursor is untrusted input: {@link decodeCursor}
+ * validates the decoded position against the listing's own schema, so a
+ * malformed or forged cursor yields `null` (the caller serves the first page)
+ * rather than an ill-typed position reaching a query.
  */
+import type { z } from "zod";
 
-/** Base64url-encode (URL-safe, no padding). */
-function toBase64Url(bytes: Uint8Array): string {
-  return Buffer.from(bytes)
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-/**
- * Encode an arbitrary keyset position as an opaque base64url cursor (§7.2).
- * The position is JSON-serialized then base64url-encoded, so the cursor is an
- * opaque string to clients but a stable, decodable keyset to the server. Reuse
- * this for any keyset-paginated list (members, messages, DMs).
- */
+/** Encode a keyset position as an opaque base64url cursor (§7.2). */
 export function encodeCursor(position: unknown): string {
-  return toBase64Url(new TextEncoder().encode(JSON.stringify(position)));
+  return Buffer.from(JSON.stringify(position), "utf8").toString("base64url");
 }
 
 /**
- * Decode an opaque cursor produced by {@link encodeCursor} back into its keyset
- * position, or `null` if it is malformed (a forged/garbage cursor is treated as
- * "no cursor" by the caller rather than crashing).
+ * Decode a cursor produced by {@link encodeCursor} and validate its position
+ * with `schema`. Returns `null` when the cursor is not base64url JSON or its
+ * position does not match `schema`.
  */
-export function decodeCursor<T>(cursor: string): T | null {
+export function decodeCursor<T>(cursor: string, schema: z.ZodType<T>): T | null {
+  let position: unknown;
   try {
-    const b64 = cursor.replace(/-/g, "+").replace(/_/g, "/");
-    const json = Buffer.from(b64, "base64").toString("utf8");
-    return JSON.parse(json) as T;
+    position = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
   } catch {
     return null;
   }
+  const parsed = schema.safeParse(position);
+  return parsed.success ? parsed.data : null;
 }

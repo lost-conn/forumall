@@ -27,7 +27,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/read-markers-http.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: `GET /api/dms/{dmId}/messages` and `…/replies` (`packages/server/src/http/dms.ts:77`, `:105`) decide participation from stored rows only (`isDmThreadParticipant`, `packages/server/src/provider/dms.ts:333`), not by derivation, so a participant with nothing stored yet (a remote caller, or a local caller whose counterparty is local) gets `404` instead of an empty page. Untested: those two reads for such a participant.",
+    note: "Behaviour gap: `GET /api/dms/{dmId}/messages` and `…/replies` (`packages/server/src/http/dms.ts:77`, `:105`) decide participation from stored rows only (`isDmThreadParticipant`, `packages/server/src/provider/dms.ts:336`), not by derivation, so a participant with nothing stored yet (a remote caller, or a local caller whose counterparty is local) gets `404` instead of an empty page. Untested: those two reads for such a participant.",
     context:
       "`dmId` subscribe and typing decide by derivation (`resolveLocalDmOwner`, `packages/server/src/http/dm-request.ts:29`), and a local caller whose counterparty is remote by its consistent conversation row (an inbox message or a pointer), as §7.4 says; reactions and edits name a message, which exists only once stored. `dm.typing` is delivered to a remote participant's `dmId` subscription (a MAY).",
   },
@@ -38,9 +38,9 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/contacts.test.ts",
       "packages/server/test/privacy.test.ts",
       "packages/server/test/presence.test.ts",
+      "packages/server/test/contacts-federation.test.ts",
     ],
-    status: "partial",
-    note: 'A federated `action: "remove"` is untested; only `request` and `accept` are sent to `/api/federation/contacts`.',
+    status: "covered",
   },
   {
     item: "Publish provider signing key(s) in discovery and sign provider-to-provider requests (§8.1)",
@@ -56,16 +56,18 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "Accept direct-WS connections from remote members — resolve remote keys via §4.6, enforce prior membership + tier at subscribe-time — and advertise `capabilities.federation.realtimeDelivery` (§8.5)",
+    item: "Accept direct-WS connections from remote actors — resolve remote keys via §4.6, enforce effective read access (§11.3) at subscribe-time, requiring membership only where read access does — and advertise `capabilities.federation.realtimeDelivery` (§8.5)",
     level: "provider-must",
     covers: [
       "packages/server/test/federation-realtime.test.ts",
       "packages/server/test/ws-remote-key.test.ts",
       "packages/server/test/server.test.ts",
       "packages/server/test/federation-actor.test.ts",
+      "packages/server/test/federation-realtime-access.test.ts",
     ],
-    status: "partial",
-    note: "The `dmId` part of remote subscriptions is tracked under the direct-messages item. No remote-specific test of a member blocked by tier/`view` or of remote `since` resume (both reuse the local path).",
+    status: "covered",
+    context:
+      "A remote non-member is acked a public channel of a public group and gets its messages, and is refused a `view`-restricted one or any channel of a non-public group until it joins; a remote member is refused a `view` channel until a role grants it (a demotion revokes) and resumes with `since` (`federation-realtime-access.test.ts`). The `dmId` part of remote subscriptions is tracked under the direct-messages item.",
   },
   {
     item: "Support the follow list (`GET`/`POST`/`DELETE /api/me/follows`) as pointers only — no server-side feed compilation or content replication — with each `groupId` derived from the channel as a ref, never taken from the request (§7.6)",
@@ -79,13 +81,13 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [
       "packages/server/test/ws-resume.test.ts",
+      "packages/server/test/cursor-interchange.test.ts",
       "packages/server/test/ws-envelope-rules.test.ts",
       "packages/server/test/dm-subscriptions.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap: a since-deleted message replays only as a `message.created` carrying the tombstone, with no `message.deleted` after it (`packages/server/src/http/ws/subscriptions.ts:168`; `ws-resume.test.ts:104` asserts just the tombstone). Untested: a channel event cursor used as the REST history or reply-listing `cursor`, a listing cursor used as `since`, and the same for DM cursors (`dm-subscriptions.test.ts:199` covers DM resume only).",
+    status: "covered",
     context:
-      "Channel and DM cursors all encode the one global `seq` (`encodeMessageCursor`), so they should be interchangeable.",
+      "A since-deleted message replays as `message.created` with the tombstone then `message.deleted`, same cursor (`ws-resume.test.ts`). Channel event cursors page history and replies, and both listings' page cursors resume a subscription; likewise for a DM conversation's `dm.message` cursors and listings (`cursor-interchange.test.ts`). `ping`/`pong`: `ws-envelope-rules.test.ts`.",
   },
   {
     item: "Support real-time presence over WebSocket: `presence.subscribe`/`set`, `presence.update` fan-out, connection-derived online/offline, and §6.1 visibility filtering consistent with the REST presence endpoint (§7.5)",
@@ -93,10 +95,11 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/presence.test.ts",
       "packages/server/test/remote-presence-federation.test.ts",
+      "packages/server/test/presence-live.test.ts",
+      "packages/server/test/federation-realtime-access.test.ts",
       "packages/server/test/conformance.test.ts",
     ],
-    status: "partial",
-    note: "Untested: privacy filtering of a live `presence.update` (only snapshots are asserted), `allowList`/`denyList` over WS, heartbeat timeout → offline + `lastSeen`, `PUT /api/me/presence` fan-out, and `presence.unsubscribe`.",
+    status: "covered",
   },
   {
     item: "Support message fan-out + notification endpoints",
@@ -105,9 +108,9 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/notifications.test.ts",
       "packages/server/test/ws-hub-fanout.test.ts",
       "packages/server/test/ws-message-create.test.ts",
+      "packages/server/test/notification-endpoints.test.ts",
     ],
-    status: "partial",
-    note: "Untested: `GET /api/notifications/endpoints` (shape, caller's own only) and `DELETE /api/notifications/endpoints/{id}` (`204`; `404` for another caller's or unknown).",
+    status: "covered",
   },
   {
     item: 'Enforce tiers per channel and group, using the single effective-read-access rule (§11.3) on every surface, and end live subscriptions with `unsubscribed` (`reason: "access_revoked"`) when access is lost (§7.1)',
@@ -125,6 +128,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/notifications-feed.test.ts",
       "packages/server/test/discovery-feed.test.ts",
       "packages/server/test/hidden-channels.test.ts",
+      "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/reader-participation.test.ts",
     ],
     status: "covered",
@@ -140,6 +144,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/discovery-feed.test.ts",
       "packages/server/test/message-create.test.ts",
       "packages/server/test/hidden-channels.test.ts",
+      "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/reader-participation.test.ts",
       "packages/server/test/channels.test.ts",
       "packages/server/test/messages.test.ts",
@@ -150,7 +155,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "`hidden-channels.test.ts` hides one channel three ways (group unreadable, channel tier, `view`) and compares every REST and WS answer with the missing-channel answer. The channel list names only the group, so it answers as `GET /api/groups/{groupId}` does (`403` for an unreadable group, §5.5).",
+      "`hidden-channels.test.ts` hides one channel three ways (group unreadable, channel tier, `view`) and compares every REST and WS answer with the missing-channel answer. The channel-join alias never looks its `{channelId}` up and answers exactly as `POST /api/groups/{groupId}/join` for a readable, hidden, foreign or missing id (§8.2, `channel-join-alias.test.ts`). The channel list names only the group, so it answers as `GET /api/groups/{groupId}` does (`403` for an unreadable group, §5.5).",
   },
   {
     item: "Handle an unsigned request to a route that accepts anonymous readers as an anonymous viewer (`public` access only, never `401`), keeping `401` for signed requests that fail §4.5 and for a permitted provider's signature (§4.5, §8)",
@@ -163,9 +168,11 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/signature.test.ts",
       "packages/server/test/users-anonymous.test.ts",
       "packages/server/test/public-route-signatures.test.ts",
+      "packages/server/test/provider-signed-routes.test.ts",
     ],
-    status: "partial",
-    note: "Untested: a permitted provider's signature (`X-OFSCP-Provider`, no `X-OFSCP-Actor`) on an anonymous-reader route (`optionalSignature()` in actor mode: `GET` group, channels, channel, history, replies, §6 `GET`s) → `401`, never served as an anonymous viewer. Today it gets that `401` only because actor-mode step 1 finds no `X-OFSCP-Actor` (`packages/server/src/http/signature.ts:174`), so a digest mismatch gets `401` rather than the step-5 `400` the spec's steps 1–5 give.",
+    status: "covered",
+    context:
+      "`provider-signed-routes.test.ts` sends a permitted provider's signature, and this provider's own valid one, to every anonymous-reader route: `401`, never served as an anonymous viewer, with no discovery fetch or nonce recorded; a digest mismatch gets the step-5 `400`.",
   },
   {
     item: "Support the `private` tier",

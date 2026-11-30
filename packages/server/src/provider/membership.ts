@@ -10,11 +10,12 @@
  * `join_requests` row lifecycle and the single-owner invariant on transfer.
  *
  * ## Pagination
- * Listings page per §7.2 with the opaque cursor codec in `cursor.ts`. For
- * members the keyset is `(joinedAt, user)` — a stable, total order (the unique
- * `user` breaks `joinedAt` ties), so paging never overlaps or skips even when
- * many members share a `joinedAt`. Pending join requests page over
- * `(requestedAt, id)` with the shared `keyset-page.ts` pager.
+ * Listings page with the shared §7.2 cursor (`cursor.ts`). The member listing's
+ * keyset is `(joinedAt, user)` — a stable, total order (the unique `user` breaks
+ * `joinedAt` ties), so paging never overlaps or skips even when many members
+ * share a `joinedAt`, and a role change (which keeps `joinedAt`) never moves a
+ * member. Pending join requests page over `(requestedAt, id)` with the shared
+ * `keyset-page.ts` pager.
  */
 import {
   type JoinRequest,
@@ -24,6 +25,7 @@ import {
   rfc3339Timestamp,
 } from "@forumall/shared";
 import { and, eq, or, sql } from "drizzle-orm";
+import { z } from "zod";
 
 import type { Db } from "../db/index.ts";
 import {
@@ -102,15 +104,30 @@ export function getOwnerRow(db: Db, groupId: string): GroupMemberRow | null {
 }
 
 /** Keyset position for the member listing: `(joinedAt, user)` — a total order. */
-interface MemberCursor {
-  readonly joinedAt: number;
-  readonly user: string;
-}
+const MemberCursorSchema = z.object({ joinedAt: z.number().int(), user: z.string() });
 
 export interface MemberPage {
   readonly items: Member[];
   /** Opaque cursor for the next page, or `null` when this is the last page. */
   readonly nextCursor: string | null;
+}
+
+/**
+ * Whether `viewer` may read the member list of `groupId` (tier `tier`) —
+ * `GET /api/groups/{groupId}/members` (§5.7): members always; any signed caller
+ * for a `public`/`discoverable` group (the §5.7 MAY). The same predicate gates
+ * which channel subscribers receive `member.updated` (§5.7: a non-member gets it
+ * only when the listing would show it that member), so the two cannot drift.
+ * Membership hiding (§6) is not implemented, so a viewer who may read the list
+ * sees every member in it (see {@link listMembersPage}).
+ */
+export function memberListVisibleTo(
+  db: Db,
+  groupId: string,
+  tier: string,
+  viewer: string | null | undefined,
+): boolean {
+  return tierReadableBy(db, groupId, tier, viewer);
 }
 
 /**
@@ -130,7 +147,7 @@ export function listMembersPage(
   limit: number,
   cursor: string | null,
 ): MemberPage {
-  const after = cursor ? decodeCursor<MemberCursor>(cursor) : null;
+  const after = cursor ? decodeCursor(cursor, MemberCursorSchema) : null;
 
   // Keyset predicate: rows strictly after (joinedAt, user) in the total order.
   // (joinedAt > a) OR (joinedAt = a AND user > u).
@@ -396,25 +413,25 @@ export function listPendingJoinRequestsPage(
   return { items: pageRows.map(rowToJoinRequest), page };
 }
 
+/** Mark `requestId` `approved`. Caller guarantees it exists + is pending. */
+export function markJoinRequestApproved(db: Db, requestId: string): void {
+  db.drizzle
+    .update(joinRequests)
+    .set({ state: "approved" })
+    .where(eq(joinRequests.id, requestId))
+    .run();
+}
+
 /**
- * Approve `requestId`: mark it `approved` and add its user as a `member`,
- * atomically. Returns the new `Member`. Caller guarantees the request exists,
- * is pending, and belongs to `groupId`. If the user is somehow already a member,
- * their existing membership is returned unchanged (the request is still marked
- * approved).
+ * Approve a join request: mark it `approved` and add its user with `role`,
+ * atomically. Returns the new `Member`. Caller guarantees the request is pending
+ * and its user is not yet a member of the group.
  */
-export function approveJoinRequest(db: Db, row: JoinRequestRow): Member {
-  let member!: Member;
-  db.sqlite.transaction(() => {
-    db.drizzle
-      .update(joinRequests)
-      .set({ state: "approved" })
-      .where(eq(joinRequests.id, row.id))
-      .run();
-    const existing = getMemberRow(db, row.groupId, row.user);
-    member = existing ? rowToMember(existing) : addMember(db, row.groupId, row.user, "member");
+export function approveJoinRequest(db: Db, row: JoinRequestRow, role: "guest" | "member"): Member {
+  return db.sqlite.transaction(() => {
+    markJoinRequestApproved(db, row.id);
+    return addMember(db, row.groupId, row.user, role);
   })();
-  return member;
 }
 
 /** Deny `requestId`: mark it `denied`. Caller guarantees it exists + is pending. */

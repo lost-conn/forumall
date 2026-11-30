@@ -12,7 +12,7 @@
 import { type ReactionPutRequest, ReactionPutRequestSchema } from "@forumall/shared";
 import type { Context } from "hono";
 
-import { readOptionalBody } from "./optional-body.ts";
+import { parseOptionalBody } from "./optional-body.ts";
 import type { AppBindings } from "./types.ts";
 
 /**
@@ -22,7 +22,17 @@ import type { AppBindings } from "./types.ts";
  * from it). Throws `400` when the body is not JSON or does not match.
  */
 export async function readReactionPutBody(c: Context<AppBindings>): Promise<ReactionPutRequest> {
-  return (await readOptionalBody(c, ReactionPutRequestSchema, "reaction body")) ?? {};
+  return parseReactionPutBody(await c.req.text());
+}
+
+/**
+ * Validate the text of an optional reaction `PUT` body, as
+ * {@link readReactionPutBody} does. For a route that must read the body before
+ * its earlier checks but judge it only after them (§7.1 "Order of checks":
+ * the body rules are step 5).
+ */
+export function parseReactionPutBody(text: string): ReactionPutRequest {
+  return parseOptionalBody(text, ReactionPutRequestSchema, "reaction body") ?? {};
 }
 
 /** The `unicode`/`image` of a validated body, with absent fields left out. */

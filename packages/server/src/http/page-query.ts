@@ -4,7 +4,8 @@
  * `backward`, the default). `limit` is parsed as a whole number string,
  * rounded down and clamped to 100; a missing, non-numeric or non-positive
  * value is left out so the listing's pager applies its default. None of these
- * are errors (§7.2).
+ * are errors (§7.2). A listing with a single order (members, reactions,
+ * notifications, discover) uses only `cursor` and `limit`.
  */
 import type { Context } from "hono";
 import type { AppBindings } from "./types.ts";

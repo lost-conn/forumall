@@ -22,8 +22,9 @@
  * {@link requireReadableChannel} (`channel-access.ts`), the gate messaging, WS
  * and follows also use, so this router cannot drift from them; a `403` is only
  * for a caller who can read the channel but lacks `manage`. The channel-join
- * alias is the exception (§8.2): it answers as a group join. Authorization
- * (group `manage`) delegates to `provider/permissions.ts`.
+ * alias is the exception (§8.2): it never looks the channel up and answers
+ * exactly as a group join. Authorization (group `manage`) delegates to
+ * `provider/permissions.ts`.
  *
  * The listing (`GET /`) answers `403` for a group the caller cannot read,
  * mirroring `GET /api/groups/{id}`: §11.3 does not say what a listing that
@@ -37,7 +38,6 @@ import {
   canViewChannel,
   createChannel,
   deleteChannel,
-  getChannelRow,
   listChannelRows,
   rowToChannel,
   updateChannel,
@@ -195,28 +195,24 @@ export function createChannelsRouter() {
   // -- POST /api/groups/{groupId}/channels/{channelId}/join (§8.2, signed) --
   //
   // The endpoint a (typically REMOTE, §8.5 step 1) user calls to become a member
-  // before subscribing for live events. In this implementation channel
-  // membership IS group membership + channel tier: there is no per-channel
-  // member list, so joining a channel joins its PARENT GROUP, honoring the
-  // group's `joinPolicy` exactly like `POST /api/groups/{groupId}/join` (§5.7):
+  // before subscribing for live events. There is no per-channel membership in
+  // v0.1: it joins the PARENT GROUP and answers exactly as
+  // `POST /api/groups/{groupId}/join` (§5.7). `{channelId}` is never looked up,
+  // so the answer reveals nothing about whether the channel exists, is in this
+  // group or is readable (§8.2):
+  //   - an existing member → 200 with the `Member`;
   //   - `open`    → immediate `member` (201, returns the `Member`);
   //   - `request` → pending `JoinRequest` (202, idempotent while pending);
-  //   - `invite`  → 403 (must redeem an invite, §5.6).
+  //   - `invite`  → 403 (must redeem an invite, §5.6), as is a `private` group.
   // The shared `joinGroup` (`group-join.ts`) runs the join, body rules included.
   // A remote user can call this because remote user-signed requests now verify
   // (§4.6); subscribe-time tier/visibility (§7.1) then gates real-time access.
   router.post("/:channelId/join", signed, (c) => {
     const { db } = c.var;
     const groupId = requireParam(c, "groupId");
-    const channelId = requireParam(c, "channelId");
 
-    if (!getGroupRow(db, groupId)) throw AppError.notFound({ detail: "no such group" });
-    const channel = getChannelRow(db, channelId);
-    if (!channel || channel.groupId !== groupId) {
-      throw AppError.notFound({ detail: "no such channel" });
-    }
     const group = getGroupRow(db, groupId);
-    if (!group) throw AppError.notFound({ detail: "no such group" }); // raced delete
+    if (!group) throw AppError.notFound({ detail: "no such group" });
     return joinGroup(c, group);
   });
 

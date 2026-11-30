@@ -27,14 +27,17 @@
  *    page (`join-requests-page`), by `requestedAt` newest first for `backward`
  *    (the default), ties by id.
  *  - `POST /requests/{requestId}/approve` (signed; `manage`/`moderate`): →
- *    200 Member. `POST /requests/{requestId}/deny`: → 204.
+ *    200 Member; `409` while the group's effective join policy is `invite`
+ *    (checked before the already-a-member case; the request stays pending).
+ *    A guest requester joins as `guest`; an expired one → `403`, still pending.
+ *    `POST /requests/{requestId}/deny`: → 204, under any policy.
  *
  * Authorization decisions delegate to `provider/permissions.ts`; storage/shape
  * mapping lives in `provider/membership.ts`.
  */
 import { type Context, Hono } from "hono";
 
-import { JoinRequestsPageSchema, type Member } from "@forumall/shared";
+import { JoinRequestsPageSchema, type Member, canonicalAuthority } from "@forumall/shared";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { listChannelRows } from "../provider/channels.ts";
 import { getGroupRow, rowToGroup } from "../provider/groups.ts";
@@ -45,35 +48,41 @@ import {
   getMemberRow,
   listMembersPage,
   listPendingJoinRequestsPage,
+  markJoinRequestApproved,
+  memberListVisibleTo,
   removeMember,
   rowToMember,
   setMemberDisplayName,
   setMemberRole,
   transferOwnership,
 } from "../provider/membership.ts";
-import {
-  CANONICAL_ROLES,
-  canActor,
-  getMembership,
-  isMember,
-  roleHoldsAll,
-} from "../provider/permissions.ts";
-import { tierReadableBy } from "../provider/tiers.ts";
+import { canActor, getMembership, isKnownRole, roleHoldsAll } from "../provider/permissions.ts";
+import { effectiveJoinPolicy } from "../provider/tiers.ts";
+import { localHandleOfUserRef } from "../provider/user-refs.ts";
 import type { Hub } from "../provider/ws-hub.ts";
 import { AppError } from "./errors.ts";
 import { joinGroup } from "./group-join.ts";
+import { joinPolicyRole } from "./guest-binding.ts";
 import { pageQuery } from "./page-query.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
-/** Max length of a per-group display-name override (mirrors a sane name limit). */
+/**
+ * Max length of a per-group display-name override (§5.7: "at most 64
+ * characters"), counted in Unicode code points — JSON Schema's notion of a
+ * string's length — not UTF-16 code units, so a name of astral characters
+ * (emoji) gets the same 64.
+ */
 const MAX_DISPLAY_NAME_OVERRIDE = 64;
 
 /**
  * Fan out a `member.updated` event for a group-scoped membership change so live
- * member lists and chat author names re-render. The hub fans by channel/actor,
- * not by group, so we publish to every channel of the group (any group
- * subscriber sees it there) and to the affected member's own connections.
+ * member lists and chat author names re-render (§5.7): to every live
+ * subscription to a channel of the group and to the affected member's own
+ * connections, ONE frame per connection however many of those channels it is
+ * subscribed to. A channel subscriber gets it only when `GET …/members` would
+ * list the member to it ({@link memberListVisibleTo}); the affected member's
+ * own connections always do.
  */
 function fanOutMemberUpdated(
   hub: Hub,
@@ -81,16 +90,19 @@ function fanOutMemberUpdated(
   groupId: string,
   member: Member,
 ): void {
-  const event = { type: "member.updated", data: { groupId, member } } as const;
-  for (const channel of listChannelRows(db, groupId)) {
-    hub.publishToChannel(channel.id, event);
-  }
-  hub.publishToActor(member.user, event);
+  const tier = getGroupRow(db, groupId)?.tier;
+  hub.publishToChannelsAndActors(
+    {
+      channelIds: listChannelRows(db, groupId).map((channel) => channel.id),
+      subscriberMay: (actor) => tier !== undefined && memberListVisibleTo(db, groupId, tier, actor),
+      actors: [member.user],
+    },
+    { type: "member.updated", data: { groupId, member } },
+  );
 }
 
-/** Default + max page size for the member listing (§7.2). */
+/** Default page size for the member listing (§7.2). */
 const DEFAULT_PAGE_SIZE = 50;
-const MAX_PAGE_SIZE = 100;
 
 /**
  * Read a path param guaranteed present by the mounted route (`:groupId` from the
@@ -168,16 +180,11 @@ export function createMembershipRouter() {
     // caller (§5.7 MAY). A signed non-member of any other group → 403.
     const viewer = c.var.actor?.actor;
     if (viewer === undefined) throw AppError.unauthorized(); // unreachable: `signed`
-    if (!tierReadableBy(db, groupId, group.tier, viewer)) {
+    if (!memberListVisibleTo(db, groupId, group.tier, viewer)) {
       throw AppError.forbidden({ detail: "the member list is visible to members only" });
     }
 
-    const cursor = c.req.query("cursor") ?? null;
-    const rawLimit = Number.parseInt(c.req.query("limit") ?? "", 10);
-    const limit =
-      Number.isFinite(rawLimit) && rawLimit > 0
-        ? Math.min(rawLimit, MAX_PAGE_SIZE)
-        : DEFAULT_PAGE_SIZE;
+    const { cursor, limit = DEFAULT_PAGE_SIZE } = pageQuery(c);
 
     // P6 hook: membership-visibility hiding (§6) is applied inside
     // listMembersPage once a profile/visibility store exists; all members are
@@ -245,11 +252,7 @@ export function createMembershipRouter() {
 
     // The assigned role must be known: canonical or in the group's `roles`.
     const group = rowToGroup(groupRow);
-    const knownRoles = new Set<string>([
-      ...CANONICAL_ROLES,
-      ...(group.roles ?? []).map((r) => r.name),
-    ]);
-    if (!knownRoles.has(role)) {
+    if (!isKnownRole(role, group)) {
       throw AppError.badRequest({ detail: `unknown role: ${role}` });
     }
 
@@ -304,7 +307,7 @@ export function createMembershipRouter() {
       const trimmed = value.trim();
       if (trimmed.length === 0) {
         nickname = null;
-      } else if (trimmed.length > MAX_DISPLAY_NAME_OVERRIDE) {
+      } else if ([...trimmed].length > MAX_DISPLAY_NAME_OVERRIDE) {
         throw AppError.badRequest({
           detail: `displayNameOverride must be ${MAX_DISPLAY_NAME_OVERRIDE} characters or fewer`,
         });
@@ -323,8 +326,9 @@ export function createMembershipRouter() {
     const targetRow = getMemberRow(db, groupId, target);
     if (!targetRow) throw AppError.notFound({ detail: "no such member" });
 
-    // Setting one's OWN nickname needs no permission; setting another's requires
-    // the `members.set-nickname` action plus the subset/self-protect rule.
+    // Setting one's OWN nickname needs no permission (the caller is a member:
+    // its row is `targetRow`); setting another's requires the
+    // `members.set-nickname` action plus the subset/self-protect rule.
     if (target !== actor.actor) {
       if (!canActor(db, "members.set-nickname", groupId, actor.actor)) {
         throw AppError.forbidden({ detail: "you may not set other members' nicknames" });
@@ -337,13 +341,14 @@ export function createMembershipRouter() {
           detail: "you may not rename a member more privileged than you",
         });
       }
-    } else if (!isMember(db, groupId, actor.actor)) {
-      // Setting your own nickname still requires you to be a member of the group.
-      throw AppError.forbidden({ detail: "you are not a member of this group" });
     }
 
     const updated = setMemberDisplayName(db, groupId, target, nickname);
-    fanOutMemberUpdated(hub, db, groupId, updated);
+    // §5.7: `member.updated` fires only when `displayNameOverride` changes —
+    // re-setting the same nickname, or clearing an absent one, emits nothing.
+    if (nickname !== targetRow.displayNameOverride) {
+      fanOutMemberUpdated(hub, db, groupId, updated);
+    }
     return c.json(updated, 200);
   });
 
@@ -407,13 +412,14 @@ export function createMembershipRouter() {
 
   // -- POST .../requests/{requestId}/approve (§5.7, signed; manage/moderate) -
   router.post("/requests/:requestId/approve", signed, (c) => {
-    const { db } = c.var;
+    const { db, config } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized(); // unreachable
     const groupId = requireParam(c, "groupId");
     const requestId = requireParam(c, "requestId");
 
-    if (!getGroupRow(db, groupId)) throw AppError.notFound({ detail: "no such group" });
+    const groupRow = getGroupRow(db, groupId);
+    if (!groupRow) throw AppError.notFound({ detail: "no such group" });
     if (
       !canActor(db, "manage", groupId, actor.actor) &&
       !canActor(db, "moderate", groupId, actor.actor)
@@ -426,7 +432,29 @@ export function createMembershipRouter() {
       throw AppError.notFound({ detail: "no such pending join request" });
     }
 
-    return c.json(approveJoinRequest(db, row), 200);
+    // A pending request is approvable only while the group takes join requests
+    // (§5.7): its EFFECTIVE policy (`invite` for a `private` tier) is `request`
+    // or `open`. Checked before the already-a-member case, so a requester who
+    // joined through an invite still gets `409`; the request stays `pending`.
+    const policy = effectiveJoinPolicy(groupRow.tier, groupRow.joinPolicy);
+    if (policy !== "request" && policy !== "open") {
+      throw AppError.conflict({
+        detail: "this group is invite-only and no longer takes join requests",
+      });
+    }
+
+    // Already a member: the request is approved, the membership unchanged.
+    const existing = getMemberRow(db, groupId, row.user);
+    if (existing) {
+      markJoinRequestApproved(db, requestId);
+      return c.json(rowToMember(existing), 200);
+    }
+
+    // A guest requester joins as `guest`; one whose `expiresAt` has passed
+    // cannot be approved → 403, the request left pending (§4.8, §5.7).
+    const handle = localHandleOfUserRef(db, canonicalAuthority(config.domain), row.user);
+    const role = joinPolicyRole(db, handle === null ? {} : { localHandle: handle }, groupId);
+    return c.json(approveJoinRequest(db, row, role), 200);
   });
 
   // -- POST .../requests/{requestId}/deny (§5.7, signed; manage/moderate) ---

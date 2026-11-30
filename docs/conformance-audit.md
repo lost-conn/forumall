@@ -42,12 +42,12 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
 | 5 | Password login, registration by mode (§4.1.1) | covered | Only `open` mode exists, which a provider may choose. | — |
-| 6 | Bootstrap tokens (§4.2) | tests only | No test that a bootstrap token is refused on every other endpoint. | U11 |
-| 7 | Device keys: register, list, revoke, `4003` (§4.7) | tests only | List item fields never asserted or schema-validated. | U11 |
-| 8 | `public_key` encoding, `400` on a bad key (§4.3.2) | partial | Guest creation with a non-32-byte key untested; a verifier drops the whole keys/discovery document when one key is bad (spec question 3). | U11 |
-| 9 | Signature validation, one bounded replay store (§4.5) | tests only | Full store → `503` over HTTP, replay of a provider-signed request, concurrent copies (atomic re-check) untested. | U11 |
-| 10 | Outbound-request rules (§8) | tests only | Push delivery to http/private/redirecting endpoints untested; DM-forward, notification and scrape egress tested only through an injected transport. | U11 |
-| 11 | Federation allow/deny on every route (§8) | behaviour | A signed request from a denied provider to discovery, the keys endpoint, `/api/tiers`, `/api/health`, `/problems/*` is answered `200`, not `403`. Untested: steps 1–5 beat the `403`, a `403`'d nonce is not recorded, unsigned reads still served with a deny list, push to a later-denied host, own authority exempt. | U4 (behaviour), U11 (tests) |
+| 6 | Bootstrap tokens (§4.2) | met (U11) | Refused (`401`) as a Bearer on device-key list/revoke, `/api/me`, `/api/me/dms`, group create/join, presence, and still usable after; response schema, ≥128-bit token and ≤15 min expiry asserted (`device-key-management.test.ts`). | U11 |
+| 7 | Device keys: register, list, revoke, `4003` (§4.7) | met (U11) | `GET /api/auth/device-keys` validated against `device-keys-response.json` with exact item fields; revoke `204`, then gone from the list, its signature `401`, a second revoke `404` (`device-key-management.test.ts`). | U11 |
+| 8 | `public_key` encoding, `400` on a bad key (§4.3.2) | met (U11) | Spec answer 3: a published key that is not 32 bytes or has an unsupported `algorithm` is ignored on its own (`packages/shared/src/published-keys.ts`; the keys/discovery schemas require only strings), so a request naming it re-fetches, then `401`, or `503` when that fetch fails; the other keys stay usable (`published-key-usability.test.ts`). Guest creation and registration with a bad key → `400`, nothing spent (`device-key-management.test.ts`). | U11 |
+| 9 | Signature validation, one bounded replay store (§4.5) | met (U11) | Full store → `503` + `Retry-After` over HTTP (nonce not recorded; a forged request still `401`), replayed provider-signed request → `401`, concurrent copies → one `200`, one `401` (`replay-store-http.test.ts`). The WS handshake is gated byte-for-byte against `ws-signing-vector.json`. | U11 |
+| 10 | Outbound-request rules (§8) | partial (U11) | Push now goes through the shared `guardedFetch` (`guardedPushFetch`); push, notification and scrape egress tested through the real guard (`push-delivery-egress.test.ts`, `outbound-egress.test.ts`). Left: DM forwarding is only structurally guarded; U23 removes it. | U11, U23 |
+| 11 | Federation allow/deny on every route (§8) | partial | Behaviour met (U4, U22) and tested, push to a later-denied host included (U11, `push-delivery-egress.test.ts`). Left: the provider-signed DM forwarding routes (U23). | U4, U22, U11, U23 |
 | 12 | CORS per §3.4 | tests only | No CORS test exists anywhere (`http/cors.ts` is correct by inspection). | U5 |
 | 13 | WS handshake failures mirror REST, `4001` | covered | — | — |
 | 14 | WS envelope and command rules | covered | — | — |
@@ -56,7 +56,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 17 | Re-fetch on unknown `key_id`, `503` when unfetchable | covered | — | — |
 | 18 | Identity mismatch rejected; `403` denied, `401` forbidden fetch | covered | — | — |
 | 19 | Group and channel CRUD with permissions (§5.5) | behaviour | `GET` channel the caller can't read → `403` (must be `404`); `PATCH`/`DELETE` channel never check read access. Channel list of an unreadable group: spec question 4. | U3 |
-| 20 | Membership (§5.7) | tests only | Nickname limits/clearing/404, subset rule against the target's current role, `member.updated` to the member's own connections untested. | U12 |
+| 20 | Membership (§5.7) | met (U12) | Nickname limit (now counted in code points), clearing and `404`, the subset rule against the target's current role, `member.updated` to the member's own connections (local and remote), once per connection however many of the group's channels it subscribes to, its reaching a non-member subscriber only when `GET …/members` would list the member to it (ofscp#46; shared `memberListVisibleTo`), and its absence on join/leave/kick and on a nickname left unchanged are tested. | U12 |
 | 21 | Message create, every type, both transports | tests only | WS create: unreadable channel → `not_found`, `post:<type>` / `replyOnly` / `replyOnlyTo` refusals, `memo` and replies over WS; REST create in a missing group. | U9 |
 | 22 | `clientMessageId` idempotency and echo | tests only | Duplicate returns the message as it now stands (edited/deleted); key is per channel; reply-only retry without `reference` → `403`. | U9 |
 | 23 | Full `Message` in `message.created`/`updated`, `dm.message` | covered | — | — |
@@ -72,13 +72,13 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 33 | Users' profile/presence/groups visibility (§6.1–§6.5) | behaviour | Routes require a signature, so anonymous viewers get `401`; `…/groups` lists every membership with no tier filter; `requireParam` decodes twice, so `%25` → `500`; uniform `404` bodies untested. | U4 |
 | 34 | `PUT /api/me/presence`, `PUT /api/me/privacy` | behaviour | Related: privacy lists accept a user URI and convert it (`UserRefSchema`); the ofscp schema takes canonical actors only (known gap). | U4 |
 | 35 | Direct messages (§7.4) | behaviour | A remote participant can't subscribe to a `dmId` (known gap), so no `dm.*` delivery or resume for it. Non-participant subscribe → `not_found`, non-participant read → `404` where the spec says `forbidden`/`403` (spec question 8). Untested: `dm.conversation`, non-local `to`, `with` = caller, remote `PUT /api/me/dms`. | U10 |
-| 36 | Contacts (§6.7) | tests only | Federated `remove` untested. | U11 |
+| 36 | Contacts (§6.7) | met (U11) | Federated `remove` (ends a contact, cancels or declines a request, no-op, `403` for a signer ≠ `from`, `404` for a non-local `to`) tested with a real remote actor (`contacts-federation.test.ts`). | U11 |
 | 37 | Provider keys and provider signing (§8.1) | covered | — | — |
-| 38 | Direct-WS from remote members (§8.5) | tests only | No remote-specific test of a member blocked by tier or `view`, or of remote `since` resume (both reuse the local path). | U12 |
+| 38 | Direct-WS from remote members (§8.5) | met (U12) | `federation-realtime-access.test.ts`: a remote non-member refused by tier until it joins, but acked a public channel of a public group (read access alone, ofscp#46), a remote member refused a `view` channel until promoted (a demotion revokes), remote `since` resume. | U12 |
 | 39 | Follows as pointers (§7.6) | behaviour | An unreadable channel answers `403` (see L44). | U3 |
 | 40 | WS resume, `ping`/`pong` | covered | — | — |
-| 41 | WS presence (§7.5) | tests only | Live `presence.update` filtering, allow/deny lists on WS, heartbeat timeout → offline, `PUT` fan-out, `presence.unsubscribe` untested. | U12 |
-| 42 | Fan-out + notification endpoints | tests only | `GET` and `DELETE /api/notifications/endpoints` untested. | U12 |
+| 41 | WS presence (§7.5) | met (U12) | `presence-live.test.ts` (live filtering, allow/deny lists, heartbeat timeout → offline + `lastSeen`, `PUT` fan-out, `presence.unsubscribe`); remote viewers in `federation-realtime-access.test.ts`. | U12 |
+| 42 | Fan-out + notification endpoints | met (U12) | `notification-endpoints.test.ts` covers `GET` (own only, schema-valid) and `DELETE` (`204`, `404` for unknown or another caller's). | U12 |
 | 43 | Tiers, one §11.3 rule, `unsubscribed` | behaviour | "Reading never implies posting": a non-member reader can react and type; reaction `react` override uses rank inheritance, against exact membership (§5.2). Edit/delete skip read access. | U3 |
 | 44 | Unreadable channel answers as missing (§11.3) | behaviour | `403` instead of `404`/`not_found` on: channel `GET`, history, replies, reactions list, reaction add/remove (REST + WS), WS `typing`, `POST /api/me/follows`, edit/delete. | U3 |
 | 45 | Unsigned → anonymous viewer, never `401` (§4.5) | behaviour | `/api/users/{userRef}/{profile,groups,presence}` require a signature. Anonymous replies and a bad signature on an anonymous route untested. | U4 |
@@ -116,9 +116,9 @@ and only local channels are compiled.
 | 75 | Duplicate-create `message.created` | tests only | No controller-level test of a correlated, cursor-less duplicate; WS client cursor unchanged by a cursor-less event untested. | U13 |
 | 76 | Avatar upload then `PATCH` | covered | — | — |
 | 77 | Attachments to home with `target` | behaviour | `uploadMedia` never sends `target`; no reuse-by-target tracking. | U13 |
-| 78 | Rendering by `mime`, link allow-list | behaviour | Rendering follows the message type, not `content.mime`: `text/plain` gets inline Markdown, `text/html` is neither sanitized nor stripped, `attachment:` links are inactive, `mailto:` untested. Relative links: spec question 6. | U14 |
-| 79 | `attachment:<id>`, unreferenced attachments, article title | behaviour | No `attachment:` resolution; the `title` field is ignored; title taken from any heading anywhere; reading pane shows no attachments. | U14 |
-| 80 | Attachments untrusted | partial | No test that html/svg attachments never render inline; new-tab links: spec question 7. | U14 |
+| 78 | Rendering by `mime`, link allow-list | covered | Met by U14 (#44): bodies render by `content.mime` (`lib/content/`), `text/html` through the §5.3 allow-list, only `http`/`https`/`mailto`/`attachment:` links active, scheme-less/relative inactive (spec question 6). | U14 |
+| 79 | `attachment:<id>`, unreferenced attachments, article title | covered | Met by U14 (#44): `attachment:` resolves to the message's own attachments, unreferenced ones follow the body, article title = `title` field, else a first-block level-1 heading, else untitled. | U14 |
+| 80 | Attachments untrusted | covered | Met by U14 (#44): only `http`/`https` URLs, as plain links or media elements; html/svg never framed, no `blob:`/`data:`/`srcdoc` (asserted in the browser, spec question 7). | U14 |
 
 ## Client SHOULD
 
@@ -142,9 +142,9 @@ lines after L20 in the tables above, which keep their audited numbers.
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 21 (P MUST) | Canonical `reference.provider`; channel reply naming another provider → `400` | behaviour | `MessageReferenceSchema` has no `provider`; `authorizeReplyTarget` (`http/message-mutations.ts:254`) ignores it, so another provider is accepted and stored verbatim. No test. | U16 |
+| 21 (P MUST) | Canonical `reference.provider`; channel reply naming another provider → `400` | behaviour | `MessageReferenceSchema` has no `provider`; `authorizeReplyTarget` (`http/message-mutations.ts:267`) ignores it, so another provider is accepted and stored verbatim. No test. | U16 |
 | 22 (P MUST) | Served `Reaction.reference.provider` is own authority | tests only | Never set (SHOULD omit), so met; the DM `Reaction` `reference` is never asserted (channel one is, `reactions.test.ts:337`, `:571`). | U16 |
-| 65 (P MAY) | DM replies: parent check or participant home provider; listing `provider` parameter | behaviour | DM send stores `reference` unchecked (`http/dms-federation.ts:119`); listing has no `provider` and matches bare `reference.id` (`provider/dm-reactions.ts:318`). Same-provider listing tested only. | U16 |
+| 65 (P MAY) | DM replies: parent check or participant home provider; listing `provider` parameter | behaviour | DM send stores `reference` unchecked (`http/dms-federation.ts:119`); listing has no `provider` and matches bare `reference.id` (`provider/dm-reactions.ts:307`). Same-provider listing tested only. | U16 |
 | 74 (C MUST) | Key by (holding provider, `id`); set `reference.provider`; show unresolved parents | behaviour | DM store keys messages and reactions by bare id (`stores/dms.ts:148`, `:162`, `:317`); replies sent without `provider` (`DmsPage.tsx:1257`). An unresolved parent renders as "a message", untested. | U17 |
 
 U16 (server: `reference.provider` in the shared schema, canonicalization, the
@@ -164,25 +164,25 @@ numbers are in the spec at `e94447d`.
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 8 (P MUST) | Signature validation, now also both identity headers → step-1 `401` | behaviour | Not rejected: step 1 reads only the route's identity header (`http/signature.ts:174`); the either-identity routes take provider mode whenever `X-OFSCP-Provider` is present (`:427`). | U19 |
-| 10 (P MUST) | Federation deny `403`, now also for a provider-signed request to a user-signature-only route | behaviour | A provider-signed request from a denied provider to a user-only route gets the step-1 `401` (`http/signature.ts:174`, actor mode). The public-route gaps stay (open PR #43). | U4 |
-| 20 (P MUST) | Owner listed as `owner`, `joinedAt` kept, stable member order | tests only | Implemented (`provider/groups.ts:130`, `provider/membership.ts:152`); no test asserts the owner's listed role, the creator's `joinedAt`, or `joinedAt` after a role change or transfer. | U12 |
-| 21 (P MUST) | Repeat `join` → `202` with the pending request unchanged; `leave` by a non-member → `404`, by the owner → `409` | tests only | Repeat with a different `message` and the non-member `404` (`http/membership.ts:141`) untested. | U12 |
-| 22 (P MUST) | Approve/deny on `manage` or `moderate`, no subset rule; approving a member → `200` | tests only | Implemented (`http/membership.ts:409`, `provider/membership.ts:415`); a `moderate`-only approver, the `403`s and the already-a-member approval untested. | U12 |
-| 23 (P MUST) | Pending requests survive policy changes; approve → `409` while invite-only, checked first; deny allowed | behaviour | Approve never checks `effectiveJoinPolicy` (`http/membership.ts:409`). Requests do survive. No test. | U18 |
-| 24 (P MUST) | Invite creation: `role`/`channelId` `400`s, subset `403`; `token` in the `201`; ≥128-bit CSPRNG tokens stored as a digest; `Referrer-Policy: no-referrer`; no token logs | behaviour | None of the `400`/`403` checks exists (`http/invites.ts:103`); tokens stored in plaintext (`db/tables/groups.ts:199`); no `Referrer-Policy` anywhere. Token in the `201` and 256-bit CSPRNG tokens are fine (`provider/invites.ts:27`). | U18 |
-| 25 (P MUST) | Redeem checks the invite first; a member's redeem → `200`, current role, no use consumed | behaviour | A member redeeming an exhausted invite gets `200`, not `409` (`http/invites.ts:191` before `:204`). A deleted channel's id is still echoed (`:196`, `:213`). Member redeem untested. | U18 |
-| 26 (P MUST) | Guest via `/guest` always gets role `guest` | behaviour | Only `member` maps to `guest` (`http/invites.ts:271`); an `admin` invite makes an `admin` guest. A deleted channel does not block the join. | U18 |
+| 8 (P MUST) | Signature validation, now also both identity headers → step-1 `401` | met (U19) | Step 1 (`http/signature.ts` `readSigningHeaders`) rejects both identity headers with `401` before the deny check, on every route (`provider-signed-routes.test.ts`). The U11 test gaps (full store over HTTP, replayed provider-signed request, concurrent copies) are closed (`replay-store-http.test.ts`). | U19, U11 |
+| 10 (P MUST) | Federation deny `403`, now also for a provider-signed request to a user-signature-only route | met (U22) | A denied provider gets `403` on user-only routes too (`provider-signed-routes.test.ts`). | U22 |
+| 20 (P MUST) | Owner listed as `owner`, `joinedAt` kept, stable member order | met (U12) | `membership-listing.test.ts`. Found and fixed: a forged member-listing cursor answered `500`; the shared cursor codec (`provider/cursor.ts`) now validates the decoded position for every listing, the DM history, reply and conversation listings included (`dm-cursors.test.ts`). | U12 |
+| 21 (P MUST) | Repeat `join` → `202` with the pending request unchanged; `leave` by a non-member → `404`, by the owner → `409` | met (U12) | `membership-rules.test.ts`. | U12 |
+| 22 (P MUST) | Approve/deny on `manage` or `moderate`, no subset rule; approving a member → `200`; a guest approved as `guest`, an expired one `403` (ofscp#47) | covered | Met (U12, U18): a `moderate`-only approver and the role `403`s in `membership-rules.test.ts`; a guest's approval as `guest` and an expired guest's `403` in `guest-rejoin.test.ts`; the already-a-member approval in both (an expired guest still a member keeps the already-a-member `200`: provisional, spec question open). | U12, U18 |
+| 23 (P MUST) | Pending requests survive policy changes; approve → `409` while invite-only, checked first; deny allowed | covered | Met (U18): approve checks the effective join policy before the already-a-member case (`http/membership.ts`); `join-request-policy.test.ts`. | U18 |
+| 24 (P MUST) | Invite creation: `role`/`channelId` `400`s, subset `403`; `token` in the `201`; ≥128-bit CSPRNG tokens stored as a digest; `Referrer-Policy: no-referrer`; no token logs | covered | Met (U18): field and subset checks in `http/invites.ts`; tokens stored only as SHA-256 `invites.token_digest` (migration 0043 converts plaintext rows); listings omit `token`; `/invite/{token}` served with `no-referrer`; `invite-creation.test.ts`; no token or digest in logs on any invite path, error paths included (`invite-token-logging.test.ts`). | U18 |
+| 25 (P MUST) | Redeem checks the invite first; a member's redeem → `200`, current role, no use consumed | covered | Met (U18): exhausted → `409` before the membership check; a deleted channel's id is omitted; an invite whose custom role the group has since dropped → `403` for a non-member, no use consumed (ofscp#47); an expired guest still a member keeps the already-a-member `200` (provisional, spec question open; `guest-rejoin.test.ts`); `invite-redemption.test.ts`. | U18 |
+| 26 (P MUST) | Guest via `/guest` always gets role `guest` | covered | Met (U18): `/guest` always grants `guest`; a deleted channel does not block it; a guest is bound to its group (§4.8): another group's redeem, `/join`, channel-join alias or group creation → `403` (`guest-binding.test.ts`); the binding is stored (migration 0044), so a guest that left or was removed rejoins its own group as `guest`, and an expired non-member guest's joins → `403` (an expired guest still a member keeps the already-a-member `200`: provisional, spec question open) (ofscp#47, `guest-rejoin.test.ts`); `invite-redemption.test.ts`. | U18 |
 | 32 (P MUST) | Edit; delete by author or `moderate` | partial | Delete rule implemented and tested (`message-edit-delete.test.ts:481`); the old "no `editUntil`" gap stays. | U9 |
-| 33 (P MUST) | Tombstone edit → `404`; repeated delete → `204`, no second fan-out | behaviour | No `deletedAt` check (`http/message-mutations.ts:104`, `:123`); a repeat delete fans out again. No test. | U20 |
-| 34 (P MUST) | Channel reactions: tombstone `404`, repeated add and no-op remove to the requester only | behaviour | Add to a tombstone accepted (`http/message-mutations.ts:178`); a repeated add is fanned out (`ws/reactions.ts:56`, `http/messages.ts:276`). No-op remove is right and tested. | U20 |
-| 35 (P MUST) | One correlated copy to the requester, subscribed or not | behaviour | `publishToChannel` writes to subscribers only (`provider/ws-hub.ts:233`). | U20 |
-| 36 (P MUST) | `typing.start` needs read access and a `post:*` grant; no-op stop sends nothing | behaviour | Gate is membership (`ws/typing.ts:46`); a stop with no `start` is fanned out (`:276`). | U20 |
+| 33 (P MUST) | Tombstone edit → `404`; repeated delete → `204`, no second fan-out | covered | Fixed by U20: `authorizeMessageEdit` checks `deletedAt`; `deleteChannelMessage` (`http/message-delete.ts`) answers a repeat without fan-out. `message-tombstone-rules.test.ts`. | U20 |
+| 34 (P MUST) | Channel reactions: tombstone `404`, repeated add and no-op remove to the requester only | covered | Fixed by U20: tombstone add `404` before the body check; `addChannelReaction`/`removeChannelReaction` (`http/reaction-mutations.ts`) fan out only changes. `message-tombstone-rules.test.ts`. | U20 |
+| 35 (P MUST) | One correlated copy to the requester, subscribed or not | covered | Fixed by U20: `publishToChannel` takes the requesting connection (`provider/ws-hub.ts`). `ws-requester-copy.test.ts`. | U20 |
+| 36 (P MUST) | `typing.start` needs read access and a `post:*` grant; no-op stop sends nothing | covered | Fixed by U20: grant check in `ws/typing.ts`; typing state per actor (`ws/channel-typing.ts`). `typing-permissions.test.ts`. | U20 |
 | 48 (P MUST) | DMs: a participant by derivation, a local user's remote conversations too | behaviour | History and reply reads decide from stored rows (`http/dms.ts:77`, `:105`), so a derivation participant with nothing stored gets `404`. Subscribe and typing already derive. | U10 |
-| 53 (P MUST) | Resume: current state, deleted → `message.created` then `message.deleted`; cursors shared with REST, DM too | behaviour | No `message.deleted` after a replayed tombstone (`ws/subscriptions.ts:168`); cursor interchange untested. | U20 |
+| 53 (P MUST) | Resume: current state, deleted → `message.created` then `message.deleted`; cursors shared with REST, DM too | covered | Fixed by U20: replay emits `message.deleted` after a tombstone (`ws/subscriptions.ts`). `ws-resume.test.ts`, `cursor-interchange.test.ts`. | U20 |
 | 77 (P MAY) | DM reactions: tombstone `404`, no-op remove and repeated add emit no `dm.reaction` | behaviour | Tombstone add stored, and both no-ops fan out `dm.reaction` (`http/dm-reaction-routes.ts:102`, `:104`, `:119`). | U10 |
-| 78 (P MAY) | DM edit/delete author-only; tombstone `PATCH` → `404`; repeated `DELETE` no second `dm.message` | behaviour | Inbox owner may delete others' messages (`http/dm-edit-routes.ts:153`); tombstone editable (`http/dm-events.ts:134`); repeat delete re-fans (`:195`). | U10 |
-| 79 (P MAY) | DM typing for any participant; no-op stop sends nothing | behaviour | A non-participant's stop is dropped, not `not_found`; a stop with no `start` is delivered (`ws/typing.ts:259`). | U10 |
+| 78 (P MAY) | DM edit/delete author-only; tombstone `PATCH` → `404`; repeated `DELETE` no second `dm.message` | behaviour | Inbox owner may delete others' messages (`http/dm-edit-routes.ts:153`); tombstone editable (`http/dm-events.ts:135`); repeat delete re-fans (`:195`). | U10 |
+| 79 (P MAY) | DM typing for any participant; no-op stop sends nothing | covered | Fixed in #53: the target is `channelId: dm_…` (the non-spec `dmId` field is gone); a non-participant's start and stop are `not_found`; DM typing is the actor's across connections (`ws/typing-registry.ts`), so a stop with no active start sends nothing. `dm-typing.test.ts`. | U10 |
 | 107 (C SHOULD) | Set `mentions`; `@handle@domain` in a DM for users off the recipient's provider | behaviour | Neither is done. | U13 |
 
 The DM and resume items were `covered` before; both are now `partial`. New
@@ -225,8 +225,8 @@ unverified `403`/`401` answers. The `L` numbers are in the spec at `8ffa97b`.
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 10 (P MUST) | Federation deny `403`; a permitted provider's signature on a user-signature route → `401`, unverified | behaviour | The public routes on `optionalActorOrProviderSignature()` (`http/signature.ts:427`) fetch discovery and verify a provider signature (`:299`), record its nonce (`:325`) and serve it. The warm-up `503` (`:220`) precedes the deny check (`:283`). On user-only routes the `401` comes from actor-mode step 1 (`:174`), so a denied provider gets `401`, not `403` (as before). | U22 |
-| 58 (P MUST) | Anonymous viewers; `401` kept for a permitted provider's signature | tests only | The `401` is there on the anonymous-reader routes, but only via actor-mode step 1 (`http/signature.ts:174`), so a bad digest gets `401`, not `400`. No test sends a provider signature to one. | U22 |
+| 10 (P MUST) | Federation deny `403`; a permitted provider's signature on a user-signature route → `401`, unverified | partial (U22) | Met on every route that takes user signatures only: after steps 1–5 the deny `403`, else `401` for a provider signature, with no discovery fetch, verification or nonce, before the warm-up `503` (`provider-signed-routes.test.ts`). Left: the `/api/federation/dms` edit/delete/reaction routes still accept provider signatures for Forumall's own DM forwarding (`http/dms-federation.ts`, `http/dm-forwarding.ts`). | U23 |
+| 58 (P MUST) | Anonymous viewers; `401` kept for a permitted provider's signature | met (U22) | A permitted provider's signature on an anonymous-reader route gets `401` after steps 1–5 (a digest mismatch `400`), never anonymous (`provider-signed-routes.test.ts`). | U22 |
 
 L58 was `covered` before; it is now `partial`. New unit: U22 (verifier: one
 step-1 identity check that accepts either identity header, then steps 1–5, the
@@ -235,6 +235,14 @@ provider signatures, `401` for a permitted provider with no discovery fetch,
 verification or nonce; tests on public, anonymous-reader and user-only routes,
 in and out of warm-up). U19 (both identity headers → step-1 `401`) lands in
 the same step-1 code and should go with it.
+
+U19 + U22 landed together. They left one gap, on purpose, for its own unit.
+Forumall's home provider forwards DM edits, deletes and reactions for a remote
+counterparty provider-signed, so the `/api/federation/dms` edit/delete/reaction
+routes still accept provider signatures. The spec rules both out: it defines no
+route that takes provider signatures (§8), and "No provider forwards it" (§7.4).
+New unit: U23 (client-direct DM edits, deletes and reactions; forwarding
+removed).
 
 ## Units of work
 
@@ -255,7 +263,7 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U9 | Message semantics: `mentions` drive notifications; edit window per type; create/idempotency/edit test gaps. | 21, 22, 24, 25, 55 |
 | U10 | DM real-time for remote participants (`dmId` subscribe, delivery, resume); DM test gaps; split `http/dms.ts`. | 35 |
 | U11 | Auth, keys, signature and egress test gaps; per-key unusable keys (after spec question 3). | 6–11, 36 |
-| U12 | Membership, presence and notification-endpoint test gaps. | 20, 41, 42 |
+| U12 | Membership, presence and notification-endpoint test gaps; remote direct-WS tests; validated cursor decoding; nickname limit in code points. | 20, 38, 41, 42; 20–22 (at `e94447d`) |
 | U13 | Client protocol: commands wait for `authenticated`; registration-mode errors; upload `target`; `mentions`; duplicate-create and reconnect tests. | 69, 70, 75, 77, 86, 89 |
 | U14 | Client rendering by `mime`, `attachment:` links, article title, untrusted attachments. | 78, 79, 80 |
 | U15 | Client remote channels and groups, cross-provider DM history, remote-author attachments, attachment refresh. | 72, 87, 88, 90, 91 |
@@ -266,6 +274,7 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U20 | Server channel messaging (ofscp#37): tombstone edit `404` and repeat-delete no-op, reaction tombstone and no-op rules, one copy to an unsubscribed requester, typing `post:*` grant and no-op stop, `message.deleted` after a replayed tombstone, cursor interchange tests. | 33–36, 53 (at `e94447d`) |
 | U21 | Server follows and unread counts (ofscp#41): derive the `Follow` `groupId` from the channel, ignore the body's; tests for derivation and a tombstone counted as unread. | 52, 81 (at `31100ef`) |
 | U22 | Verifier (ofscp#42): a provider signature on a route that does not take one → `401` after steps 1–5 and the deny `403`, with no discovery fetch, verification or nonce; the deny check and these answers before the warm-up `503`; tests on public, anonymous-reader and user-only routes. Pairs with U19. | 10, 58 (at `8ffa97b`) |
+| U23 | DM edits, deletes and reactions to a remote counterparty (§7.4, §8.3: no provider forwards them): the web client sends them user-signed straight to the counterparty's provider (`/api/federation/dms/…`); remove `http/dm-forwarding.ts`, the home routes' forwarding branch and provider-signature acceptance (`requireActorOrProviderSignature`) on the federation DM routes, which then answer a permitted provider `401`; tests (server, web, two-provider e2e). Follows U22. | 10 (at `8ffa97b`) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7

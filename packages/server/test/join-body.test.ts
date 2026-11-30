@@ -5,17 +5,23 @@
  * request — and a non-JSON body is `400` before any answer the join policy
  * gives. The schema (`message` an optional string; `null` refused) is checked
  * only for a non-member joining a `request`-policy group, including a repeat
- * while a request is pending; elsewhere the JSON body is ignored. Shared setup
- * is `helpers/membership-app.ts`.
+ * while a request is pending; elsewhere the JSON body is ignored. A guest's
+ * §4.8 refusal comes after the non-JSON `400` and before the schema check.
+ * Shared setup is `helpers/membership-app.ts`.
  */
 import { describe, expect, test } from "bun:test";
-import { type JoinRequest, sign } from "@forumall/shared";
+import { type Channel, type JoinRequest, type Member, sign } from "@forumall/shared";
+import { eq } from "drizzle-orm";
 
+import { joinRequests, users } from "../src/db/schema.ts";
 import {
   type App,
   DOMAIN,
   type Signer,
   createGroup,
+  createInviteToken,
+  expectForbidden,
+  provisionGuest,
   registerUserWithKey,
   seedMember,
   signedRequest,
@@ -157,3 +163,83 @@ describe("join body: the schema is checked only under the request policy (§5.7)
     expect(res.status).toBe(200);
   });
 });
+
+/** A guest that has left its own `joinPolicy` group, and a second group like it. */
+async function departedGuest(name: string, joinPolicy: "open" | "invite" | "request") {
+  const { app, db } = freshApp(name);
+  const owner = await registerUserWithKey(app, "owner");
+  const group = async (groupName: string) => {
+    const fields = { name: groupName, tier: "public", joinPolicy };
+    const { id } = await createGroup(app, owner, fields);
+    const path = `/api/groups/${id}/channels`;
+    const created = await signedRequest(app, owner, "POST", path, {
+      name: "general",
+      type: "text",
+    });
+    expect(created.status).toBe(201);
+    return { id, channelId: ((await created.json()) as Channel).id };
+  };
+  const own = await group("Own");
+  const other = await group("Other");
+  const invite = await createInviteToken(app, owner, own.id, { grantsGuest: true });
+  const guest = await provisionGuest(app, invite.token);
+  const left = await signedRequest(app, guest, "POST", `/api/groups/${own.id}/leave`);
+  expect(left.status).toBe(204);
+  const expire = () =>
+    db.drizzle
+      .update(users)
+      .set({ expiresAt: Date.now() - 1 })
+      .where(eq(users.handle, guest.actor.slice(0, guest.actor.indexOf("@"))))
+      .run();
+  return { app, db, guest, own, other, expire };
+}
+
+const NULL_MESSAGE = JSON.stringify({ message: null });
+
+for (const alias of [false, true]) {
+  const route = alias ? "channel-join alias" : "/join";
+
+  describe(`join body of a guest, ${route} (§4.8, §5.7)`, () => {
+    for (const policy of ["open", "invite", "request"] as const) {
+      test(`${policy}: \`abc\` → 400 before the guest's 403 (other group, or expired)`, async () => {
+        const b = await departedGuest(`guest-nonjson-${policy}-${alias}`, policy);
+        const join = (g: { id: string; channelId: string }, body: string) =>
+          joinRaw(b.app, b.guest, g.id, body, alias ? g.channelId : undefined);
+        expect((await join(b.other, "abc")).status).toBe(400);
+        await expectForbidden(await join(b.other, ""));
+        b.expire();
+        expect((await join(b.own, "abc")).status).toBe(400);
+        await expectForbidden(await join(b.own, ""));
+        expect(b.db.drizzle.select().from(joinRequests).all()).toEqual([]);
+      });
+    }
+
+    // Provisional: the spec does not order the guest's 403 against the schema 400.
+    test("request: a refused guest's `message: null` → 403, not the schema's 400", async () => {
+      const b = await departedGuest(`guest-schema-refused-${alias}`, "request");
+      const join = (g: { id: string; channelId: string }) =>
+        joinRaw(b.app, b.guest, g.id, NULL_MESSAGE, alias ? g.channelId : undefined);
+      await expectForbidden(await join(b.other));
+      b.expire();
+      await expectForbidden(await join(b.own));
+    });
+
+    test("request: an admitted guest's `message: null` → 400; a valid body → 202", async () => {
+      const b = await departedGuest(`guest-schema-${alias}`, "request");
+      const join = (body: string) =>
+        joinRaw(b.app, b.guest, b.own.id, body, alias ? b.own.channelId : undefined);
+      expect((await join(NULL_MESSAGE)).status).toBe(400);
+      const res = await join(JSON.stringify({ message: "back again" }));
+      expect(res.status).toBe(202);
+      expect(((await res.json()) as JoinRequest).message).toBe("back again");
+    });
+
+    test("open: a JSON body is ignored and the guest rejoins as `guest` (201)", async () => {
+      const b = await departedGuest(`guest-open-${alias}`, "open");
+      const channelId = alias ? b.own.channelId : undefined;
+      const res = await joinRaw(b.app, b.guest, b.own.id, NULL_MESSAGE, channelId);
+      expect(res.status).toBe(201);
+      expect(((await res.json()) as Member).role).toBe("guest");
+    });
+  });
+}
