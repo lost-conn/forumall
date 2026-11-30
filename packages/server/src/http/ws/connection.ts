@@ -143,7 +143,7 @@ export interface ConnState {
   closed: boolean;
   /** The hub registration for this connection (after auth). */
   hubConn?: HubConnection;
-  /** Last time we saw inbound traffic (any frame), epoch ms — liveness basis. */
+  /** When inbound traffic (any frame) was last seen, on `WsCtx.timers`' clock. */
   lastSeen: number;
   /** Timer that closes the connection if `authenticate` never arrives. */
   authTimer?: WsTimer;

@@ -55,12 +55,17 @@ test("a memo opened while pending takes replies and reactions once it is stored"
   const send = page.getByTestId("article-reply-send");
   await expect(send).toBeDisabled();
   await expect(page.getByTestId("article-react-button")).toBeDisabled();
+  await expect(page.getByTestId("article-react-button")).toHaveCSS("opacity", "0.5");
+  // Enter does nothing yet, and the pane says why.
+  const unavailable = page.getByTestId("article-reply-unavailable");
+  await expect(unavailable).toContainText("still being sent");
   await page.getByTestId("article-reply-input").press("Enter");
   await expect(page.getByTestId("article-reply-input")).toHaveValue(`reply-${tag}`);
 
   await expect.poll(() => held.count(), { timeout: 10_000 }).toBe(1);
   held.release();
   await expect(page.getByTestId("article-react-button")).toBeEnabled();
+  await expect(unavailable).toHaveCount(0);
   await send.click();
   await expect(page.getByTestId("article-reply").filter({ hasText: `reply-${tag}` })).toHaveCount(
     1,
@@ -92,11 +97,14 @@ test("an edit in progress survives a history page that lands late", async ({ pag
   await sameRow.hover();
   await sameRow.getByTestId("edit-message").click();
   await page.getByTestId("edit-input").fill(`after-${tag}`);
+  const reactionsAsked = page.waitForRequest(/\/messages\/[^/]+\/reactions/);
   const answered = page.waitForResponse(/\/channels\/[^/]+\/messages\?/);
   releaseHistory();
   await (await answered).finished();
   await expect.poll(() => landed).toBeGreaterThan(0);
-  // The page's reactions are asked for once its messages are in the store.
+  // The reactions of the page's messages are asked for right after the page is
+  // put in the store: once they are, the form has been through it.
+  await reactionsAsked;
   await expect(page.getByTestId("edit-input")).toHaveValue(`after-${tag}`);
   await page.getByTestId("edit-input").press("Enter");
   await expect(sameRow.getByTestId("message-text")).toHaveText(`after-${tag}`, { timeout: 10_000 });

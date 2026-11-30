@@ -270,7 +270,7 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
         challengeNonce: nonce,
         challengeExpiresAt: now + timings.challengeTtlMs,
         challengeUsed: false,
-        lastSeen: now,
+        lastSeen: timers.now(),
         terminated: false,
         closed: false,
       };
@@ -290,7 +290,7 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
 
       // Heartbeat: periodically ping and close on idle (§7.1 Heartbeat).
       state.heartbeatTimer = timers.every(timings.pingIntervalMs, () => {
-        if (Date.now() - state.lastSeen > timings.idleTimeoutMs) {
+        if (timers.now() - state.lastSeen > timings.idleTimeoutMs) {
           // §7.1: an idle close is a normal close, never 4001 (which would
           // tell the client its authentication failed).
           ws.close(WS_CLOSE_NORMAL, "idle timeout");
@@ -308,7 +308,7 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
       const state = stateBySocket.get(keyOf(ws));
       // A connection being closed for revoked credentials processes nothing more.
       if (!state || state.terminated) return;
-      state.lastSeen = Date.now();
+      state.lastSeen = timers.now();
       const frame = decodeFrame(evt.data);
 
       // --- Pre-auth phase (§7.1): only `authenticate` is allowed -------------

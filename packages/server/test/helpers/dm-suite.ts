@@ -284,3 +284,14 @@ export async function sendDm(
     ...(body.reference ? { reference: body.reference } : {}),
   });
 }
+
+/** Await the next `dm.reaction` for `messageId` on `ws` and return its data. */
+export async function nextDmReaction(
+  ws: WsClient,
+  messageId: string,
+): Promise<{ messageId: string; author: string; key: string; state: string }> {
+  const evt = await ws.next(
+    (f) => f.type === "dm.reaction" && (f.data as { messageId?: string }).messageId === messageId,
+  );
+  return evt.data as { messageId: string; author: string; key: string; state: string };
+}

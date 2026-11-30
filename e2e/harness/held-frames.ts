@@ -10,6 +10,8 @@ export interface HeldFrames {
   hold(text: string): void;
   /** How many frames are being kept back. */
   count(): number;
+  /** The id of the first message being kept back. */
+  messageId(): string;
   /** Deliver what was kept back, and stop keeping frames back. */
   release(): void;
 }
@@ -34,6 +36,12 @@ export async function holdServerFrames(page: Page): Promise<HeldFrames> {
       holding = text;
     },
     count: () => kept.length,
+    messageId() {
+      const [first] = kept;
+      if (!first) throw new Error("no message is being kept back");
+      return (JSON.parse(String(first.frame)) as { data: { message: { id: string } } }).data.message
+        .id;
+    },
     release() {
       holding = null;
       for (const { route, frame } of kept.splice(0)) route.send(frame);

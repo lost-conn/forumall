@@ -29,8 +29,9 @@ import {
   on,
   onCleanup,
 } from "solid-js";
-import { BottomFollower } from "../../lib/bottom-follower.ts";
+import { BottomFollower, type FollowState } from "../../lib/bottom-follower.ts";
 import { listMembers } from "../../lib/groups-api.ts";
+import { holdView } from "../../lib/hold-view.ts";
 import { clearActiveThread, setActiveThread } from "../../stores/active-thread.ts";
 import {
   type ChatMessage,
@@ -226,35 +227,6 @@ export const ChatView: Component<{
     return arr.sort((a, b) => reactionTotal(b) - reactionTotal(a)); // "top"
   });
 
-  // Scroll anchor captured for the duration of a "load older" so prepending a
-  // page doesn't move the content the user is reading. Non-null ⇒ a load is in
-  // flight, which also suppresses the pin/"new below" reactions to the growing
-  // message list (older history is not "new").
-  let olderAnchor: { height: number; top: number } | null = null;
-
-  const loadOlder = async (): Promise<void> => {
-    const h = handle();
-    if (!h || loadingOlder()) return;
-    // Capture the pre-load geometry; after the prepend the same content sits
-    // `newHeight - oldHeight` lower, so restoring that delta keeps it still.
-    olderAnchor = scrollEl ? { height: scrollEl.scrollHeight, top: scrollEl.scrollTop } : null;
-    setLoadingOlder(true);
-    try {
-      await h.loadOlder();
-    } finally {
-      setLoadingOlder(false);
-      // Solid applies the store update synchronously, but late layout (fonts,
-      // avatars) settles a tick later — restore on the next microtask, after the
-      // list effects have run.
-      queueMicrotask(() => {
-        const anchor = olderAnchor;
-        olderAnchor = null;
-        if (!scrollEl || !anchor) return;
-        scrollEl.scrollTop = scrollEl.scrollHeight - anchor.height + anchor.top;
-      });
-    }
-  };
-
   // ---- Scroll management (sort-aware pin-to-bottom + jump-to-latest) ----
   // Only "recent" mode (newest-at-bottom) follows the bottom. In "oldest"/"top"
   // the bottom is the oldest / least-reacted row, so forcing a scroll there is
@@ -265,16 +237,17 @@ export const ChatView: Component<{
   const NEAR_TOP_PX = 150;
 
   let scrollEl: HTMLDivElement | undefined;
-  const [showJump, setShowJump] = createSignal(false);
+  const [shownList, setShownList] = createSignal<HTMLDivElement>();
+  const [followState, setFollowState] = createSignal<FollowState>("following");
   const [hasNewBelow, setHasNewBelow] = createSignal(false);
 
   const isRecent = () => sortMode() === "recent";
 
   const follower = new BottomFollower({
     enabled: isRecent,
-    onChange: (following) => {
-      setShowJump(!following);
-      if (following) setHasNewBelow(false);
+    onChange: (state) => {
+      setFollowState(state);
+      if (state === "following") setHasNewBelow(false);
     },
   });
 
@@ -286,13 +259,45 @@ export const ChatView: Component<{
   const attachList = (el: HTMLDivElement): void => {
     scrollEl = el;
     follower.attach(el);
+    setShownList(el);
     const ro = new ResizeObserver(() => follower.follow());
     ro.observe(el);
     for (const child of el.children) ro.observe(child);
     onCleanup(() => {
       ro.disconnect();
-      if (scrollEl === el) scrollEl = undefined;
+      follower.detach(el);
+      if (scrollEl !== el) return;
+      scrollEl = undefined;
+      setShownList(undefined);
     });
+  };
+
+  // While an older page is being put in the list: it makes the list longer, but
+  // older history is not "new below".
+  let landingOlder = false;
+
+  /** Make an older page's change to the list without moving the view. */
+  const landOlder = (apply: () => void): void => {
+    const list = scrollEl;
+    landingOlder = true;
+    if (!list) apply();
+    else {
+      follower.changeAbove(apply, (change) =>
+        holdView(list, list.querySelectorAll("[data-message-id]"), change),
+      );
+    }
+    landingOlder = false;
+  };
+
+  const loadOlder = async (): Promise<void> => {
+    const h = handle();
+    if (!h || loadingOlder()) return;
+    setLoadingOlder(true);
+    try {
+      await h.loadOlder(landOlder);
+    } finally {
+      setLoadingOlder(false);
+    }
   };
 
   // Scrolling to the TOP pages in the next older window (the "Load older"
@@ -311,14 +316,11 @@ export const ChatView: Component<{
     on(
       () => messages().length,
       (len, prev) => {
-        // A "load older" prepend also grows the list — it must neither yank the
-        // view to the bottom nor claim there are new messages below.
-        if (olderAnchor) return;
-        if (!isRecent()) return;
-        if (follower.following) {
+        if (landingOlder || !isRecent()) return;
+        if (follower.state === "following") {
           queueMicrotask(() => follower.follow());
         } else if (prev !== undefined && len > prev) {
-          setHasNewBelow(true);
+          setHasNewBelow(true); // also during a jump: it may end short
         }
       },
     ),
@@ -358,14 +360,19 @@ export const ChatView: Component<{
   // controller records; not the list's last entry, which may be an older reply
   // loaded for an article) while the view follows the bottom (it does
   // from the start, so opening marks read; reading history scrolled up leaves
-  // the marker put).
+  // the marker put, and so does a jump to the latest until it arrives).
   const dividerBeforeId = createUnreadDivider({
     scopeId: channelId,
     messages,
     ready: () => handle() !== null,
     self: () => session.actor ?? undefined,
   });
-  trackNewestRead({ scopeId: channelId, enabled: () => follower.following });
+  // Only a list in the page shows anything: there is none while an article is
+  // open, and a view built for a navigation that another replaced never has one.
+  trackNewestRead({
+    scopeId: channelId,
+    enabled: () => followState() === "following" && shownList()?.isConnected === true,
+  });
 
   // Jump to the original post when a reply reference is clicked: scroll its row
   // into view and flash a transient highlight. No-op if the parent is older than
@@ -454,6 +461,8 @@ export const ChatView: Component<{
               <div
                 ref={attachList}
                 onScroll={onScroll}
+                onPointerDown={() => follower.interrupt()}
+                onTouchStart={() => follower.interrupt()}
                 class="min-h-0 flex-1 overflow-auto px-[18px] pt-1.5 pb-3.5"
                 data-testid="message-list"
               >
@@ -537,7 +546,7 @@ export const ChatView: Component<{
 
               {/* Jump-to-latest pill — shown only in recent mode when the user has
                 scrolled up. Indicates when new messages arrived while away. */}
-              <Show when={isRecent() && showJump()}>
+              <Show when={isRecent() && followState() === "away"}>
                 <button
                   type="button"
                   class="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-border-strong bg-surface px-3 py-1.5 font-mono text-[12px] text-ink shadow-[3px_3px_0_var(--shadow-col)] transition-transform hover:-translate-y-px"

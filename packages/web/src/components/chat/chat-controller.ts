@@ -141,9 +141,11 @@ export interface OpenChannelDeps {
 export interface ChannelHandle {
   /**
    * Load the next OLDER page of history; returns whether more remain. After
-   * `close()` it writes nothing and resolves `false`.
+   * `close()` it writes nothing and resolves `false`. Each change it makes to
+   * the store (the page, then its reactions as they arrive) is made inside a
+   * call of `applying`, so a view can keep its place across it.
    */
-  loadOlder(): Promise<boolean>;
+  loadOlder(applying?: (apply: () => void) => void): Promise<boolean>;
   /**
    * End the channel (channel switch / unmount): tear down the WS listeners,
    * unsubscribe, and abort every REST load still running for it. Idempotent.
@@ -309,7 +311,7 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   if (signal.aborted) throw closedReason(deps.signal) ?? closedError("channel");
 
   return {
-    async loadOlder(): Promise<boolean> {
+    async loadOlder(applying: (apply: () => void) => void = (apply) => apply()): Promise<boolean> {
       if (!olderCursor || signal.aborted) return false;
       let older: MessagesPageResult;
       try {
@@ -328,14 +330,16 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
       if (signal.aborted) return false;
       // A backward page arrives NEWEST-first; reverse it so the block lands at
       // the front of the timeline in chronological order.
-      prependHistory(
-        channelId,
-        [...older.messages].reverse().map((m) => toChatMessage(m)),
-      );
       olderCursor = older.nextCursor;
-      setOlderCursor(channelId, olderCursor);
+      applying(() => {
+        prependHistory(
+          channelId,
+          [...older.messages].reverse().map((m) => toChatMessage(m)),
+        );
+        setOlderCursor(channelId, olderCursor);
+      });
       await backfillReactions(
-        backfillDeps,
+        { ...backfillDeps, applying },
         older.messages.map((m) => m.id),
       );
       return !signal.aborted && olderCursor !== null;

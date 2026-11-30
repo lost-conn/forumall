@@ -81,17 +81,23 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "Embed DM reactions inline in DM history (§7.4)",
     level: "provider-may",
-    covers: ["packages/server/test/dm-reactions.test.ts"],
+    covers: [
+      "packages/server/test/dm-reactions.test.ts",
+      "packages/server/test/dm-reactions-direct.test.ts",
+    ],
     status: "covered",
   },
   {
     item: "Support DM reactions with the §7.1 checks and no-op rules: `404` for a non-participant or an add to a tombstone, a remove on a tombstone handled as on a live message, `204` with no `dm.reaction` for one that removes nothing, and the existing `Reaction` with no `dm.reaction` for a repeated add (§7.1, §7.4)",
     level: "provider-may",
-    covers: ["packages/server/test/dm-reactions.test.ts"],
+    covers: [
+      "packages/server/test/dm-reactions.test.ts",
+      "packages/server/test/dm-reactions-direct.test.ts",
+    ],
     status: "partial",
     note: "Behaviour gap: an add to a tombstone is stored (no `deletedAt` check in `applyHere`, `packages/server/src/http/dm-reaction-routes.ts:102`); a remove that removes nothing still fans out `dm.reaction` (`:104`), and so does a repeated add (`:119`). Untested: all three, and a remove on a tombstone.",
     context:
-      "A non-participant gets `404` on add and remove (`dm-reactions.test.ts:142`, `:498`); a repeated add returns the existing `Reaction` with `200` (`dm-reaction-routes.ts:130`).",
+      "A non-participant gets `404` on add and remove (`dm-reactions.test.ts:138`, `:494`); a repeated add returns the existing `Reaction` with `200` (`dm-reaction-routes.ts:130`).",
   },
   {
     item: "Support DM edits and deletes by the original author only (no `moderate`): `404` for a `PATCH` of a tombstone, `204` with no second `dm.message` for a repeated `DELETE` (§7.1, §7.4)",

@@ -265,6 +265,17 @@ export const ArticleReadingPane: Component<{
       {/* Reply composer */}
       <Show when={props.canPost}>
         <div class="border-t border-border px-6 py-3">
+          <Show when={!stored()}>
+            <output
+              id="article-reply-unavailable"
+              class="mb-2 block text-xs text-faint"
+              data-testid="article-reply-unavailable"
+            >
+              {a().failed
+                ? `This ${kind()} was not sent, so it cannot be replied to.`
+                : `This ${kind()} is still being sent. You can reply once it has been.`}
+            </output>
+          </Show>
           <div class="flex items-end gap-2.5 rounded-md border-[1.5px] border-border-strong bg-surface px-3 py-2 focus-within:(outline outline-2 outline-accent outline-offset-1)">
             <span class="pb-0.5 text-faint">
               <Icon name="reply" size={16} />
@@ -273,6 +284,7 @@ export const ArticleReadingPane: Component<{
               class="flex-1 resize-none bg-transparent text-sm text-ink outline-none placeholder:text-faint"
               rows={1}
               data-testid="article-reply-input"
+              aria-describedby={stored() ? undefined : "article-reply-unavailable"}
               placeholder={`Reply to this ${kind()}…`}
               value={replyText()}
               onInput={(e) => setReplyText(e.currentTarget.value)}
