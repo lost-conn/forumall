@@ -42,6 +42,7 @@ import {
   rfc3339Timestamp,
 } from "@forumall/shared";
 import { type SQL, and, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
@@ -81,9 +82,8 @@ function mintMessageId(): string {
 // ---------------------------------------------------------------------------
 
 /** Keyset position for the message timeline: a single `seq`. */
-interface MessageCursor {
-  readonly seq: number;
-}
+const MessageCursorSchema = z.object({ seq: z.number().int() });
+type MessageCursor = z.infer<typeof MessageCursorSchema>;
 
 /** Encode a `seq` as the §7.2 opaque cursor (shared with §7.1 resume). */
 export function encodeMessageCursor(seq: number): string {
@@ -95,8 +95,7 @@ export function encodeMessageCursor(seq: number): string {
  * (a forged/garbage cursor is treated as "no cursor" — first page).
  */
 export function decodeMessageCursor(cursor: string): number | null {
-  const pos = decodeCursor<MessageCursor>(cursor);
-  return pos && typeof pos.seq === "number" ? pos.seq : null;
+  return decodeCursor(cursor, MessageCursorSchema)?.seq ?? null;
 }
 
 // ---------------------------------------------------------------------------

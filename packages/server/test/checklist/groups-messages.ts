@@ -31,28 +31,36 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/group-listings.test.ts",
       "packages/server/test/join-body.test.ts",
       "packages/server/test/display-name.test.ts",
+      "packages/server/test/membership-rules.test.ts",
+      "packages/server/test/member-updated.test.ts",
+      "packages/server/test/ws-hub-audience.test.ts",
+      "packages/server/test/membership-listing.test.ts",
       "packages/server/test/conformance.test.ts",
     ],
-    status: "partial",
-    note: "Untested: nickname validation (>64 chars → `400`, blank clears) and its `404`, the role-change subset rule against the target's current role, and `member.updated` to the affected member's own connections.",
+    status: "covered",
+    context:
+      "A nickname's 64-character limit counts code points (JSON Schema's string length), so 64 emoji fit. `member.updated` goes to the group's channel subscribers and the member's own connections, local or remote over direct-WS (`federation-realtime-access.test.ts`), one frame per connection; a non-member subscriber gets it only when `GET …/members` would list the member to it (the same `memberListVisibleTo` predicate; membership hiding is not implemented, so that is any reader of a public/discoverable group, `ws-hub-audience.test.ts`); join, leave, kick and an unchanged nickname emit none.",
   },
   {
     item: "List the owner among the members with role `owner`, keep `joinedAt` across role changes and ownership transfers, and keep the member list's order stable for cursor paging (§5.7)",
     level: "provider-must",
-    covers: ["packages/server/test/membership.test.ts", "packages/server/test/groups.test.ts"],
-    status: "partial",
-    note: "Untested: `GET …/members` lists the owner with role `owner` (`membership.test.ts:188` checks users only; `groups.test.ts:145` reads the stored row), the creator's `joinedAt` equals the group's `createdAt`, and `joinedAt` is unchanged after a role change or an ownership transfer (`membership.test.ts:295`, `:335` check roles only).",
+    covers: [
+      "packages/server/test/membership-listing.test.ts",
+      "packages/server/test/membership.test.ts",
+      "packages/server/test/groups.test.ts",
+    ],
+    status: "covered",
     context:
-      "The behaviour is there: the creator's row is stamped with the group's `createdAt` (`packages/server/src/provider/groups.ts:122`, `:130`), role changes and transfers update only `role` (`provider/membership.ts:240`, `:275`), and the listing pages by the total order (`joinedAt`, `user`) (`provider/membership.ts:152`), which `membership.test.ts:188` walks without skip or repeat.",
+      "The listing pages by the total order (`joinedAt`, `user`); `membership-listing.test.ts` pages through it while members join, leave and change role between pages. A forged cursor reads as the first page (`provider/cursor.ts` validates the decoded position).",
   },
   {
     item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
     level: "provider-must",
-    covers: ["packages/server/test/membership.test.ts"],
-    status: "partial",
-    note: "Untested: a repeat `join` carrying a different `message` leaves the pending request unchanged (`membership.test.ts:76` repeats with no body and compares `id` only), and `leave` from a non-member → `404` (`packages/server/src/http/membership.ts:146`).",
-    context:
-      "`requestToJoin` returns the existing pending row as stored (`packages/server/src/provider/membership.ts:354`); the owner's `409` is tested (`membership.test.ts:155`).",
+    covers: [
+      "packages/server/test/membership.test.ts",
+      "packages/server/test/membership-rules.test.ts",
+    ],
+    status: "covered",
   },
   {
     item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
@@ -60,11 +68,11 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/membership-requests.test.ts",
+      "packages/server/test/membership-rules.test.ts",
     ],
-    status: "partial",
-    note: "Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership-requests.test.ts:92`). Provisional, pending a spec answer: approving an expired guest that is still a member answers `200` with the existing `Member` rather than `403` (pinned in `guest-rejoin.test.ts`), and approving a guest's request for a group it is not bound to, or of a guest with no recorded binding, answers `403` and leaves the request pending.",
+    status: "covered",
     context:
-      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`); the owner's approval → `member` is tested (`membership-requests.test.ts:25`). A guest requester is approved as `guest`, an expired one answers `403` with the request left pending, and an approval for someone already a member is tested (`guest-rejoin.test.ts`).",
+      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`): the moderate-only approver in `membership-rules.test.ts` lacks a permission the approved `member` role holds. A guest requester is approved as `guest`, and an expired one answers `403` with the request left pending (`guest-rejoin.test.ts`). Provisional, pending a spec answer: approving an expired guest that is still a member answers `200` with the existing `Member` rather than `403` (pinned in `guest-rejoin.test.ts`), and approving a guest's request for a group it is not bound to, or of a guest with no recorded binding, answers `403` and leaves the request pending.",
   },
   {
     item: "Keep pending join requests across tier and `joinPolicy` changes; reject an approval with `409` `conflict` while the effective join policy is `invite` (including a group whose tier makes it invite-only, such as `private`), leaving the request `pending`, and check this first, before the already-a-member case, so a requester who is already a member still gets `409`; still allow deny (§5.7)",
@@ -132,7 +140,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [],
     status: "missing",
-    note: "Not implemented: `MessageReferenceSchema` (`packages/shared/src/schemas/messaging.ts:37`) has no `provider` field, so it passes through unchecked; `authorizeReplyTarget` (`packages/server/src/http/message-mutations.ts:254`) looks the parent up by `reference.id` alone, so a channel reply naming another provider is accepted, and the reference is stored and served verbatim, never canonicalized (`packages/server/src/provider/messages.ts:255`). No test sends a `reference.provider`.",
+    note: "Not implemented: `MessageReferenceSchema` (`packages/shared/src/schemas/messaging.ts:37`) has no `provider` field, so it passes through unchecked; `authorizeReplyTarget` (`packages/server/src/http/message-mutations.ts:267`) looks the parent up by `reference.id` alone, so a channel reply naming another provider is accepted, and the reference is stored and served verbatim, never canonicalized (`packages/server/src/provider/messages.ts:266`). No test sends a `reference.provider`.",
     context:
       "A `provider` equal to the channel's own authority already behaves as absent, but only because the field is ignored.",
   },
@@ -143,7 +151,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     status: "partial",
     note: "Untested for DM reactions: no test asserts the `reference` of a served DM `Reaction` (`rowToDmReaction`, `packages/server/src/provider/dm-reactions.ts:82`); `dm-reactions.test.ts` checks keys and authors only.",
     context:
-      "Both mappers build `reference` as `{ type: \"message\", id }` with no `provider` (`provider/reactions.ts:71`, `provider/dm-reactions.ts:89`), taking the spec's SHOULD-omit option. The channel `Reaction`'s exact `reference` is asserted over WS and REST (`reactions.test.ts:337`, `:571`).",
+      "Both mappers build `reference` as `{ type: \"message\", id }` with no `provider` (`provider/reactions.ts:72`, `provider/dm-reactions.ts:89`), taking the spec's SHOULD-omit option. The channel `Reaction`'s exact `reference` is asserted over WS and REST (`reactions.test.ts:337`, `:571`).",
   },
   {
     item: "Treat `(author, channelId, clientMessageId)` as idempotent, running only authentication, visibility and the actor's permission checks before the duplicate lookup and returning the existing message on a duplicate (over WebSocket as a `message.created` with no `cursor`); echo `clientMessageId` on the author's `message.created`, live or replayed, and on every create response (§7.1, §7.4)",

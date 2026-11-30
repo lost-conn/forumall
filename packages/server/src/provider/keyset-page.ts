@@ -21,6 +21,7 @@
  */
 import { type SQL, and, eq, or, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { z } from "zod";
 
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, type PageDirection } from "./messages.ts";
@@ -36,12 +37,13 @@ export interface KeysetPageOptions {
 }
 
 /** A row's position in the `(timestamp, id)` order — the cursor payload. */
-export interface KeysetPosition {
+const KeysetPositionSchema = z.object({
   /** Timestamp (epoch millis). */
-  readonly t: number;
+  t: z.number().int(),
   /** Row id, the tie-breaker. */
-  readonly id: string;
-}
+  id: z.string(),
+});
+export type KeysetPosition = Readonly<z.infer<typeof KeysetPositionSchema>>;
 
 /** The query pieces for one keyset page. */
 export interface KeysetQuery {
@@ -67,15 +69,6 @@ export function resolvePageLimit(limit: number | undefined): number {
   return Math.min(Math.floor(limit), MAX_PAGE_SIZE);
 }
 
-/** Decode a keyset cursor, or `null` when it is malformed or of another shape. */
-function decodeKeysetCursor(cursor: string): KeysetPosition | null {
-  const raw = decodeCursor<unknown>(cursor);
-  if (raw === null || typeof raw !== "object") return null;
-  const { t, id } = raw as { t?: unknown; id?: unknown };
-  if (typeof t !== "number" || !Number.isFinite(t) || typeof id !== "string") return null;
-  return { t, id };
-}
-
 /** Encode a row position as an opaque keyset cursor. */
 function encodeKeysetCursor(position: KeysetPosition): string {
   return encodeCursor({ t: position.t, id: position.id });
@@ -89,7 +82,7 @@ export function keysetQuery(
 ): KeysetQuery {
   const forward = opts.direction === "forward";
   const limit = resolvePageLimit(opts.limit);
-  const after = opts.cursor ? decodeKeysetCursor(opts.cursor) : null;
+  const after = opts.cursor ? decodeCursor(opts.cursor, KeysetPositionSchema) : null;
 
   // Rows strictly past `after` in the travel direction:
   // forward  → ts > t OR (ts = t AND id > i);
