@@ -284,23 +284,34 @@ export function setMemberDisplayName(
 
 /**
  * Transfer ownership of `groupId` to `newOwner` atomically, enforcing the
- * single-owner invariant: the current owner is demoted to `admin` and
- * `newOwner` is promoted to `owner` in one transaction. Caller guarantees
+ * single-owner invariant: the current owner is demoted to `formerOwnerRole`
+ * (`guest` for a guest account, §5.7), `newOwner` is promoted to `owner` and
+ * becomes the group's `owner` (who may delete it), in one transaction. Caller guarantees
  * `newOwner` is an existing member and the actor is the current owner. Returns
  * the new owner's canonical `Member`.
  */
-export function transferOwnership(db: Db, groupId: string, newOwner: string): Member {
+export function transferOwnership(
+  db: Db,
+  groupId: string,
+  newOwner: string,
+  formerOwnerRole: "admin" | "guest",
+): Member {
   db.sqlite.transaction(() => {
-    // Demote every current owner (there is exactly one) to admin, then promote.
+    // Demote every current owner (there is exactly one), then promote.
     db.drizzle
       .update(groupMembers)
-      .set({ role: "admin" })
+      .set({ role: formerOwnerRole })
       .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.role, "owner")))
       .run();
     db.drizzle
       .update(groupMembers)
       .set({ role: "owner" })
       .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.user, newOwner)))
+      .run();
+    db.drizzle
+      .update(groups)
+      .set({ owner: newOwner, updatedAt: Date.now() })
+      .where(eq(groups.id, groupId))
       .run();
   })();
   return rowToMember(getMemberRow(db, groupId, newOwner) as GroupMemberRow);

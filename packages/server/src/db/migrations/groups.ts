@@ -4,7 +4,8 @@
  */
 import { sha256 } from "@noble/hashes/sha2";
 
-import type { Migration } from "../migration-types.ts";
+import { canonicalAuthority } from "@forumall/shared";
+import { type Migration, MigrationDeferred } from "../migration-types.ts";
 
 export const m0005GroupsAndMembers: Migration = {
   id: "0005_groups_and_members",
@@ -220,5 +221,64 @@ export const m0043InvitesTokenDigest: Migration = {
     sqlite.exec("DROP TABLE invites;");
     sqlite.exec("ALTER TABLE invites_new RENAME TO invites;");
     sqlite.exec("CREATE INDEX idx_invites_group_id ON invites (group_id);");
+  },
+};
+
+export const m0050GuestRolesReset: Migration = {
+  // A guest account's role is always `guest` (§4.8): reset the memberships in
+  // which one holds another role, given before role changes were refused (§5.7).
+  //  - A guest OWNER is kept: its ownership ends only by a transfer.
+  //  - A guest is a LOCAL account with `users.guest = 1`. A claimed or merged one
+  //    is a full account (its memberships carry that account's actor) and keeps
+  //    its role; so does a remote actor whose handle equals a local guest's.
+  // Telling a remote namesake apart needs the provider's domain, so when there
+  // is a row to judge the migration DEFERS if no domain is configured, or if no
+  // local user is a member of anything as `handle@domain`: the data was then
+  // written under another domain, and it would reset nothing and never run
+  // again. Nothing depends on it: role changes already refuse. Idempotent.
+  id: "0050_guest_roles_reset",
+  independent: true,
+  up: (sqlite, { domain, log = console.log }) => {
+    const rows = sqlite
+      .query<{ groupId: string; user: string; role: string; guest: number }, []>(
+        `SELECT m.group_id AS groupId, m.user, m.role, u.guest FROM group_members m
+           JOIN users u ON u.handle = substr(m.user, 1, instr(m.user, '@') - 1)`,
+      )
+      .all();
+    const toReset = rows.filter((m) => m.guest === 1 && m.role !== "owner" && m.role !== "guest");
+    if (toReset.length === 0) return;
+    if (domain === undefined) {
+      throw new MigrationDeferred(
+        "DOMAIN is not configured, so guest accounts cannot be told from remote members. Set DOMAIN to this provider's public hostname; guests keep their stored roles meanwhile",
+      );
+    }
+    const isLocal = ({ user }: { user: string }) =>
+      canonicalAuthority(user.slice(user.indexOf("@") + 1)) === domain;
+    if (!rows.some(isLocal)) {
+      throw new MigrationDeferred(
+        `no stored membership belongs to a local user of "${domain}", so it does not look like the domain this data was written under; guests keep their stored roles until DOMAIN is corrected`,
+      );
+    }
+    const reset = sqlite.prepare(
+      "UPDATE group_members SET role = 'guest' WHERE group_id = ? AND user = ?",
+    );
+    const local = toReset.filter(isLocal);
+    for (const m of local) reset.run(m.groupId, m.user);
+    if (local.length > 0) log(`[migrate] reset the role of ${local.length} guest membership(s)`);
+  },
+};
+
+export const m0051GroupsOwnerSync: Migration = {
+  // `groups.owner` (the served `Group.owner`, and who may delete the group) was
+  // not updated by an ownership transfer, so a former owner could still delete
+  // the group. Point it at the member who holds role `owner`; a group with no
+  // such member keeps its value. Idempotent.
+  id: "0051_groups_owner_sync",
+  up: (sqlite) => {
+    sqlite.exec(`
+      UPDATE groups SET owner = m.user
+        FROM group_members m
+       WHERE m.group_id = groups.id AND m.role = 'owner' AND groups.owner <> m.user;
+    `);
   },
 };
