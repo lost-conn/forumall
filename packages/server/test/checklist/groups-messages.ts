@@ -187,6 +187,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/message-create.test.ts",
       "packages/server/test/ws-message-create.test.ts",
       "packages/server/test/dms-send.test.ts",
+      "packages/server/test/dm-send-order.test.ts",
       "packages/server/test/conformance.test.ts",
       "packages/server/test/message-create-semantics.test.ts",
     ],

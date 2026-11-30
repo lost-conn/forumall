@@ -194,6 +194,20 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
+    item: "When not offering Web Push, answer `404` to every request other than a CORS preflight (§3.4) on the three `/api/push` routes, signed or not, without verifying it (§4.5, §8, §10.3)",
+    level: "provider-must",
+    covers: [],
+    status: "missing",
+    note: "Not applicable as built: Forumall always offers Web Push and has no switch to turn it off, so the case cannot arise; there is no `404` path and no test. A switch would have to add both (unit U26).",
+  },
+  {
+    item: "Apply the guest rules only to accounts the provider itself holds; treat an accepted remote guest as any remote actor, and its claimed or merged actor as another user (§4.8, §4.8.1)",
+    level: "provider-must",
+    covers: ["packages/server/test/guest-rejoin.test.ts"],
+    status: "partial",
+    note: "Test gap: the guest rules look the account up by the caller's local handle only (`guestRow`, `packages/server/src/http/guest-binding.ts`), which a remote actor does not have, so a remote `guest_…` is treated as any remote actor, and its claimed or merged actor is simply another actor. Asserted only for the binding's backfill, where a remote namesake's membership is not a local guest's (`guest-rejoin.test.ts`). Untested: a remote guest joining several groups, sharing a local guest's handle, or creating a group; and its claimed or merged actor.",
+  },
+  {
     item: "On create, store `metadata` as given, rejecting (`400`) an invalid metadata object (§5.4, §7.1)",
     level: "provider-must",
     covers: ["packages/server/test/message-create.test.ts", "packages/shared/test/schemas.test.ts"],
