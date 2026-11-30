@@ -70,7 +70,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-must",
     covers: ["e2e/tests/federation.spec.ts", "packages/web/test/ofscp-ws.test.ts"],
     status: "partial",
-    note: "Behaviour gap: only the home feed opens a per-host socket; the chat view always uses the home socket and the groups route is home-only, so a remote channel cannot be opened, read live or posted to outside the feed.",
+    note: "Behaviour gap: only the home feed opens a per-host socket; the chat view always uses the home socket and the groups route is home-only, so a remote channel can be read live only in the feed, and cannot be opened or posted to.",
   },
   {
     item: "Compose the home feed client-side by reading each followed channel live from its source (§7.6); do not rely on a server-compiled feed",
@@ -118,7 +118,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "e2e/tests/dms.spec.ts",
     ],
     status: "partial",
-    note: "Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a composer's upload is untested for a remote channel and for a DM to a user on another provider; the chat view always uses the home socket, so a remote channel cannot be posted to outside the feed (unit U15).",
+    note: "Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a composer's upload is untested for a remote channel and for a DM to a user on another provider; the chat view always uses the home socket, so a remote channel cannot be posted to (unit U15).",
     context:
       "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider.",
   },

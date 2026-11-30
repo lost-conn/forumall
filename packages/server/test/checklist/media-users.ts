@@ -61,9 +61,10 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/media-target.test.ts",
       "packages/server/test/media-target-federation.test.ts",
+      "packages/server/test/media.test.ts",
     ],
     status: "partial",
-    note: "Not implemented: an upload without a recorded target is never treated as remote. Migration 0048 leaves its `media.target` NULL, which reads as local, with no one-time decision on references and mentions, and nothing records whether a NULL was an omitted `target` or an older upload. So a message, or an edit that resends it, carrying one is never `400` for that. Only the migration's NULL is tested. The removal clauses (never treat a remote upload as unreferenced; keep a pending local upload postable for at least 24 hours) hold vacuously and are untested: no upload is ever removed (unit U7). That an avatar, group avatar, provider icon or reaction `image` keeps a stable `url` holds because no short-lived URL is minted; only uploads and messages are tested for it.",
+    note: "Not implemented: an upload without a recorded target is never treated as remote. Migration 0048 leaves its `media.target` NULL, which reads as local, with no one-time decision on references and mentions, and no column records whether a NULL was an omitted `target` or an older upload. So a message, or an edit that resends it, carrying one is never `400` for that. Only the migration's NULL is tested. The removal clauses (never treat a remote upload as unreferenced; keep a pending local upload postable for at least 24 hours) hold vacuously and are untested: no upload is ever removed (unit U7). That a group avatar, the provider icon or a reaction `image` keeps a stable `url` holds because no short-lived URL is minted, and is untested; a user's avatar is tested (`media.test.ts`, `media-target.test.ts`).",
     context:
       "Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested).",
   },
@@ -82,7 +83,8 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/privacy.test.ts",
       "packages/server/test/media-target.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "The SHOULD on remote uploads: an upload without a recorded target is never refused as an avatar, even one the spec treats as remote (§5.8, ofscp#52), because `isLocalUpload` reads its NULL `media.target` as local (`packages/server/src/http/users.ts:277`). Untested (unit U7).",
     context:
       "A hosted avatar's `url` is the upload's stable `url` (Forumall mints no short-lived URLs).",
   },
