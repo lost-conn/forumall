@@ -1,10 +1,10 @@
 /**
  * The checks on a DM reply's `reference` at the provider receiving the reply
  * (§7.4 "Replies"). They apply to a new message only, after the duplicate
- * lookup. A `type` other than `"reply"` is rejected. Each DM is stored only in
- * its recipient's inbox, so a reply and its parent are often held by different
- * providers, and the reference's `provider` names the one holding the parent
- * (§7.2):
+ * lookup, where the body schema has already rejected a `type` other than
+ * `"reply"`. Each DM is stored only in its recipient's inbox, so a reply and its
+ * parent are often held by different providers, and the reference's `provider`
+ * names the one holding the parent (§7.2):
  *
  *  - absent, or this provider's own authority: the parent must be a message of
  *    the same conversation that this provider holds (a tombstone counts);
@@ -15,7 +15,7 @@
  *
  * Every refusal is a `400`.
  */
-import type { MessageReference } from "@forumall/shared";
+import type { DmMessageCreateRequest } from "@forumall/shared";
 
 import type { Db } from "../db/index.ts";
 import { holdsDmMessage } from "../provider/dms.ts";
@@ -36,11 +36,8 @@ export interface DmReplyConversation {
 export function assertDmReplyReference(
   db: Db,
   conversation: DmReplyConversation,
-  reference: MessageReference,
+  reference: NonNullable<DmMessageCreateRequest["reference"]>,
 ): void {
-  if (reference.type !== "reply") {
-    throw AppError.badRequest({ detail: 'a message reference must have type "reply"' });
-  }
   const holder = resolveHoldingProvider(reference.provider, conversation.ownAuthority);
   switch (holder.kind) {
     case "non_canonical":

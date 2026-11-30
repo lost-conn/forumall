@@ -72,9 +72,11 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/notifications-feed.test.ts",
       "packages/server/test/notification-prefs.test.ts",
       "packages/server/test/push.test.ts",
+      "packages/server/test/push-body.test.ts",
       "packages/server/test/web-push.test.ts",
       "packages/server/test/push-egress-check.test.ts",
       "packages/shared/test/push.test.ts",
+      "packages/shared/test/push-preview.test.ts",
     ],
     status: "covered",
   },
@@ -102,9 +104,16 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "For Web Push payloads: show a remote author as the full actor in `title`; limit `body` to 120 Unicode code points; preview `text/html` with its markup removed (SHOULD) (§10.3)",
     level: "provider-may",
-    covers: ["packages/shared/test/schemas.test.ts"],
+    covers: [
+      "packages/server/test/push-body.test.ts",
+      "packages/shared/test/push-preview.test.ts",
+      "packages/shared/test/push.test.ts",
+      "packages/shared/test/schemas.test.ts",
+    ],
     status: "partial",
-    note: "Behaviour gaps: `title` shows a remote author as a bare handle, for channel activity (`channelPushPayload`, `packages/server/src/provider/message-notifications.ts`) and DMs (`packages/server/src/http/dms-federation.ts`) (unit U26); `text/html` is previewed with its markup (SHOULD, U26); and `body` is cut at 120 UTF-16 code units, so a preview can split a character, with no limit in the payload schema (forumall#66, in flight, limits it to 120 code points and adds the tests). Until forumall#66 merges, `schemas.test.ts` covers only the payload's shape, and its ofscp#49 sample `push-payload.long-body.invalid.json` is accepted.",
+    note: "Behaviour gaps: `title` shows a remote author as a bare handle, for channel activity (`channelPushPayload`, `packages/server/src/provider/message-notifications.ts`) and DMs (`packages/server/src/http/dms-federation.ts`) (unit U26); `text/html` is previewed with its markup (SHOULD, U26). Untested: the title of a remote author, and an HTML body. The `body` limit is met and tested.",
+    context:
+      "`push-body.test.ts` decrypts the push a real request makes for a mention, reply, message and DM: at most 120 code points, the ellipsis included, an astral character never split.",
   },
   {
     item: "Embed DM reactions inline in DM history (§7.4)",
@@ -150,12 +159,13 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     level: "provider-may",
     covers: [
       "packages/server/test/dm-replies.test.ts",
+      "packages/server/test/dm-send-order.test.ts",
       "packages/server/test/legacy-references.test.ts",
       "packages/server/test/dm-reactions.test.ts",
     ],
     status: "covered",
     context:
-      'A `reference.type` other than `"reply"` is refused with the other reply checks, after the duplicate lookup (§7.4), from a local sender and from another provider; a retry of a stored message gets that message if its reference is well-formed, while a malformed one is refused before the lookup (`dm-replies.test.ts`).',
+      'A `reference.type` other than `"reply"` is refused with the other reply checks, after the duplicate lookup (§7.4), from a local sender and from another provider; a retry of a stored message gets that message whatever its reference, a malformed one included (`dm-replies.test.ts`, `dm-send-order.test.ts`).',
   },
   {
     item: "Keep read markers and unread counts by message id, with `unreadCount` exact and counting tombstones (§7.7)",

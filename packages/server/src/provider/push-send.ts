@@ -31,7 +31,7 @@ import {
 export interface PushPayload {
   /** Notification title (e.g. the author / "New mention"). */
   readonly title: string;
-  /** Notification body (a short message preview). */
+  /** Notification body: the message text through `previewText` (§10.3 limit). */
   readonly body: string;
   /** Coalescing tag (replaces a prior notification with the same tag). */
   readonly tag: string;
@@ -176,10 +176,4 @@ export async function sendPushToRecipient(
     console.error("sendPushToRecipient failed:", err);
     return 0;
   }
-}
-
-/** Strip newlines + clamp to `max` chars for a notification body preview. */
-export function previewText(text: string, max = 120): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }

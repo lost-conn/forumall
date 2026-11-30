@@ -294,11 +294,14 @@ describe.each(CREATE_PATHS)("a DM reference whose type is not reply: %s (§7.4)"
     expect(items.find((m) => m.id === legacy.id)?.reference).toEqual(reference);
   });
 
-  test("the checks before the duplicate lookup still refuse a retry", async () => {
+  test("a malformed reference refuses a new send, not a retry", async () => {
     const { b, alice, bob, parent } = await replyCase(from);
-    await sent(b, alice, bob, "dup", { type: "reply", id: parent.id });
+    const first = await sent(b, alice, bob, "dup", { type: "reply", id: parent.id });
     const malformed = { type: "message", id: "msg/1" };
-    expect(await refusal(await sendDm(b, alice, bob, "dup", malformed))).toEqual(badRequest);
+    const retry = await sendDm(b, alice, bob, "dup", malformed);
+    expect(retry.status).toBe(200);
+    expect((await retry.json()) as Message).toEqual(first);
+    expect(await refusal(await sendDm(b, alice, bob, "new", malformed))).toEqual(badRequest);
   });
 });
 
