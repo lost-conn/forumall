@@ -15,7 +15,7 @@ import {
   rowToDmMessage,
   toDmRecord,
 } from "./dms.ts";
-import { type PageDirection, encodeMessageCursor } from "./messages.ts";
+import { type PageDirection, decodeMessageCursor, encodeMessageCursor } from "./messages.ts";
 
 /** Options for {@link listDmMessages}. */
 export interface ListDmMessagesOptions {
@@ -52,7 +52,7 @@ export function listDmMessages(
     opts.limit && Number.isFinite(opts.limit) && opts.limit > 0
       ? Math.min(Math.floor(opts.limit), MAX_PAGE_SIZE)
       : DEFAULT_PAGE_SIZE;
-  const after = opts.cursor ? decodeMessageSeqCursor(opts.cursor) : null;
+  const after = opts.cursor ? decodeMessageCursor(opts.cursor) : null;
 
   const scope = viewScope(dmId, viewer);
   const where =
@@ -141,16 +141,4 @@ function viewScope(dmId: string, viewer: DmViewer) {
       ? or(eq(dmMessages.author, viewer.actor), eq(dmMessages.owner, viewer.localHandle))
       : eq(dmMessages.author, viewer.actor),
   );
-}
-
-/** Decode a §7.2 opaque cursor to its seq, or null. Local copy of the codec. */
-function decodeMessageSeqCursor(cursor: string): number | null {
-  try {
-    const b64 = cursor.replace(/-/g, "+").replace(/_/g, "/");
-    const json = Buffer.from(b64, "base64").toString("utf8");
-    const pos = JSON.parse(json) as { seq?: unknown };
-    return typeof pos.seq === "number" ? pos.seq : null;
-  } catch {
-    return null;
-  }
 }

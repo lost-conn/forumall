@@ -34,7 +34,7 @@ import type { Db } from "../db/index.ts";
 import { type DmReactionRow, dmMessages, dmReactions } from "../db/schema.ts";
 import type { ListDmMessagesOptions } from "./dm-history.ts";
 import { type DmViewer, rowToDmMessage } from "./dms.ts";
-import { type PageDirection, encodeMessageCursor } from "./messages.ts";
+import { type PageDirection, decodeMessageCursor, encodeMessageCursor } from "./messages.ts";
 
 /** `id` prefix per the §5.3 wire examples (`rct_…`). */
 const REACTION_ID_PREFIX = "rct_";
@@ -241,18 +241,6 @@ export function withDmReactions(db: Db, dmId: string, items: Message[]): Message
 // Reply listing (§7.2 thread) over the DM inbox timeline
 // ---------------------------------------------------------------------------
 
-/** Decode a §7.2 opaque cursor to its seq, or null (local copy of the codec). */
-function decodeMessageSeqCursor(cursor: string): number | null {
-  try {
-    const b64 = cursor.replace(/-/g, "+").replace(/_/g, "/");
-    const json = Buffer.from(b64, "base64").toString("utf8");
-    const pos = JSON.parse(json) as { seq?: unknown };
-    return typeof pos.seq === "number" ? pos.seq : null;
-  } catch {
-    return null;
-  }
-}
-
 /** A page of DM reply items plus the §7.2 cursor pair. */
 export interface DmReplyPage {
   readonly items: Message[];
@@ -296,7 +284,7 @@ export function listDmReplies(
     opts.limit && Number.isFinite(opts.limit) && opts.limit > 0
       ? Math.min(Math.floor(opts.limit), MAX_PAGE_SIZE)
       : DEFAULT_PAGE_SIZE;
-  const after = opts.cursor ? decodeMessageSeqCursor(opts.cursor) : null;
+  const after = opts.cursor ? decodeMessageCursor(opts.cursor) : null;
 
   // Replies: same dm, whose JSON reference is a reply to the parent, scoped to
   // the viewer's sent ∪ (local ? received) union — matching listDmMessages.
