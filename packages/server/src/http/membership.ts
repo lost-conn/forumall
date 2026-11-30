@@ -27,14 +27,17 @@
  *    page (`join-requests-page`), by `requestedAt` newest first for `backward`
  *    (the default), ties by id.
  *  - `POST /requests/{requestId}/approve` (signed; `manage`/`moderate`): →
- *    200 Member. `POST /requests/{requestId}/deny`: → 204.
+ *    200 Member; `409` while the group's effective join policy is `invite`
+ *    (checked before the already-a-member case; the request stays pending).
+ *    A guest requester joins as `guest`; an expired one → `403`, still pending.
+ *    `POST /requests/{requestId}/deny`: → 204, under any policy.
  *
  * Authorization decisions delegate to `provider/permissions.ts`; storage/shape
  * mapping lives in `provider/membership.ts`.
  */
 import { type Context, Hono } from "hono";
 
-import { JoinRequestsPageSchema, type Member } from "@forumall/shared";
+import { JoinRequestsPageSchema, type Member, canonicalAuthority } from "@forumall/shared";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { listChannelRows } from "../provider/channels.ts";
 import { getGroupRow, rowToGroup } from "../provider/groups.ts";
@@ -45,6 +48,7 @@ import {
   getMemberRow,
   listMembersPage,
   listPendingJoinRequestsPage,
+  markJoinRequestApproved,
   removeMember,
   rowToMember,
   setMemberDisplayName,
@@ -52,16 +56,18 @@ import {
   transferOwnership,
 } from "../provider/membership.ts";
 import {
-  CANONICAL_ROLES,
   canActor,
   getMembership,
+  isKnownRole,
   isMember,
   roleHoldsAll,
 } from "../provider/permissions.ts";
-import { tierReadableBy } from "../provider/tiers.ts";
+import { effectiveJoinPolicy, tierReadableBy } from "../provider/tiers.ts";
+import { localHandleOfUserRef } from "../provider/user-refs.ts";
 import type { Hub } from "../provider/ws-hub.ts";
 import { AppError } from "./errors.ts";
 import { joinGroup } from "./group-join.ts";
+import { joinPolicyRole } from "./guest-binding.ts";
 import { pageQuery } from "./page-query.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -239,11 +245,7 @@ export function createMembershipRouter() {
 
     // The assigned role must be known: canonical or in the group's `roles`.
     const group = rowToGroup(groupRow);
-    const knownRoles = new Set<string>([
-      ...CANONICAL_ROLES,
-      ...(group.roles ?? []).map((r) => r.name),
-    ]);
-    if (!knownRoles.has(role)) {
+    if (!isKnownRole(role, group)) {
       throw AppError.badRequest({ detail: `unknown role: ${role}` });
     }
 
@@ -401,13 +403,14 @@ export function createMembershipRouter() {
 
   // -- POST .../requests/{requestId}/approve (§5.7, signed; manage/moderate) -
   router.post("/requests/:requestId/approve", signed, (c) => {
-    const { db } = c.var;
+    const { db, config } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized(); // unreachable
     const groupId = requireParam(c, "groupId");
     const requestId = requireParam(c, "requestId");
 
-    if (!getGroupRow(db, groupId)) throw AppError.notFound({ detail: "no such group" });
+    const groupRow = getGroupRow(db, groupId);
+    if (!groupRow) throw AppError.notFound({ detail: "no such group" });
     if (
       !canActor(db, "manage", groupId, actor.actor) &&
       !canActor(db, "moderate", groupId, actor.actor)
@@ -420,7 +423,29 @@ export function createMembershipRouter() {
       throw AppError.notFound({ detail: "no such pending join request" });
     }
 
-    return c.json(approveJoinRequest(db, row), 200);
+    // A pending request is approvable only while the group takes join requests
+    // (§5.7): its EFFECTIVE policy (`invite` for a `private` tier) is `request`
+    // or `open`. Checked before the already-a-member case, so a requester who
+    // joined through an invite still gets `409`; the request stays `pending`.
+    const policy = effectiveJoinPolicy(groupRow.tier, groupRow.joinPolicy);
+    if (policy !== "request" && policy !== "open") {
+      throw AppError.conflict({
+        detail: "this group is invite-only and no longer takes join requests",
+      });
+    }
+
+    // Already a member: the request is approved, the membership unchanged.
+    const existing = getMemberRow(db, groupId, row.user);
+    if (existing) {
+      markJoinRequestApproved(db, requestId);
+      return c.json(rowToMember(existing), 200);
+    }
+
+    // A guest requester joins as `guest`; one whose `expiresAt` has passed
+    // cannot be approved → 403, the request left pending (§4.8, §5.7).
+    const handle = localHandleOfUserRef(db, canonicalAuthority(config.domain), row.user);
+    const role = joinPolicyRole(db, handle === null ? {} : { localHandle: handle }, groupId);
+    return c.json(approveJoinRequest(db, row, role), 200);
   });
 
   // -- POST .../requests/{requestId}/deny (§5.7, signed; manage/moderate) ---

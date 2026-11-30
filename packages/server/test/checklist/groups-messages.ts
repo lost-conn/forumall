@@ -50,7 +50,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: ["packages/server/test/membership.test.ts"],
     status: "partial",
-    note: "Untested: a repeat `join` carrying a different `message` leaves the pending request unchanged (`membership.test.ts:76` repeats with no body and compares `id` only), and `leave` from a non-member → `404` (`packages/server/src/http/membership.ts:140`).",
+    note: "Untested: a repeat `join` carrying a different `message` leaves the pending request unchanged (`membership.test.ts:76` repeats with no body and compares `id` only), and `leave` from a non-member → `404` (`packages/server/src/http/membership.ts:146`).",
     context:
       "`requestToJoin` returns the existing pending row as stored (`packages/server/src/provider/membership.ts:354`); the owner's `409` is tested (`membership.test.ts:155`).",
   },
@@ -58,49 +58,59 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
     level: "provider-must",
     covers: [
-      "packages/server/test/membership.test.ts",
+      "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/membership-requests.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: approval always adds the requester as `member` (`packages/server/src/provider/membership.ts:415`), so a guest account is given `member`, not `guest`, and nothing checks a guest's `expiresAt`, so an expired guest's request is approved rather than refused with `403` and left unchanged. Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership-requests.test.ts:92`); an approval for a requester who is already a member → `200` with the existing `Member` unchanged and the request `approved` (`packages/server/src/provider/membership.ts:415`).",
+    note: "Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership-requests.test.ts:92`). Provisional, pending a spec answer: approving an expired guest that is still a member answers `200` with the existing `Member` rather than `403` (pinned in `guest-rejoin.test.ts`), and approving a guest's request for a group it is not bound to, or of a guest with no recorded binding, answers `403` and leaves the request pending.",
     context:
-      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts:403`, `:427`); the owner's approval → `member` is tested (`membership-requests.test.ts:25`).",
+      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`); the owner's approval → `member` is tested (`membership-requests.test.ts:25`). A guest requester is approved as `guest`, an expired one answers `403` with the request left pending, and an approval for someone already a member is tested (`guest-rejoin.test.ts`).",
   },
   {
     item: "Keep pending join requests across tier and `joinPolicy` changes; reject an approval with `409` `conflict` while the effective join policy is `invite` (including a group whose tier makes it invite-only, such as `private`), leaving the request `pending`, and check this first, before the already-a-member case, so a requester who is already a member still gets `409`; still allow deny (§5.7)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "Not implemented: approve (`packages/server/src/http/membership.ts:403`) never checks `effectiveJoinPolicy`, so a request is approved after the group becomes invite-only or `private`. No test of any part: approve after a tier or `joinPolicy` change, the `409`, deny after such a change.",
-    context:
-      "Pending requests already survive tier and `joinPolicy` changes: only deleting the group removes them (`packages/server/src/provider/groups.ts:173`).",
+    covers: ["packages/server/test/join-request-policy.test.ts"],
+    status: "covered",
   },
   {
     item: "On invite creation, reject a `role` that is `owner` or neither canonical nor in the group's `roles`, and a `channelId` that is not a channel of the group, with `400`, and an invite whose role holds a permission the creator lacks with `403`; return the invite's `token` in the `201` (it may be omitted elsewhere, including the invite listing), mint tokens with at least 128 bits of entropy from a cryptographically secure random source, and store them so that a database leak does not reveal them, e.g. as a SHA-256 digest looked up by digesting the presented token; send `Referrer-Policy: no-referrer` from any join-link page and do not log tokens (§5.6)",
     level: "provider-must",
-    covers: ["packages/server/test/conformance.test.ts", "packages/server/test/invites.test.ts"],
-    status: "partial",
-    note: "Behaviour gaps: `POST …/invites` (`packages/server/src/http/invites.ts:103`) checks only `manage`. `role` is any non-empty string (`RoleSchema`, `packages/shared/src/schemas/groups.ts:22`), so `owner` or an unknown role is stored; `channelId` is never checked against the group's channels; and there is no `roleHoldsAll` subset check of the granted role (`member` when absent) against the creator. Tokens are stored in plaintext (`invites.token`, `packages/server/src/db/tables/groups.ts:199`) and looked up as given (`packages/server/src/provider/invites.ts:115`). Nothing sends `Referrer-Policy: no-referrer`: the `/invite/{token}` join-link page is the web bundle's static fallback. Untested: the `400`/`403` checks, the token's entropy, and the header.",
+    covers: [
+      "packages/server/test/conformance.test.ts",
+      "packages/server/test/group-listings.test.ts",
+      "packages/server/test/invite-creation.test.ts",
+      "packages/server/test/invite-token-logging.test.ts",
+      "packages/server/test/invites.test.ts",
+    ],
+    status: "covered",
     context:
-      "The `201` carries `token`, validated against `invite-create-response.json` (`conformance.test.ts:413`). Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts:27`, `:46`). No code logs a token. The listing also returns `token`, which the spec allows.",
+      "Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts`) and stored only as a SHA-256 digest (`invites.token_digest`, migration 0043 converted plaintext rows). The paged listing carries neither the token nor its digest (`group-listings.test.ts`). `invite-token-logging.test.ts` captures console and stdout/stderr across create, list, the join-link page, redeem, `/guest` and the 404/409/403/500 paths and finds neither a token nor its digest.",
   },
   {
     item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId`; refuse a non-member's redemption of an invite whose `role` the group no longer defines with `403`, consuming no use and creating no membership (§5.6)",
     level: "provider-must",
-    covers: ["packages/server/test/invites.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: an exhausted invite redeemed by an existing member gets `200`, not `409`, because the membership short-circuit (`packages/server/src/http/invites.ts:191`) runs before `consumeInviteUse` (`:204`). A redemption whose channel was since deleted still echoes its `channelId` (`:196`, `:213`): deleting a channel leaves `invites.channel_id` set. A non-member redeeming an invite whose `role` the group no longer defines is not refused: the use is consumed and the membership added with the dead role (`:204`, `:208`), not `403`. Untested: a member's or the owner's redeem → `200` with the invite's `channelId` and their current role, role and `uses` unchanged; the deleted-channel case.",
+    covers: [
+      "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/invite-redemption.test.ts",
+      "packages/server/test/invites.test.ts",
+    ],
+    status: "covered",
     context:
-      "Tested: an expired invite → `404` (`invites.test.ts:241`), a revoked (so unknown) token → `404` (`:157`), an exhausted one → `409` for a non-member (`:222`).",
+      "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role (`guest-rejoin.test.ts`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets the already-a-member `200` or §4.8's `403` on redeem; `200` is pinned there.",
   },
   {
     item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel; let a guest that left or was removed rejoin its own group (redeem or join) only as `guest`, and refuse with `403` a guest's join or redemption into any other group or after its `expiresAt` (§4.8, §5.6, §5.7)",
     level: "provider-must",
-    covers: ["packages/server/test/invites.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: `/guest` maps only `member` to `guest` and otherwise keeps the invite's role (`packages/server/src/http/invites.ts:271`), so an invite with role `admin` or a custom role provisions a guest holding it. Neither `redeem` nor `/join` knows about guest accounts: a guest that left or was removed rejoins with the invite's role (`http/invites.ts:208`) or `member` (`packages/server/src/http/group-join.ts:45`), not `guest`; a guest's redeem or join into another group is accepted, not `403`; and a guest's `expiresAt` is stored (`packages/server/src/provider/guests.ts:140`) but never enforced, so an expired guest is not refused. The channel-join alias (`packages/server/src/http/channels.ts:220`) calls the same `joinGroup`, so it has the same guest gaps. Only the default-role case is tested (`invites.test.ts:263`); so is no invite naming a since-deleted channel.",
+    covers: [
+      "packages/server/test/guest-binding.test.ts",
+      "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/invite-redemption.test.ts",
+      "packages/server/test/invites.test.ts",
+      "packages/server/test/join-body.test.ts",
+    ],
+    status: "covered",
     context:
-      "`/guest` joins the group without looking at the invite's channel (`http/invites.ts:285`), so a deleted channel does not block it.",
+      "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`; `/join` and the channel-join alias apply it in the shared `http/group-join.ts`, after the non-JSON body `400`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets `403` or the already-a-member `200`; redeem, join, the channel-join alias and approve answer `200` with the membership unchanged (pinned in `guest-rejoin.test.ts`). Nor does it order a refused guest's `403` against the `request` policy's schema `400`: the `403` comes first (pinned in `join-body.test.ts`).",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',

@@ -9,11 +9,15 @@
  *     body must be JSON on every join, else `400` — before any answer the join
  *     policy gives (an `invite` group sent `abc` gets `400`, not `403`).
  *  2. An existing member gets their `Member` (`200`, idempotent).
- *  3. By the effective join policy: `open` → a new `member` (`201`);
- *     `request` → the body is checked against `join-create-request` (`400`;
- *     a repeat while a request is pending too) and a pending `JoinRequest` is
- *     returned (`202`, the existing one unchanged while pending); `invite` (or
- *     any unknown policy) → `403`. Only `request` reads the body's `message`.
+ *  3. A guest may rejoin only the group it is bound to, and only until it
+ *     expires (§4.8, `guest-binding.ts`) → `403` otherwise, whatever the join
+ *     policy and with no join request recorded.
+ *  4. By the effective join policy: `open` → a new `Member` (`201`) with role
+ *     `member` (`guest` for a guest); `request` → the body is checked against
+ *     `join-create-request` (`400`; a repeat while a request is pending too) and
+ *     a pending `JoinRequest` is returned (`202`, the existing one unchanged
+ *     while pending); `invite` (or any unknown policy) → `403`. Only `request`
+ *     reads the body's `message`.
  */
 import { JoinCreateRequestSchema } from "@forumall/shared";
 import type { Context } from "hono";
@@ -22,6 +26,7 @@ import type { GroupRow } from "../db/schema.ts";
 import { addMember, getMemberRow, requestToJoin, rowToMember } from "../provider/membership.ts";
 import { effectiveJoinPolicy } from "../provider/tiers.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
+import { joinPolicyRole } from "./guest-binding.ts";
 import { parseJsonText } from "./optional-body.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -40,9 +45,11 @@ export async function joinGroup(c: Context<AppBindings>, group: GroupRow): Promi
   const existing = getMemberRow(db, group.id, actor.actor);
   if (existing) return c.json(rowToMember(existing), 200);
 
+  const role = joinPolicyRole(db, actor, group.id);
+
   switch (effectiveJoinPolicy(group.tier, group.joinPolicy)) {
     case "open": {
-      const member = addMember(db, group.id, actor.actor, "member");
+      const member = addMember(db, group.id, actor.actor, role);
       return c.json(member, 201);
     }
     case "request": {

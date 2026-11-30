@@ -15,11 +15,13 @@ import {
 } from "@forumall/shared";
 
 import { invites, joinRequests } from "../src/db/schema.ts";
+import { inviteTokenDigest } from "../src/provider/invites.ts";
 import {
   type App,
   type MembershipApp,
   type Signer,
   createGroup,
+  createInviteToken,
   registerUserWithKey,
   signedRequest,
   useMembershipApp,
@@ -54,7 +56,13 @@ function seedInvite(
 ): void {
   db.drizzle
     .insert(invites)
-    .values({ id, groupId, token: `tok-${id}`, createdBy, createdAt: BASE + at })
+    .values({
+      id,
+      groupId,
+      tokenDigest: inviteTokenDigest(`tok-${id}`),
+      createdBy,
+      createdAt: BASE + at,
+    })
     .run();
 }
 
@@ -240,6 +248,37 @@ describe("GET /invites is a §7.2 page (§5.6)", () => {
     });
     return { ...ctx, owner, group };
   }
+
+  test("no page carries a token or its digest, whatever the direction or cursor", async () => {
+    const { app, owner, group } = await inviteGroup("inv-secret");
+    const minted = [];
+    for (let i = 0; i < 3; i++) minted.push(await createInviteToken(app, owner, group.id));
+
+    for (const direction of ["backward", "forward"]) {
+      let cursor: string | undefined;
+      let seen = 0;
+      do {
+        const query = `?limit=1&direction=${direction}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+        const path = `/api/groups/${group.id}/invites${query}`;
+        const res = await signedRequest(app, owner, "GET", path);
+        expect(res.status).toBe(200);
+        const text = await res.text();
+        // A cursor is base64url JSON: look inside it too.
+        const page = InvitesPageSchema.parse(JSON.parse(text));
+        cursor = page.page.nextCursor;
+        const exposed = text + Buffer.from(cursor ?? "", "base64url").toString("utf8");
+        for (const { token } of minted) {
+          expect(exposed).not.toContain(token);
+          expect(exposed).not.toContain(inviteTokenDigest(token));
+        }
+        for (const item of page.items) {
+          expect(Object.keys(item).filter((key) => /token|digest/i.test(key))).toEqual([]);
+        }
+        seen += page.items.length;
+      } while (cursor !== undefined);
+      expect(seen).toBe(minted.length);
+    }
+  });
 
   test("newest first by createdAt, ties by id; forward is oldest first", async () => {
     const { app, db, owner, group } = await inviteGroup("inv-order");

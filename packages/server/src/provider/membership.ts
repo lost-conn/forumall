@@ -396,25 +396,25 @@ export function listPendingJoinRequestsPage(
   return { items: pageRows.map(rowToJoinRequest), page };
 }
 
+/** Mark `requestId` `approved`. Caller guarantees it exists + is pending. */
+export function markJoinRequestApproved(db: Db, requestId: string): void {
+  db.drizzle
+    .update(joinRequests)
+    .set({ state: "approved" })
+    .where(eq(joinRequests.id, requestId))
+    .run();
+}
+
 /**
- * Approve `requestId`: mark it `approved` and add its user as a `member`,
- * atomically. Returns the new `Member`. Caller guarantees the request exists,
- * is pending, and belongs to `groupId`. If the user is somehow already a member,
- * their existing membership is returned unchanged (the request is still marked
- * approved).
+ * Approve a join request: mark it `approved` and add its user with `role`,
+ * atomically. Returns the new `Member`. Caller guarantees the request is pending
+ * and its user is not yet a member of the group.
  */
-export function approveJoinRequest(db: Db, row: JoinRequestRow): Member {
-  let member!: Member;
-  db.sqlite.transaction(() => {
-    db.drizzle
-      .update(joinRequests)
-      .set({ state: "approved" })
-      .where(eq(joinRequests.id, row.id))
-      .run();
-    const existing = getMemberRow(db, row.groupId, row.user);
-    member = existing ? rowToMember(existing) : addMember(db, row.groupId, row.user, "member");
+export function approveJoinRequest(db: Db, row: JoinRequestRow, role: "guest" | "member"): Member {
+  return db.sqlite.transaction(() => {
+    markJoinRequestApproved(db, row.id);
+    return addMember(db, row.groupId, row.user, role);
   })();
-  return member;
 }
 
 /** Deny `requestId`: mark it `denied`. Caller guarantees it exists + is pending. */
