@@ -55,9 +55,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 | Provider MUST | 58 | 33 | 22 | 3 |
 | Provider SHOULD | 4 | 1 | 1 | 2 |
 | Provider MAY (optional) | 10 | 7 | 3 | 0 |
-| Client MUST | 14 | 11 | 2 | 1 |
+| Client MUST | 14 | 11 | 3 | 0 |
 | Client SHOULD | 8 | 3 | 2 | 3 |
-| **Total** | 94 | 55 | 30 | 9 |
+| **Total** | 94 | 55 | 31 | 8 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -269,7 +269,7 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Note: Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:153`, asserted as intended by `dm-reactions.test.ts:815`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:134`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:195`). Untested: the tombstone `PATCH` and the repeated `DELETE`.
     - Context: Edits are author-only within the edit window (`dm-reactions.test.ts:815`, `:846`); a third party gets `404` (`:1038`). There is no `moderate` path.
 8. **covered**: Support DM typing for any participant (no `post` grant), answering a non-participant `not_found`, sending no acknowledgement of a successful `typing.start` and nothing for a `typing.stop` with no active `start` (§7.4)
-    - Tests: `packages/server/test/dm-typing.test.ts`, `packages/server/test/dm-subscriptions.test.ts`
+    - Tests: `packages/server/test/dm-typing.test.ts`, `packages/server/test/typing-registry.test.ts`, `packages/server/test/dm-subscriptions.test.ts`
     - Context: The DM is the command's `channelId` (`dm_…`), per §7.4 and `ws/typing-start.json`; a frame with only the non-spec `dmId` field is `bad_request`. Any participant may type with no group permission; a successful start is unacknowledged and not echoed; a stop with no active start, from this connection or another of the actor's, sends nothing; a non-participant's start and stop are `not_found` (`dm-typing.test.ts`); a remote participant types both ways and is answered as an unknown `dmId` when not a participant (`dm-subscriptions.test.ts`).
 9. **covered**: Support DM replies: check the parent only when `reference.provider` is absent or its own (`400` if it is not in the conversation), otherwise require (`400`) a participant's home provider; and serve the reply listing with its `provider` parameter, listing the replies it holds to (`provider`, `{messageId}`) (§7.4)
     - Tests: `packages/server/test/dm-replies.test.ts`, `packages/server/test/dm-reactions.test.ts`
@@ -288,9 +288,10 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Context: Register and claim send an optional `inviteToken` (prefilled from a `/register?invite=` link for this provider, whose authority is shown first, and then stripped from the address bar), each refusal gets its own message read from the problem `errorCode`, the advertised mode shapes the form, and `invite_required` after sending a token retries as a login (§4.1.1 "Retries"). This provider is always open, so the e2e test answers register and claim with each refusal through a route and drives both forms against them.
 4. **covered**: Derive `dmId` per §7.4 (no sender copy is stored server-side)
     - Tests: `packages/shared/test/dm.test.ts`, `packages/shared/test/conformance.test.ts`, `packages/web/test/dm-store.test.ts`, `e2e/tests/dms.spec.ts`, `e2e/tests/federation.spec.ts`
-5. **missing**: Key messages by (holding provider, `id`) and reply parents by (`reference.provider`, `reference.id`), never merging or de-duplicating messages or DM events across providers; set `reference.provider` on a DM reply whose parent another provider holds, and still show a reply whose parent it cannot resolve (§7.1, §7.2, §7.4)
-    - Note: Not implemented: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts:27`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` (`stores/dms.ts:148`, `:162`) and DM reactions are keyed by bare `reference.id` (`stores/dms.ts:317`); a reply is sent as `{ type: "reply", id }` with no `provider` (`packages/web/src/components/dms/DmsPage.tsx:1257`), and its parent and replies are matched by bare id (`DmsPage.tsx:828`, `:837`). Channel stores key by bare `channelId` (`packages/web/src/stores/chat.ts:75`). Untested, including a reply whose parent is unresolved.
-    - Context: A reply whose parent is not loaded still renders, quoting "a message" (`packages/web/src/components/shared/ReplyQuote.tsx:28`).
+5. **partial**: Key messages by (holding provider, `id`) and reply parents by (`reference.provider`, `reference.id`), never merging or de-duplicating messages or DM events across providers; set `reference.provider` on a DM reply whose parent another provider holds, and still show a reply whose parent it cannot resolve (§7.1, §7.2, §7.4)
+    - Tests: `packages/web/test/dm-reference.test.ts`, `e2e/tests/federation.spec.ts`
+    - Note: Keying not implemented: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` and DM reactions are keyed by bare `reference.id`; a reply's parent and replies are matched by bare id (`packages/web/src/components/dms/DmMessageRow.tsx`). Channel stores key by bare `channelId` (`packages/web/src/stores/chat.ts:75`). A reply whose parent is unresolved is untested.
+    - Context: A DM reply names the parent's provider when another provider holds it, and the reply listing asks for that parent (`dm-reference.ts`). A reply whose parent is not loaded still renders, quoting "a message" (`packages/web/src/components/shared/ReplyQuote.tsx:28`).
 6. **partial**: For remote channels, open the real-time WebSocket to the channel's home provider (not the user's own) and complete the §7.1 handshake there (§8.5)
     - Tests: `e2e/tests/federation.spec.ts`, `packages/web/test/ofscp-ws.test.ts`
     - Note: Behaviour gap: only the home feed opens a per-host socket; the chat view always uses the home socket and the groups route is home-only, so a remote channel cannot be opened, read live or posted to outside the feed.

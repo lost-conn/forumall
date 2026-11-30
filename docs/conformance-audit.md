@@ -145,7 +145,7 @@ lines after L20 in the tables above, which keep their audited numbers.
 | 21 (P MUST) | Canonical `reference.provider`; channel reply naming another provider → `400` | met | Done (U16): `message-reference.test.ts`, `dm-replies.test.ts`. | U16 |
 | 22 (P MUST) | Served `Reaction.reference.provider` is own authority | met | Done (U16): `message-reference.test.ts`. | U16 |
 | 65 (P MAY) | DM replies: parent check or participant home provider; listing `provider` parameter | met | Done (U16): `dm-replies.test.ts`. | U16 |
-| 74 (C MUST) | Key by (holding provider, `id`); set `reference.provider`; show unresolved parents | behaviour | DM store keys messages and reactions by bare id (`stores/dms.ts`). An unresolved parent renders as "a message", untested. DM replies and the reply listing send `provider` since U16 (`lib/dm-reference.ts`). | U17 |
+| 74 (C MUST) | Key by (holding provider, `id`); set `reference.provider`; show unresolved parents | behaviour (partial) | DM store keys messages and reactions by bare id (`stores/dms.ts`). An unresolved parent renders as "a message", untested. DM replies and the reply listing send `provider` since U16 (`lib/dm-reference.ts`). | U17 |
 
 U16 (server: `reference.provider` in the shared schema, canonicalization, the
 channel `400`, DM reply checks and the listing parameter, DM reaction test)
