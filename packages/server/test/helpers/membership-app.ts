@@ -9,7 +9,13 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AuthBootstrapResponse, type Group, generateKeyPair, sign } from "@forumall/shared";
+import {
+  type AuthBootstrapResponse,
+  type Group,
+  InviteCreateResponseSchema,
+  generateKeyPair,
+  sign,
+} from "@forumall/shared";
 import { createApp } from "../../src/app.ts";
 import { type Argon2Params, type Config, loadConfig } from "../../src/config.ts";
 import { type Db, openDb } from "../../src/db/index.ts";
@@ -130,4 +136,35 @@ export function seedMember(
 /** URL-encoded actor for use in a `{userRef}` path segment. */
 export function ref(actor: string): string {
   return encodeURIComponent(actor);
+}
+
+/** Mint an invite and return its id and token. */
+export async function createInviteToken(
+  app: App,
+  signer: Signer,
+  groupId: string,
+  body: Record<string, unknown> = {},
+): Promise<{ id: string; token: string }> {
+  const res = await signedRequest(app, signer, "POST", `/api/groups/${groupId}/invites`, body);
+  expect(res.status).toBe(201);
+  return InviteCreateResponseSchema.parse(await res.json());
+}
+
+/** Provision a guest through `/guest` and return it as a signer. */
+export async function provisionGuest(app: App, token: string): Promise<Signer> {
+  const { publicKey, privateKey } = generateKeyPair();
+  const res = await app.request(`/api/invites/${token}/guest`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ public_key: publicKey, algorithm: "Ed25519", device_name: "dev" }),
+  });
+  expect(res.status).toBe(201);
+  const body = (await res.json()) as { actor: string; key_id: string };
+  return { actor: body.actor, keyId: body.key_id, privateKey };
+}
+
+/** Assert a `403` `forbidden` problem. */
+export async function expectForbidden(res: Response): Promise<void> {
+  expect(res.status).toBe(403);
+  expect(((await res.json()) as { errorCode: string }).errorCode).toBe("forbidden");
 }
