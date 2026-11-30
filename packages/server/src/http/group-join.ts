@@ -2,8 +2,8 @@
  * Joining a group by its `joinPolicy` (spec §5.7), shared by
  * `POST /api/groups/{groupId}/join` and its channel alias
  * `POST /api/groups/{groupId}/channels/{channelId}/join` (§8.2), which answers
- * exactly as a group join. The routes resolve the group (and channel) first;
- * this runs the join itself:
+ * exactly as a group join, whatever its `{channelId}` names (it is never looked
+ * up). The routes resolve the group first (`404`); this runs the join itself:
  *
  *  1. The body is optional: an absent or zero-length body is fine; any other
  *     body must be JSON on every join, else `400` — before any answer the join

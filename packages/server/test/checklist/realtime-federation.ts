@@ -128,6 +128,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/notifications-feed.test.ts",
       "packages/server/test/discovery-feed.test.ts",
       "packages/server/test/hidden-channels.test.ts",
+      "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/reader-participation.test.ts",
     ],
     status: "covered",
@@ -143,6 +144,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/discovery-feed.test.ts",
       "packages/server/test/message-create.test.ts",
       "packages/server/test/hidden-channels.test.ts",
+      "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/reader-participation.test.ts",
       "packages/server/test/channels.test.ts",
       "packages/server/test/messages.test.ts",
@@ -153,7 +155,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "`hidden-channels.test.ts` hides one channel three ways (group unreadable, channel tier, `view`) and compares every REST and WS answer with the missing-channel answer. The channel list names only the group, so it answers as `GET /api/groups/{groupId}` does (`403` for an unreadable group, §5.5).",
+      "`hidden-channels.test.ts` hides one channel three ways (group unreadable, channel tier, `view`) and compares every REST and WS answer with the missing-channel answer. The channel-join alias never looks its `{channelId}` up and answers exactly as `POST /api/groups/{groupId}/join` for a readable, hidden, foreign or missing id (§8.2, `channel-join-alias.test.ts`). The channel list names only the group, so it answers as `GET /api/groups/{groupId}` does (`403` for an unreadable group, §5.5).",
   },
   {
     item: "Handle an unsigned request to a route that accepts anonymous readers as an anonymous viewer (`public` access only, never `401`), keeping `401` for signed requests that fail §4.5 and for a permitted provider's signature (§4.5, §8)",
