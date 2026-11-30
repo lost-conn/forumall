@@ -91,6 +91,8 @@ describe("migration 0049_media_lifecycle: uploads that already exist", () => {
         (id) => `[{"id":"${id}"},${"[".repeat(1500)}${"]".repeat(1500)}]`,
       ],
       ["users", "avatar", (id) => url(id, "old.example")],
+      // Another authority, exactly as long as this one.
+      ["users", "avatar", (id) => url(id, DOMAIN.replace(/^./, "z"))],
       ["users", "avatar", (id) => `${url(id)}?v=1`],
       ["groups", "avatar", (id) => url(id, "old.example")],
       ["groups", "avatar", (id) => `https://${DOMAIN}/api/./media/${id}`],
@@ -113,14 +115,16 @@ describe("migration 0049_media_lifecycle: uploads that already exist", () => {
     }
   });
 
-  test("without a trusted domain, every upload a profile uses is kept for good", async () => {
-    let id = "";
-    const db = upgraded((d, media) => {
-      id = media();
-      insertRow(d, "users", { ...ROWS.users, avatar: url(id) });
-    }, {});
-    expect(retained(db, id)).toBe(true);
-    db.sqlite.close();
+  test("without a trusted domain, every upload a profile uses is kept for good", () => {
+    for (const host of [DOMAIN, "undefined"]) {
+      let id = "";
+      const db = upgraded((d, media) => {
+        id = media();
+        insertRow(d, "users", { ...ROWS.users, avatar: url(id, host) });
+      }, {});
+      expect(retained(db, id)).toBe(true);
+      db.sqlite.close();
+    }
   });
 
   test("a mention that overlaps what looks like another id is seen", () => {
