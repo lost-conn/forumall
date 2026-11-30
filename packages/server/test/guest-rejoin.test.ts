@@ -2,8 +2,8 @@
  * A guest's binding outlives its membership (spec §4.8): a guest that left or
  * was removed may rejoin ITS group — by redeeming an invite (§5.6), under the
  * `joinPolicy`, or by an approved join request (§5.7) — always as `guest`.
- * Other groups stay `403`, and so is every join by a guest whose `expiresAt` has
- * passed. Also migration 0044, which records the binding of existing guests.
+ * Other groups stay `403`, and so is every join by a non-member guest whose
+ * `expiresAt` has passed. Also migration 0044, which records the binding of existing guests.
  * Shared setup is `helpers/membership-app.ts`.
  */
 import { describe, expect, test } from "bun:test";
@@ -253,10 +253,9 @@ describe("an expired guest (§4.8)", () => {
   });
 });
 
-// Provisional: §4.8 refuses an expired guest every join, while §5.6/§5.7 answer
-// an existing member `200` unchanged, and the spec does not say which wins for an
-// expired guest that is STILL a member. These pin the latter.
-describe("an expired guest that is still a member keeps its membership (provisional)", () => {
+// §4.8 refuses an expired guest only while it is NOT a member: one that is still
+// a member gets the usual already-a-member answer (§5.6, §5.7), unchanged.
+describe("an expired guest that is still a member keeps its membership", () => {
   /** An expired guest that never left its `request`-policy group. */
   async function expiredMember(name: string) {
     const b = freshApp(name);
