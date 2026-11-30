@@ -233,7 +233,6 @@ export class Hub {
    * Without `reply`, a channel with no subscribers is a no-op.
    */
   publishToChannel(channelId: string, event: OutboundEvent, reply?: CorrelatedReply): void {
-    const subs = this.byChannel.get(channelId) ?? new Set<HubConnection>();
     const { correlationId: _ignored, ...base } = event;
     const stamped: OutboundEvent = reply
       ? { ...base, id: event.id ?? mintEventId(), ts: event.ts ?? rfc3339Timestamp() }
@@ -242,29 +241,83 @@ export class Hub {
       const replyFrame = this.frame({ ...stamped, correlationId: reply.correlationId });
       this.write(reply.conn.socket, replyFrame);
     }
-    const others = [...subs].filter((conn) => conn !== reply?.conn);
+    const others = this.deliverableSubscribers(channelId, reply?.conn);
     if (others.length === 0) return;
     const frame = this.frame(stamped);
-    const mayRead = this.gate?.(channelId) ?? null;
-    if (!mayRead) {
-      for (const conn of others) this.write(conn.socket, frame);
-      return;
-    }
-    // Defence in depth: re-check readability per subscriber (memoised per actor
-    // for this one event). A subscriber that lost access gets no frame and its
-    // subscription is revoked — after the loop, since revoking mutates `subs`.
+    for (const conn of others) this.write(conn.socket, frame);
+  }
+
+  /**
+   * Fan out `event` ONCE to every connection subscribed to any of `channelIds`
+   * plus every connection of each actor in `actors`. A connection reached
+   * through several channels, or both as a subscriber and as an addressed
+   * actor, gets one frame. Group-scoped events use it (§5.7 `member.updated`:
+   * "every live subscription to a channel in the group and the affected
+   * member's own connections"). The delivery gate applies per channel exactly
+   * as in {@link publishToChannel}; a connection reached only through channels
+   * it may no longer read gets no frame. `subscriberMay`, when given, further
+   * limits the channel subscribers to the actors it accepts (asked once per
+   * actor); it does not apply to `actors`.
+   */
+  publishToChannelsAndActors(
+    audience: {
+      readonly channelIds: readonly string[];
+      readonly subscriberMay?: (actor: string) => boolean;
+      readonly actors: readonly string[];
+    },
+    event: OutboundEvent,
+  ): void {
+    const targets = new Set<HubConnection>();
     const verdicts = new Map<string, boolean>();
+    const may = (actor: string): boolean => {
+      if (!audience.subscriberMay) return true;
+      let ok = verdicts.get(actor);
+      if (ok === undefined) {
+        ok = audience.subscriberMay(actor);
+        verdicts.set(actor, ok);
+      }
+      return ok;
+    };
+    for (const channelId of audience.channelIds) {
+      for (const conn of this.deliverableSubscribers(channelId)) {
+        if (may(conn.actor)) targets.add(conn);
+      }
+    }
+    for (const actor of audience.actors) {
+      for (const conn of this.byActor.get(actor) ?? []) targets.add(conn);
+    }
+    if (targets.size === 0) return;
+    const frame = this.frame(event);
+    for (const conn of targets) this.write(conn.socket, frame);
+  }
+
+  /**
+   * The subscribers of `channelId`, other than `except`, that may receive an
+   * event on it now. Without
+   * a delivery gate (or when the gate passes the channel) that is every
+   * subscriber. Otherwise readability is re-checked per subscriber (memoised per
+   * actor for this one call) as defence in depth: a subscriber that lost access
+   * is left out and its subscription revoked, after the scan, since revoking
+   * mutates the subscriber set.
+   */
+  private deliverableSubscribers(channelId: string, except?: HubConnection): HubConnection[] {
+    const subs = [...(this.byChannel.get(channelId) ?? [])].filter((conn) => conn !== except);
+    if (subs.length === 0) return [];
+    const mayRead = this.gate?.(channelId) ?? null;
+    if (!mayRead) return subs;
+    const verdicts = new Map<string, boolean>();
+    const allowed: HubConnection[] = [];
     const denied: HubConnection[] = [];
-    for (const conn of others) {
+    for (const conn of subs) {
       let ok = verdicts.get(conn.actor);
       if (ok === undefined) {
         ok = mayRead(conn.actor);
         verdicts.set(conn.actor, ok);
       }
-      if (ok) this.write(conn.socket, frame);
-      else denied.push(conn);
+      (ok ? allowed : denied).push(conn);
     }
     for (const conn of denied) this.revoke(conn, [channelId]);
+    return allowed;
   }
 
   /** Snapshot of the connections currently subscribed to `channelId`. */
