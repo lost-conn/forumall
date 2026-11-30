@@ -45,6 +45,7 @@ import {
   listMembersPage,
   listPendingJoinRequests,
   markJoinRequestApproved,
+  memberListVisibleTo,
   removeMember,
   requestToJoin,
   rowToMember,
@@ -52,14 +53,8 @@ import {
   setMemberRole,
   transferOwnership,
 } from "../provider/membership.ts";
-import {
-  canActor,
-  getMembership,
-  isKnownRole,
-  isMember,
-  roleHoldsAll,
-} from "../provider/permissions.ts";
-import { effectiveJoinPolicy, tierReadableBy } from "../provider/tiers.ts";
+import { canActor, getMembership, isKnownRole, roleHoldsAll } from "../provider/permissions.ts";
+import { effectiveJoinPolicy } from "../provider/tiers.ts";
 import { localHandleOfUserRef } from "../provider/user-refs.ts";
 import type { Hub } from "../provider/ws-hub.ts";
 import { AppError } from "./errors.ts";
@@ -67,14 +62,22 @@ import { joinPolicyRole } from "./guest-binding.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
-/** Max length of a per-group display-name override (mirrors a sane name limit). */
+/**
+ * Max length of a per-group display-name override (§5.7: "at most 64
+ * characters"), counted in Unicode code points — JSON Schema's notion of a
+ * string's length — not UTF-16 code units, so a name of astral characters
+ * (emoji) gets the same 64.
+ */
 const MAX_DISPLAY_NAME_OVERRIDE = 64;
 
 /**
  * Fan out a `member.updated` event for a group-scoped membership change so live
- * member lists and chat author names re-render. The hub fans by channel/actor,
- * not by group, so we publish to every channel of the group (any group
- * subscriber sees it there) and to the affected member's own connections.
+ * member lists and chat author names re-render (§5.7): to every live
+ * subscription to a channel of the group and to the affected member's own
+ * connections, ONE frame per connection however many of those channels it is
+ * subscribed to. A channel subscriber gets it only when `GET …/members` would
+ * list the member to it ({@link memberListVisibleTo}); the affected member's
+ * own connections always do.
  */
 function fanOutMemberUpdated(
   hub: Hub,
@@ -82,11 +85,15 @@ function fanOutMemberUpdated(
   groupId: string,
   member: Member,
 ): void {
-  const event = { type: "member.updated", data: { groupId, member } } as const;
-  for (const channel of listChannelRows(db, groupId)) {
-    hub.publishToChannel(channel.id, event);
-  }
-  hub.publishToActor(member.user, event);
+  const tier = getGroupRow(db, groupId)?.tier;
+  hub.publishToChannelsAndActors(
+    {
+      channelIds: listChannelRows(db, groupId).map((channel) => channel.id),
+      subscriberMay: (actor) => tier !== undefined && memberListVisibleTo(db, groupId, tier, actor),
+      actors: [member.user],
+    },
+    { type: "member.updated", data: { groupId, member } },
+  );
 }
 
 /** Default + max page size for the member listing (§7.2). */
@@ -199,7 +206,7 @@ export function createMembershipRouter() {
     // caller (§5.7 MAY). A signed non-member of any other group → 403.
     const viewer = c.var.actor?.actor;
     if (viewer === undefined) throw AppError.unauthorized(); // unreachable: `signed`
-    if (!tierReadableBy(db, groupId, group.tier, viewer)) {
+    if (!memberListVisibleTo(db, groupId, group.tier, viewer)) {
       throw AppError.forbidden({ detail: "the member list is visible to members only" });
     }
 
@@ -331,7 +338,7 @@ export function createMembershipRouter() {
       const trimmed = value.trim();
       if (trimmed.length === 0) {
         nickname = null;
-      } else if (trimmed.length > MAX_DISPLAY_NAME_OVERRIDE) {
+      } else if ([...trimmed].length > MAX_DISPLAY_NAME_OVERRIDE) {
         throw AppError.badRequest({
           detail: `displayNameOverride must be ${MAX_DISPLAY_NAME_OVERRIDE} characters or fewer`,
         });
@@ -350,8 +357,9 @@ export function createMembershipRouter() {
     const targetRow = getMemberRow(db, groupId, target);
     if (!targetRow) throw AppError.notFound({ detail: "no such member" });
 
-    // Setting one's OWN nickname needs no permission; setting another's requires
-    // the `members.set-nickname` action plus the subset/self-protect rule.
+    // Setting one's OWN nickname needs no permission (the caller is a member:
+    // its row is `targetRow`); setting another's requires the
+    // `members.set-nickname` action plus the subset/self-protect rule.
     if (target !== actor.actor) {
       if (!canActor(db, "members.set-nickname", groupId, actor.actor)) {
         throw AppError.forbidden({ detail: "you may not set other members' nicknames" });
@@ -364,13 +372,14 @@ export function createMembershipRouter() {
           detail: "you may not rename a member more privileged than you",
         });
       }
-    } else if (!isMember(db, groupId, actor.actor)) {
-      // Setting your own nickname still requires you to be a member of the group.
-      throw AppError.forbidden({ detail: "you are not a member of this group" });
     }
 
     const updated = setMemberDisplayName(db, groupId, target, nickname);
-    fanOutMemberUpdated(hub, db, groupId, updated);
+    // §5.7: `member.updated` fires only when `displayNameOverride` changes —
+    // re-setting the same nickname, or clearing an absent one, emits nothing.
+    if (nickname !== targetRow.displayNameOverride) {
+      fanOutMemberUpdated(hub, db, groupId, updated);
+    }
     return c.json(updated, 200);
   });
 

@@ -28,7 +28,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/read-markers-http.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: `GET /api/dms/{dmId}/messages` and `…/replies` (`packages/server/src/http/dms.ts:76`, `:104`) decide participation from stored rows only (`isDmThreadParticipant`, `packages/server/src/provider/dms.ts:333`), not by derivation, so a participant with nothing stored yet (a remote caller, or a local caller whose counterparty is local) gets `404` instead of an empty page. Untested: those two reads for such a participant.",
+    note: "Behaviour gap: `GET /api/dms/{dmId}/messages` and `…/replies` (`packages/server/src/http/dms.ts:76`, `:104`) decide participation from stored rows only (`isDmThreadParticipant`, `packages/server/src/provider/dms.ts:336`), not by derivation, so a participant with nothing stored yet (a remote caller, or a local caller whose counterparty is local) gets `404` instead of an empty page. Untested: those two reads for such a participant.",
     context:
       "`dmId` subscribe and typing decide by derivation (`resolveLocalDmOwner`, `packages/server/src/http/dm-request.ts:42`), and a local caller whose counterparty is remote by its consistent conversation row (an inbox message or a pointer), as §7.4 says; reactions and edits name a message, which exists only once stored. `dm.typing` is delivered to a remote participant's `dmId` subscription (a MAY).",
   },
@@ -64,9 +64,11 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/ws-remote-key.test.ts",
       "packages/server/test/server.test.ts",
       "packages/server/test/federation-actor.test.ts",
+      "packages/server/test/federation-realtime-access.test.ts",
     ],
-    status: "partial",
-    note: "Tested: a remote member subscribes and receives live events, a remote non-member is refused a `group`-tier channel and allowed a `public` one. The `dmId` part of remote subscriptions is tracked under the direct-messages item. No remote-specific test of a member blocked by tier/`view` or of remote `since` resume (both reuse the local path).",
+    status: "covered",
+    context:
+      "A remote non-member is acked a public channel of a public group and gets its messages, and is refused a `view`-restricted one or any channel of a non-public group until it joins; a remote member is refused a `view` channel until a role grants it (a demotion revokes) and resumes with `since` (`federation-realtime-access.test.ts`). The `dmId` part of remote subscriptions is tracked under the direct-messages item.",
   },
   {
     item: "Support the follow list (`GET`/`POST`/`DELETE /api/me/follows`) as pointers only — no server-side feed compilation or content replication — with each `groupId` derived from the channel as a ref, never taken from the request (§7.6)",
@@ -94,10 +96,11 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/presence.test.ts",
       "packages/server/test/remote-presence-federation.test.ts",
+      "packages/server/test/presence-live.test.ts",
+      "packages/server/test/federation-realtime-access.test.ts",
       "packages/server/test/conformance.test.ts",
     ],
-    status: "partial",
-    note: "Untested: privacy filtering of a live `presence.update` (only snapshots are asserted), `allowList`/`denyList` over WS, heartbeat timeout → offline + `lastSeen`, `PUT /api/me/presence` fan-out, and `presence.unsubscribe`.",
+    status: "covered",
   },
   {
     item: "Support message fan-out + notification endpoints",
@@ -106,9 +109,9 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/notifications.test.ts",
       "packages/server/test/ws-hub-fanout.test.ts",
       "packages/server/test/ws-message-create.test.ts",
+      "packages/server/test/notification-endpoints.test.ts",
     ],
-    status: "partial",
-    note: "Untested: `GET /api/notifications/endpoints` (shape, caller's own only) and `DELETE /api/notifications/endpoints/{id}` (`204`; `404` for another caller's or unknown).",
+    status: "covered",
   },
   {
     item: 'Enforce tiers per channel and group, using the single effective-read-access rule (§11.3) on every surface, and end live subscriptions with `unsubscribed` (`reason: "access_revoked"`) when access is lost (§7.1)',
