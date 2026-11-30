@@ -218,7 +218,7 @@ for (const alias of [false, true]) {
       });
     }
 
-    // Provisional: the spec does not order the guest's 403 against the schema 400.
+    // §5.7: a refused guest's 403 comes before the schema check.
     test("request: a refused guest's `message: null` → 403, not the schema's 400", async () => {
       const b = await departedGuest(`guest-schema-refused-${alias}`, "request");
       const join = (g: { id: string; channelId: string }) =>
