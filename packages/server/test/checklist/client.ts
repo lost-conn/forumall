@@ -110,14 +110,15 @@ export const CLIENT: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message, and reusing an upload only in messages on its target, uploading again for any other provider (§5.8)",
+    item: "Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message (for a reaction's `image`, the message reacted to), and reusing an upload only in messages and reactions on its target, uploading again for any other provider (§5.8)",
     level: "client-must",
     covers: [
       "packages/web/test/media-upload.test.ts",
       "e2e/tests/chat.spec.ts",
       "e2e/tests/dms.spec.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a composer's upload is untested for a remote channel and for a DM to a user on another provider; the chat view always uses the home socket, so a remote channel cannot be posted to outside the feed (unit U15).",
     context:
       "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider.",
   },

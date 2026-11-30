@@ -52,12 +52,12 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 | Level | Items | Covered | Partial | Missing |
 |---|---|---|---|---|
-| Provider MUST | 62 | 45 | 15 | 2 |
+| Provider MUST | 62 | 44 | 16 | 2 |
 | Provider SHOULD | 4 | 1 | 1 | 2 |
-| Provider MAY (optional) | 13 | 6 | 7 | 0 |
-| Client MUST | 14 | 11 | 3 | 0 |
+| Provider MAY (optional) | 13 | 5 | 8 | 0 |
+| Client MUST | 14 | 10 | 4 | 0 |
 | Client SHOULD | 9 | 3 | 2 | 4 |
-| **Total** | 102 | 66 | 28 | 8 |
+| **Total** | 102 | 63 | 31 | 8 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -181,15 +181,16 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 39. **covered**: Serve attachments as capability URLs: `https`, at least 128 bits of entropy, unlisted, fetchable unsigned, with the §3.4 CORS headers, from any host the provider chooses (§5.8)
     - Tests: `packages/server/test/media.test.ts`, `packages/server/test/media-serving.test.ts`, `packages/server/test/cors.test.ts`
     - Context: Served from the provider's own host (`https://{domain}/api/media/{id}`); the id is `att_` + 16 bytes from `crypto.getRandomValues`.
-40. **covered**: Check each attachment in a stored message: for one it hosts (from `POST /api/media` or a completed `POST /api/media/uploads`), that the `id` exists, was uploaded by the author, is a local upload, and matches in `mime`, `size` and `hash`; reject any it does not host from a local author; for a remote author's, that `url` and `thumbnail.url` are `https` and the `thumbnail` has no `thumbnail`, dropping the author's `expiresAt` and fetching only under the §8 outbound rules (§5.8)
+40. **partial**: Check each attachment in a stored message: for one it hosts (from `POST /api/media` or a completed `POST /api/media/uploads`), that the `id` exists, was uploaded by the author, is a local upload (or one without a recorded target treated as local), and matches in `mime`, `size` and `hash`; reject any it does not host from a local author; for a remote author's, that `url` and `thumbnail.url` are `https` and the `thumbnail` has no `thumbnail`, dropping the author's `expiresAt` and fetching only under the §8 outbound rules (§5.8)
     - Tests: `packages/server/test/message-create-fields.test.ts`, `packages/server/test/message-edit-fields.test.ts`, `packages/server/test/message-edit-dm.test.ts`, `packages/shared/test/edits-media-groups.test.ts`, `packages/server/test/media-target.test.ts`, `packages/server/test/media-target-federation.test.ts`
+    - Note: An upload stored before targets were recorded is not judged: migration 0048 leaves its `media.target` NULL, the value that also means local (`isLocalUpload`), so every such upload is accepted in a message, also one the spec treats as remote. No test posts one. No test sends an edit that carries a remote upload (the check is shared with create, where it is tested).
     - Context: A hosted attachment is stored with the provider's own record, thumbnail included. Forumall never fetches a remote author's attachment URL, so the §8 outbound rule has nothing to apply to.
 41. **covered**: Serve attachments with `Content-Disposition: attachment` (or `Content-Security-Policy: sandbox` where the host can send it) for types other than images (or for SVG), video and audio, and with `X-Content-Type-Options: nosniff` where the host can send it (§5.8)
     - Tests: `packages/server/test/media-serving.test.ts`
     - Context: Both `Content-Disposition: attachment` and `Content-Security-Policy: sandbox` are sent (the sandbox on every type, as defence in depth), plus `nosniff` on every response.
-42. **partial**: Give remote uploads a stable `url` without `expiresAt`, and never treat one as unreferenced because no message or profile it holds references it; use short-lived URLs (such as pre-signed `GET` URLs, with `expiresAt`) only for local uploads in messages; keep a pending local upload postable for at least 24 hours before removing it (§5.8)
+42. **partial**: Give remote uploads a stable `url` without `expiresAt`, and never treat one as unreferenced because no message, profile or reaction it holds, nor any image field of its own that it counts, references it; treat an upload without a recorded target as remote, or as local only if, at a one-time decision that persists, a message or profile it holds references it and nothing it holds, other than such references and `lastMessage` copies, mentions it, and answer `400` to a message, or an edit that resends it, carrying one treated as remote; use short-lived URLs (such as pre-signed `GET` URLs, with `expiresAt`) only for local uploads in messages, never in an image field that references the upload (a user's or group's avatar, the provider's icon, a reaction's `image`, or a field the provider defines itself and counts); keep a pending local upload postable for at least 24 hours before removing it (§5.8)
     - Tests: `packages/server/test/media-target.test.ts`, `packages/server/test/media-target-federation.test.ts`
-    - Note: The removal clauses (never treat a remote upload as unreferenced; keep a pending local upload postable for at least 24 hours before removing it) cannot be tested until upload removal exists (unit U7): today no upload is ever removed, so they hold vacuously. U7 must skip remote uploads (`media.target` non-NULL) and honour the 24-hour window, with tests.
+    - Note: Not implemented: an upload without a recorded target is never treated as remote. Migration 0048 leaves its `media.target` NULL, which reads as local, with no one-time decision on references and mentions, and nothing records whether a NULL was an omitted `target` or an older upload. So a message, or an edit that resends it, carrying one is never `400` for that. Only the migration's NULL is tested. The removal clauses (never treat a remote upload as unreferenced; keep a pending local upload postable for at least 24 hours) hold vacuously and are untested: no upload is ever removed (unit U7). That an avatar, group avatar, provider icon or reaction `image` keeps a stable `url` holds because no short-lived URL is minted; only uploads and messages are tested for it.
     - Context: Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested).
 43. **missing**: Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated` (§5.7)
     - Note: Not implemented: no `/api/me/groups` route, pointer storage or `groups.updated` emission in the server; only the shared schemas exist (`packages/shared/test/edits-media-groups.test.ts`).
@@ -247,9 +248,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 1. **missing**: Include the caller's `membership` in `GET /api/groups/{groupId}` for a signed member, never marking that answer publicly cacheable (§5.5)
     - Note: `GET /api/groups/{groupId}` never includes `membership` and sets no `Cache-Control`; once it does, it must omit it for unsigned/non-members and send `private` or `no-store`.
-2. **partial**: Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version or profile it holds references it: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)
+2. **partial**: Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version, profile (a user's or group's avatar, or the provider's icon) or reaction (an `image` its author uploaded) it holds references it, nor any image field of its own that it counts (a **MAY**), a conversation pointer's `lastMessage` not counting: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)
     - Tests: `packages/server/test/media-serving.test.ts`
-    - Note: Caching is done (`Cache-Control: private, max-age=31536000, immutable`, never public). Nothing tracks references or removes a local upload once unreferenced, and no short-lived URLs are minted.
+    - Note: Caching is done (`Cache-Control: private, max-age=31536000, immutable`, never public). Nothing tracks references (messages, user and group avatars, the provider's icon, reaction images) or removes a local upload once unreferenced, and no short-lived URLs are minted, so an unreferenced upload stays fetchable for good (unit U7). Counting image fields of its own is a MAY; none are counted.
 3. **missing**: Serve attachments from an origin other than the web client's (§5.8)
     - Note: Attachment URLs are on the web client's own origin (`https://{domain}/api/media/{id}`); there is no setting for a separate media origin.
 4. **covered**: Give `article` messages a longer edit window than chat, or none (§7.1)
@@ -263,8 +264,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 2. **partial**: Compile a discovery feed at `GET /api/discover` from discoverable channels (local + known providers) as pointers, and advertise `capabilities.discovery.discoverFeed` (§11.2)
     - Tests: `packages/server/test/discovery-feed.test.ts`, `packages/server/test/admin-discover.test.ts`
     - Note: Only local channels are compiled; aggregation from known providers is not implemented.
-3. **covered**: Offer guest upgrade via `/api/me/claim` (subject to the registration mode, §4.1.1) and `/api/me/merge` (§4.8.1)
+3. **partial**: Offer guest upgrade via `/api/me/claim` (subject to the registration mode, §4.1.1) and `/api/me/merge` (§4.8.1)
     - Tests: `packages/server/test/guest-claim.test.ts`, `packages/server/test/guest-merge-dms.test.ts`, `packages/server/test/guest-merge-join-requests.test.ts`, `packages/server/test/guest-merge.test.ts`, `packages/server/test/ws-access-revocation.test.ts`
+    - Note: A merge of a guest owner into a target who is already a member (ofscp#52) is wrong: `mergeGroupMembers` (`provider/merge.ts`) keeps the target's role, so the group's `owner` is the target but no member has role `owner`, and no `member.updated` is sent. A merge of a guest owner into a non-member target moves the membership with its role, and a claim renames it; no test covers either for an owner.
     - Context: Only the `open` registration mode exists, so "subject to the registration mode" holds trivially.
 4. **partial**: Offer a notification feed with mentions (answering `seen` or `read` whose `ids` is present but not an array of strings with `400`, after the remote-actor `403`), per-scope notification settings, and Web Push (§10.1–§10.3)
     - Tests: `packages/server/test/notifications-feed.test.ts`, `packages/server/test/notifications-mark.test.ts`, `packages/server/test/notification-prefs.test.ts`, `packages/server/test/push.test.ts`, `packages/server/test/push-body.test.ts`, `packages/server/test/web-push.test.ts`, `packages/server/test/push-egress-check.test.ts`, `packages/shared/test/push.test.ts`, `packages/shared/test/push-preview.test.ts`
@@ -329,8 +331,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Context: An idempotent `message.create` the socket dropped before its answer is re-sent under the same frame id after the reconnect, so the duplicate answer correlates to the pending send.
 10. **covered**: Set an avatar by uploading it to the home provider (`POST /api/media`) and then sending its `url` in `PATCH /api/me/profile` (§6.3)
     - Tests: `e2e/tests/social.spec.ts`, `packages/web/test/profile-form.test.ts`
-11. **covered**: Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message, and reusing an upload only in messages on its target, uploading again for any other provider (§5.8)
+11. **partial**: Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message (for a reaction's `image`, the message reacted to), and reusing an upload only in messages and reactions on its target, uploading again for any other provider (§5.8)
     - Tests: `packages/web/test/media-upload.test.ts`, `e2e/tests/chat.spec.ts`, `e2e/tests/dms.spec.ts`
+    - Note: Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a composer's upload is untested for a remote channel and for a DM to a user on another provider; the chat view always uses the home socket, so a remote channel cannot be posted to outside the feed (unit U15).
     - Context: The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider.
 12. **covered**: Render `text/plain` and CommonMark `text/markdown`, showing raw HTML in Markdown as text; render `text/html` only through the §5.3 allow-list sanitizer (or as text with tags removed); make only `http`, `https`, `mailto` and `attachment:` links active (§5.3)
     - Tests: `packages/web/test/content-markdown.test.ts`, `packages/web/test/content-html.test.ts`, `packages/web/test/content-links.test.ts`, `packages/web/test/content-body.test.ts`, `e2e/tests/rendering.spec.ts`
