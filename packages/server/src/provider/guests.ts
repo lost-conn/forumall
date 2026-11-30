@@ -112,6 +112,8 @@ export function updateUserProfile(db: Db, handle: string, update: ProfileUpdate)
 
 /** Input to {@link createGuestUser}. */
 export interface CreateGuestInput {
+  /** The group the guest is bound to (§4.8). */
+  readonly groupId: string;
   /** Optional human display name supplied at provisioning. */
   readonly displayName?: string | undefined;
   /** Optional expiry (epoch millis) carried from the invite. */
@@ -138,6 +140,7 @@ export function createGuestUser(db: Db, input: CreateGuestInput): UserRow {
       bio: null,
       metadata: null,
       expiresAt: input.expiresAt ?? null,
+      guestGroupId: input.groupId,
       createdAt: Date.now(),
       updatedAt: null,
     };

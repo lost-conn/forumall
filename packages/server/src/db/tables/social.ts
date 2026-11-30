@@ -135,7 +135,7 @@ export type NewPresenceRow = typeof presence.$inferInsert;
  *
  * No group is stored: the `Follow` `groupId` is derived from the channel each
  * time it is rendered, never taken from the request (§7.6,
- * `provider/follows.ts`; the old client-supplied column was dropped in 0043).
+ * `provider/follows.ts`; the old client-supplied column was dropped in 0045).
  *
  * There is intentionally NO feed table: the only follow state is this pointer.
  */

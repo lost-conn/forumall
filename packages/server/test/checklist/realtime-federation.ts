@@ -38,9 +38,9 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/contacts.test.ts",
       "packages/server/test/privacy.test.ts",
       "packages/server/test/presence.test.ts",
+      "packages/server/test/contacts-federation.test.ts",
     ],
-    status: "partial",
-    note: 'A federated `action: "remove"` is untested; only `request` and `accept` are sent to `/api/federation/contacts`.',
+    status: "covered",
   },
   {
     item: "Publish provider signing key(s) in discovery and sign provider-to-provider requests (§8.1)",
@@ -56,7 +56,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "Accept direct-WS connections from remote members — resolve remote keys via §4.6, enforce prior membership + tier at subscribe-time — and advertise `capabilities.federation.realtimeDelivery` (§8.5)",
+    item: "Accept direct-WS connections from remote actors — resolve remote keys via §4.6, enforce effective read access (§11.3) at subscribe-time, requiring membership only where read access does — and advertise `capabilities.federation.realtimeDelivery` (§8.5)",
     level: "provider-must",
     covers: [
       "packages/server/test/federation-realtime.test.ts",
@@ -65,7 +65,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/federation-actor.test.ts",
     ],
     status: "partial",
-    note: "The `dmId` part of remote subscriptions is tracked under the direct-messages item. No remote-specific test of a member blocked by tier/`view` or of remote `since` resume (both reuse the local path).",
+    note: "Tested: a remote member subscribes and receives live events, a remote non-member is refused a `group`-tier channel and allowed a `public` one. The `dmId` part of remote subscriptions is tracked under the direct-messages item. No remote-specific test of a member blocked by tier/`view` or of remote `since` resume (both reuse the local path).",
   },
   {
     item: "Support the follow list (`GET`/`POST`/`DELETE /api/me/follows`) as pointers only — no server-side feed compilation or content replication — with each `groupId` derived from the channel as a ref, never taken from the request (§7.6)",
@@ -82,13 +82,13 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [
       "packages/server/test/ws-resume.test.ts",
+      "packages/server/test/cursor-interchange.test.ts",
       "packages/server/test/ws-envelope-rules.test.ts",
       "packages/server/test/dm-subscriptions.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap: a since-deleted message replays only as a `message.created` carrying the tombstone, with no `message.deleted` after it (`packages/server/src/http/ws/subscriptions.ts:168`; `ws-resume.test.ts:104` asserts just the tombstone). Untested: a channel event cursor used as the REST history or reply-listing `cursor`, a listing cursor used as `since`, and the same for DM cursors (`dm-subscriptions.test.ts:199` covers DM resume only).",
+    status: "covered",
     context:
-      "Channel and DM cursors all encode the one global `seq` (`encodeMessageCursor`), so they should be interchangeable.",
+      "A since-deleted message replays as `message.created` with the tombstone then `message.deleted`, same cursor (`ws-resume.test.ts`). Channel event cursors page history and replies, and both listings' page cursors resume a subscription; likewise for a DM conversation's `dm.message` cursors and listings (`cursor-interchange.test.ts`). `ping`/`pong`: `ws-envelope-rules.test.ts`.",
   },
   {
     item: "Support real-time presence over WebSocket: `presence.subscribe`/`set`, `presence.update` fan-out, connection-derived online/offline, and §6.1 visibility filtering consistent with the REST presence endpoint (§7.5)",
@@ -166,9 +166,11 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/signature.test.ts",
       "packages/server/test/users-anonymous.test.ts",
       "packages/server/test/public-route-signatures.test.ts",
+      "packages/server/test/provider-signed-routes.test.ts",
     ],
-    status: "partial",
-    note: "Untested: a permitted provider's signature (`X-OFSCP-Provider`, no `X-OFSCP-Actor`) on an anonymous-reader route (`optionalSignature()` in actor mode: `GET` group, channels, channel, history, replies, §6 `GET`s) → `401`, never served as an anonymous viewer. Today it gets that `401` only because actor-mode step 1 finds no `X-OFSCP-Actor` (`packages/server/src/http/signature.ts:174`), so a digest mismatch gets `401` rather than the step-5 `400` the spec's steps 1–5 give.",
+    status: "covered",
+    context:
+      "`provider-signed-routes.test.ts` sends a permitted provider's signature, and this provider's own valid one, to every anonymous-reader route: `401`, never served as an anonymous viewer, with no discovery fetch or nonce recorded; a digest mismatch gets the step-5 `400`.",
   },
   {
     item: "Support the `private` tier",

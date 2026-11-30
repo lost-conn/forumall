@@ -92,27 +92,27 @@ export const m0019Follows: Migration = {
   },
 };
 
-export const m0043FollowsDropGroupId: Migration = {
+export const m0045FollowsDropGroupId: Migration = {
   // §7.6: a `Follow`'s `groupId` MUST be derived from the channel and a body
   // `groupId` ignored. The column held the client-supplied value, so it goes;
   // `provider/follows.ts` derives the group whenever a follow is rendered.
-  id: "0043_follows_drop_group_id",
+  id: "0045_follows_drop_group_id",
   up: (sqlite) => {
     sqlite.exec("ALTER TABLE follows DROP COLUMN group_id;");
   },
 };
 
-/** 0044: a canonical channel URI path (§2.2), capturing the channel id. */
-const M0044_CHANNEL_URI_PATH =
+/** 0046: a canonical channel URI path (§2.2), capturing the channel id. */
+const M0046_CHANNEL_URI_PATH =
   /^\/api\/groups\/[A-Za-z0-9_-]{1,128}\/channels\/([A-Za-z0-9_-]{1,128})$/;
 
 /**
- * 0044: the one stored spelling of a legacy follow `channel` URI under this
+ * 0046: the one stored spelling of a legacy follow `channel` URI under this
  * provider's canonical `domain` (§2.2), or `null` when it names no followable
  * object. Kept here, not imported from `provider/follows.ts`, so the
  * migration's behaviour never changes with the runtime code.
  */
-function m0044FollowKey(domain: string, channel: string): string | null {
+function m0046FollowKey(domain: string, channel: string): string | null {
   let url: URL;
   try {
     url = new URL(channel);
@@ -122,7 +122,7 @@ function m0044FollowKey(domain: string, channel: string): string | null {
   if (canonicalAuthority(url.host) === domain) {
     // Followed by this provider's own URI (http or https, maybe with a query
     // or fragment): the follow is of the local channel → its bare id.
-    return url.pathname.match(M0044_CHANNEL_URI_PATH)?.[1] ?? null;
+    return url.pathname.match(M0046_CHANNEL_URI_PATH)?.[1] ?? null;
   }
   // A remote object URI is HTTPS (§2.2): an http:// pointer names no object.
   if (url.protocol !== "https:") return null;
@@ -130,7 +130,7 @@ function m0044FollowKey(domain: string, channel: string): string | null {
   return channel.split(/[?#]/, 1)[0] ?? null;
 }
 
-export const m0044FollowsCanonicalChannelRefs: Migration = {
+export const m0046FollowsCanonicalChannelRefs: Migration = {
   // §2.2 for follows stored before the ref rules were enforced: a provider
   // MUST treat its own object URI exactly like the local id, and object URIs
   // are HTTPS with no query or fragment. Each URI row's `channel` is rewritten
@@ -147,7 +147,7 @@ export const m0044FollowsCanonicalChannelRefs: Migration = {
   // it DEFERS (independent: nothing later depends on it); until then a legacy
   // local-URI row is still rendered as the local channel it names. Data-only
   // and idempotent; logs what it rewrote, folded and deleted.
-  id: "0044_follows_canonical_channel_refs",
+  id: "0046_follows_canonical_channel_refs",
   independent: true,
   up: (sqlite, ctx) => {
     // Bare local ids hold no ':'; every other stored ref was accepted as a URI.
@@ -175,7 +175,7 @@ export const m0044FollowsCanonicalChannelRefs: Migration = {
     let folded = 0;
     let deleted = 0;
     for (const r of legacy) {
-      const key = m0044FollowKey(domain, r.channel);
+      const key = m0046FollowKey(domain, r.channel);
       if (key === r.channel) continue;
       if (key === null) {
         remove.run(r.owner, r.channel);
@@ -190,7 +190,7 @@ export const m0044FollowsCanonicalChannelRefs: Migration = {
       }
     }
     (ctx.log ?? console.log)(
-      `0044: follows — ${rewritten} channel ref(s) rewritten, ${folded} folded into an existing follow, ${deleted} non-object ref(s) deleted`,
+      `0046: follows — ${rewritten} channel ref(s) rewritten, ${folded} folded into an existing follow, ${deleted} non-object ref(s) deleted`,
     );
   },
 };

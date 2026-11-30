@@ -53,49 +53,60 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "`requestToJoin` returns the existing pending row as stored (`packages/server/src/provider/membership.ts:355`); the owner's `409` is tested (`membership.test.ts:257`).",
   },
   {
-    item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member`, and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
+    item: "Gate join-request approve and deny on `manage` or `moderate`, without the subset rule; give an approved requester role `member` (`guest` for a guest account, and `403` with the request unchanged for a guest past its `expiresAt`), and answer an approval for someone already a member with `200` and the existing `Member`, marking the request `approved` (§5.7)",
     level: "provider-must",
-    covers: ["packages/server/test/membership.test.ts"],
+    covers: [
+      "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/membership.test.ts",
+    ],
     status: "partial",
-    note: "Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership.test.ts:678`); an approval for a requester who is already a member → `200` with the existing `Member` unchanged and the request `approved` (`packages/server/src/provider/membership.ts:395`).",
+    note: "Untested: approve and deny by a role holding only `moderate`, and their `403` for a caller holding neither (only the listing's `403` is, `membership.test.ts:678`). Provisional, pending a spec answer: approving an expired guest that is still a member answers `200` with the existing `Member` rather than `403` (pinned in `guest-rejoin.test.ts`), and approving a guest's request for a group it is not bound to, or of a guest with no recorded binding, answers `403` and leaves the request pending.",
     context:
-      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts:432`, `:456`); the owner's approval → `member` is tested (`membership.test.ts:611`).",
+      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`); the owner's approval → `member` is tested (`membership.test.ts:611`). A guest requester is approved as `guest`, an expired one answers `403` with the request left pending, and an approval for someone already a member is tested (`guest-rejoin.test.ts`).",
   },
   {
     item: "Keep pending join requests across tier and `joinPolicy` changes; reject an approval with `409` `conflict` while the effective join policy is `invite` (including a group whose tier makes it invite-only, such as `private`), leaving the request `pending`, and check this first, before the already-a-member case, so a requester who is already a member still gets `409`; still allow deny (§5.7)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "Not implemented: approve (`packages/server/src/http/membership.ts:424`) never checks `effectiveJoinPolicy`, so a request is approved after the group becomes invite-only or `private`. No test of any part: approve after a tier or `joinPolicy` change, the `409`, deny after such a change.",
-    context:
-      "Pending requests already survive tier and `joinPolicy` changes: only deleting the group removes them (`packages/server/src/provider/groups.ts:173`).",
+    covers: ["packages/server/test/join-request-policy.test.ts"],
+    status: "covered",
   },
   {
     item: "On invite creation, reject a `role` that is `owner` or neither canonical nor in the group's `roles`, and a `channelId` that is not a channel of the group, with `400`, and an invite whose role holds a permission the creator lacks with `403`; return the invite's `token` in the `201` (it may be omitted elsewhere, including the invite listing), mint tokens with at least 128 bits of entropy from a cryptographically secure random source, and store them so that a database leak does not reveal them, e.g. as a SHA-256 digest looked up by digesting the presented token; send `Referrer-Policy: no-referrer` from any join-link page and do not log tokens (§5.6)",
     level: "provider-must",
-    covers: ["packages/server/test/conformance.test.ts", "packages/server/test/invites.test.ts"],
-    status: "partial",
-    note: "Behaviour gaps: `POST …/invites` (`packages/server/src/http/invites.ts:94`) checks only `manage`. `role` is any non-empty string (`RoleSchema`, `packages/shared/src/schemas/groups.ts:21`), so `owner` or an unknown role is stored; `channelId` is never checked against the group's channels; and there is no `roleHoldsAll` subset check of the granted role (`member` when absent) against the creator. Tokens are stored in plaintext (`invites.token`, `packages/server/src/db/tables/groups.ts:199`) and looked up as given (`packages/server/src/provider/invites.ts:109`). Nothing sends `Referrer-Policy: no-referrer`: the `/invite/{token}` join-link page is the web bundle's static fallback. Untested: the `400`/`403` checks, the token's entropy, and the header.",
+    covers: [
+      "packages/server/test/conformance.test.ts",
+      "packages/server/test/invite-creation.test.ts",
+      "packages/server/test/invite-token-logging.test.ts",
+      "packages/server/test/invites.test.ts",
+    ],
+    status: "covered",
     context:
-      "The `201` carries `token`, validated against `invite-create-response.json` (`conformance.test.ts:413`). Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts:21`, `:40`). No code logs a token. The listing also returns `token`, which the spec allows.",
+      "Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts`) and stored only as a SHA-256 digest (`invites.token_digest`, migration 0043 converted plaintext rows). `invite-token-logging.test.ts` captures console and stdout/stderr across create, list, the join-link page, redeem, `/guest` and the 404/409/403/500 paths and finds neither a token nor its digest.",
   },
   {
-    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId` (§5.6)",
+    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId`; refuse a non-member's redemption of an invite whose `role` the group no longer defines with `403`, consuming no use and creating no membership (§5.6)",
     level: "provider-must",
-    covers: ["packages/server/test/invites.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: an exhausted invite redeemed by an existing member gets `200`, not `409`, because the membership short-circuit (`packages/server/src/http/invites.ts:181`) runs before `consumeInviteUse` (`:194`). A redemption whose channel was since deleted still echoes its `channelId` (`:186`, `:203`): deleting a channel leaves `invites.channel_id` set. Untested: a member's or the owner's redeem → `200` with the invite's `channelId` and their current role, role and `uses` unchanged; the deleted-channel case.",
+    covers: [
+      "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/invite-redemption.test.ts",
+      "packages/server/test/invites.test.ts",
+    ],
+    status: "covered",
     context:
-      "Tested: an expired invite → `404` (`invites.test.ts:241`), a revoked (so unknown) token → `404` (`:157`), an exhausted one → `409` for a non-member (`:222`).",
+      "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role (`guest-rejoin.test.ts`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets the already-a-member `200` or §4.8's `403` on redeem; `200` is pinned there.",
   },
   {
-    item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel (§4.8, §5.6)",
+    item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel; let a guest that left or was removed rejoin its own group (redeem or join) only as `guest`, and refuse with `403` a guest's join or redemption into any other group or after its `expiresAt` (§4.8, §5.6, §5.7)",
     level: "provider-must",
-    covers: ["packages/server/test/invites.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: `/guest` maps only `member` to `guest` and otherwise keeps the invite's role (`packages/server/src/http/invites.ts:261`), so an invite with role `admin` or a custom role provisions a guest holding it. Only the default-role case is tested (`invites.test.ts:263`); so is no invite naming a since-deleted channel.",
+    covers: [
+      "packages/server/test/guest-binding.test.ts",
+      "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/invite-redemption.test.ts",
+      "packages/server/test/invites.test.ts",
+    ],
+    status: "covered",
     context:
-      "`/guest` joins the group without looking at the invite's channel (`http/invites.ts:275`), so a deleted channel does not block it.",
+      "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets `403` or the already-a-member `200`; redeem, join, the channel-join alias and approve answer `200` with the membership unchanged (pinned in `guest-rejoin.test.ts`).",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',
@@ -173,9 +184,13 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
   {
     item: "Answer an edit of a tombstone `404` (`not_found`), and a repeated delete of one `204` with no second `message.deleted` fanned out (over WebSocket, a `message.deleted` with `correlationId` and no `cursor` to the requester alone), applying the §7.1 order of checks (§7.1)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "Not implemented: `authorizeMessageEdit` and `authorizeMessageDelete` (`packages/server/src/http/message-mutations.ts:104`, `:123`) never check `deletedAt`, so a tombstone is edited and `message.updated` fanned out, and a repeated delete re-tombstones and fans out `message.deleted` with a cursor again (`packages/server/src/http/messages.ts:199`, `packages/server/src/http/ws/messages.ts:161`). No test.",
+    covers: [
+      "packages/server/test/message-tombstone-rules.test.ts",
+      "packages/server/test/message-edit-delete.test.ts",
+    ],
+    status: "covered",
+    context:
+      "An edit of a tombstone is `404` before the author check, over REST and WebSocket; a repeated delete is `204` with no fan-out over REST and a correlated, cursor-less `message.deleted` to the requesting connection alone over WebSocket, after the `403` permission check (`message-tombstone-rules.test.ts`).",
   },
   {
     item: "Support channel reactions over `reaction.add`/`reaction.remove` and `PUT`/`DELETE …/reactions/{key}`, with the `…/reactions` listing, in the §7.1 order of checks: answer an add to a tombstone `404` (`not_found`); answer a repeated add with the existing `Reaction`, changing nothing, and over WebSocket send its `reaction.added` with `correlationId` to the requester alone, never fanned out; answer a remove on a tombstone, or one that removes nothing, `204`, and over WebSocket send that no-op's `reaction.removed` with `correlationId` to the requester alone, never fanned out (§7.1)",
@@ -184,29 +199,34 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/reactions.test.ts",
       "packages/server/test/reaction-put-body.test.ts",
       "packages/server/test/ws-correlation.test.ts",
+      "packages/server/test/message-tombstone-rules.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap: `authorizeReaction` checks only that the message exists (`packages/server/src/http/message-mutations.ts:178`), so an add to a tombstone succeeds; a repeated add is fanned out to every subscriber again (`packages/server/src/http/ws/reactions.ts:56`, `packages/server/src/http/messages.ts:276`). Untested: the tombstone cases and that a repeated add is not fanned out.",
+    status: "covered",
     context:
-      "A no-op remove already answers only the requester over WebSocket (`ws/reactions.ts:109`), and over REST answers `204` with no fan-out; both are tested (`reactions.test.ts:474`, `:529`). A repeated add returns the existing `Reaction` unchanged (`provider/reactions.ts:129`; `reactions.test.ts:316`, `:553`).",
+      "An add to a tombstone is `404` (its body judged after) and a remove on one proceeds; a repeated add returns the existing `Reaction` (`200` over REST) and over WebSocket answers the requesting connection alone; a remove that removes nothing is `204` / requester-only (`message-tombstone-rules.test.ts`, `reactions.test.ts`).",
   },
   {
     item: "Send the connection that issued a successful timeline or reaction command exactly one copy of the resulting event, with `correlationId`, whether or not it is subscribed to the channel (§7.1)",
     level: "provider-must",
-    covers: ["packages/server/test/ws-correlation.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: `Hub.publishToChannel` writes only to the channel's subscribers (`packages/server/src/provider/ws-hub.ts:233`), so a requester not subscribed to the channel gets no copy of its `message.created`, `message.updated`, `message.deleted` or `reaction.added`. Untested: the unsubscribed requester.",
+    covers: [
+      "packages/server/test/ws-requester-copy.test.ts",
+      "packages/server/test/ws-correlation.test.ts",
+    ],
+    status: "covered",
     context:
-      "A subscribed requester gets exactly one correlated copy (`ws-correlation.test.ts:43`).",
+      "Create, update, react, unreact and delete each give the requesting connection exactly one correlated copy, whether unsubscribed, subscribed, or alone in the channel, while other subscribers get it uncorrelated (`ws-requester-copy.test.ts`).",
   },
   {
     item: "Accept `typing.start` only from an actor who can read the channel and holds a `post:<type>` grant there (`not_found` for a missing or unreadable channel, `forbidden` otherwise), send no acknowledgement of a successful one, and send nothing for a `typing.stop` with no active `start` (§7.1)",
     level: "provider-must",
-    covers: ["packages/server/test/typing.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: `typingRefusal` (`packages/server/src/http/ws/typing.ts:46`) requires group membership, not a `post:<type>` grant, so a member with no post grant may type; and a `typing.stop` with no active `start` is fanned out whenever the actor may type (`:276`). Untested: the `forbidden` case and the no-op stop.",
+    covers: [
+      "packages/server/test/typing-permissions.test.ts",
+      "packages/server/test/typing.test.ts",
+      "packages/server/test/reader-participation.test.ts",
+    ],
+    status: "covered",
     context:
-      "A missing or unreadable channel gets `not_found` (`typing.test.ts:419`); a successful `start` gets no correlated reply (it is fanned out uncorrelated).",
+      "A `post:<type>` grant for any one type suffices (a reply-restricted actor holds one); with every grant withheld, or as a non-member reader, the start is `forbidden` and nothing is fanned out; a successful start is not acknowledged; a stop with no active start (never started, expired, already stopped) sends nothing (`typing-permissions.test.ts`, `reader-participation.test.ts`).",
   },
   {
     item: "Serve channel history and replies holding messages only, tombstones included, never reactions (§7.2)",
