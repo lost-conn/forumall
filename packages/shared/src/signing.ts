@@ -119,7 +119,10 @@ function normalizeAuthority(authority: string): string | null {
     return null;
   }
   if (u.username || u.password || u.pathname !== "/" || u.search || u.hash) return null;
-  const host = u.hostname.replace(/\.+$/, "");
+  // Not `replace(/\.+$/, "")`: that is quadratic in a run of inner dots.
+  let hostEnd = u.hostname.length;
+  while (hostEnd > 0 && u.hostname[hostEnd - 1] === ".") hostEnd--;
+  const host = u.hostname.slice(0, hostEnd);
   // `u.port` is "" for the https default (443, in any spelling) and is
   // otherwise the decimal port without leading zeros.
   return u.port === "" ? host : `${host}:${u.port}`;

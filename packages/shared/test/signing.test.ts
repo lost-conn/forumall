@@ -7,6 +7,7 @@ import {
   canonicalQuery,
   contentDigest,
   generateNonce,
+  isCanonicalAuthority,
   publicKeyFromPrivate,
   rfc3339Timestamp,
   sign,
@@ -345,5 +346,17 @@ describe("provider-signed (§8.1)", () => {
     });
     expect(prov.canonicalString).toBe(user.canonicalString);
     expect(prov.headers[HEADER.SIGNATURE]).toBe(user.headers[HEADER.SIGNATURE]);
+  });
+});
+
+describe("canonicalAuthority with many dots", () => {
+  test("trailing dots are dropped, inner ones kept, in time linear in the input", () => {
+    expect(canonicalAuthority("A.test.")).toBe("a.test");
+    expect(canonicalAuthority("a.test...:8443")).toBe("a.test:8443");
+    // A backtracking trim of this would take minutes and hit the test timeout.
+    const inner = `a${".".repeat(1_000_000)}b`;
+    expect(canonicalAuthority(inner)).toBe(inner);
+    expect(canonicalAuthority(`${inner}..`)).toBe(inner);
+    expect(isCanonicalAuthority(inner)).toBe(false);
   });
 });

@@ -45,7 +45,10 @@ const RawEnvFields = z.object({
   /**
    * Maximum attachment upload size in bytes, advertised in discovery as
    * `capabilities.limits.maxUploadBytes` (§3.1, §6) and enforced on upload.
-   * Defaults to 25 MiB.
+   * Defaults to 25 MiB. It also sets the request body limits, applied before
+   * a body is buffered (`http/body-limits.ts`): an upload body may be
+   * 2 × this (file + thumbnail) + 64 KiB, any other request body the larger
+   * of `WS_MAX_FRAME_BYTES` and 1 MiB.
    */
   MAX_UPLOAD_BYTES: z.coerce.number().int().min(0).default(26_214_400),
   /**
