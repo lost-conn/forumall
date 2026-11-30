@@ -254,7 +254,7 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `packages/server/test/guest-claim.test.ts`, `packages/server/test/guest-merge-join-requests.test.ts`, `packages/server/test/guest-merge.test.ts`, `packages/server/test/ws-access-revocation.test.ts`
     - Context: Only the `open` registration mode exists, so "subject to the registration mode" holds trivially.
 4. **covered**: Offer a notification feed with mentions, per-scope notification settings, and Web Push (§10.1–§10.3)
-    - Tests: `packages/server/test/notifications-feed.test.ts`, `packages/server/test/notification-prefs.test.ts`, `packages/server/test/push.test.ts`, `packages/server/test/web-push.test.ts`, `packages/server/test/push-egress-check.test.ts`, `packages/shared/test/push.test.ts`
+    - Tests: `packages/server/test/notifications-feed.test.ts`, `packages/server/test/notification-prefs.test.ts`, `packages/server/test/push.test.ts`, `packages/server/test/push-body.test.ts`, `packages/server/test/web-push.test.ts`, `packages/server/test/push-egress-check.test.ts`, `packages/shared/test/push.test.ts`, `packages/shared/test/push-preview.test.ts`
 5. **covered**: Embed DM reactions inline in DM history (§7.4)
     - Tests: `packages/server/test/dm-reactions.test.ts`
 6. **partial**: Support DM reactions with the §7.1 checks and no-op rules: `404` for a non-participant or an add to a tombstone, a remove on a tombstone handled as on a live message, `204` with no `dm.reaction` for one that removes nothing, and the existing `Reaction` with no `dm.reaction` for a repeated add (§7.1, §7.4)

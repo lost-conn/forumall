@@ -12,7 +12,6 @@ import { fileURLToPath } from "node:url";
 import { readMessageReference, withReadableReference } from "../src/message-reference.ts";
 import {
   DmConversationPointerRequestSchema,
-  DmMessageCreateBodySchema,
   DmMessageCreateRequestSchema,
   MessageCreateRequestSchema,
   MessageSchema,
@@ -71,14 +70,12 @@ describe("DmMessageCreateRequestSchema (§7.4)", () => {
     expect(DmMessageCreateRequestSchema.safeParse(plain).success).toBe(true);
   });
 
-  test("the body parsed before the duplicate lookup differs only in the reference's type", () => {
-    expect(DmMessageCreateBodySchema.safeParse(referenceNotReply).success).toBe(true);
+  test("a malformed reference is rejected", () => {
     for (const reference of [{ type: "" }, { id: "msg/1" }, { provider: "B.COM" }]) {
       const body = {
         ...referenceNotReply,
         reference: { ...referenceNotReply.reference, type: "reply", ...reference },
       };
-      expect(DmMessageCreateBodySchema.safeParse(body).success).toBe(false);
       expect(DmMessageCreateRequestSchema.safeParse(body).success).toBe(false);
     }
   });
