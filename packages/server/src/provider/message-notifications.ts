@@ -14,12 +14,12 @@
  *
  * Distinct from the §10 OUTBOUND notification webhooks (`provider/notifications.ts`).
  */
-import { type Notification, canonicalAuthority } from "@forumall/shared";
+import { type Notification, canonicalAuthority, previewText } from "@forumall/shared";
 
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import { notifyForChannelMessage } from "./notifications-feed.ts";
-import { type PushPayload, previewText, sendPushToRecipient } from "./push-send.ts";
+import { type PushPayload, sendPushToRecipient } from "./push-send.ts";
 
 /**
  * The publish surface this helper needs from the hub: per-actor fan-out plus the

@@ -16,7 +16,6 @@ import {
   notifyContentFor,
   notifyEligible,
   notifyPolicyFor,
-  previewText,
   soundEligible,
   suppressedByPresence,
 } from "../src/stores/notify-fx-core.ts";
@@ -160,12 +159,18 @@ describe("notifyContentFor — mirrors the server push payloads (coalesce by tag
   });
 });
 
-describe("previewText", () => {
-  test("collapses whitespace and trims", () => {
-    expect(previewText("  a\n\n b   c ")).toBe("a b c");
-  });
-  test("clamps to max with an ellipsis", () => {
-    expect(previewText("abcdef", 4)).toBe("abc…");
+describe("notifyContentFor DM body", () => {
+  test("is the server's push preview: 120 code points, no split pair", () => {
+    const body = (text: string) =>
+      notifyContentFor({
+        source: "dm.message",
+        sourceMessageId: "m1",
+        scopeId: "dm_1",
+        author: "bob@h",
+        text,
+      }).body;
+    expect(body("😀".repeat(120))).toBe("😀".repeat(120));
+    expect(body(`${"x".repeat(118)}😀yz`)).toBe(`${"x".repeat(118)}😀…`);
   });
 });
 
