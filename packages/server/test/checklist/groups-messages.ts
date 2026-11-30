@@ -77,7 +77,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/membership-rules.test.ts",
     ],
     status: "partial",
-    note: "Test gap: a non-JSON body to a group the caller cannot read is asserted on neither route (`join-body.test.ts` uses only `public` groups). The code answers `400` there (`packages/server/src/http/group-join.ts`).",
+    note: "Test gap: a non-JSON body to a group the caller cannot read is asserted on neither route (`join-body.test.ts` uses only `public` groups), and no test sends a guest's join to a missing group, whose `404` comes before the guest's `403` (`channel-join-alias.test.ts` uses a full account). The code answers `400` (`packages/server/src/http/group-join.ts`) and `404` (`packages/server/src/http/membership.ts` and `channels.ts` look up the group first) there.",
     context:
       "Forumall sets no maximum `message` length, so the provider-maximum clause has nothing to check. A refused guest's `403` comes after the non-JSON `400` and the already-a-member `200`, and before the schema check, on `/join` and the channel-join alias (`http/group-join.ts`; `join-body.test.ts`, `guest-rejoin.test.ts`).",
   },
