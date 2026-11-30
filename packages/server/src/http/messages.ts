@@ -34,6 +34,7 @@ import { createChannelMessage } from "./message-create.ts";
 import { deleteChannelMessage } from "./message-delete.ts";
 import { editChannelMessage } from "./message-edit.ts";
 import type { MutationError } from "./message-mutations.ts";
+import { pageQuery } from "./page-query.ts";
 import { parseReactionPutBody, reactionExtras } from "./reaction-body.ts";
 import {
   type ReactionTarget,
@@ -83,17 +84,7 @@ export function createMessagesRouter() {
     // Read gate (§11.3): an unreadable channel answers exactly as a missing one.
     requireReadableChannel(db, groupId, channelId, c.var.actor?.actor ?? null);
 
-    const cursor = c.req.query("cursor") ?? null;
-    const directionRaw = c.req.query("direction");
-    const direction = directionRaw === "forward" ? "forward" : "backward";
-    const rawLimit = Number.parseInt(c.req.query("limit") ?? "", 10);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined;
-
-    const page = listMessages(db, channelId, {
-      cursor,
-      direction,
-      ...(limit !== undefined ? { limit } : {}),
-    });
+    const page = listMessages(db, channelId, pageQuery(c));
 
     // Validate the response shape (§7.2 `messages-page`) before returning.
     return c.json(MessagesPageSchema.parse(page));
@@ -114,16 +105,7 @@ export function createMessagesRouter() {
 
     requireReadableChannel(db, groupId, channelId, c.var.actor?.actor ?? null);
 
-    const cursor = c.req.query("cursor") ?? null;
-    const direction = c.req.query("direction") === "forward" ? "forward" : "backward";
-    const rawLimit = Number.parseInt(c.req.query("limit") ?? "", 10);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined;
-
-    const page = listReplies(db, channelId, messageId, {
-      cursor,
-      direction,
-      ...(limit !== undefined ? { limit } : {}),
-    });
+    const page = listReplies(db, channelId, messageId, pageQuery(c));
     return c.json(MessagesPageSchema.parse(page));
   });
 
@@ -224,9 +206,7 @@ export function createMessagesRouter() {
 
     requireReadableChannel(db, groupId, channelId, c.var.actor?.actor ?? null);
 
-    const cursor = c.req.query("cursor") ?? null;
-    const rawLimit = Number.parseInt(c.req.query("limit") ?? "", 10);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined;
+    const { cursor, limit } = pageQuery(c);
 
     const page = listReactions(db, messageId, {
       cursor,
