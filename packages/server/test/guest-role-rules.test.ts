@@ -307,24 +307,38 @@ describe("a guest owner's transfer in real time (§5.7)", () => {
     const owner = await ws.registerUserWithKey(b, "owner");
     const heir = await ws.registerUserWithKey(b, "heir");
     const { groupId, channelId } = await ws.makeGroupChannel(b, owner);
-    const path = `/api/groups/${groupId}/channels/${channelId}`;
-    const patch = { permissions: { view: ["admin"] } };
-    expect((await ws.signedReq(b, owner, "PATCH", path, patch)).status).toBe(200);
+    const channels = `/api/groups/${groupId}/channels`;
+    const permissions = { view: ["admin"] };
+    const patch = await ws.signedReq(b, owner, "PATCH", `${channels}/${channelId}`, {
+      permissions,
+    });
+    expect(patch.status).toBe(200);
+    const fields = { type: "text", name: "second", permissions };
+    const created = await ws.signedReq(b, owner, "POST", channels, fields);
+    expect(created.status).toBe(201);
+    const secondId = ((await created.json()) as { id: string }).id;
     ws.addMember(b, groupId, heir, "admin");
     b.db.drizzle.update(users).set({ guest: true }).where(eq(users.handle, "owner")).run();
 
     const ownerWs = await ws.connectAuthenticated(b, owner);
     const heirWs = await ws.connectAuthenticated(b, heir);
     clients.push(ownerWs, heirWs);
-    await ws.subscribe(ownerWs, channelId);
+    await ws.subscribe(ownerWs, channelId, "sub-1");
+    await ws.subscribe(ownerWs, secondId, "sub-2");
 
     const transfer = `/api/groups/${groupId}/members/${encodeURIComponent(heir.actor)}`;
     expect((await ws.signedReq(b, owner, "PATCH", transfer, { role: "owner" })).status).toBe(200);
 
-    expect((await ownerWs.ofType("unsubscribed")).data).toEqual({
-      channels: [channelId],
-      reason: "access_revoked",
-    });
+    // One notice for both channels, from the re-check after the commit: the
+    // delivery gate on its own would end them one by one as it meets them.
+    const notice = (await ownerWs.ofType("unsubscribed")).data as {
+      channels: string[];
+      reason: string;
+    };
+    expect([[...notice.channels].sort(), notice.reason]).toEqual([
+      [channelId, secondId].sort(),
+      "access_revoked",
+    ]);
     const ownUpdate = (await ownerWs.ofType("member.updated")).data as { member: Member };
     expect([ownUpdate.member.user, ownUpdate.member.role]).toEqual([owner.actor, "guest"]);
     const heirUpdate = (await heirWs.ofType("member.updated")).data as { member: Member };

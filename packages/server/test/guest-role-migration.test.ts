@@ -76,10 +76,10 @@ function run(db: Db, domain?: string) {
 describe("migration 0050_guest_roles_reset (§4.8)", () => {
   test("resets every non-owner guest holding another role, and no one else", () => {
     const db = preMigrationDb("reset");
-    for (const handle of ["guest_admin", "guest_custom", "guest_owner", "guest_ok"]) {
+    for (const handle of ["guest_admin", "guest_custom", "guest_owner", "guest_ok", "guest_b"]) {
       addUser(db, handle, true);
     }
-    for (const handle of ["bob", "gina", "guest"]) addUser(db, handle, false);
+    for (const handle of ["bob", "gina", "guest_bob"]) addUser(db, handle, false);
 
     addMember(db, "g1", "guest_admin@p.test", "admin");
     addMember(db, "g1", "guest_custom@p.test", "moderator");
@@ -87,11 +87,11 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
     // A guest owner is kept, in the group it owns only.
     addMember(db, "g1", "guest_owner@p.test", "owner");
     addMember(db, "g2", "guest_owner@p.test", "member");
-    // Not guests: a full account, a claimed guest (renamed, `guest = 0`), a full
-    // account whose handle is a prefix of a guest's, and remote namesakes.
+    // Not guests: a full account, a claimed guest (renamed, `guest = 0`), an
+    // account whose handle merely extends a guest's, and remote namesakes.
     addMember(db, "g1", "bob@p.test", "admin");
     addMember(db, "g1", "gina@p.test", "moderator");
-    addMember(db, "g1", "guest@p.test", "admin");
+    addMember(db, "g1", "guest_bob@p.test", "admin");
     addMember(db, "g1", "guest_admin@elsewhere.test", "admin");
     addMember(db, "g1", "guest_ok@p.test.evil", "admin");
     addMember(db, "g1", "guest_gone@p.test", "admin"); // no such account here
@@ -110,7 +110,7 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
       "g2 guest_owner@p.test": "guest",
       "g1 bob@p.test": "admin",
       "g1 gina@p.test": "moderator",
-      "g1 guest@p.test": "admin",
+      "g1 guest_bob@p.test": "admin",
       "g1 guest_admin@elsewhere.test": "admin",
       "g1 guest_ok@p.test.evil": "admin",
       "g1 guest_gone@p.test": "admin",
