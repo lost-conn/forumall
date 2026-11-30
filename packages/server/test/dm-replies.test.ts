@@ -199,6 +199,18 @@ describe("DM reply checks at the receiving provider (§7.4)", () => {
       ).toEqual(badRequest);
     }
   });
+
+  test("the checks apply to a new message only: a retry of a delivered one gets the stored message", async () => {
+    const { a } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(a, "bob");
+
+    const parent = await sent(a, alice, bob, "parent");
+    const first = await sent(a, alice, bob, "reply", { type: "reply", id: parent.id });
+    const retry = await sendDm(a, alice, bob, "reply", { type: "reply", id: "msg_missing" });
+    expect(retry.status).toBe(200);
+    expect(((await retry.json()) as Message).id).toBe(first.id);
+  });
 });
 
 describe("DM reply listing with its provider parameter (§7.4)", () => {
@@ -219,11 +231,19 @@ describe("DM reply listing with its provider parameter (§7.4)", () => {
       provider: a.domain,
     });
 
-    // No provider, or b's own authority: the parent b holds.
-    expect(await replyIds(await listReplies(b, bob, dmId, parentOnB.id))).toEqual([toLocal.id]);
+    // A reply that names b, its own holder, is the same as one that names none.
+    const toLocalNamed = await sent(b, alice, bob, "to-local-named", {
+      type: "reply",
+      id: parentOnB.id,
+      provider: b.domain,
+    });
+
+    // No provider, or b's own authority: the parent b holds (newest reply first).
+    const local = [toLocalNamed.id, toLocal.id];
+    expect(await replyIds(await listReplies(b, bob, dmId, parentOnB.id))).toEqual(local);
     expect(
       await replyIds(await listReplies(b, bob, dmId, parentOnB.id, `?provider=${b.domain}`)),
-    ).toEqual([toLocal.id]);
+    ).toEqual(local);
     // provider=a: the parent a holds under that id — for either participant.
     for (const viewer of [bob, alice]) {
       expect(

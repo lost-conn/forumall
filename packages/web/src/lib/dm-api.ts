@@ -38,14 +38,11 @@ export async function fetchDmMessages(
     cursor?: string;
     limit?: number;
     direction?: "backward" | "forward";
-    /** The provider holding the parent; omitted = the queried provider (§7.4). */
-    provider?: string;
     /** Aborts the request (the open conversation it was made for ended). */
     signal?: AbortSignal;
   } = {},
 ): Promise<DmMessagesPageResult> {
   const params = new URLSearchParams();
-  if (opts.provider) params.set("provider", opts.provider);
   if (opts.cursor) params.set("cursor", opts.cursor);
   if (opts.limit) params.set("limit", String(opts.limit));
   params.set("direction", opts.direction ?? "forward");

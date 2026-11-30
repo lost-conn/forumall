@@ -158,6 +158,42 @@ test("cross-provider DM: alice@A ↔ bob@B live, same dmId, recipient-only inbox
   // alice's inbox on A now holds bob's reply (the received copy).
   expect(await inboxTextsFor(alice.page, dmIdA)).toContain(reply);
 
+  // alice replies to bob's message. Her provider A holds it, the reply goes to B,
+  // so `reference.provider` names A (§7.4).
+  const bobsRow = alice.page.locator('[data-testid="dm-message"]').filter({ hasText: reply });
+  const bobsMessageId = await bobsRow.getAttribute("data-message-id");
+  await bobsRow.hover();
+  await bobsRow.getByTestId("dm-reply-button").click();
+  const threaded = `cross-threaded-${Date.now().toString(36)}`;
+  const delivered = alice.page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith(`/api/federation/dms/${dmIdA}/messages`),
+  );
+  await sendDm(alice.page, threaded);
+  expect(((await delivered).postDataJSON() as { reference?: unknown }).reference).toEqual({
+    type: "reply",
+    id: bobsMessageId,
+    provider: new URL(A.baseUrl).host,
+  });
+  const threadedAtBob = bob.page
+    .locator('[data-testid="dm-message"]')
+    .filter({ has: bob.page.getByTestId("reply-quote") })
+    .filter({ hasText: threaded });
+  await expect(threadedAtBob).toHaveCount(1, { timeout: 15_000 });
+
+  // bob opens the replies to his message: A holds it, and the listing on his own
+  // provider B (which holds alice's reply) is asked for A's message.
+  const ownRow = bob.page.locator(`[data-testid="dm-message"][data-message-id="${bobsMessageId}"]`);
+  const listing = bob.page.waitForResponse((r) =>
+    r.url().includes(`/api/dms/${dmIdB}/messages/${bobsMessageId}/replies`),
+  );
+  await ownRow.hover();
+  await ownRow.getByTestId("dm-view-replies").click();
+  const listed = await listing;
+  expect(new URL(listed.url()).host).toBe(new URL(B.baseUrl).host);
+  expect(new URL(listed.url()).searchParams.get("provider")).toBe(new URL(A.baseUrl).host);
+  const { items } = (await listed.json()) as { items: { content: { text: string } }[] };
+  expect(items.map((m) => m.content.text)).toEqual([threaded]);
+
   await alice.page.context().close();
   await bob.page.context().close();
 });
