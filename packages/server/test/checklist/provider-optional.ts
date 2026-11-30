@@ -57,6 +57,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     level: "provider-may",
     covers: [
       "packages/server/test/guest-claim.test.ts",
+      "packages/server/test/guest-merge-dms.test.ts",
       "packages/server/test/guest-merge-join-requests.test.ts",
       "packages/server/test/guest-merge.test.ts",
       "packages/server/test/ws-access-revocation.test.ts",
@@ -140,7 +141,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/message-edit-dm.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:153`, asserted as intended by `dm-reactions.test.ts:820`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:195`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
+    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:153`, asserted as intended by `dm-reactions.test.ts:820`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
     context:
       "Edits are author-only within the edit window (`dm-reactions.test.ts:820`, `:851`); a third party gets `404` (`:1043`). There is no `moderate` path.",
   },

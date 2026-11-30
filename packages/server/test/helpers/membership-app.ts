@@ -24,6 +24,8 @@ import { groupMembers } from "../../src/db/schema.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 export const DOMAIN = "providera.test";
+/** The password of every account {@link registerUserWithKey} registers. */
+export const PASSWORD = "correct-horse";
 
 export interface MembershipApp {
   readonly app: ReturnType<typeof createApp>;
@@ -74,7 +76,7 @@ export async function registerUserWithKey(app: App, handle: string): Promise<Sig
   const reg = await app.request("/api/auth/register", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ handle, password: "correct-horse" }),
+    body: JSON.stringify({ handle, password: PASSWORD }),
   });
   expect(reg.status).toBe(201);
   const token = ((await reg.json()) as AuthBootstrapResponse).bootstrap_token;
