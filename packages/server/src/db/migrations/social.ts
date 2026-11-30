@@ -102,32 +102,41 @@ export const m0045FollowsDropGroupId: Migration = {
   },
 };
 
-/** 0046: a canonical channel URI path (§2.2), capturing the channel id. */
+/** 0046: a canonical channel URI path (§2.2), capturing the group and channel ids. */
 const M0046_CHANNEL_URI_PATH =
-  /^\/api\/groups\/[A-Za-z0-9_-]{1,128}\/channels\/([A-Za-z0-9_-]{1,128})$/;
+  /^\/api\/groups\/([A-Za-z0-9_-]{1,128})\/channels\/([A-Za-z0-9_-]{1,128})$/;
 
 /**
- * 0046: the one stored spelling of a legacy follow `channel` URI under this
- * provider's canonical `domain` (§2.2), or `null` when it names no followable
- * object. Kept here, not imported from `provider/follows.ts`, so the
- * migration's behaviour never changes with the runtime code.
+ * 0046: the spelling to store for a legacy follow `channel` URI under this
+ * provider's canonical `domain` (§2.2); `channel` itself when it must stay as
+ * it is. `inGroup` tells whether a stored channel is in a group. Kept here, not
+ * imported from `provider/follows.ts`, so the migration's behaviour never
+ * changes with the runtime code.
  */
-function m0046FollowKey(domain: string, channel: string): string | null {
+function m0046StoredSpelling(
+  domain: string,
+  channel: string,
+  inGroup: (channelId: string, groupId: string) => boolean,
+): string {
+  const m = /^(https?):\/\/([^/?#]+)([^?#]*)/.exec(channel);
+  if (!m || /[@\\]/.test(m[2] ?? "")) return channel;
   let url: URL;
   try {
     url = new URL(channel);
   } catch {
-    return null;
+    return channel;
   }
-  if (canonicalAuthority(url.host) === domain) {
-    // Followed by this provider's own URI (http or https, maybe with a query
-    // or fragment): the follow is of the local channel → its bare id.
-    return url.pathname.match(M0046_CHANNEL_URI_PATH)?.[1] ?? null;
+  const authority = canonicalAuthority(url.host);
+  if (authority === domain) {
+    const [, groupId, channelId] = url.pathname.match(M0046_CHANNEL_URI_PATH) ?? [];
+    return groupId !== undefined && channelId !== undefined && inGroup(channelId, groupId)
+      ? channelId
+      : channel;
   }
   // A remote object URI is HTTPS (§2.2): an http:// pointer names no object.
-  if (url.protocol !== "https:") return null;
-  // An object URI carries no query or fragment: the object is the path.
-  return channel.split(/[?#]/, 1)[0] ?? null;
+  if (m[1] === "http") return channel;
+  // An object URI's authority is canonical, with no query or fragment after it.
+  return `https://${authority}${m[3] ?? ""}`;
 }
 
 export const m0046FollowsCanonicalChannelRefs: Migration = {
@@ -136,17 +145,23 @@ export const m0046FollowsCanonicalChannelRefs: Migration = {
   // are HTTPS with no query or fragment. Each URI row's `channel` is rewritten
   // to the one spelling the runtime stores (`provider/follows.ts` `followKey`):
   //  - this provider's channel URI (http or https, any query/fragment) → the
-  //    bare channel id;
-  //  - a remote https URI with a query or fragment → the URI without them;
-  //  - a remote http:// URI, or an unparsable or non-channel local URI → the
-  //    row is DELETED (it names no followable object, and the runtime would
-  //    answer 400 to an unfollow naming it).
+  //    bare channel id, if that channel is stored in the group the URI names;
+  //  - a remote https URI → the URI with a canonical authority and without
+  //    query or fragment.
+  // Every other row is LEFT as stored, never deleted: a remote http:// URI, an
+  // unparsable one, a local URI that is not a channel URI, or one naming a
+  // wrong group or a channel since deleted. The runtime lists those and lets
+  // their owner unfollow them by that spelling.
   // Rows that become one follow are folded into the one already stored under
-  // that spelling, keeping the earliest `created_at`. Telling local URIs from
-  // remote ones needs this provider's authority, so with no configured DOMAIN
-  // it DEFERS (independent: nothing later depends on it); until then a legacy
-  // local-URI row is still rendered as the local channel it names. Data-only
-  // and idempotent; logs what it rewrote, folded and deleted.
+  // that spelling, keeping the earliest `created_at`.
+  // Safety: telling local URIs from remote ones needs this provider's
+  // authority, so with no configured DOMAIN it DEFERS (independent: nothing
+  // later depends on it). A DOMAIN that is configured wrongly does no harm: a
+  // URI only becomes a bare id if this provider stores that very channel in
+  // that very group, and an own URI taken for a remote one keeps naming the
+  // same channel. Deferred, or run under a wrong DOMAIN, the rows left over are
+  // still matched by the channel they name (`storedKey`). Data-only and
+  // idempotent; logs what it rewrote, folded and left.
   id: "0046_follows_canonical_channel_refs",
   independent: true,
   up: (sqlite, ctx) => {
@@ -163,6 +178,11 @@ export const m0046FollowsCanonicalChannelRefs: Migration = {
         "DOMAIN is not configured, so followed channel URIs cannot be told local from remote. Set DOMAIN to this provider's public hostname (a localhost-only install can ignore this); such follows keep their stored spelling meanwhile",
       );
     }
+    const channelInGroup = sqlite.prepare<{ one: number }, [string, string]>(
+      "SELECT 1 AS one FROM channels WHERE id = ? AND group_id = ?",
+    );
+    const inGroup = (channelId: string, groupId: string) =>
+      channelInGroup.get(channelId, groupId) !== null;
     const stored = sqlite.prepare<{ one: number }, [string, string]>(
       "SELECT 1 AS one FROM follows WHERE owner = ? AND channel = ?",
     );
@@ -173,24 +193,22 @@ export const m0046FollowsCanonicalChannelRefs: Migration = {
     const remove = sqlite.prepare("DELETE FROM follows WHERE owner = ? AND channel = ?");
     let rewritten = 0;
     let folded = 0;
-    let deleted = 0;
+    let unchanged = 0;
     for (const r of legacy) {
-      const key = m0046FollowKey(domain, r.channel);
-      if (key === r.channel) continue;
-      if (key === null) {
-        remove.run(r.owner, r.channel);
-        deleted++;
-      } else if (stored.get(r.owner, key)) {
-        keepEarliest.run(r.created_at, r.owner, key);
+      const spelling = m0046StoredSpelling(domain, r.channel, inGroup);
+      if (spelling === r.channel) {
+        unchanged++;
+      } else if (stored.get(r.owner, spelling)) {
+        keepEarliest.run(r.created_at, r.owner, spelling);
         remove.run(r.owner, r.channel);
         folded++;
       } else {
-        rename.run(key, r.owner, r.channel);
+        rename.run(spelling, r.owner, r.channel);
         rewritten++;
       }
     }
     (ctx.log ?? console.log)(
-      `0046: follows — ${rewritten} channel ref(s) rewritten, ${folded} folded into an existing follow, ${deleted} non-object ref(s) deleted`,
+      `0046: follows — ${rewritten} channel ref(s) rewritten, ${folded} folded into an existing follow, ${unchanged} left as stored`,
     );
   },
 };

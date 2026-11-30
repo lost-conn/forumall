@@ -22,6 +22,12 @@
  * (a non-`https` URI, one with a query or fragment, a value that is not a local
  * id) is `invalid` and the HTTP layer answers `400`.
  *
+ * Rows stored before these rules hold other spellings, and migration 0046
+ * rewrites only those it can prove, and only once DOMAIN is configured. So every
+ * operation here works on the key of each stored row, not its spelling
+ * ({@link followEntries}): spellings of one channel are one follow. A row with
+ * no key stays listed as stored until its owner unfollows it.
+ *
  * ## `groupId` is derived, never stored (§7.6)
  * The provider MUST derive a `Follow`'s `groupId` from the channel and MUST
  * ignore one in the request body, so no group is stored with the pointer. It is
@@ -40,11 +46,11 @@ import {
   canonicalAuthority,
   rfc3339Timestamp,
 } from "@forumall/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 
 import type { Db } from "../db/index.ts";
 import { type FollowRow, follows } from "../db/schema.ts";
-import { getChannelRow, getReadableChannel } from "./channels.ts";
+import { getReadableChannel } from "./channels.ts";
 
 /** A local id (§2.2): path-safe, so a ref matching it is never a URI. */
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -102,23 +108,60 @@ export function classifyChannelRef(domain: string, ref: string): ChannelRefTarge
 }
 
 /**
- * The stored `channel` for a valid ref (§2.2): a local channel's bare id, a
- * remote channel's URI as given. `null` when the ref names no channel that could
- * be followed: a local URI not shaped like a channel URI, or a local channel URI
- * naming a group the (existing) channel is not in — neither is the equivalent of
- * any local id.
+ * The follow key of a valid ref (§2.2), as stored by {@link addFollow}: a local
+ * channel's bare id, a remote channel's URI as given. `null` when the ref names
+ * no channel that could be followed: a local URI not shaped like a channel URI,
+ * or one naming a group that a channel `owner` (an actor) can READ is not in.
+ * For a channel the owner cannot read the named group is never checked, so an
+ * unreadable channel and a deleted one give the same key (§11.3).
  */
 export function followKey(
   db: Db,
+  owner: string,
   target: Exclude<ChannelRefTarget, { kind: "invalid" }>,
 ): string | null {
   if (target.kind === "remote") return target.uri;
   if (target.channelId === null) return null;
   if (target.pathGroupId !== null) {
-    const row = getChannelRow(db, target.channelId);
+    const row = getReadableChannel(db, target.channelId, owner);
     if (row && row.groupId !== target.pathGroupId) return null;
   }
   return target.channelId;
+}
+
+/**
+ * The valid ref a STORED `channel` stands for, or `null` when it stands for
+ * none. A row stored before refs were checked (and not yet rewritten by
+ * migration 0046, which may defer or leave it) can be this provider's own
+ * URI, over `http:` too, a URI with a query or fragment, or one whose authority
+ * is not canonical: each stands for the object URI without those. A remote
+ * `http:` URI, one with userinfo and an unparsable one stand for nothing.
+ */
+function storedRef(domain: string, stored: string): string | null {
+  if (LOCAL_ID.test(stored)) return stored;
+  const m = /^(https?):\/\/([^/?#]+)([^?#]*)/.exec(stored);
+  if (!m || /[@\\]/.test(m[2] ?? "")) return null;
+  let url: URL;
+  try {
+    url = new URL(stored);
+  } catch {
+    return null;
+  }
+  const authority = canonicalAuthority(url.host);
+  if (m[1] === "http" && authority !== canonicalAuthority(domain)) return null;
+  return `https://${authority}${m[3] ?? ""}`;
+}
+
+/**
+ * The {@link followKey} of a stored row, or `null` when the row names no
+ * followable channel. Such a row is still listed, under its stored spelling,
+ * and unfollowed by it ({@link removeFollowStoredAs}).
+ */
+function storedKey(db: Db, domain: string, row: FollowRow): string | null {
+  const ref = storedRef(domain, row.channel);
+  if (ref === null) return null;
+  const target = classifyChannelRef(domain, ref);
+  return target.kind === "invalid" ? null : followKey(db, ownerActor(domain, row.owner), target);
 }
 
 /** The actor (`handle@domain`, §2.2) of local follow owner `owner`. */
@@ -152,40 +195,72 @@ export function deriveFollowGroupId(
   return row?.groupId ?? null;
 }
 
+/** One follow: the rows that share a key, and the spelling it is listed under. */
+interface FollowEntry {
+  /** The key; for a row that has none, the stored spelling. */
+  channel: string;
+  /** Whether `channel` names a followable channel (so a group can be derived). */
+  followable: boolean;
+  /** Oldest first, at least one. The first gives `createdAt` and `metadata`. */
+  rows: [FollowRow, ...FollowRow[]];
+}
+
 /**
- * Map a stored follow row to the canonical, schema-valid `Follow` (§7.6), with
- * its `groupId` derived from the channel ({@link deriveFollowGroupId}).
+ * `owner`'s follows, oldest first, with the rows of one key folded into one
+ * follow: a legacy spelling may be stored beside the canonical one.
  */
-export function rowToFollow(db: Db, domain: string, row: FollowRow): Follow {
-  const metadata = JSON.parse(row.metadata) as MetadataList;
-  const groupId = deriveFollowGroupId(db, domain, ownerActor(domain, row.owner), row.channel);
+function followEntries(db: Db, domain: string, owner: string): FollowEntry[] {
+  const rows = db.drizzle
+    .select()
+    .from(follows)
+    .where(eq(follows.owner, owner))
+    .orderBy(follows.createdAt)
+    .all();
+  const entries = new Map<string, FollowEntry>();
+  for (const row of rows) {
+    const key = storedKey(db, domain, row);
+    const channel = key ?? row.channel;
+    const entry = entries.get(channel);
+    if (entry) entry.rows.push(row);
+    else entries.set(channel, { channel, followable: key !== null, rows: [row] });
+  }
+  return [...entries.values()];
+}
+
+/**
+ * Map a follow to the canonical, schema-valid `Follow` (§7.6), with its
+ * `groupId` derived from the channel ({@link deriveFollowGroupId}).
+ */
+function entryToFollow(db: Db, domain: string, entry: FollowEntry): Follow {
+  const row = entry.rows[0];
+  const groupId = entry.followable
+    ? deriveFollowGroupId(db, domain, ownerActor(domain, row.owner), entry.channel)
+    : null;
   return FollowSchema.parse({
-    channel: row.channel,
+    channel: entry.channel,
     ...(groupId !== null ? { groupId } : {}),
     createdAt: rfc3339Timestamp(new Date(row.createdAt)),
-    metadata,
+    metadata: JSON.parse(row.metadata) as MetadataList,
   });
 }
 
-/** The raw follow row for (owner, stored channel key), or `null` if none. */
-function getFollowRow(db: Db, owner: string, key: string): FollowRow | null {
-  return (
-    db.drizzle
-      .select()
-      .from(follows)
-      .where(and(eq(follows.owner, owner), eq(follows.channel, key)))
-      .limit(1)
-      .all()[0] ?? null
-  );
+/** Delete every row of `entry`. */
+function removeEntry(db: Db, entry: FollowEntry): void {
+  const [{ owner }] = entry.rows;
+  const spellings = entry.rows.map((r) => r.channel);
+  db.drizzle
+    .delete(follows)
+    .where(and(eq(follows.owner, owner), inArray(follows.channel, spellings)))
+    .run();
 }
 
 /**
- * Start following the channel stored under `key` ({@link followKey}) for
- * `owner`. Idempotent on (owner, key): if the follow already exists the
- * existing row is returned unchanged (no duplicate, `createdAt` preserved).
+ * Start following the channel with `key` ({@link followKey}) for `owner`.
+ * Idempotent on (owner, key): if the follow already exists, in any stored
+ * spelling, it is returned unchanged (no duplicate, `createdAt` preserved).
  * Returns `{ follow, created }` so the HTTP layer can pick the 201 (new) vs 200
- * (existing) status (§7.6). `domain` is this provider's, for deriving the
- * `groupId`.
+ * (existing) status (§7.6). `domain` is this provider's, for classifying the
+ * stored refs and deriving the `groupId`.
  */
 export function addFollow(
   db: Db,
@@ -193,8 +268,8 @@ export function addFollow(
   owner: string,
   key: string,
 ): { follow: Follow; created: boolean } {
-  const existing = getFollowRow(db, owner, key);
-  if (existing) return { follow: rowToFollow(db, domain, existing), created: false };
+  const existing = followEntries(db, domain, owner).find((e) => e.followable && e.channel === key);
+  if (existing) return { follow: entryToFollow(db, domain, existing), created: false };
 
   const row: FollowRow = {
     owner,
@@ -203,31 +278,35 @@ export function addFollow(
     metadata: JSON.stringify([]),
   };
   db.drizzle.insert(follows).values(row).run();
-  return { follow: rowToFollow(db, domain, row), created: true };
+  const entry: FollowEntry = { channel: key, followable: true, rows: [row] };
+  return { follow: entryToFollow(db, domain, entry), created: true };
 }
 
 /**
- * Stop following the channel stored under `key` ({@link followKey}) for
- * `owner`. Returns true if a row was removed, false if there was nothing to
- * remove (the HTTP layer treats both as success, §7.6).
+ * Stop following the channel with `key` ({@link followKey}) for `owner`,
+ * removing every stored spelling of it. A no-op when it is not followed (the
+ * HTTP layer treats both as success, §7.6).
  */
-export function removeFollow(db: Db, owner: string, key: string): boolean {
-  const existing = getFollowRow(db, owner, key);
-  if (!existing) return false;
-  db.drizzle
-    .delete(follows)
-    .where(and(eq(follows.owner, owner), eq(follows.channel, key)))
-    .run();
+export function removeFollow(db: Db, domain: string, owner: string, key: string): void {
+  const entry = followEntries(db, domain, owner).find((e) => e.followable && e.channel === key);
+  if (entry) removeEntry(db, entry);
+}
+
+/**
+ * Stop the follow that has a row stored (or is listed) as exactly `ref`, and
+ * report whether there was one. `ref` need not be valid: this is how a legacy
+ * row whose spelling a follow would now be refused is unfollowed.
+ */
+export function removeFollowStoredAs(db: Db, domain: string, owner: string, ref: string): boolean {
+  const entry = followEntries(db, domain, owner).find(
+    (e) => e.channel === ref || e.rows.some((r) => r.channel === ref),
+  );
+  if (!entry) return false;
+  removeEntry(db, entry);
   return true;
 }
 
 /** All of `owner`'s follows, oldest-first, each `groupId` derived (§7.6). */
 export function listFollows(db: Db, domain: string, owner: string): Follow[] {
-  return db.drizzle
-    .select()
-    .from(follows)
-    .where(eq(follows.owner, owner))
-    .orderBy(follows.createdAt)
-    .all()
-    .map((row) => rowToFollow(db, domain, row));
+  return followEntries(db, domain, owner).map((entry) => entryToFollow(db, domain, entry));
 }

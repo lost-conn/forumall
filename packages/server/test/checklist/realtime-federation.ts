@@ -72,6 +72,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [
       "packages/server/test/follows.test.ts",
+      "packages/server/test/follows-legacy.test.ts",
       "packages/server/test/follows-migrations.test.ts",
       "packages/server/test/conformance.test.ts",
     ],

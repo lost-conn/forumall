@@ -130,7 +130,8 @@ export type NewPresenceRow = typeof presence.$inferInsert;
  *
  *  - `owner` is the LOCAL handle who follows.
  *  - `channel` is the channel reference (§2.4): a bare local `chn_…` id, or a
- *    URI for a remote channel (or the canonical local channel URI).
+ *    object URI for a remote channel. Rows from before refs were checked may
+ *    hold other spellings (`provider/follows.ts`).
  *  - `metadata` is a JSON `MetadataList`.
  *
  * No group is stored: the `Follow` `groupId` is derived from the channel each

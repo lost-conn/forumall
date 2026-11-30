@@ -6,16 +6,18 @@
  * Followed state is tracked in a small module-level cache (the set of followed
  * local channel ids), lazily hydrated once per session from `GET /api/me/follows`
  * so every toggle across the app reflects a consistent state without each control
- * re-fetching. Toggling calls `POST /api/me/follows {channel}` /
- * `DELETE /api/me/follows/{channelRef}` and flips the cache.
+ * re-fetching. Toggling calls `POST /api/me/follows {channel}`, or
+ * `DELETE /api/me/follows/{channelRef}` for every ref the provider lists for the
+ * channel (an old follow can be listed under another spelling than the id), and
+ * updates the cache.
  */
 import { type Component, Show, createSignal, onMount } from "solid-js";
-import { addFollow, fetchFollows, removeFollow } from "../../lib/feed-api.ts";
-import { localChannelId } from "../../lib/feed-api.ts";
+import { fetchFollows } from "../../lib/feed-api.ts";
+import { FollowedRefs } from "../../lib/followed-refs.ts";
 import { session, sessionClient } from "../../stores/session.ts";
 
 /** Session-scoped cache of followed LOCAL channel ids (hydrated once). */
-const followedIds = new Set<string>();
+const followed = new FollowedRefs();
 let hydrated = false;
 let hydrating: Promise<void> | null = null;
 
@@ -28,11 +30,7 @@ async function ensureHydrated(): Promise<void> {
     const host = session.host;
     if (!client || !host) return;
     try {
-      const follows = await fetchFollows(client);
-      for (const f of follows) {
-        const id = localChannelId(f.channel, host) ?? f.channel;
-        followedIds.add(id);
-      }
+      followed.addListed(await fetchFollows(client), host);
       hydrated = true;
     } catch {
       /* leave un-hydrated; the toggle still works optimistically */
@@ -44,19 +42,19 @@ async function ensureHydrated(): Promise<void> {
 
 /** Reset the follow cache (logout / session change). */
 export function resetFollowCache(): void {
-  followedIds.clear();
+  followed.clear();
   hydrated = false;
   hydrating = null;
 }
 
 export const FollowToggle: Component<{ channelId: string }> = (props) => {
-  const [following, setFollowing] = createSignal(followedIds.has(props.channelId));
+  const [following, setFollowing] = createSignal(followed.has(props.channelId));
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
   // Hydrate the shared cache once, then reflect this channel's followed state.
   onMount(() => {
-    void ensureHydrated().then(() => setFollowing(followedIds.has(props.channelId)));
+    void ensureHydrated().then(() => setFollowing(followed.has(props.channelId)));
   });
 
   const toggle = async (): Promise<void> => {
@@ -67,11 +65,9 @@ export const FollowToggle: Component<{ channelId: string }> = (props) => {
     const wantFollow = !following();
     try {
       if (wantFollow) {
-        await addFollow(client, props.channelId);
-        followedIds.add(props.channelId);
+        await followed.follow(client, props.channelId);
       } else {
-        await removeFollow(client, props.channelId);
-        followedIds.delete(props.channelId);
+        await followed.unfollow(client, props.channelId);
       }
       setFollowing(wantFollow);
     } catch (err) {
