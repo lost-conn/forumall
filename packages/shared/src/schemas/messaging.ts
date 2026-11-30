@@ -296,12 +296,12 @@ export const DmConversationsResponseSchema = z
 export type DmConversationsResponse = z.infer<typeof DmConversationsResponseSchema>;
 
 /**
- * A DM send as the receiving provider parses it before the duplicate lookup
- * (§7.4): {@link DmMessageCreateRequestSchema} with any `reference.type`. A
- * retry gets the existing message whatever its type, so the provider checks the
- * type afterwards, for a new message only.
+ * POST /api/federation/dms/{dmId}/messages body (`dm-message-create-request`): a
+ * new DM's `reference` is always a reply (§7.4 "Replies"). The receiving provider
+ * checks only `clientMessageId` and `to` before the duplicate lookup, and the
+ * rest for a new message only (§7.1, §7.4).
  */
-export const DmMessageCreateBodySchema = z
+export const DmMessageCreateRequestSchema = z
   .object({
     clientMessageId: z.string().min(1),
     /**
@@ -313,18 +313,9 @@ export const DmMessageCreateBodySchema = z
     content: ContentSchema,
     attachments: z.array(AttachmentSchema).optional(),
     mentions: MentionsSchema.optional(),
-    reference: MessageReferenceSchema.optional(),
+    reference: MessageReferenceSchema.extend({ type: z.literal("reply") }).optional(),
   })
   .passthrough();
-export type DmMessageCreateBody = z.infer<typeof DmMessageCreateBodySchema>;
-
-/**
- * POST /api/federation/dms/{dmId}/messages body (`dm-message-create-request`): a
- * new DM's `reference` is always a reply (§7.4 "Replies").
- */
-export const DmMessageCreateRequestSchema = DmMessageCreateBodySchema.extend({
-  reference: MessageReferenceSchema.extend({ type: z.literal("reply") }).optional(),
-});
 export type DmMessageCreateRequest = z.infer<typeof DmMessageCreateRequestSchema>;
 
 /**
