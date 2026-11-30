@@ -9,6 +9,7 @@ import {
   ReactionSchema,
   canonicalAuthority,
   deriveDmId,
+  previewText,
 } from "@forumall/shared";
 import { type Context, Hono } from "hono";
 import type { Config } from "../config.ts";
@@ -22,7 +23,7 @@ import {
   upsertDmPointer,
 } from "../provider/dms.ts";
 import { getUserRow } from "../provider/guests.ts";
-import { previewText, sendPushToRecipient } from "../provider/push-send.ts";
+import { sendPushToRecipient } from "../provider/push-send.ts";
 import { assertCanonicalActorField } from "./canonical-fields.ts";
 import {
   applyDmDelete,

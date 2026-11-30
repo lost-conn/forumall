@@ -7,6 +7,8 @@
  */
 import { z } from "zod";
 
+import { PUSH_BODY_MAX_CODE_POINTS, hasAtMostCodePoints } from "../push-preview.ts";
+
 /**
  * A browser `PushSubscription`'s server-relevant fields: the push service
  * `endpoint` URL and the two base64url key materials (`p256dh` + `auth`) the
@@ -54,7 +56,10 @@ export type PushPublicKeyResponse = z.infer<typeof PushPublicKeyResponseSchema>;
 export const PushPayloadSchema = z
   .object({
     title: z.string(),
-    body: z.string(),
+    /** The message preview, limited in code points (`z.max()` counts code units). */
+    body: z.string().refine((body) => hasAtMostCodePoints(body, PUSH_BODY_MAX_CODE_POINTS), {
+      message: `must be at most ${PUSH_BODY_MAX_CODE_POINTS} Unicode code points`,
+    }),
     tag: z.string(),
     data: z
       .object({
