@@ -1,7 +1,9 @@
 /**
  * Media store helpers (spec §5.8): id minting, content hashing, best-effort
  * image dimension parsing, the uploader's `width` / `height` / `durationMs`
- * hint parts, and the `media` row ↔ hosted `Attachment` mapping.
+ * hint parts, whether an upload is local (its *target*), and the `media` row ↔
+ * hosted `Attachment` mapping (thumbnail included). Reading and storing an
+ * upload is `media-upload.ts`; its `mime` is `media-type.ts`.
  *
  * The HTTP layer (`http/media.ts`) owns request parsing, signing, and the
  * storage-backend call; this module is the pure-ish provider logic so it can be
@@ -14,6 +16,7 @@ import { eq } from "drizzle-orm";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import { type MediaRow, media } from "../db/schema.ts";
+import { type FormPart, singlePart, textValue } from "./multipart.ts";
 
 /** `id` prefix per the §5.8 wire examples (`att_…`). */
 const MEDIA_ID_PREFIX = "att_";
@@ -176,14 +179,14 @@ const NON_NEGATIVE_DECIMAL = /^[0-9]+$/;
  * exactly and is refused the same way.
  */
 export function parseUploaderHints(
-  form: FormData,
+  form: readonly FormPart[],
 ): { readonly hints: UploaderHints } | { readonly error: string } {
   const hints: { width?: number; height?: number; durationMs?: number } = {};
   for (const name of HINT_PARTS) {
-    const values = form.getAll(name);
-    if (values.length === 0) continue;
-    const [value] = values;
-    if (values.length > 1 || typeof value !== "string" || !NON_NEGATIVE_DECIMAL.test(value)) {
+    const part = singlePart(form, name);
+    if (!("error" in part) && part.value === undefined) continue;
+    const value = "error" in part || part.value === undefined ? null : textValue(part.value);
+    if (value === null || !NON_NEGATIVE_DECIMAL.test(value)) {
       return { error: `\`${name}\` must be a single non-negative decimal integer` };
     }
     const n = Number(value);
@@ -232,6 +235,10 @@ export interface StoreMediaInput {
   readonly durationMs?: number | undefined;
   /** Owning actor (`handle@domain`). */
   readonly owner: string;
+  /** Canonical authority of a remote target (§5.8); `null`/absent = local upload. */
+  readonly target?: string | null | undefined;
+  /** The `media` row of this upload's `thumbnail` part, if any. */
+  readonly thumbnailId?: string | null | undefined;
 }
 
 /** Insert a `media` row for an already-stored blob. */
@@ -246,6 +253,8 @@ export function insertMediaRow(db: Db, input: StoreMediaInput): MediaRow {
     height: input.height ?? null,
     durationMs: input.durationMs ?? null,
     owner: input.owner,
+    target: input.target ?? null,
+    thumbnailId: input.thumbnailId ?? null,
     createdAt: Date.now(),
   };
   db.drizzle.insert(media).values(row).run();
@@ -272,9 +281,18 @@ export function getMediaRow(db: Db, id: string): MediaRow | null {
   return db.drizzle.select().from(media).where(eq(media.id, id)).limit(1).all()[0] ?? null;
 }
 
-/** Map a stored `media` row to the hosted, schema-valid `Attachment` (§5.8). */
-export function rowToAttachment(config: Config, row: MediaRow): Attachment {
-  return AttachmentSchema.parse({
+/**
+ * Whether `row` is a **local** upload (§5.8 *Target*): its target is this
+ * provider. Only a local upload may appear in a message this provider holds
+ * or in a profile it hosts.
+ */
+export function isLocalUpload(row: MediaRow): boolean {
+  return row.target === null;
+}
+
+/** The fields of the hosted `Attachment` for `row`, without its thumbnail. */
+function attachmentFields(config: Config, row: MediaRow) {
+  return {
     id: row.id,
     mime: row.mime,
     url: mediaUrl(config, row.id),
@@ -284,5 +302,30 @@ export function rowToAttachment(config: Config, row: MediaRow): Attachment {
     ...(row.width != null ? { width: row.width } : {}),
     ...(row.height != null ? { height: row.height } : {}),
     ...(row.durationMs != null ? { durationMs: row.durationMs } : {}),
+  };
+}
+
+/**
+ * Map a stored `media` row to the hosted, schema-valid `Attachment` (§5.8),
+ * with `thumbnail` (the row its `thumbnailId` names) as its thumbnail. The
+ * caller passes the thumbnail row; {@link hostedAttachment} looks it up.
+ */
+export function rowToAttachment(
+  config: Config,
+  row: MediaRow,
+  thumbnail: MediaRow | null = null,
+): Attachment {
+  return AttachmentSchema.parse({
+    ...attachmentFields(config, row),
+    ...(thumbnail !== null ? { thumbnail: attachmentFields(config, thumbnail) } : {}),
   });
+}
+
+/**
+ * The hosted `Attachment` for `row`, thumbnail included: the provider's own
+ * record, as its upload response returned it and as a message stores it.
+ */
+export function hostedAttachment(db: Db, config: Config, row: MediaRow): Attachment {
+  const thumbnail = row.thumbnailId !== null ? getMediaRow(db, row.thumbnailId) : null;
+  return rowToAttachment(config, row, thumbnail);
 }
