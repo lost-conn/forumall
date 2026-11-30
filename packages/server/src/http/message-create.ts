@@ -19,7 +19,8 @@
  *     attachments, tags, mentions, article fields, metadata), the §5.8
  *     attachment checks, canonical `mentions`, an article `cover` naming one of
  *     its attachments (`http/message-fields.ts`), a `reference` that is a reply
- *     to a message in this channel → 400; then `replyOnlyTo` → 403. The article
+ *     to a message in this channel, whose `provider` (if any) is a canonical
+ *     authority naming this provider (§7.2) → 400; then `replyOnlyTo` → 403. The article
  *     fields of any other type are ignored (§5.3).
  */
 import {
@@ -27,6 +28,7 @@ import {
   MessageCreateRequestSchema,
   MessageKindSchema,
   WsMessageCreatedSchema,
+  canonicalAuthority,
 } from "@forumall/shared";
 import { z } from "zod";
 
@@ -123,7 +125,13 @@ export function createChannelMessage(
   const checked = checkCreateFields(db, config, author, type, body);
   if (checked.error) return { kind: "rejected", error: checked.error };
   const { fields } = checked;
-  const replyError = authorizeReplyTarget(db, channelId, access.grant, body.reference);
+  const replyError = authorizeReplyTarget(
+    db,
+    channelId,
+    access.grant,
+    body.reference,
+    canonicalAuthority(config.domain),
+  );
   if (replyError) return { kind: "rejected", error: replyError };
 
   let record: MessageRecord;

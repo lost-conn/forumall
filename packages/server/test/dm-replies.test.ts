@@ -1,0 +1,256 @@
+/**
+ * §7.4 "Replies" in DMs. Each DM lives only in its recipient's inbox, so a reply
+ * and its parent are often held by different providers, and the parent is
+ * (`reference.provider`, `reference.id`) (§7.2). The provider receiving a reply:
+ *
+ *  - with `provider` absent or naming itself, checks that `reference.id` is a
+ *    message of the same conversation it holds (either local inbox, a
+ *    tombstone included) — `400` otherwise;
+ *  - with another `provider`, checks that it is the home provider of one of
+ *    the two participants (`400` otherwise), and not that the parent exists;
+ *  - rejects a non-canonical `provider` (§2.2) with `400`.
+ *
+ * The reply listing `GET /api/dms/{dmId}/messages/{messageId}/replies` takes an
+ * optional canonical `provider` (default and own authority: the queried
+ * provider) and lists the replies it holds to (`provider`, `{messageId}`) — not
+ * every reply whose `reference.id` is `{messageId}`. A non-canonical `provider`
+ * is `400`; a non-participant gets `404` before that.
+ */
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Message, MessagesPageSchema, deriveDmId } from "@forumall/shared";
+
+import { type FedUser, registerOn, signedTo } from "./helpers/federation-users.ts";
+import { type Federation, type Provider, startFederation } from "./helpers/two-provider.ts";
+
+let tmp: string;
+beforeAll(() => {
+  tmp = mkdtempSync(join(tmpdir(), "forumall-dm-replies-"));
+});
+
+const open: Federation[] = [];
+afterEach(() => {
+  for (const f of open.splice(0)) f.stop();
+  rmSync(tmp, { recursive: true, force: true });
+  tmp = mkdtempSync(join(tmpdir(), "forumall-dm-replies-"));
+});
+
+function boot(): Federation {
+  const fed = startFederation(tmp);
+  open.push(fed);
+  return fed;
+}
+
+type Reference = { type: string; id: string; provider?: string };
+
+/** Deliver a DM from `from` to `to` on `to`'s home provider `p` (§7.4). */
+function sendDm(
+  p: Provider,
+  from: FedUser,
+  to: FedUser,
+  clientMessageId: string,
+  reference?: Reference,
+): Promise<Response> {
+  return signedTo(
+    p,
+    from,
+    "POST",
+    `/api/federation/dms/${deriveDmId(from.actor, to.actor)}/messages`,
+    {
+      clientMessageId,
+      to: to.actor,
+      content: { mime: "text/plain", text: clientMessageId },
+      ...(reference !== undefined ? { reference } : {}),
+    },
+  );
+}
+
+/** Deliver a DM that must be accepted; returns the stored message. */
+async function sent(
+  p: Provider,
+  from: FedUser,
+  to: FedUser,
+  clientMessageId: string,
+  reference?: Reference,
+): Promise<Message> {
+  const res = await sendDm(p, from, to, clientMessageId, reference);
+  expect(res.status).toBe(201);
+  return (await res.json()) as Message;
+}
+
+/** Status and `errorCode` of a refused request. */
+async function refusal(res: Response): Promise<{ status: number; errorCode: string }> {
+  return { status: res.status, errorCode: ((await res.json()) as { errorCode: string }).errorCode };
+}
+
+const badRequest = { status: 400, errorCode: "bad_request" };
+
+/** The reply listing on `p` as `viewer`; `query` is appended verbatim. */
+function listReplies(
+  p: Provider,
+  viewer: FedUser,
+  dmId: string,
+  messageId: string,
+  query = "",
+): Promise<Response> {
+  return signedTo(p, viewer, "GET", `/api/dms/${dmId}/messages/${messageId}/replies${query}`);
+}
+
+async function replyIds(res: Response): Promise<string[]> {
+  expect(res.status).toBe(200);
+  return MessagesPageSchema.parse(await res.json()).items.map((m) => m.id);
+}
+
+describe("DM reply checks at the receiving provider (§7.4)", () => {
+  test("a parent this provider holds: either inbox of the conversation, a tombstone, or provider naming itself", async () => {
+    const { a } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(a, "bob");
+
+    const toBob = await sent(a, alice, bob, "to-bob"); // in bob's inbox
+    const toAlice = await sent(a, bob, alice, "to-alice"); // in alice's inbox
+    // alice replies to bob's message: the parent is in alice's own inbox here.
+    const r1 = await sent(a, alice, bob, "r1", { type: "reply", id: toAlice.id });
+    expect(r1.reference).toEqual({ type: "reply", id: toAlice.id });
+    // ...and to her own message, held in bob's inbox, naming this provider.
+    const r2 = await sent(a, alice, bob, "r2", { type: "reply", id: toBob.id, provider: a.domain });
+    expect(r2.reference).toEqual({ type: "reply", id: toBob.id, provider: a.domain });
+
+    // A tombstoned parent keeps its id, so a reply to it is accepted.
+    const del = await signedTo(
+      a,
+      alice,
+      "DELETE",
+      `/api/dms/${deriveDmId(alice.actor, bob.actor)}/messages/${toBob.id}`,
+    );
+    expect(del.status).toBe(204);
+    await sent(a, bob, alice, "r3", { type: "reply", id: toBob.id });
+  });
+
+  test("a parent the provider does not hold in this conversation is a 400, nothing stored", async () => {
+    const { a } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(a, "bob");
+    const carol = await registerOn(a, "carol");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+
+    await sent(a, alice, bob, "first");
+    const elsewhere = await sent(a, alice, carol, "other-conversation");
+
+    expect(
+      await refusal(await sendDm(a, alice, bob, "x1", { type: "reply", id: "msg_missing" })),
+    ).toEqual(badRequest);
+    // A message of another conversation is not a parent here.
+    expect(
+      await refusal(await sendDm(a, alice, bob, "x2", { type: "reply", id: elsewhere.id })),
+    ).toEqual(badRequest);
+    // Naming this provider is the same as absent: the parent is still checked.
+    expect(
+      await refusal(
+        await sendDm(a, alice, bob, "x3", { type: "reply", id: "msg_missing", provider: a.domain }),
+      ),
+    ).toEqual(badRequest);
+
+    const history = await signedTo(a, bob, "GET", `/api/dms/${dmId}/messages`);
+    const stored = MessagesPageSchema.parse(await history.json()).items.map(
+      (m) => m.clientMessageId,
+    );
+    expect(stored).toEqual(["first"]);
+  });
+
+  test("another provider must be a participant's home provider; it is not asked whether the parent exists", async () => {
+    const { a, b } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(b, "bob");
+
+    // alice replies to a message bob sent her, which her own provider a holds.
+    const reply = await sent(b, alice, bob, "reply", {
+      type: "reply",
+      id: "msg_held_on_a",
+      provider: a.domain,
+    });
+    expect(reply.reference).toEqual({ type: "reply", id: "msg_held_on_a", provider: a.domain });
+
+    // Neither participant's home provider: refused.
+    expect(
+      await refusal(
+        await sendDm(b, alice, bob, "x1", { type: "reply", id: "msg_1", provider: "c.test" }),
+      ),
+    ).toEqual(badRequest);
+  });
+
+  test("a non-canonical provider is a 400 (§2.2)", async () => {
+    const { a, b } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(b, "bob");
+
+    for (const provider of [
+      `${a.domain}.`,
+      `${a.domain}:443`,
+      a.domain.toUpperCase(),
+      "a.test/x",
+    ]) {
+      expect(
+        await refusal(
+          await sendDm(b, alice, bob, `x-${provider}`, { type: "reply", id: "msg_1", provider }),
+        ),
+      ).toEqual(badRequest);
+    }
+  });
+});
+
+describe("DM reply listing with its provider parameter (§7.4)", () => {
+  test("lists the replies held here to (provider, messageId), not every reply with that id", async () => {
+    const { a, b } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+
+    // On b (bob's inbox): a message alice sent, then two replies from alice —
+    // one to that message (held on b), one to a message of bob's that a holds,
+    // given the same local id.
+    const parentOnB = await sent(b, alice, bob, "parent");
+    const toLocal = await sent(b, alice, bob, "to-local", { type: "reply", id: parentOnB.id });
+    const toRemote = await sent(b, alice, bob, "to-remote", {
+      type: "reply",
+      id: parentOnB.id,
+      provider: a.domain,
+    });
+
+    // No provider, or b's own authority: the parent b holds.
+    expect(await replyIds(await listReplies(b, bob, dmId, parentOnB.id))).toEqual([toLocal.id]);
+    expect(
+      await replyIds(await listReplies(b, bob, dmId, parentOnB.id, `?provider=${b.domain}`)),
+    ).toEqual([toLocal.id]);
+    // provider=a: the parent a holds under that id — for either participant.
+    for (const viewer of [bob, alice]) {
+      expect(
+        await replyIds(await listReplies(b, viewer, dmId, parentOnB.id, `?provider=${a.domain}`)),
+      ).toEqual([toRemote.id]);
+    }
+  });
+
+  test("a non-canonical provider is a 400; a non-participant is a 404 first", async () => {
+    const { a } = boot();
+    const alice = await registerOn(a, "alice");
+    const bob = await registerOn(a, "bob");
+    const carol = await registerOn(a, "carol");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    const parent = await sent(a, alice, bob, "parent");
+
+    for (const provider of [`${a.domain}.`, "B.TEST", "", "x@b.test"]) {
+      const query = `?provider=${encodeURIComponent(provider)}`;
+      expect(await refusal(await listReplies(a, bob, dmId, parent.id, query))).toEqual(badRequest);
+    }
+    const stranger = await listReplies(
+      a,
+      carol,
+      dmId,
+      parent.id,
+      `?provider=${encodeURIComponent("B.TEST")}`,
+    );
+    expect(stranger.status).toBe(404);
+  });
+});

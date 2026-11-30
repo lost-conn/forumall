@@ -286,19 +286,31 @@ export interface DmReplyPage {
 }
 
 /**
- * List one page of the replies to `parentMessageId` within the `viewer`'s full
- * conversation view for `dmId` (§7.2), mirroring channel {@link listReplies}: the
- * DM messages whose `reference.id` is `parentMessageId` and `reference.type` is
- * `reply`, over the same `seq` cursor space, scoped to the same union as
- * {@link listDmMessages} (sent ∪, when local, received). `direction` defaults to
- * `backward` (newest reply first), as §7.2 paging does. Reactions are embedded
- * onto each reply.
+ * The parent of a DM reply listing (§7.4): the message `id` held by the provider
+ * whose canonical authority is `provider` — this provider's own, or another.
+ */
+export interface DmReplyParent {
+  readonly provider: string;
+  readonly id: string;
+}
+
+/**
+ * List one page of the replies this provider holds to `parent` within the
+ * `viewer`'s full conversation view for `dmId` (§7.4), mirroring channel
+ * {@link listReplies}: the DM messages whose `reference.type` is `reply` and
+ * whose parent (`reference.provider`, `reference.id`) is `parent` — a stored
+ * reference with no `provider`, or with `ownAuthority` (this provider's
+ * canonical authority), names a parent held here (§7.2). Over the same `seq`
+ * cursor space, scoped to the same union as {@link listDmMessages} (sent ∪,
+ * when local, received). `direction` defaults to `backward` (newest reply
+ * first), as §7.2 paging does. Reactions are embedded onto each reply.
  * Authorization (participation) is the caller's responsibility.
  */
 export function listDmReplies(
   db: Db,
   dmId: string,
-  parentMessageId: string,
+  parent: DmReplyParent,
+  ownAuthority: string,
   viewer: DmViewer,
   opts: ListDmMessagesOptions = {},
 ): DmReplyPage {
@@ -311,12 +323,18 @@ export function listDmReplies(
 
   // Replies: same dm, whose JSON reference is a reply to the parent, scoped to
   // the viewer's sent ∪ (local ? received) union — matching listDmMessages.
+  const referenceProvider = sql`json_extract(${dmMessages.reference}, '$.provider')`;
+  const sameParentProvider =
+    parent.provider === ownAuthority
+      ? sql`(${referenceProvider} IS NULL OR ${referenceProvider} = ${ownAuthority})`
+      : sql`${referenceProvider} = ${parent.provider}`;
   const scope = and(
     eq(dmMessages.dmId, dmId),
     viewer.localHandle !== undefined
       ? or(eq(dmMessages.author, viewer.actor), eq(dmMessages.owner, viewer.localHandle))
       : eq(dmMessages.author, viewer.actor),
-    sql`json_valid(${dmMessages.reference}) AND json_extract(${dmMessages.reference}, '$.type') = 'reply' AND json_extract(${dmMessages.reference}, '$.id') = ${parentMessageId}`,
+    sql`json_valid(${dmMessages.reference}) AND json_extract(${dmMessages.reference}, '$.type') = 'reply' AND json_extract(${dmMessages.reference}, '$.id') = ${parent.id}`,
+    sameParentProvider,
   );
   const where =
     after != null

@@ -61,6 +61,12 @@ describe("MessageCreateRequestSchema (§7.1 MessageCreate)", () => {
     });
     expect(full.type).toBe("article");
     expect((full as Record<string, unknown>).futureField).toBe(true);
+    // A reference may name the provider holding its parent (§7.2).
+    const reply = MessageCreateRequestSchema.parse({
+      content,
+      reference: { type: "reply", id: "msg_0", provider: "b.com:8443" },
+    });
+    expect(reply.reference?.provider).toBe("b.com:8443");
   });
 
   test("rejects a body that does not match the schema", () => {
@@ -73,6 +79,11 @@ describe("MessageCreateRequestSchema (§7.1 MessageCreate)", () => {
       { content, attachments: [{ id: "att_1", mime: "image/png" }] },
       { content, attachments: [{ ...attachment, url: "http://cdn.a.com/x.png" }] },
       { content, reference: { type: "reply" } },
+      // `reference.id` is a LocalId; `reference.provider` a ProviderAuthority.
+      { content, reference: { type: "reply", id: "msg/0" } },
+      { content, reference: { type: "reply", id: "msg_0", provider: "A.COM" } },
+      { content, reference: { type: "reply", id: "msg_0", provider: "https://a.com" } },
+      { content, reference: { type: "reply", id: "msg_0", provider: 7 } },
       { content, tags: ["#ok", 7] },
       { content, metadata: [{ schema: "x" }] },
     ];

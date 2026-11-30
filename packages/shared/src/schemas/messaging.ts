@@ -12,6 +12,7 @@ import {
   MetadataListSchema,
   MimeTypeSchema,
   OpaqueCursorSchema,
+  ProviderAuthoritySchema,
   Rfc3339DateTimeSchema,
   UserRefSchema,
 } from "./common.ts";
@@ -33,11 +34,20 @@ export const ContentSchema = z
   .passthrough();
 export type Content = z.infer<typeof ContentSchema>;
 
-/** Typed reference to another object, e.g. a reply (`MessageReference`). */
+/**
+ * A link to another message (`MessageReference`, §5.3): a reply's parent
+ * (§7.2) or a reaction's target. The referenced message is identified by
+ * (`provider`, `id`): `provider` is the canonical authority (§2.2) of the
+ * provider holding it, absent meaning the provider holding the message (or
+ * reaction) that carries the reference, and a value equal to that provider's
+ * own authority means exactly the same as absent. Only a DM reply can name
+ * another provider (§7.2, §7.4).
+ */
 export const MessageReferenceSchema = z
   .object({
     type: z.string().min(1),
-    id: z.string().min(1),
+    id: LocalIdSchema,
+    provider: ProviderAuthoritySchema.optional(),
   })
   .passthrough();
 export type MessageReference = z.infer<typeof MessageReferenceSchema>;

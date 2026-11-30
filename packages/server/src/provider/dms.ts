@@ -138,6 +138,22 @@ export function getDmMessageRow(
 }
 
 /**
+ * Does this provider hold a message `messageId` of conversation `dmId`, in any
+ * local participant's inbox (a tombstone included)? Both inboxes of a
+ * conversation between two local users are held here.
+ */
+export function holdsDmMessage(db: Db, dmId: string, messageId: string): boolean {
+  return (
+    db.drizzle
+      .select({ id: dmMessages.id })
+      .from(dmMessages)
+      .where(and(eq(dmMessages.dmId, dmId), eq(dmMessages.id, messageId)))
+      .limit(1)
+      .all().length > 0
+  );
+}
+
+/**
  * Look up an existing inbox message by its idempotency key (§7.1):
  * `(owner, dmId, author, clientMessageId)`. Returns the stored record for the
  * prior delivery, or `null`. Backed by the partial unique index.

@@ -29,6 +29,19 @@ export const LocalIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, {
 export type LocalId = z.infer<typeof LocalIdSchema>;
 
 /**
+ * A provider's canonical authority (`ProviderAuthority`, §2.2): the host,
+ * lowercased, with `:port` only if non-default, no trailing dot, IDNs in their
+ * `xn--` form — the domain part of an actor. The pattern is the ofscp one,
+ * which is looser than the rule (e.g. it admits `a.test.` or `:443`);
+ * receivers that must reject non-canonical spellings also check
+ * `isCanonicalAuthority`.
+ */
+export const ProviderAuthoritySchema = z.string().regex(/^[a-z0-9.-]+(:[0-9]{1,5})?$/, {
+  message: "must be a provider authority host[:port] (OFSCP §2.2)",
+});
+export type ProviderAuthority = z.infer<typeof ProviderAuthoritySchema>;
+
+/**
  * RFC 3339 / ISO-8601 timestamp with timezone (`Rfc3339DateTime`). The JSON
  * Schema only tags `format: date-time` (advisory in draft 2020-12); we keep it
  * a plain string so valid samples never fail on formatting nuances.

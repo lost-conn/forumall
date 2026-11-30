@@ -20,6 +20,7 @@ import {
   type AuthBootstrapResponse,
   type Channel,
   type Group,
+  canonicalAuthority,
   generateKeyPair,
   sign,
 } from "@forumall/shared";
@@ -261,16 +262,28 @@ describe("per-channel permissions (§5.2.1)", () => {
     const grant = access.grant as PostGrant;
 
     // Step 5: replying to a memo is allowed; to a non-memo is denied by replyOnlyTo.
-    const target = (id: string, type = "reply") =>
-      authorizeReplyTarget(db, channel.id, grant, { type, id })?.code ?? null;
+    const own = canonicalAuthority(config.domain);
+    const target = (id: string, type = "reply", provider?: string) =>
+      authorizeReplyTarget(
+        db,
+        channel.id,
+        grant,
+        { type, id, ...(provider !== undefined ? { provider } : {}) },
+        own,
+      )?.code ?? null;
     expect(target(memo.message.id)).toBeNull();
     expect(target(chat.message.id)).toBe("forbidden");
     // A reply to a nonexistent message is a 400 (bad target), not a 403.
     expect(target("msg_nope")).toBe("bad_request");
     // A reference that is not a reply is a 400 (§7.1).
     expect(target(memo.message.id, "quote")).toBe("bad_request");
+    // `provider` naming this provider is the same as absent; any other
+    // provider, or a non-canonical spelling, is a 400 before the parent (§7.2).
+    expect(target(memo.message.id, "reply", own)).toBeNull();
+    expect(target(memo.message.id, "reply", "elsewhere.test")).toBe("bad_request");
+    expect(target(memo.message.id, "reply", `${own}.`)).toBe("bad_request");
     // No reference: nothing to check.
-    expect(authorizeReplyTarget(db, channel.id, grant, undefined)).toBeNull();
+    expect(authorizeReplyTarget(db, channel.id, grant, undefined, own)).toBeNull();
   });
 
   test("view override restricts read access, overriding tier", async () => {

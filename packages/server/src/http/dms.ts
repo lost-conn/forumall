@@ -41,6 +41,7 @@ import { Hono } from "hono";
 import { listDmMessages } from "../provider/dm-history.ts";
 import { listDmReplies, withDmReactions } from "../provider/dm-reactions.ts";
 import { type DmViewer, isDmThreadParticipant } from "../provider/dms.ts";
+import { resolveHoldingProvider } from "../provider/reference-provider.ts";
 import { registerDmEditRoutes } from "./dm-edit-routes.ts";
 import { registerDmReactionRoutes } from "./dm-reaction-routes.ts";
 import { dmViewerOf, pageQuery, requireParam } from "./dm-request.ts";
@@ -90,9 +91,13 @@ export function createDmsRouter() {
     );
   });
 
-  // -- GET /{dmId}/messages/{messageId}/replies (§7.2 — signed) -----------
-  // Paged list of the replies to a DM message within the caller's inbox. Same
-  // participant-only gate + `messages-page` shape as the history read.
+  // -- GET /{dmId}/messages/{messageId}/replies?provider=… (§7.4 — signed) --
+  // Paged list of the replies this provider holds to the parent (`provider`,
+  // {messageId}) in the caller's conversation view. `provider` defaults to this
+  // provider; a non-canonical one is a 400 (§2.2), and this provider's own
+  // authority means the same as absent. Same participant-only gate (checked
+  // first, so a non-participant learns nothing) + `messages-page` shape as the
+  // history read.
   router.get("/:dmId/messages/:messageId/replies", signed, (c) => {
     const { config, db } = c.var;
     const actor = c.var.actor;
@@ -100,13 +105,24 @@ export function createDmsRouter() {
     const dmId = requireParam(c, "dmId");
     const messageId = requireParam(c, "messageId");
     const viewer: DmViewer = dmViewerOf(actor);
+    const authority = canonicalAuthority(config.domain);
 
-    if (!isDmThreadParticipant(db, dmId, viewer, canonicalAuthority(config.domain))) {
+    if (!isDmThreadParticipant(db, dmId, viewer, authority)) {
       throw AppError.notFound({ detail: "no such conversation" });
     }
 
+    const holder = resolveHoldingProvider(c.req.query("provider"), authority);
+    if (holder.kind === "non_canonical") {
+      throw AppError.badRequest({
+        detail: "`provider` must be a canonical provider authority (OFSCP §2.2)",
+      });
+    }
+    const parent = {
+      provider: holder.kind === "other" ? holder.authority : authority,
+      id: messageId,
+    };
     const { cursor, direction, limit } = pageQuery(c);
-    const page = listDmReplies(db, dmId, messageId, viewer, {
+    const page = listDmReplies(db, dmId, parent, authority, viewer, {
       cursor,
       direction,
       ...(limit !== undefined ? { limit } : {}),
