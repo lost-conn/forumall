@@ -62,13 +62,13 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 23 | Full `Message` in `message.created`/`updated`, `dm.message` | covered | — | — |
 | 24 | Message edit and tombstone delete (§7.1) | behaviour | Edit/delete never check read access first: an author who lost access can still edit; a non-reader gets `403`, not `404`. "Edits never notify" untested. | U3 (behaviour), U9 (tests) |
 | 25 | Bodies, article fields, `mentions` (§5.3, §10.1) | behaviour | Notifications parse the text and ignore `mentions` (known gap). No server test of `text/markdown` per message type. | U9 |
-| 26 | `POST /api/media`: `target`, metadata, `thumbnail` (§5.8) | behaviour | `target` part ignored and not stored (known gap); `thumbnail` part ignored. `mime` taken from the declared part type: spec question 5. | U6 |
+| 26 | `POST /api/media`: `target`, metadata, `thumbnail` (§5.8) | covered | Met (U6): `target` recorded canonical (`400` for a bad authority), `thumbnail` part stored as its own upload, `mime` guarded per spec answer 5 (declared part type; an inline type only when a structural check of the bytes confirms it, else `application/octet-stream`). | — |
 | 27 | Capability URLs (§5.8) | tests only | Entropy, unlisted, CORS on the media GET untested. | U5 |
-| 28 | Attachment checks in a stored message (§5.8) | behaviour | "Is a local upload" not checked (no `target`, known gap "hosted-attachment checks"); an `http` `thumbnail.url` from a remote author untested. | U6 |
+| 28 | Attachment checks in a stored message (§5.8) | covered | Met (U6): a hosted attachment must be a local upload and is stored with the provider's own thumbnail record; a remote author's non-`https` `thumbnail.url` is rejected (tested across two providers). | — |
 | 29 | `Content-Disposition` / CSP `sandbox` / `nosniff` | behaviour | `GET /api/media/{id}` sends none of them. | U5 |
-| 30 | Remote uploads stable; short-lived URLs only for local; 24 h pending | behaviour | No remote uploads (no `target`), no lifecycle; met only because nothing is ever removed. | U6, U7 |
+| 30 | Remote uploads stable; short-lived URLs only for local; 24 h pending | partial | Stable `url`, no `expiresAt` met and tested (U6). The removal clauses (remote uploads never unreferenced, 24 h pending window) are untestable until U7 adds removal; U7 must skip remote uploads. | U7 |
 | 31 | `/api/me/groups` + `groups.updated` (§5.7) | behaviour | Not implemented (known gap). | U8 |
-| 32 | `PATCH /api/me/profile` avatar rules (§6.3) | partial | Remote-upload avatar not rejected (needs `target`); the `UserProfile` response and `updatedAt` untested. | U6 |
+| 32 | `PATCH /api/me/profile` avatar rules (§6.3) | covered | Met (U6): a remote-upload avatar is `400`; the response is a schema-valid `UserProfile` with an advanced `updatedAt` (tested). | — |
 | 33 | Users' profile/presence/groups visibility (§6.1–§6.5) | behaviour | Routes require a signature, so anonymous viewers get `401`; `…/groups` lists every membership with no tier filter; `requireParam` decodes twice, so `%25` → `500`; uniform `404` bodies untested. | U4 |
 | 34 | `PUT /api/me/presence`, `PUT /api/me/privacy` | behaviour | Related: privacy lists accept a user URI and convert it (`UserRefSchema`); the ofscp schema takes canonical actors only (known gap). | U4 |
 | 35 | Direct messages (§7.4) | behaviour | A remote participant can't subscribe to a `dmId` (known gap), so no `dm.*` delivery or resume for it. Non-participant subscribe → `not_found`, non-participant read → `404` where the spec says `forbidden`/`403` (spec question 8). Untested: `dm.conversation`, non-local `to`, `with` = caller, remote `PUT /api/me/dms`. | U10 |
@@ -258,7 +258,7 @@ above, updated there.
 | 27 (P MUST) | A guest's role stays `guest`: role change, transfer, group creation; a guest owner's transfer; reset (SHOULD) | behaviour | Group creation → `403` is met (`guest-binding.test.ts`). `PATCH …/members/{userRef}` (`http/membership.ts:197`) never checks for a guest: promotion and transfer to a guest succeed, and an undefined role is `400`, before the subset rule. `transferOwnership` (`provider/membership.ts:292`) makes a former guest owner `admin`. No reset of existing guests. A guest owner's other role changes are `403` already, except `owner` for itself (`200`, unchanged); untested. | U24 |
 | 29 (P MUST) | `reference.provider` canonical, own authority as absent except in a pointer's `lastMessage`; channel reply naming another provider → `400` | met | Done (U16): `message-reference.test.ts`; a pointer's `lastMessage.reference.provider` is stored and served as given, and a non-canonical one is `400` (`dm-replies.test.ts`). | U16 |
 | 60 (P MUST) | `private` tier; a non-member's join or channel-join alias → `403` whatever the `joinPolicy`, a member's → `200` | tests only | Met (`http/group-join.ts`). Asserted: `403` with a stored `open` on both routes, `200` on `/join`. Untested: a stored `request` or `invite`, and a member's `200` on the alias. | U24 |
-| 81 (P MAY) | DM replies: `reference.type` must be `"reply"`; the rest as before | met | Done (U16, forumall#65): any other `type` in a well-formed reference is `400` after the duplicate lookup, so a retry with the same `clientMessageId` still gets the existing message (`dm-replies.test.ts`). A malformed reference (an empty or non-string `type`, or a bad `id`) is still refused before the lookup; its check moves after it separately. | U16, forumall#65 |
+| 81 (P MAY) | DM replies: `reference.type` must be `"reply"`; the rest as before | met | Done (U16, forumall#65): any other `type` is `400` after the duplicate lookup, so a retry with the same `clientMessageId` still gets the existing message. Since forumall#67 only `clientMessageId` and `to` are checked before the lookup, so a malformed reference also refuses a new send but not a retry (`dm-replies.test.ts`, `dm-send-order.test.ts`). | U16, forumall#65, forumall#67 |
 
 L22, L26 and L60 were `covered` before; they are now `partial`. New unit: U24
 (a guest's role stays `guest`; the missing guest and `private` join tests).
@@ -281,12 +281,12 @@ items shift later lines. L9, L11 and L13 were audited above under the same numbe
 | 64 (P MUST) | Guest rules only for the provider's own accounts | tests only | Met: guests are looked up by local handle only (`http/guest-binding.ts`). Asserted only for the binding backfill (`guest-rejoin.test.ts`); no test of a remote guest's joins, group creation, or claimed or merged actor. | U24 |
 | 80 (P MAY) | Push subscriptions: denied host, converted endpoint, takeover `409`, device key, bound, revoke, claim and merge | behaviour | Met: `400`s then `403` (`canonical-authority.test.ts`). Takeover by anyone, no device key, no deletion on revoke, registration time not renewed, `unsubscribe` unconverted (`provider/push.ts`, `http/push.ts`). Moving on claim or merge is untested. No bound (a MAY). | U26 |
 | 81 (P MAY) | Push sends: re-check before every attempt, payload built after it | behaviour | The sender checks only the federation policy (tested). The rest is checked when the notification is created, or, for the device key, an inactive account and a deleted message, never. One attempt, no retries. | U26 |
-| 82 (P MAY) | Push payloads: full actor for a remote author, 120 code points, HTML preview (SHOULD) | behaviour | Bare handle for every author; markup kept; 120 UTF-16 code units until forumall#66 merges, so the ofscp#49 sample `push-payload.long-body.invalid.json` is accepted. | U29 (forumall#66), U26 |
-| 117 (C SHOULD) | Re-subscribe at start, and before revoking the old key | missing | `enablePush` (`lib/push.ts`) runs only when the user enables push; the client never rotates keys. | U32 |
+| 82 (P MAY) | Push payloads: full actor for a remote author, 120 code points, HTML preview (SHOULD) | behaviour | Bare handle for every author; markup kept; neither tested. The `body` limit is met (forumall#66): 120 code points on every route (`push-body.test.ts`), and in the payload schema (`push.test.ts`, `schemas.test.ts`). | U29 (forumall#66), U26 |
+| 117 (C SHOULD) | Re-subscribe at start, and before revoking the old key | missing | `enablePush` (`lib/push.ts`) runs only when the user enables push; the client never rotates keys. | U33 |
 
 L9 and L13 were `covered` before; they are now `partial`. New units: U26 (replay
 store capacity and the handshake; the rest of Web Push on the server), U29
-(forumall#66: push body length) and U32 (client re-subscribe). U24 takes the
+(forumall#66: push body length) and U33 (client re-subscribe). U24 takes the
 remote-guest tests.
 
 ## ofscp#50 (`07d1157`): optional bodies, join and invite bodies, notification marks
@@ -294,19 +294,19 @@ remote-guest tests.
 ofscp#50 reworded four items and added one (L22): what an absent optional body
 is, join bodies and a missing or unreadable group, invite creation bodies and
 the invite listing, the `private` join's `400`, and `ids` of a notification
-mark. The `L` numbers are in ofscp#50 at `07d1157` merged with ofscp#49 at
-`0cc8314` and ofscp `main` at `7b31590` (ofscp#48); the new item shifts later
-lines by one. Audited against `main` with forumall#69.
+mark. The `L` numbers are in ofscp#50 at `07d1157` merged with ofscp `main` at `f8024c7`
+(ofscp#48 and ofscp#49); the new item shifts later lines by one. Audited against
+Forumall `main` at `e2c9467`.
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | behaviour | Whitespace counts as absent on the reaction `PUT`s (`http/optional-body.ts`; `reaction-put-body.test.ts` asserts it) and on notification `seen`/`read` (`http/notifications-feed.ts`). Joins are right; whitespace untested there, as are non-JSON and zero-length `seen`/`read` bodies. No `/api/me/groups` (U8). | U33 |
-| 23 (P MUST) | Join: missing group `404` first; non-JSON `400` on any existing group, readable or not; a refused guest's `403` order | tests only | Met (`http/group-join.ts`). The missing-group `404` with a non-JSON body is tested on both routes (`channel-join-alias.test.ts`); a non-JSON body to an unreadable group is not. | U33 |
-| 26 (P MUST) | Invite creation: zero-length or non-JSON body → `400`; the listing includes exhausted invites | tests only | Met (`http/invites.ts`, `provider/invites.ts`). Neither is tested. | U33 |
+| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | behaviour | Whitespace counts as absent on the reaction `PUT`s (`http/optional-body.ts`; `reaction-put-body.test.ts` asserts it) and on notification `seen`/`read` (`http/notifications-feed.ts`). Joins are right; whitespace untested there, as are non-JSON and zero-length `seen`/`read` bodies. No `/api/me/groups` (U8). | U32 |
+| 23 (P MUST) | Join: missing group `404` first; non-JSON `400` on any existing group, readable or not; a refused guest's `403` order | tests only | Met (`http/group-join.ts`). The missing-group `404` with a non-JSON body is tested on both routes (`channel-join-alias.test.ts`); a non-JSON body to an unreadable group is not. | U32 |
+| 26 (P MUST) | Invite creation: zero-length or non-JSON body → `400`; the listing includes exhausted invites | tests only | Met (`http/invites.ts`, `provider/invites.ts`). Neither is tested. | U32 |
 | 62 (P MUST) | `private` join `403` after the non-JSON `400` | tests only | Met (`http/group-join.ts`). Beside the earlier gaps, the `400` is untested in a `private`-tier group. | U24 |
-| 80 (P MAY) | Notification feed: `ids` not an array of strings → `400`, after the remote-actor `403` | tests only | The `400` is met and tested on both routes (`notifications-mark.test.ts`, forumall#69). The `403` first is met and untested. | U33 |
+| 80 (P MAY) | Notification feed: `ids` not an array of strings → `400`, after the remote-actor `403` | tests only | The `400` is met and tested on both routes (`notifications-mark.test.ts`, forumall#69). The `403` first is met and untested. | U32 |
 
-L23, L26 and L80 were `covered` before; they are now `partial`. New unit: U33
+L23, L26 and L80 were `covered` before; they are now `partial`. New unit: U32
 (optional bodies and the missing body, listing and order tests). U24 takes the
 `private` join's `400` test.
 
@@ -344,8 +344,8 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U24 | Guests (ofscp#48): a role change gives a guest no role but `guest` (`403` after the authorization checks, before the known-role check); no transfer to a guest; a guest owner's role changes only by a transfer, which makes it `guest`; reset of non-owner guests holding another role; tests, with the unbound-guest approve, deny, redeem and alias cases and the `private` join cases; a remote guest is any remote actor (tests). | 22, 26, 27, 60 (at `3f8f0cb`); 64 (at `0cc8314`); 62 (at `07d1157`) |
 | U26 | Replay store capacity checked after the warm-up and before any key fetch, and a full store skipped by the WS handshake; Web Push: subscription device key (revoke, claim, merge), takeover `409`, registration time, converted endpoints in `unsubscribe`, re-check before every send, full actor in `title`, HTML preview; tests. | 9, 13, 63, 80–82 (at `0cc8314`) |
 | U29 | Push payload `body` at most 120 Unicode code points (forumall#66). | 82 (at `0cc8314`) |
-| U32 | Client re-subscribes to Web Push at start (key rotation when the client has one). | 117 (at `0cc8314`) |
-| U33 | Optional bodies (ofscp#50): only a zero-length body is absent, so whitespace is `400` on the reaction `PUT`s and notification `seen`/`read`; tests for it on those routes and both joins, for a non-JSON join to an unreadable group, invite creation bodies, an exhausted invite listed, and the remote-actor `403` before a mark's `400`. | 22, 23, 26, 80 (at `07d1157`) |
+| U32 | Optional bodies (ofscp#50): only a zero-length body is absent, so whitespace is `400` on the reaction `PUT`s and notification `seen`/`read`; tests for it on those routes and both joins, for a non-JSON join to an unreadable group, invite creation bodies, an exhausted invite listed, and the remote-actor `403` before a mark's `400`. | 22, 23, 26, 80 (at `07d1157`) |
+| U33 | Client re-subscribes to Web Push at start (key rotation when the client has one). | 117 (at `0cc8314`) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7

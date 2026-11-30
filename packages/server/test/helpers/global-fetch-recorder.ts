@@ -7,14 +7,14 @@
  * at all. Restored afterwards whatever `run` does.
  */
 export async function withRecordingGlobalFetch<T>(
-  respond: () => Response,
+  respond: (request: Request) => Response | Promise<Response>,
   run: () => Promise<T>,
 ): Promise<{ result: T; urls: string[] }> {
   const urls: string[] = [];
   const original = globalThis.fetch;
-  const recorder = async (input: string | URL | Request): Promise<Response> => {
+  const recorder = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     urls.push(input instanceof Request ? input.url : String(input));
-    return respond();
+    return respond(new Request(input, init));
   };
   globalThis.fetch = Object.assign(recorder, { preconnect: original.preconnect });
   try {

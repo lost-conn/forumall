@@ -230,6 +230,6 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-should",
     covers: [],
     status: "missing",
-    note: "Not implemented (unit U32): `enablePush` (`packages/web/src/lib/push.ts`) runs only when the user enables push, so nothing re-subscribes at start. The client never rotates its device key.",
+    note: "Not implemented (unit U33): `enablePush` (`packages/web/src/lib/push.ts`) runs only when the user enables push, so nothing re-subscribes at start. The client never rotates its device key.",
   },
 ];
