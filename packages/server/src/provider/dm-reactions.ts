@@ -34,6 +34,7 @@ import type { Db } from "../db/index.ts";
 import { type DmReactionRow, dmMessages, dmReactions } from "../db/schema.ts";
 import type { ListDmMessagesOptions } from "./dm-history.ts";
 import { type DmViewer, rowToDmMessage } from "./dms.ts";
+import { issuedUrl } from "./media-url.ts";
 import { type PageDirection, decodeMessageCursor, encodeMessageCursor } from "./messages.ts";
 
 /** `id` prefix per the §5.3 wire examples (`rct_…`). */
@@ -163,7 +164,7 @@ export function addDmReaction(db: Db, input: AddDmReactionInput): Reaction {
     author: input.author,
     key: input.key,
     unicode: input.unicode ?? null,
-    image: input.image ?? null,
+    image: input.image !== undefined ? issuedUrl(db, input.image) : null,
     createdAt: Date.now(),
   };
   try {

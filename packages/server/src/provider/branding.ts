@@ -19,6 +19,7 @@ import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import { appMeta } from "../db/schema.ts";
 import { AppError } from "../http/errors.ts";
+import { issuedUrl } from "./media-url.ts";
 
 /** `app_meta` keys backing each branding field. */
 const KEY_NAME = "branding.name";
@@ -137,7 +138,7 @@ export function setBranding(db: Db, config: Config, patch: BrandingPatch): Brand
         detail: "iconUrl must be a /media path or an absolute http(s) URL",
       });
     } else {
-      writeMeta(db, KEY_ICON, raw);
+      writeMeta(db, KEY_ICON, issuedUrl(db, raw));
     }
   }
 

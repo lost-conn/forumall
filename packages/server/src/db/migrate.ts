@@ -163,14 +163,18 @@ const LEDGER_DDL = `
  *
  * The upload-reference triggers are taken down while migrations run (a table
  * rebuild would trip over or lose them), then reinstalled and the references
- * reconciled with the data (`db/media-references.ts`).
+ * reconciled with the data (`db/media-references.ts`). `list` is for tests.
  */
-export function migrate(db: Db, ctx: MigrationContext = {}): string[] {
+export function migrate(
+  db: Db,
+  ctx: MigrationContext = {},
+  list: readonly Migration[] = migrations,
+): string[] {
   dropMediaTriggers(db.sqlite);
   try {
-    return runMigrations(db, migrations, ctx);
+    return runMigrations(db, list, ctx);
   } finally {
-    syncMediaReferences(db.sqlite);
+    syncMediaReferences(db.sqlite, ctx.authority ?? ctx.domain);
   }
 }
 

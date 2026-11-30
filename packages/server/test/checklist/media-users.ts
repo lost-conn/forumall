@@ -62,6 +62,8 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/media-target-federation.test.ts",
       "packages/server/test/media-lifecycle.test.ts",
       "packages/server/test/media-references.test.ts",
+      "packages/server/test/media-migration.test.ts",
+      "packages/server/test/media-url.test.ts",
     ],
     status: "covered",
     context:

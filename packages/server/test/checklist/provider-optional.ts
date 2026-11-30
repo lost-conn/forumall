@@ -21,6 +21,8 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/media-serving.test.ts",
       "packages/server/test/media-lifecycle.test.ts",
       "packages/server/test/media-references.test.ts",
+      "packages/server/test/media-migration.test.ts",
+      "packages/server/test/media-url.test.ts",
     ],
     status: "covered",
     context:

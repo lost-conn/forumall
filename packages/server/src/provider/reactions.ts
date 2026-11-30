@@ -31,6 +31,7 @@ import { z } from "zod";
 import type { Db } from "../db/index.ts";
 import { type ReactionRow, reactions } from "../db/schema.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
+import { issuedUrl } from "./media-url.ts";
 
 /** `id` prefix per the §5.3 wire examples (`rct_…`). */
 const REACTION_ID_PREFIX = "rct_";
@@ -139,7 +140,7 @@ export function addReaction(db: Db, input: AddReactionInput): AddReactionResult 
     author: input.author,
     key: input.key,
     unicode: input.unicode ?? null,
-    image: input.image ?? null,
+    image: input.image !== undefined ? issuedUrl(db, input.image) : null,
     createdAt: Date.now(),
   };
   try {

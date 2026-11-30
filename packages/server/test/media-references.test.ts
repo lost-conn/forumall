@@ -1,9 +1,9 @@
 /**
  * Which uploads are referenced (spec §5.8 *Revocation*, `db/media-references.ts`):
  * every column that can hold a media URL or id, the changes that end or move a
- * reference (guest claim and merge, table rebuilds, missed writes), and what
- * migration 0049 does with the uploads that existed before it. The removal
- * itself is `media-lifecycle.test.ts`.
+ * reference (guest claim and merge, table rebuilds, missed writes). The removal itself is
+ * `media-lifecycle.test.ts`, the uploads that existed before references were
+ * kept `media-migration.test.ts`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -11,24 +11,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deriveDmId } from "@forumall/shared";
 
-import { type Db, openDb } from "../src/db/index.ts";
-import { MEDIA_SOURCES } from "../src/db/media-references.ts";
-import { migrate, migrations, runMigrations } from "../src/db/migrate.ts";
+import { MEDIA_SOURCES, dropMediaTriggers } from "../src/db/media-references.ts";
+import { type Migration, migrate, migrations } from "../src/db/migrate.ts";
 import { setBranding } from "../src/provider/branding.ts";
 import { claimGuestAccount } from "../src/provider/claim.ts";
 import { createGuestUser, updateUserProfile } from "../src/provider/guests.ts";
 import { MediaSweeper } from "../src/provider/media-sweeper.ts";
-import { getMediaRow, insertMediaRow, mintMediaId } from "../src/provider/media.ts";
+import { getMediaRow } from "../src/provider/media.ts";
 import { mergeGuestIntoAccount } from "../src/provider/merge.ts";
+import {
+  url,
+  ALICE,
+  DAY,
+  NO_STORAGE,
+  ROWS,
+  addMedia,
+  allRefs,
+  freshDb,
+  holding,
+  insertRow,
+  refs,
+  sweepAfterAYear,
+} from "./helpers/media-rows.ts";
 import {
   type Booted,
   DOMAIN,
   boot as bootIn,
   registerUserWithKey,
 } from "./helpers/provider-harness.ts";
-
-const DAY = 86_400_000;
-const ALICE = `alice@${DOMAIN}`;
 
 let tmp: string;
 const booted: Booted[] = [];
@@ -46,158 +56,88 @@ function boot(name: string): Booted {
   return b;
 }
 
-function freshDb(name: string): Db {
-  const db = openDb(join(tmp, `${name}.sqlite`));
-  migrate(db);
-  return db;
-}
-
-const url = (id: string, host = DOMAIN) => `https://${host}/api/media/${id}`;
-
-function addMedia(db: Db, owner = ALICE): string {
-  const id = mintMediaId();
-  insertMediaRow(db, { id, mime: "image/png", size: 1, hash: "sha-256:x", owner });
-  return id;
-}
-
-/** Insert a row into any table, as a past or future version might write it. */
-function insertRow(db: Db, table: string, row: Record<string, string | number | null>): void {
-  const cols = Object.keys(row);
-  db.sqlite
-    .query(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
-    .run(...Object.values(row));
-}
-
-/** The references of upload `id`, as `source:sourceId`. */
-function refs(db: Db, id: string): string[] {
-  return db.sqlite
-    .query<{ ref: string }, [string]>(
-      "SELECT source || ':' || source_id AS ref FROM media_references WHERE media_id = ? ORDER BY 1",
-    )
-    .all(id)
-    .map((r) => r.ref);
-}
-
-const allRefs = (db: Db) =>
-  db.sqlite.query("SELECT * FROM media_references ORDER BY 1, 2, 3").all();
-
-/** What a year of sweeps with no grace removes. */
-async function sweepAfterAYear(db: Db): Promise<string[]> {
-  const sweeper = new MediaSweeper(
-    db,
-    {
-      put: async () => {},
-      get: async () => null,
-      has: async () => false,
-      delete: async () => {},
-    },
-    { pendingMs: DAY, releaseGraceMs: 0, now: () => Date.now() + 365 * DAY },
-  );
-  return (await sweeper.sweep()).sort();
-}
-
-/** The required columns of each table a use can be in, beside the one under test. */
-const ROWS: Record<string, Record<string, string | number | null>> = {
-  messages: {
-    id: "r1",
-    channel_id: "c",
-    group_id: "g",
-    author: ALICE,
-    type: "message",
-    content: "{}",
-    attachments: "[]",
-    tags: "[]",
-    seq: 1,
-    created_at: 1,
-    metadata: "[]",
-  },
-  dm_messages: {
-    id: "r1",
-    dm_id: "d",
-    owner: "bob",
-    author: ALICE,
-    content: "{}",
-    attachments: "[]",
-    seq: 1,
-    created_at: 1,
-    edit_until: 1,
-    tags: "[]",
-  },
-  users: { handle: "r1", guest: 0, is_admin: 0, created_at: 1 },
-  groups: {
-    id: "r1",
-    name: "g",
-    owner: ALICE,
-    join_policy: "open",
-    tier: "public",
-    permissions: "{}",
-    roles: "[]",
-    metadata: "[]",
-    created_at: 1,
-    updated_at: 1,
-  },
-  channels: {
-    id: "r1",
-    group_id: "g",
-    type: "text",
-    tier: "public",
-    tags: "[]",
-    metadata: "[]",
-    created_at: 1,
-    updated_at: 1,
-  },
-  app_meta: { key: "branding.iconUrl", value: "x", updated_at: 1 },
-  reactions: {
-    id: "r1",
-    message_id: "m",
-    channel_id: "c",
-    group_id: "g",
-    author: ALICE,
-    key: "k",
-    created_at: 1,
-  },
-  dm_reactions: {
-    id: "r1",
-    dm_id: "d",
-    message_id: "m",
-    author: ALICE,
-    key: "k",
-    created_at: 1,
-  },
+/** The `TEXT` columns that keep no upload, and why not. */
+const NOT_SOURCES: Record<string, readonly string[]> = {
+  "free text and metadata, which need not count (§5.8)": [
+    "users.bio users.metadata groups.description groups.metadata channels.topic",
+    "channels.metadata messages.content messages.metadata messages.title messages.summary",
+    "dm_messages.content join_requests.message follows.metadata",
+  ],
+  "a preview that must not outlive the message (§7.4)": ["dm_conversations.last_sent_message"],
+  "names one of the message's own attachments": ["messages.cover"],
+  "the uploads and their references themselves": [
+    "media.id media.mime media.filename media.hash media.owner media.target media.thumbnail_id",
+    "media_references.media_id media_references.source media_references.source_id",
+    "media_references.actor media_authorities.authority media_removals.id",
+  ],
+  "names, keys, ids, enumerations, and lists of them": [
+    "app_meta.key provider_keys.key_id provider_keys.public_key provider_keys.private_key",
+    "provider_keys.algorithm bootstrap_tokens.token_hash bootstrap_tokens.handle",
+    "device_keys.key_id device_keys.user_handle device_keys.public_key device_keys.algorithm",
+    "device_keys.device_name groups.id groups.name groups.owner groups.join_policy groups.tier",
+    "groups.permissions group_members.group_id group_members.user group_members.role",
+    "group_members.display_name_override channels.id channels.group_id channels.name",
+    "channels.type channels.tier channels.tags channels.permissions join_requests.id",
+    "join_requests.group_id join_requests.user join_requests.state users.handle",
+    "users.password_hash users.recovery_email users.display_name users.guest_group_id",
+    "reactions.id reactions.message_id reactions.channel_id reactions.group_id reactions.author",
+    "reactions.key reactions.unicode dm_messages.id dm_messages.dm_id dm_messages.owner",
+    "dm_messages.author dm_messages.reference dm_messages.client_message_id dm_messages.tags",
+    "dm_messages.mentions dm_conversations.owner dm_conversations.dm_id",
+    "dm_conversations.counterparty contacts.owner contacts.user contacts.state",
+    "contacts.direction privacy_settings.handle privacy_settings.presence_visibility",
+    "privacy_settings.profile_visibility privacy_settings.membership_visibility",
+    "privacy_settings.allow_list privacy_settings.deny_list presence.handle",
+    "presence.availability presence.status follows.owner follows.channel follows.group_id",
+    "notification_endpoints.id notification_endpoints.owner notification_endpoints.type",
+    "notification_endpoints.target notification_endpoints.events known_providers.domain",
+    "known_providers.name dm_reactions.id dm_reactions.dm_id dm_reactions.message_id",
+    "dm_reactions.author dm_reactions.key dm_reactions.unicode read_markers.handle",
+    "read_markers.scope_id notifications.id notifications.recipient notifications.type",
+    "notifications.source_message_id notifications.channel_id notifications.group_id",
+    "notifications.author push_keys.key_id push_keys.public_key push_keys.private_key",
+    "push_keys.algorithm push_subscriptions.id push_subscriptions.recipient",
+    "push_subscriptions.endpoint push_subscriptions.p256dh push_subscriptions.auth",
+    "notification_preferences.id notification_preferences.owner",
+    "notification_preferences.scope_type notification_preferences.scope_id",
+    "notification_preferences.mode discover_features.id discover_features.group_id",
+    "discover_features.added_by messages.id messages.channel_id messages.group_id",
+    "messages.author messages.type messages.reference messages.tags",
+    "messages.client_message_id messages.reply_to messages.mentions invites.id",
+    "invites.group_id invites.token_digest invites.channel_id invites.role invites.created_by",
+  ],
 };
 
-/** How a column of a source holds upload `id`. */
-function holding(source: string, column: string, id: string): string {
-  if (column === "attachments") return JSON.stringify([{ id, url: url(id) }]);
-  if (["bio", "description", "topic"].includes(column)) return `see ${url(id)} please`;
-  if (column === "metadata") return JSON.stringify([{ data: { banner: url(id) } }]);
-  if (source === "provider_icon") return `/api/media/${id}`;
-  return url(id);
-}
-
 describe("every place that can use an upload", () => {
-  test("the list", () => {
-    expect(MEDIA_SOURCES.map((s) => `${s.table}.${s.columns[0]}`).sort()).toEqual([
+  test("every TEXT column of the schema is a source or a known exclusion, not both", () => {
+    const db = freshDb();
+    const columns = db.sqlite
+      .query<{ name: string }, []>(
+        `SELECT t.name || '.' || c.name AS name
+           FROM sqlite_master AS t, pragma_table_info(t.name) AS c
+          WHERE t.type = 'table' AND c.type = 'TEXT' AND t.name <> '_migrations'`,
+      )
+      .all()
+      .map((c) => c.name);
+    const excluded = Object.values(NOT_SOURCES).flatMap((l) => l.join(" ").split(" "));
+    const sources = MEDIA_SOURCES.map((s) => `${s.table}.${s.column}`);
+    expect([...sources, ...excluded].sort()).toEqual(columns.sort());
+    expect(sources.sort()).toEqual([
       "app_meta.value",
-      "channels.metadata",
-      "channels.topic",
       "dm_messages.attachments",
       "dm_reactions.image",
       "groups.avatar",
-      "groups.description",
-      "groups.metadata",
+      "groups.roles",
       "messages.attachments",
       "reactions.image",
       "users.avatar",
-      "users.bio",
-      "users.metadata",
     ]);
+    db.sqlite.close();
   });
 
-  for (const { source, table, key, columns } of MEDIA_SOURCES) {
-    const column = columns[0] ?? "";
+  for (const { source, table, key, column } of MEDIA_SOURCES) {
     test(`${table}.${column}: insert, replace, delete and reconcile; never swept while used`, async () => {
-      const db = freshDb(source);
+      const db = freshDb();
       const [a, b] = [addMedia(db), addMedia(db)];
       const row = { ...ROWS[table] };
       const rowId = String(row[key]);
@@ -228,44 +168,41 @@ describe("every place that can use an upload", () => {
 });
 
 describe("what is and is not a use", () => {
-  test("attachments count by id or by url, under any host; odd stored JSON never fails a write", () => {
-    const db = freshDb("odd");
-    const [byId, byUrl] = [addMedia(db), addMedia(db)];
-    const thumb = addMedia(db);
+  test("an attachment counts by its id; odd stored JSON never fails a write", () => {
+    const db = freshDb();
+    const [byId, thumb] = [addMedia(db), addMedia(db)];
     const attachments = [
       { id: byId, url: "https://x.example/f", thumbnail: { id: thumb, url: url(thumb) } },
-      { id: "att_other", url: url(byUrl, "old.example") },
       "a string",
       null,
       7,
     ];
-    insertRow(db, "messages", {
-      ...ROWS.messages,
-      attachments: JSON.stringify(attachments),
-    } as Record<string, string | number>);
+    insertRow(db, "messages", { ...ROWS.messages, attachments: JSON.stringify(attachments) });
     expect(refs(db, byId)).toEqual(["message:r1"]);
-    expect(refs(db, byUrl)).toEqual(["message:r1"]);
     expect(refs(db, thumb)).toEqual([]);
     for (const [i, odd] of ["not json", "{}", "null", "[[]]"].entries()) {
-      insertRow(db, "messages", {
-        ...ROWS.messages,
-        id: `odd${i}`,
-        seq: 10 + i,
-        attachments: odd,
-      } as Record<string, string | number>);
+      insertRow(db, "messages", { ...ROWS.messages, id: `odd${i}`, seq: 10 + i, attachments: odd });
+    }
+    for (const [i, odd] of ["not json", "{}", "[[1]]", '[{"icon":7}]'].entries()) {
+      const roles = odd.replace("7", '{"x":"/api/media/"}');
+      insertRow(db, "groups", { ...ROWS.groups, id: `odd${i}`, roles: `${roles} ` });
+      insertRow(db, "groups", { ...ROWS.groups, id: `path${i}`, roles: `/api/media/${roles}` });
     }
     migrate(db);
     expect(refs(db, byId)).toEqual(["message:r1"]);
     db.sqlite.close();
   });
 
-  test("not a use: a tombstone, message text, a DM pointer's preview, another user's reaction", () => {
-    const db = freshDb("not-a-use");
+  test("not a use: a tombstone, text and metadata, a DM pointer's preview", async () => {
+    const db = freshDb();
     const id = addMedia(db);
     const attachments = JSON.stringify([{ id, url: url(id) }]);
-    const message = { ...ROWS.messages } as Record<string, string | number>;
-    insertRow(db, "messages", { ...message, attachments, deleted_at: 5 });
-    insertRow(db, "messages", { ...message, id: "r2", seq: 2, content: url(id), metadata: "[]" });
+    insertRow(db, "messages", { ...ROWS.messages, attachments, deleted_at: 5 });
+    insertRow(db, "messages", { ...ROWS.messages, id: "r2", seq: 2, content: url(id) });
+    insertRow(db, "users", { ...ROWS.users, bio: url(id), metadata: url(id) });
+    insertRow(db, "groups", { ...ROWS.groups, description: url(id), metadata: url(id) });
+    insertRow(db, "channels", { ...ROWS.channels, topic: url(id), metadata: url(id) });
+    insertRow(db, "app_meta", { ...ROWS.app_meta, key: "branding.name", value: url(id) });
     insertRow(db, "dm_conversations", {
       owner: "alice",
       dm_id: "d",
@@ -274,14 +211,80 @@ describe("what is and is not a use", () => {
       last_message_seq: 0,
       last_sent_message: JSON.stringify({ attachments: [{ id }] }),
     });
-    insertRow(db, "reactions", {
-      ...(ROWS.reactions as Record<string, string | number>),
-      author: "mallory@elsewhere.example",
-      image: url(id),
-    });
-    expect(refs(db, id)).toEqual([]);
+    expect(allRefs(db)).toEqual([]);
     migrate(db);
-    expect(refs(db, id)).toEqual([]);
+    expect(allRefs(db)).toEqual([]);
+    expect(getMediaRow(db, id)?.released).toBe(false);
+    expect(await sweepAfterAYear(db)).toEqual([id]);
+    db.sqlite.close();
+  });
+
+  test("an image URL counts only on an authority this provider has had, as issued", () => {
+    const db = freshDb();
+    const id = addMedia(db);
+    const avatarRefs = (avatar: string) => {
+      db.sqlite.exec("DELETE FROM groups");
+      insertRow(db, "groups", { ...ROWS.groups, avatar });
+      return refs(db, id);
+    };
+    for (const yes of [
+      url(id),
+      `http://${DOMAIN}/api/media/${id}`,
+      `https://${DOMAIN.toUpperCase()}/api/media/${id}?v=1#x`,
+      `${url(id)}#x`,
+      `/api/media/${id}`,
+    ]) {
+      expect({ yes, refs: avatarRefs(yes) }).toEqual({ yes, refs: ["group_avatar:r1"] });
+    }
+    for (const no of [
+      url(id, "evil.example"),
+      url(id, `${DOMAIN}.evil.example`),
+      url(id, `${DOMAIN}:8443`),
+      url(id, `x@evil.example/https://${DOMAIN}`),
+      `https://evil.example/?u=${url(id)}`,
+      `ftp://${DOMAIN}/api/media/${id}`,
+      `${url(id)}x`,
+      `${url(id)}/x`,
+    ]) {
+      expect({ no, refs: avatarRefs(no) }).toEqual({ no, refs: [] });
+    }
+    db.sqlite.close();
+  });
+
+  test("after a change of DOMAIN, what was stored under the old one still counts", async () => {
+    const db = freshDb();
+    const id = addMedia(db);
+    insertRow(db, "users", { ...ROWS.users, avatar: url(id) });
+    migrate(db, { authority: "New.example:443" });
+    migrate(db);
+    expect(refs(db, id)).toEqual(["user_avatar:r1"]);
+    for (const host of ["new.example", "New.example:443"]) {
+      insertRow(db, "groups", { ...ROWS.groups, id: host, avatar: url(id, host) });
+    }
+    expect(refs(db, id)).toHaveLength(3);
+    expect(await sweepAfterAYear(db)).toEqual([]);
+    db.sqlite.close();
+  });
+
+  test("cost: a write or a boot with a huge text does not grow with the number of uploads", () => {
+    const db = freshDb();
+    db.sqlite.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+      INSERT INTO media (id, mime, size, hash, owner, created_at)
+      SELECT printf('att_%022d', i), 'image/png', 1, 'h', '${ALICE}', 1 FROM n`);
+    const text = "att_".repeat(262_144);
+    const start = performance.now();
+    insertRow(db, "users", { ...ROWS.users, bio: text, metadata: text, avatar: text });
+    insertRow(db, "groups", {
+      ...ROWS.groups,
+      description: text,
+      avatar: `https://${DOMAIN}/api/media/${text}`,
+      roles: JSON.stringify(
+        Array.from({ length: 20_000 }, () => ({ name: "r", icon: "/api/media/att_" })),
+      ),
+    });
+    migrate(db);
+    // Linear: well under a second. Text × uploads: minutes.
+    expect(performance.now() - start).toBeLessThan(10_000);
     db.sqlite.close();
   });
 
@@ -297,7 +300,124 @@ describe("what is and is not a use", () => {
   });
 });
 
+describe("other users", () => {
+  const MALLORY = `mallory@${DOMAIN}`;
+
+  test("their messages and reactions do not keep an upload, even by its id, nor hold its removal", async () => {
+    const db = freshDb();
+    const id = addMedia(db);
+    const attachments = JSON.stringify([
+      { id, url: url(id, "evil.example") },
+      { id: "x", url: url(id) },
+    ]);
+    const author = MALLORY;
+    insertRow(db, "messages", { ...ROWS.messages, author, attachments });
+    insertRow(db, "dm_messages", { ...ROWS.dm_messages, author, attachments });
+    insertRow(db, "reactions", { ...ROWS.reactions, author, image: url(id) });
+    insertRow(db, "dm_reactions", { ...ROWS.dm_reactions, author, image: url(id) });
+    expect(getMediaRow(db, id)).toMatchObject({ released: false, ownerUsed: false });
+    db.sqlite.exec("DELETE FROM messages");
+    expect(getMediaRow(db, id)?.released).toBe(false);
+    expect(await sweepAfterAYear(db)).toEqual([id]);
+    expect(allRefs(db)).toEqual([]);
+    db.sqlite.close();
+  });
+
+  test("their reaction neither restarts the grace period nor, removed, ends anything", () => {
+    const db = freshDb();
+    const id = addMedia(db);
+    insertRow(db, "users", { ...ROWS.users, handle: "alice", avatar: url(id) });
+    db.sqlite.exec("DELETE FROM users");
+    db.sqlite.query("UPDATE media SET released_at = 5").run();
+    insertRow(db, "reactions", { ...ROWS.reactions, author: MALLORY, image: url(id) });
+    db.sqlite.exec("DELETE FROM reactions");
+    expect(getMediaRow(db, id)).toMatchObject({ released: true, releasedAt: 5 });
+    db.sqlite.close();
+  });
+
+  test("a reaction that changes author counts by the new one; a missed change is reconciled", () => {
+    for (const table of ["reactions", "dm_reactions"]) {
+      const db = freshDb();
+      const id = addMedia(db);
+      insertRow(db, table, { ...ROWS[table], author: MALLORY, image: url(id) });
+      const move = db.sqlite.query(`UPDATE ${table} SET author = ?`);
+      move.run(ALICE);
+      expect(getMediaRow(db, id)).toMatchObject({ released: false, ownerUsed: true });
+      move.run(MALLORY);
+      expect(getMediaRow(db, id)?.released).toBe(true);
+
+      dropMediaTriggers(db.sqlite);
+      move.run(ALICE);
+      migrate(db);
+      expect(getMediaRow(db, id)?.released).toBe(false);
+      dropMediaTriggers(db.sqlite);
+      move.run(MALLORY);
+      migrate(db);
+      expect(getMediaRow(db, id)?.released).toBe(true);
+      db.sqlite.close();
+    }
+  });
+
+  test("a foreign attachment whose URL names an upload is no use of it, though its owner's", () => {
+    const db = freshDb();
+    const id = addMedia(db);
+    const attachments = JSON.stringify([{ id: "x", url: url(id) }]);
+    insertRow(db, "messages", { ...ROWS.messages, attachments });
+    expect(refs(db, id)).toEqual([]);
+    db.sqlite.close();
+  });
+
+  test("their profile keeps it while it shows it, but cannot end its 24 hours", async () => {
+    const db = freshDb();
+    const [other, own] = [addMedia(db), addMedia(db)];
+    const sweepAt = (ms: number) =>
+      new MediaSweeper(db, NO_STORAGE, {
+        pendingMs: DAY,
+        releaseGraceMs: 0,
+        now: () => Date.now() + ms,
+      }).sweep();
+    insertRow(db, "users", { ...ROWS.users, handle: "mallory", avatar: url(other) });
+    insertRow(db, "users", { ...ROWS.users, handle: "alice", avatar: url(own) });
+    expect(await sweepAt(2 * DAY)).toEqual([]);
+    db.sqlite.exec("DELETE FROM users");
+    expect(await sweepAt(1000)).toEqual([own]);
+    expect(await sweepAt(DAY + 1000)).toEqual([other]);
+    db.sqlite.close();
+  });
+
+  test("a remote owner's namesake here is another user", () => {
+    const db = freshDb();
+    const id = addMedia(db, "alice@elsewhere.example");
+    insertRow(db, "users", { ...ROWS.users, handle: "alice", avatar: url(id) });
+    expect(getMediaRow(db, id)).toMatchObject({ released: false, ownerUsed: false });
+    db.sqlite.close();
+  });
+});
+
 describe("account changes", () => {
+  test("an upload and its message change hands in either order; another's reaction then counts", async () => {
+    for (const order of ["media", "messages"]) {
+      const db = freshDb();
+      const [id, shown] = [addMedia(db), addMedia(db)];
+      const bob = `bob@${DOMAIN}`;
+      insertRow(db, "messages", { ...ROWS.messages, attachments: JSON.stringify([{ id }]) });
+      insertRow(db, "reactions", { ...ROWS.reactions, author: bob, image: url(shown) });
+      const moves = [`UPDATE media SET owner = '${bob}'`, `UPDATE messages SET author = '${bob}'`];
+      for (const move of order === "media" ? moves : moves.reverse()) db.sqlite.exec(move);
+      for (const each of [id, shown]) {
+        expect({ order, row: getMediaRow(db, each) }).toMatchObject({
+          order,
+          row: { released: false, releasedAt: null, ownerUsed: true },
+        });
+      }
+      const before = allRefs(db);
+      migrate(db);
+      expect(allRefs(db)).toEqual(before);
+      expect(await sweepAfterAYear(db)).toEqual([]);
+      db.sqlite.close();
+    }
+  });
+
   /** A guest with an avatar, a posted file, and a DM file received by bob. */
   async function guestWithFiles(name: string) {
     const b = boot(name);
@@ -350,7 +470,7 @@ describe("account changes", () => {
 
 describe("reconciling on boot", () => {
   test("a table rebuilt without its triggers is tracked again; missed writes are made good", () => {
-    const db = freshDb("rebuild");
+    const db = freshDb();
     const id = addMedia(db);
     insertRow(db, "messages", {
       ...(ROWS.messages as Record<string, string | number>),
@@ -374,187 +494,73 @@ describe("reconciling on boot", () => {
     db.sqlite.close();
   });
 
+  /** A migration that rebuilds `table` as SQLite must: copy, drop, rename. */
+  const rebuild = (table: string, aside: boolean): Migration => ({
+    id: `9999_rebuild_${table}`,
+    up: (sqlite) => {
+      if (aside) {
+        sqlite.exec(`CREATE TEMP TABLE aside AS SELECT * FROM media_references;
+          DELETE FROM media_references;`);
+      }
+      const ddl = sqlite
+        .query<{ sql: string }, [string]>("SELECT sql FROM sqlite_master WHERE name = ?")
+        .get(table)?.sql;
+      sqlite.exec(`${ddl?.replace(/^CREATE TABLE "?\w+"?/, "CREATE TABLE rebuilt")};
+        INSERT INTO rebuilt SELECT * FROM ${table};
+        DROP TABLE ${table};
+        ALTER TABLE rebuilt RENAME TO ${table};`);
+      if (aside) {
+        sqlite.exec("INSERT INTO media_references SELECT * FROM aside; DROP TABLE temp.aside;");
+      }
+    },
+  });
+
+  test("a migration that rebuilds a source table runs with the triggers down: nothing is released", () => {
+    const db = freshDb();
+    const id = addMedia(db);
+    insertRow(db, "users", { ...ROWS.users, avatar: url(id) });
+    db.sqlite.query("UPDATE media SET released = 1, released_at = 5").run();
+    const list = [...migrations, rebuild("users", false)];
+    expect(migrate(db, {}, list)).toEqual(["9999_rebuild_users"]);
+    // Had the triggers run, the copy or the drop would have changed this.
+    expect(getMediaRow(db, id)).toMatchObject({ released: true, releasedAt: 5 });
+    expect(refs(db, id)).toEqual(["user_avatar:r1"]);
+    db.sqlite.exec("DELETE FROM users");
+    expect(refs(db, id)).toEqual([]);
+    db.sqlite.close();
+  });
+
+  test("a migration that rebuilds media sets media_references aside (the module doc)", () => {
+    const db = freshDb();
+    const id = addMedia(db);
+    insertRow(db, "users", { ...ROWS.users, avatar: url(id) });
+    const before = allRefs(db);
+    expect(() => migrate(db, {}, [...migrations, rebuild("media", false)])).toThrow(/FOREIGN KEY/);
+    migrate(db, {}, [...migrations, rebuild("media", true)]);
+    expect(allRefs(db)).toEqual(before);
+    expect(getMediaRow(db, id)?.released).toBe(false);
+    expect(() => db.sqlite.exec("DELETE FROM media")).toThrow(/FOREIGN KEY/);
+    db.sqlite.close();
+  });
+
+  test("INSERT OR REPLACE ends the displaced row's reference at once", () => {
+    const db = freshDb();
+    const id = addMedia(db);
+    insertRow(db, "users", { ...ROWS.users, avatar: url(id) });
+    db.sqlite.exec(
+      "INSERT OR REPLACE INTO users (handle, guest, is_admin, created_at) VALUES ('r1', 0, 0, 1)",
+    );
+    expect(refs(db, id)).toEqual([]);
+    expect(getMediaRow(db, id)?.released).toBe(true);
+    db.sqlite.close();
+  });
+
   test("a reboot during the grace period does not restart it", async () => {
-    const db = freshDb("reboot");
+    const db = freshDb();
     const id = addMedia(db);
     db.sqlite.query("UPDATE media SET released = 1, released_at = 5 WHERE id = ?").run(id);
     migrate(db);
     expect(getMediaRow(db, id)).toMatchObject({ released: true, releasedAt: 5 });
-    db.sqlite.close();
-  });
-});
-
-describe("migration 0049_media_lifecycle: uploads that already exist", () => {
-  /** A database just before 0049, filled by `fill`, then migrated. */
-  function upgraded(
-    name: string,
-    fill: (db: Db, media: (thumb?: string | null, target?: string | null) => string) => void,
-  ): Db {
-    const db = openDb(join(tmp, `m0049-${name}.sqlite`));
-    runMigrations(
-      db,
-      migrations.slice(
-        0,
-        migrations.findIndex((m) => m.id === "0049_media_lifecycle"),
-      ),
-    );
-    fill(db, (thumb = null, target = null) => {
-      const id = mintMediaId();
-      insertRow(db, "media", {
-        id,
-        mime: "image/png",
-        size: 1,
-        hash: "h",
-        owner: ALICE,
-        created_at: 1,
-        thumbnail_id: thumb,
-        target,
-      });
-      return id;
-    });
-    expect(migrate(db)).toContain("0049_media_lifecycle");
-    return db;
-  }
-
-  const retained = (db: Db, id: string) => getMediaRow(db, id)?.retained;
-
-  test("every upload in use is kept, and managed from then on", async () => {
-    const used = new Map<string, string>();
-    const strict = MEDIA_SOURCES.filter((s) =>
-      ["message", "dm", "user_avatar", "group_avatar", "provider_icon"].includes(s.source),
-    );
-    const db = upgraded("used", (d, media) => {
-      for (const { source, table, columns } of strict) {
-        const id = media();
-        used.set(source, id);
-        const column = columns[0] ?? "";
-        insertRow(d, table, { ...ROWS[table], [column]: holding(source, column, id) });
-      }
-    });
-    expect(await sweepAfterAYear(db)).toEqual([]);
-    for (const [source, id] of used) {
-      expect({ source, refs: refs(db, id).length, retained: retained(db, id) }).toEqual({
-        source,
-        refs: 1,
-        retained: false,
-      });
-    }
-    for (const { table } of strict) db.sqlite.exec(`DELETE FROM ${table}`);
-    expect(await sweepAfterAYear(db)).toEqual([...used.values()].sort());
-    db.sqlite.close();
-  });
-
-  test("an upload nothing here uses is kept for good (it may be in use on another provider)", async () => {
-    let id = "";
-    let remote = "";
-    const db = upgraded("unused", (_d, media) => {
-      id = media();
-      remote = media(null, "other.example");
-    });
-    expect(retained(db, id)).toBe(true);
-    expect(await sweepAfterAYear(db)).toEqual([]);
-    // Even when it is used here and dropped again later.
-    const message = ROWS.messages as Record<string, string | number>;
-    insertRow(db, "messages", { ...message, attachments: JSON.stringify([{ id }]) });
-    db.sqlite.exec("DELETE FROM messages");
-    expect(await sweepAfterAYear(db)).toEqual([]);
-    expect(getMediaRow(db, remote)).not.toBeNull();
-    db.sqlite.close();
-  });
-
-  describe("a mention anywhere else in the database keeps it for good, used or not", () => {
-    /** Every other column that may hold a media URL or id. */
-    const elsewhere: [string, Record<string, string | number | null>, string][] = [
-      ["messages", { id: "x", seq: 90 }, "content"],
-      ["messages", { id: "x", seq: 90 }, "metadata"],
-      ["messages", { id: "x", seq: 90 }, "summary"],
-      ["messages", { id: "x", seq: 90, deleted_at: 9 }, "attachments"],
-      ["dm_messages", { id: "x", seq: 91 }, "content"],
-      ["dm_messages", { id: "x", seq: 91, deleted_at: 9 }, "attachments"],
-      ["users", {}, "bio"],
-      ["users", {}, "metadata"],
-      ["groups", {}, "description"],
-      ["groups", {}, "metadata"],
-      ["channels", {}, "topic"],
-      ["channels", {}, "metadata"],
-      ["reactions", {}, "image"],
-      ["dm_reactions", {}, "image"],
-      ["app_meta", { key: "some.other" }, "value"],
-      ["dm_conversations", {}, "last_sent_message"],
-    ];
-    const conversation = {
-      owner: "alice",
-      dm_id: "d",
-      counterparty: "bob@elsewhere.example",
-      updated_at: 1,
-      last_message_seq: 0,
-    };
-    const message = ROWS.messages as Record<string, string | number>;
-    for (const [i, [table, extra, column]] of elsewhere.entries()) {
-      test(`${table}.${column} (${JSON.stringify(extra)})`, async () => {
-        const ids: string[] = [];
-        const db = upgraded(`elsewhere-${i}`, (d, media) => {
-          ids.push(media(), media());
-          // The first is also in use by a message; the second is not.
-          insertRow(d, "messages", { ...message, attachments: JSON.stringify([{ id: ids[0] }]) });
-          const text = JSON.stringify(ids.map((id) => ({ id, url: url(id) })));
-          const row = table === "dm_conversations" ? conversation : ROWS[table];
-          insertRow(d, table, { ...row, ...extra, [column]: text });
-        });
-        for (const id of ids) {
-          expect({ table, column, retained: retained(db, id) }).toEqual({
-            table,
-            column,
-            retained: true,
-          });
-        }
-        db.sqlite.exec("DELETE FROM messages");
-        expect(await sweepAfterAYear(db)).toEqual([]);
-        db.sqlite.close();
-      });
-    }
-  });
-
-  test("a message's own mentions of its attachment (an inline image, a cover) do not retain it", () => {
-    let id = "";
-    const db = upgraded("own", (d, media) => {
-      id = media();
-      insertRow(d, "messages", {
-        ...(ROWS.messages as Record<string, string | number>),
-        content: `![](attachment:${id})`,
-        cover: id,
-        attachments: JSON.stringify([{ id, url: url(id) }]),
-      });
-    });
-    expect(retained(db, id)).toBe(false);
-    db.sqlite.close();
-  });
-
-  test("a thumbnail follows its parent, and one mentioned elsewhere keeps both", async () => {
-    const [a, b]: { parent: string; thumb: string }[] = [
-      { parent: "", thumb: "" },
-      { parent: "", thumb: "" },
-    ];
-    if (!a || !b) throw new Error("unreachable");
-    const db = upgraded("thumb", (d, media) => {
-      for (const [i, p] of [a, b].entries()) {
-        p.thumb = media();
-        p.parent = media(p.thumb);
-        insertRow(d, "messages", {
-          ...(ROWS.messages as Record<string, string | number>),
-          id: `t${i}`,
-          seq: i + 1,
-          attachments: JSON.stringify([
-            { id: p.parent, url: url(p.parent), thumbnail: { id: p.thumb, url: url(p.thumb) } },
-          ]),
-        });
-      }
-      insertRow(d, "users", { ...ROWS.users, bio: url(b.thumb) } as Record<string, string>);
-    });
-    expect([a.parent, a.thumb].map((id) => retained(db, id))).toEqual([false, false]);
-    expect([b.parent, b.thumb].map((id) => retained(db, id))).toEqual([true, true]);
-    db.sqlite.exec("DELETE FROM messages");
-    expect(await sweepAfterAYear(db)).toEqual([a.parent, a.thumb].sort());
     db.sqlite.close();
   });
 });

@@ -75,6 +75,7 @@ const db = openDb(config.dbPath);
 // domain is passed only when the operator configured it.
 const applied = migrate(db, {
   domain: migrationDomain(config),
+  authority: config.domain,
   onDeferred: (id, reason) => {
     console.warn(
       [

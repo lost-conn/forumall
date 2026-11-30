@@ -12,19 +12,37 @@
  * trips over them nor loses them, and the table is then reconciled with the
  * data, so it is right before the first sweep of a run.
  *
- * What counts as a use ({@link MEDIA_SOURCES}): the `attachments` of a message
- * or DM that is not a tombstone, and the profiles this provider hosts. §5.8
- * says "such as an `avatar`", so anything a profile carries counts. Forumall's
- * own extensions that show an upload count too: group and channel profiles,
- * the provider's icon, and the image of a reaction, by its own uploader.
- * Deliberately not a use: text that merely mentions a URL in a message (§5.8
- * defines a message's references as its `attachments`), and the cached
- * `lastMessage` of a DM pointer, which must not outlive the message (§7.4).
+ * What counts as a use ({@link MEDIA_SOURCES}): an upload in the `attachments`
+ * of a message or DM that is not a tombstone, and a stored field that shows an
+ * upload as an image: a user's or group's avatar, the provider's icon, a role's
+ * icon, and the image of a reaction. Deliberately not a use: text and metadata
+ * that mention a URL (bio, description, topic, message text, `metadata`), and
+ * the cached `lastMessage` of a DM pointer, which must not outlive the message
+ * (§7.4).
+ *
+ * A use must really be one of this provider's uploads. A message's counts by
+ * attachment `id` alone (the store check keeps a hosted attachment only under
+ * its own id, so the URL says nothing more, and a foreign attachment's URL may
+ * say anything). An image field counts by its URL: on an authority this
+ * provider has had (`media_authorities`; a changed DOMAIN must not orphan what
+ * was stored under the old one), in the form the server issues, which every
+ * such field is stored in whatever spelling it arrived in
+ * (`provider/media-url.ts`). And nobody else's message or reaction keeps a
+ * file: those count only while their author owns the upload (`own_only`).
  *
  * A row counts on its own id only: the thumbnail inside an `Attachment` shares
  * its parent's fate (`provider/media-sweeper.ts`) and needs no row of its own.
+ *
+ * Every upload is looked up by primary key and every text read a fixed number
+ * of times, so a write costs its own size, however many uploads there are.
+ *
+ * **A migration that rebuilds `media`** must set `media_references` aside, or
+ * its foreign key makes `DROP TABLE media` fail: copy it to a temp table,
+ * delete its rows, rebuild `media`, and copy them back.
  */
 import type { Database } from "bun:sqlite";
+
+import { canonicalAuthority } from "@forumall/shared";
 
 /** The length of a minted media id: `att_` + base64url of 16 bytes. */
 const MEDIA_ID_LENGTH = 26;
@@ -37,94 +55,109 @@ interface MediaSource {
   readonly table: string;
   /** The column identifying the row (`media_references.source_id`). */
   readonly key: string;
-  /** The columns whose change can change what the row uses. */
-  readonly columns: readonly string[];
-  /** SQL: whether row `r` can use an upload at all (cheap; guards `uses`). */
+  /** The column that names the uploads. */
+  readonly column: string;
+  /** Other columns whose change can change what the row uses. */
+  readonly also: readonly string[];
+  /** SQL: whether row `r` can use an upload at all (cheap; guards `ids`). */
   readonly when: (r: string) => string;
-  /** SQL: whether row `r` uses the upload `m`. */
-  readonly uses: (r: string) => string;
+  /** SQL: a query for the ids of the uploads row `r` uses. */
+  readonly ids: (r: string) => string;
+  /** Counts only while `actor` owns the upload. */
+  readonly ownOnly: boolean;
+  /** SQL: the actor whose use of upload `m` row `r` is; NULL when not one user's. */
+  readonly actor: (r: string) => string;
 }
 
 /**
- * SQL: the media id in the URL `url`, or NULL. The host is not compared: the
- * domain the URL was stored under may have changed since.
+ * SQL: the media id in the URL `url` as this provider issues it, on any
+ * authority it has had or without one; else NULL.
  */
 function idInUrl(url: string): string {
-  return `CASE WHEN instr(${url}, '${MEDIA_PATH}') > 0
-    THEN substr(${url}, instr(${url}, '${MEDIA_PATH}') + ${MEDIA_PATH.length}, ${MEDIA_ID_LENGTH})
+  const path = `instr(${url}, '${MEDIA_PATH}')`;
+  const origin = `lower(substr(${url}, 1, ${path} - 1))`;
+  return `CASE WHEN ${path} > 0
+      AND substr(${url}, ${path} + ${MEDIA_PATH.length + MEDIA_ID_LENGTH}, 1) IN ('', '?', '#')
+      AND (${path} = 1 OR EXISTS (SELECT 1 FROM media_authorities
+        WHERE ${origin} IN ('https://' || authority, 'http://' || authority)))
+    THEN substr(${url}, ${path} + ${MEDIA_PATH.length}, ${MEDIA_ID_LENGTH})
     END`;
 }
 
-/** SQL: the JSON text in `column`, or `[]` when it is not valid JSON. */
-function validJson(column: string): string {
-  return `CASE WHEN json_valid(${column}) THEN ${column} ELSE '[]' END`;
+/** SQL: property `name` of each object in the JSON array `column`. */
+function property(column: string, name: string): { value: string; from: string } {
+  return {
+    value: `CASE e.type WHEN 'object' THEN json_extract(e.value, '$.${name}') END`,
+    from: `json_each(CASE WHEN json_valid(${column}) THEN ${column} ELSE '[]' END) AS e`,
+  };
 }
 
-/** A message store: the uploads in `attachments`, by `id` or by `url`. */
+/** A message store: its own author's uploads in `attachments`. */
 function attachmentsSource(source: string, table: string): MediaSource {
-  const item = "CASE a.type WHEN 'object' THEN a.value END";
   return {
     source,
     table,
     key: "id",
-    columns: ["attachments", "deleted_at"],
+    column: "attachments",
+    also: ["deleted_at", "author"],
     when: (r) => `${r}.deleted_at IS NULL AND ${r}.attachments <> '[]'`,
-    uses: (r) => `m.id IN (
-      SELECT json_extract(${item}, '$.id')
-        FROM json_each(${validJson(`${r}.attachments`)}) AS a
-      UNION ALL
-      SELECT ${idInUrl(`json_extract(${item}, '$.url')`)}
-        FROM json_each(${validJson(`${r}.attachments`)}) AS a)`,
+    ids: (r) => {
+      const { value, from } = property(`${r}.attachments`, "id");
+      return `SELECT ${value} FROM ${from}`;
+    },
+    ownOnly: true,
+    actor: (r) => `${r}.author`,
   };
 }
 
-/** A column holding one URL; `extra` narrows the rows or the uploads. */
+/** A column holding one image URL. */
 function urlSource(
   source: string,
   table: string,
   key: string,
   column: string,
-  extra: { when?: (r: string) => string; uses?: (r: string) => string } = {},
+  extra: Partial<Pick<MediaSource, "when" | "ownOnly" | "actor" | "also">> = {},
 ): MediaSource {
-  const and = (f: ((r: string) => string) | undefined, r: string) =>
-    f !== undefined ? ` AND ${f(r)}` : "";
+  const { when } = extra;
   return {
     source,
     table,
     key,
-    columns: [column],
-    when: (r) => `instr(${r}.${column}, '${MEDIA_PATH}') > 0${and(extra.when, r)}`,
-    uses: (r) => `m.id = ${idInUrl(`${r}.${column}`)}${and(extra.uses, r)}`,
+    column,
+    also: [],
+    ids: (r) => `SELECT ${idInUrl(`${r}.${column}`)}`,
+    ownOnly: false,
+    actor: () => "NULL",
+    ...extra,
+    when: (r) =>
+      `instr(${r}.${column}, '${MEDIA_PATH}') > 0${when !== undefined ? ` AND ${when(r)}` : ""}`,
   };
 }
 
-/** Free text or free-form JSON: the uploads whose id appears anywhere in it. */
-function mentionSource(source: string, table: string, key: string, column: string): MediaSource {
-  return {
-    source,
-    table,
-    key,
-    columns: [column],
-    when: (r) => `instr(${r}.${column}, 'att_') > 0`,
-    uses: (r) => `instr(${r}.${column}, m.id) > 0`,
-  };
-}
+/** The reacting user's own upload: nobody else's reaction keeps a file. */
+const ownReaction = {
+  ownOnly: true,
+  actor: (r: string) => `${r}.author`,
+  also: ["author"],
+};
 
-/** Only the reacting user's own upload: nobody else's reaction keeps a file. */
-const ownReaction = { uses: (r: string) => `m.owner = ${r}.author` };
+/** SQL: the local user `r` as an actor, written with the domain of `m`'s owner. */
+const localActor = (r: string) => `(SELECT ${r}.handle || substr(m.owner, instr(m.owner, '@'))
+  FROM media_authorities WHERE authority = substr(m.owner, instr(m.owner, '@') + 1))`;
 
 /** Every place whose use of an upload keeps it (see the module doc). */
 export const MEDIA_SOURCES: readonly MediaSource[] = [
   attachmentsSource("message", "messages"),
   attachmentsSource("dm", "dm_messages"),
-  urlSource("user_avatar", "users", "handle", "avatar"),
-  mentionSource("user_bio", "users", "handle", "bio"),
-  mentionSource("user_metadata", "users", "handle", "metadata"),
+  urlSource("user_avatar", "users", "handle", "avatar", { actor: localActor }),
   urlSource("group_avatar", "groups", "id", "avatar"),
-  mentionSource("group_description", "groups", "id", "description"),
-  mentionSource("group_metadata", "groups", "id", "metadata"),
-  mentionSource("channel_topic", "channels", "id", "topic"),
-  mentionSource("channel_metadata", "channels", "id", "metadata"),
+  {
+    ...urlSource("role_icon", "groups", "id", "roles"),
+    ids: (r) => {
+      const { value, from } = property(`${r}.roles`, "icon");
+      return `SELECT ${idInUrl("i.icon")} FROM (SELECT ${value} AS icon FROM ${from}) AS i`;
+    },
+  },
   urlSource("provider_icon", "app_meta", "key", "value", {
     when: (r) => `${r}.key = 'branding.iconUrl'`,
   }),
@@ -132,37 +165,74 @@ export const MEDIA_SOURCES: readonly MediaSource[] = [
   urlSource("dm_reaction_image", "dm_reactions", "id", "image", ownReaction),
 ];
 
+/** SQL: the references of source `s` that the rows `r` of `from` hold. */
+function referencesOf(s: MediaSource, r: string, from: string): string {
+  return `SELECT m.id AS media_id, '${s.source}' AS source, ${r}.${s.key} AS source_id,
+      ${s.ownOnly ? 1 : 0} AS own_only, ${s.actor(r)} AS actor
+    FROM ${from} WHERE ${s.when(r)} AND m.id IN (${s.ids(r)})`;
+}
+
+const COLUMNS = "media_id, source, source_id, own_only, actor";
+
 /** The triggers for one source. */
 function sourceTriggers(s: MediaSource): string {
   const name = `media_ref_${s.source}`;
   const forget = (r: string) =>
     `DELETE FROM media_references WHERE source = '${s.source}' AND source_id = ${r}.${s.key};`;
-  const record = `INSERT INTO media_references (media_id, source, source_id)
-    SELECT m.id, '${s.source}', NEW.${s.key} FROM media AS m
-     WHERE ${s.when("NEW")} AND ${s.uses("NEW")};`;
+  const record = `INSERT INTO media_references (${COLUMNS}) ${referencesOf(s, "NEW", "media AS m")};`;
   return `
     CREATE TRIGGER ${name}_insert AFTER INSERT ON ${s.table} WHEN ${s.when("NEW")}
       BEGIN ${record} END;
-    CREATE TRIGGER ${name}_update AFTER UPDATE OF ${[s.key, ...s.columns].join(", ")} ON ${s.table}
+    CREATE TRIGGER ${name}_update
+      AFTER UPDATE OF ${[s.key, s.column, ...s.also].join(", ")} ON ${s.table}
       BEGIN ${forget("OLD")} ${record} END;
     CREATE TRIGGER ${name}_delete AFTER DELETE ON ${s.table}
       BEGIN ${forget("OLD")} END;`;
 }
 
+/** SQL: whether the `media_references` row `r` is a reference to the upload `m`. */
+export const countsFor = (r: string, m: string) => `(${r}.own_only = 0 OR ${r}.actor = ${m}.owner)`;
+
+/** SQL: whether the upload `m` is referenced. */
+export const isReferenced = (m: string) =>
+  `EXISTS (SELECT 1 FROM media_references AS x WHERE x.media_id = ${m}.id AND ${countsFor("x", m)})`;
+
 /**
  * `media.released`: set when an upload's last reference ends, cleared when it
- * gets one (again). The sweeper stamps and reads `released_at` on its own clock.
+ * gets one (again). `media.owner_used`: its own owner has referenced it. The
+ * sweeper stamps and reads `released_at` on its own clock. An upload changes
+ * owner with its messages (guest claim and merge), in either order.
  */
 const RELEASE_TRIGGERS = `
   CREATE TRIGGER media_ref_gained AFTER INSERT ON media_references
     BEGIN
-      UPDATE media SET released = 0, released_at = NULL WHERE id = NEW.media_id;
+      UPDATE media SET released = 0, released_at = NULL,
+          owner_used = max(owner_used, NEW.actor IS owner)
+        WHERE id = NEW.media_id AND ${countsFor("NEW", "media")};
     END;
   CREATE TRIGGER media_ref_lost AFTER DELETE ON media_references
-    WHEN NOT EXISTS (SELECT 1 FROM media_references WHERE media_id = OLD.media_id)
     BEGIN
-      UPDATE media SET released = 1, released_at = NULL WHERE id = OLD.media_id;
+      UPDATE media SET released = 1, released_at = NULL
+        WHERE id = OLD.media_id AND ${countsFor("OLD", "media")} AND NOT ${isReferenced("media")};
+    END;
+  CREATE TRIGGER media_ref_owner AFTER UPDATE OF owner ON media
+    WHEN EXISTS (SELECT 1 FROM media_references WHERE media_id = NEW.id)
+    BEGIN
+      UPDATE media SET released = NOT ${isReferenced("media")}, released_at = NULL,
+          owner_used = max(owner_used, EXISTS (SELECT 1 FROM media_references AS x
+            WHERE x.media_id = media.id AND x.actor = media.owner))
+        WHERE id = NEW.id;
     END;`;
+
+/**
+ * Remember that uploads here are issued under `authority` (a DOMAIN). Never
+ * forgotten: what was stored under a former DOMAIN is still in use.
+ */
+function recordAuthority(sqlite: Database, authority: string): void {
+  const record = sqlite.query("INSERT OR IGNORE INTO media_authorities (authority) VALUES (?)");
+  // As issued (`mediaUrl` uses DOMAIN as configured) and in canonical form.
+  for (const a of [authority.toLowerCase(), canonicalAuthority(authority)]) record.run(a);
+}
 
 /** Drop every trigger this module installs (an older version's included). */
 export function dropMediaTriggers(sqlite: Database): void {
@@ -177,30 +247,30 @@ export function dropMediaTriggers(sqlite: Database): void {
 /**
  * (Re)install the triggers and make `media_references` exactly what the data
  * says, in one transaction. Rows that are already right are left alone, so an
- * upload's release time is kept. A no-op before migration 0049 has created
- * the table.
+ * upload's release time is kept. `authority` is the provider's current DOMAIN.
+ * A no-op before migration 0049 has created the table.
  */
-export function syncMediaReferences(sqlite: Database): void {
+export function syncMediaReferences(sqlite: Database, authority?: string): void {
   const exists = sqlite
     .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_references'")
     .get();
   if (exists === null) return;
   sqlite.transaction(() => {
     dropMediaTriggers(sqlite);
+    if (authority !== undefined) recordAuthority(sqlite, authority);
     sqlite.exec(RELEASE_TRIGGERS);
     for (const s of MEDIA_SOURCES) sqlite.exec(sourceTriggers(s));
 
     // CROSS JOIN: the few rows that can use an upload first, then the upload.
-    const actual = MEDIA_SOURCES.map(
-      (s) => `SELECT m.id AS media_id, '${s.source}' AS source, r.${s.key} AS source_id
-        FROM ${s.table} AS r CROSS JOIN media AS m WHERE ${s.when("r")} AND ${s.uses("r")}`,
+    const actual = MEDIA_SOURCES.map((s) =>
+      referencesOf(s, "r", `${s.table} AS r CROSS JOIN media AS m`),
     ).join(" UNION ALL ");
     sqlite.exec(`CREATE TEMP TABLE media_references_actual AS ${actual};`);
     // Insert before deleting, so an upload that only changed user is not released.
     sqlite.exec(`
-      INSERT INTO media_references (media_id, source, source_id)
-        SELECT media_id, source, source_id FROM media_references_actual
-        EXCEPT SELECT media_id, source, source_id FROM media_references;
+      INSERT OR REPLACE INTO media_references (${COLUMNS})
+        SELECT ${COLUMNS} FROM media_references_actual
+        EXCEPT SELECT ${COLUMNS} FROM media_references;
       DELETE FROM media_references WHERE (media_id, source, source_id) IN (
         SELECT media_id, source, source_id FROM media_references
         EXCEPT SELECT media_id, source, source_id FROM media_references_actual);

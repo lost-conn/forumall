@@ -258,6 +258,7 @@ export function insertMediaRow(db: Db, input: StoreMediaInput): MediaRow {
     retained: false,
     released: false,
     releasedAt: null,
+    ownerUsed: false,
     createdAt: Date.now(),
   };
   db.drizzle.insert(media).values(row).run();
@@ -268,7 +269,7 @@ export function insertMediaRow(db: Db, input: StoreMediaInput): MediaRow {
  * The `media` row behind `url` when `url` is exactly a URL this provider hosts
  * (the `url` its own `POST /api/media` returned, {@link mediaUrl}); `null` for
  * any other URL, including one on another host or an unknown id. Backs the
- * §6.3 avatar check.
+ * §6.3 avatar check; `media-url.ts` recognises any other spelling.
  */
 export function hostedMediaRowForUrl(db: Db, config: Config, url: string): MediaRow | null {
   const prefix = mediaUrl(config, "");

@@ -3,7 +3,9 @@
  * referenced is `db/media-references.ts`; this removes the ones that are not:
  *
  *  - an upload whose last reference has ended, `releaseGraceMs` after the sweep
- *    that first sees it so (one referenced again in the meantime is kept);
+ *    that first sees it so (one referenced again in the meantime is kept). If
+ *    only others have used it (a group's avatar, say), not before it is
+ *    `pendingMs` old: nobody else ends the time its owner has to post it;
  *  - a **pending** upload, which nothing has referenced since it was stored,
  *    once it is `pendingMs` (at least 24 hours) old.
  *
@@ -24,6 +26,7 @@
  * two uploads share one even when their bytes are the same.
  */
 import type { Db } from "../db/index.ts";
+import { countsFor, isReferenced } from "../db/media-references.ts";
 import type { StorageBackend } from "./storage.ts";
 
 /** Uploads examined per transaction, so a large backlog yields between them. */
@@ -99,10 +102,17 @@ export class MediaSweeper {
     return removed;
   }
 
-  /** Start the grace period of uploads whose last reference has ended. */
+  /**
+   * Start the grace period of uploads whose last reference has ended. One
+   * stamped in the future (the clock has been set back) starts again now, so
+   * that removal does not wait for the clock to catch up.
+   */
   #stampReleased(): void {
     this.#db.sqlite
-      .query("UPDATE media SET released_at = ? WHERE released = 1 AND released_at IS NULL")
+      .query(
+        `UPDATE media SET released_at = ?1
+          WHERE released = 1 AND (released_at IS NULL OR released_at > ?1)`,
+      )
       .run(this.#now());
   }
 
@@ -118,35 +128,46 @@ export class MediaSweeper {
               LEFT JOIN media AS t ON t.id = m.thumbnail_id
               WHERE m.target IS NULL AND m.retained = 0
                 AND CASE m.released
-                      WHEN 1 THEN m.released_at <= ?
-                      ELSE m.created_at <= ?
+                      WHEN 1 THEN m.released_at <= ?1
+                        AND (m.owner_used = 1 OR m.created_at <= ?2)
+                      ELSE m.created_at <= ?2
                     END
-                AND NOT EXISTS (SELECT 1 FROM media_references AS r WHERE r.media_id = m.id)
+                AND NOT ${isReferenced("m")}
                 AND NOT EXISTS (SELECT 1 FROM media AS p WHERE p.thumbnail_id = m.id)
                 AND (t.id IS NULL OR t.retained = 0)
-              LIMIT ?`,
+              LIMIT ?3`,
           )
           .all(now - this.#releaseGraceMs, now - this.#pendingMs, BATCH_SIZE);
         const removed: string[] = [];
         for (const { id, thumbnail_id } of due) {
-          removed.push(id);
-          sqlite.query("DELETE FROM media WHERE id = ?").run(id);
-          if (thumbnail_id === null) continue;
+          if (this.#removeUnreferenced(id)) removed.push(id);
           // Used on its own, the thumbnail lives on as an upload of its own.
-          const thumbnail = sqlite
-            .query(
-              `DELETE FROM media WHERE id = ?1
-                AND NOT EXISTS (SELECT 1 FROM media_references WHERE media_id = ?1)
-              RETURNING id`,
-            )
-            .get(thumbnail_id);
-          if (thumbnail !== null) removed.push(thumbnail_id);
+          if (thumbnail_id !== null && this.#removeUnreferenced(thumbnail_id)) {
+            removed.push(thumbnail_id);
+          }
         }
         const queue = sqlite.query("INSERT INTO media_removals (id, removed_at) VALUES (?, ?)");
         for (const id of removed) queue.run(id, now);
         return removed;
       })
       .immediate();
+  }
+
+  /** Delete upload `id`'s row unless it is referenced; whether it was deleted. */
+  #removeUnreferenced(id: string): boolean {
+    const { sqlite } = this.#db;
+    // Uses by others that count for nothing must not hold it (the foreign key).
+    sqlite
+      .query(
+        `DELETE FROM media_references AS r WHERE r.media_id = ?1
+          AND NOT EXISTS (SELECT 1 FROM media AS m WHERE m.id = ?1 AND ${countsFor("r", "m")})`,
+      )
+      .run(id);
+    return (
+      sqlite
+        .query(`DELETE FROM media AS m WHERE m.id = ? AND NOT ${isReferenced("m")} RETURNING id`)
+        .get(id) !== null
+    );
   }
 
   /** Delete the queued blobs; one that fails stays queued for the next sweep. */

@@ -5,7 +5,7 @@
  * HTTP; the sweeper runs on an injected clock.
  *
  * Every place that can reference an upload, and the treatment of uploads made
- * before references were kept, are in `media-references.test.ts`.
+ * before references were kept, are in `media-references.test.ts` and `media-migration.test.ts`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -406,6 +406,22 @@ describe("removal", () => {
   });
 });
 
+describe("a clock set back", () => {
+  test("an upload released in the future is removed a grace period from now", async () => {
+    const { b, alice, sweeper, pass } = await setup("clock");
+    const att = await upload(b, alice);
+    const path = await post(b, alice, await channelBase(b, alice), att);
+    await ok(signedReq(b, alice, "DELETE", path));
+    const ahead = Date.now() + 5 * 365 * DAY;
+    b.db.sqlite.query("UPDATE media SET released_at = ?").run(ahead);
+    expect(await sweeper.sweep()).toEqual([]);
+    await pass(GRACE - 1);
+    expect(await fetched(b, att.id)).toBe(200);
+    await pass(1);
+    expect(await fetched(b, att.id)).toBe(404);
+  });
+});
+
 describe("configuration", () => {
   const base = { DATA_DIR: "/nonexistent", DOMAIN: "providera.test" };
 
@@ -415,6 +431,22 @@ describe("configuration", () => {
       mediaReleaseGraceSeconds: 3600,
       mediaSweepIntervalSeconds: 900,
     });
+  });
+
+  test("a blank value is the default, not 0 (compose's `${NAME:-}`)", () => {
+    for (const blank of ["", "  "]) {
+      const config = loadConfig({
+        ...base,
+        MEDIA_PENDING_SECONDS: blank,
+        MEDIA_RELEASE_GRACE_SECONDS: blank,
+        MEDIA_SWEEP_INTERVAL_SECONDS: blank,
+      });
+      expect(config).toMatchObject({
+        mediaPendingSeconds: 86_400,
+        mediaReleaseGraceSeconds: 3600,
+        mediaSweepIntervalSeconds: 900,
+      });
+    }
   });
 
   test("a pending window under 24 h and out-of-range windows are refused", () => {

@@ -223,6 +223,8 @@ export const media = sqliteTable(
     retained: integer("retained", { mode: "boolean" }).notNull(),
     /** Its last reference has ended and none has replaced it; kept by triggers. Added in 0049. */
     released: integer("released", { mode: "boolean" }).notNull(),
+    /** Its own owner has referenced it, which ends its pending time. Added in 0049. */
+    ownerUsed: integer("owner_used", { mode: "boolean" }).notNull(),
     /** When a sweep first saw it released (epoch millis); else null. Added in 0049. */
     releasedAt: integer("released_at", { mode: "number" }),
     /** Creation time (epoch millis); rendered as RFC 3339 when needed. */
