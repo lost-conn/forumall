@@ -12,7 +12,7 @@
 import { type ReactionPutRequest, ReactionPutRequestSchema } from "@forumall/shared";
 import type { Context } from "hono";
 
-import { AppError, parseRequestBody } from "./errors.ts";
+import { parseOptionalBody } from "./optional-body.ts";
 import type { AppBindings } from "./types.ts";
 
 /**
@@ -32,14 +32,7 @@ export async function readReactionPutBody(c: Context<AppBindings>): Promise<Reac
  * the body rules are step 5).
  */
 export function parseReactionPutBody(text: string): ReactionPutRequest {
-  if (text.trim().length === 0) return {};
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw AppError.badRequest({ detail: "reaction body is not valid JSON" });
-  }
-  return parseRequestBody(ReactionPutRequestSchema, raw, "reaction body");
+  return parseOptionalBody(text, ReactionPutRequestSchema, "reaction body") ?? {};
 }
 
 /** The `unicode`/`image` of a validated body, with absent fields left out. */

@@ -29,6 +29,7 @@ import {
   unreadCounts,
 } from "../provider/notifications-feed.ts";
 import { AppError } from "./errors.ts";
+import { pageQuery } from "./page-query.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -51,9 +52,7 @@ export function createMeNotificationsRouter() {
     const typeRaw = c.req.query("type");
     const type =
       typeRaw === "mention" || typeRaw === "reply" || typeRaw === "message" ? typeRaw : undefined;
-    const cursor = c.req.query("cursor") ?? null;
-    const rawLimit = Number.parseInt(c.req.query("limit") ?? "", 10);
-    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : undefined;
+    const { cursor, limit } = pageQuery(c);
 
     const handle = requireLocalHandle(c);
     const page = listNotifications(db, handle, {

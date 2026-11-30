@@ -22,8 +22,9 @@
  * {@link requireReadableChannel} (`channel-access.ts`), the gate messaging, WS
  * and follows also use, so this router cannot drift from them; a `403` is only
  * for a caller who can read the channel but lacks `manage`. The channel-join
- * alias is the exception (§8.2): it answers as a group join. Authorization
- * (group `manage`) delegates to `provider/permissions.ts`.
+ * alias is the exception (§8.2): it never looks the channel up and answers
+ * exactly as a group join. Authorization (group `manage`) delegates to
+ * `provider/permissions.ts`.
  *
  * The listing (`GET /`) answers `403` for a group the caller cannot read,
  * mirroring `GET /api/groups/{id}`: §11.3 does not say what a listing that
@@ -37,18 +38,16 @@ import {
   canViewChannel,
   createChannel,
   deleteChannel,
-  getChannelRow,
   listChannelRows,
   rowToChannel,
   updateChannel,
 } from "../provider/channels.ts";
 import { getGroupRow } from "../provider/groups.ts";
-import { addMember, getMemberRow, requestToJoin, rowToMember } from "../provider/membership.ts";
 import { canActor } from "../provider/permissions.ts";
-import { effectiveJoinPolicy, tierReadableBy } from "../provider/tiers.ts";
+import { tierReadableBy } from "../provider/tiers.ts";
 import { requireReadableChannel } from "./channel-access.ts";
 import { AppError } from "./errors.ts";
-import { joinPolicyRole } from "./guest-binding.ts";
+import { joinGroup } from "./group-join.ts";
 import { createMessagesRouter } from "./messages.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -196,57 +195,25 @@ export function createChannelsRouter() {
   // -- POST /api/groups/{groupId}/channels/{channelId}/join (§8.2, signed) --
   //
   // The endpoint a (typically REMOTE, §8.5 step 1) user calls to become a member
-  // before subscribing for live events. In this implementation channel
-  // membership IS group membership + channel tier: there is no per-channel
-  // member list, so joining a channel joins its PARENT GROUP, honoring the
-  // group's `joinPolicy` exactly like `POST /api/groups/{groupId}/join` (§5.7):
+  // before subscribing for live events. There is no per-channel membership in
+  // v0.1: it joins the PARENT GROUP and answers exactly as
+  // `POST /api/groups/{groupId}/join` (§5.7). `{channelId}` is never looked up,
+  // so the answer reveals nothing about whether the channel exists, is in this
+  // group or is readable (§8.2):
+  //   - an existing member → 200 with the `Member`;
   //   - `open`    → immediate `member` (201, returns the `Member`);
   //   - `request` → pending `JoinRequest` (202, idempotent while pending);
-  //   - `invite`  → 403 (must redeem an invite, §5.6).
+  //   - `invite`  → 403 (must redeem an invite, §5.6), as is a `private` group.
+  // The shared `joinGroup` (`group-join.ts`) runs the join, body rules included.
   // A remote user can call this because remote user-signed requests now verify
   // (§4.6); subscribe-time tier/visibility (§7.1) then gates real-time access.
-  router.post("/:channelId/join", signed, async (c) => {
+  router.post("/:channelId/join", signed, (c) => {
     const { db } = c.var;
-    const actor = c.var.actor;
-    if (!actor) throw AppError.unauthorized(); // unreachable: middleware sets it
     const groupId = requireParam(c, "groupId");
-    const channelId = requireParam(c, "channelId");
 
-    if (!getGroupRow(db, groupId)) throw AppError.notFound({ detail: "no such group" });
-    const channel = getChannelRow(db, channelId);
-    if (!channel || channel.groupId !== groupId) {
-      throw AppError.notFound({ detail: "no such channel" });
-    }
     const group = getGroupRow(db, groupId);
-    if (!group) throw AppError.notFound({ detail: "no such group" }); // raced delete
-
-    // Already a member → idempotent return of their group membership (200).
-    const existing = getMemberRow(db, groupId, actor.actor);
-    if (existing) return c.json(rowToMember(existing), 200);
-    // As for a group join: a guest joins only the group it is bound to (§4.8).
-    const role = joinPolicyRole(db, actor, groupId);
-
-    // The body is optional; only the `request` policy reads `{ message }`.
-    const raw = await c.req.json().catch(() => undefined as Record<string, unknown> | undefined);
-    const message =
-      raw && typeof raw === "object" && typeof raw.message === "string" ? raw.message : undefined;
-
-    switch (effectiveJoinPolicy(group.tier, group.joinPolicy)) {
-      case "open": {
-        const member = addMember(db, groupId, actor.actor, role);
-        return c.json(member, 201);
-      }
-      case "request": {
-        const request = requestToJoin(db, groupId, actor.actor, message);
-        return c.json(request, 202);
-      }
-      default: {
-        // `invite` (and any unknown policy): must redeem an invite (§5.6).
-        throw AppError.forbidden({
-          detail: "this group is invite-only; redeem an invite to join",
-        });
-      }
-    }
+    if (!group) throw AppError.notFound({ detail: "no such group" });
+    return joinGroup(c, group);
   });
 
   // -- Message history nested under the channel (§7.2). Mounted here so

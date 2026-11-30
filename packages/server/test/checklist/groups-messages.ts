@@ -28,6 +28,8 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/membership.test.ts",
       "packages/server/test/membership-requests.test.ts",
+      "packages/server/test/group-listings.test.ts",
+      "packages/server/test/join-body.test.ts",
       "packages/server/test/display-name.test.ts",
       "packages/server/test/membership-rules.test.ts",
       "packages/server/test/member-updated.test.ts",
@@ -83,13 +85,14 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [
       "packages/server/test/conformance.test.ts",
+      "packages/server/test/group-listings.test.ts",
       "packages/server/test/invite-creation.test.ts",
       "packages/server/test/invite-token-logging.test.ts",
       "packages/server/test/invites.test.ts",
     ],
     status: "covered",
     context:
-      "Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts`) and stored only as a SHA-256 digest (`invites.token_digest`, migration 0043 converted plaintext rows). `invite-token-logging.test.ts` captures console and stdout/stderr across create, list, the join-link page, redeem, `/guest` and the 404/409/403/500 paths and finds neither a token nor its digest.",
+      "Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts`) and stored only as a SHA-256 digest (`invites.token_digest`, migration 0043 converted plaintext rows). The paged listing carries neither the token nor its digest (`group-listings.test.ts`). `invite-token-logging.test.ts` captures console and stdout/stderr across create, list, the join-link page, redeem, `/guest` and the 404/409/403/500 paths and finds neither a token nor its digest.",
   },
   {
     item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId`; refuse a non-member's redemption of an invite whose `role` the group no longer defines with `403`, consuming no use and creating no membership (§5.6)",
@@ -111,10 +114,11 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/invite-redemption.test.ts",
       "packages/server/test/invites.test.ts",
+      "packages/server/test/join-body.test.ts",
     ],
     status: "covered",
     context:
-      "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets `403` or the already-a-member `200`; redeem, join, the channel-join alias and approve answer `200` with the membership unchanged (pinned in `guest-rejoin.test.ts`).",
+      "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`; `/join` and the channel-join alias apply it in the shared `http/group-join.ts`, after the non-JSON body `400`). Provisional, pending a spec answer: the spec does not say whether an expired guest that is STILL a member gets `403` or the already-a-member `200`; redeem, join, the channel-join alias and approve answer `200` with the membership unchanged (pinned in `guest-rejoin.test.ts`). Nor does it order a refused guest's `403` against the `request` policy's schema `400`: the `403` comes first (pinned in `join-body.test.ts`).",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',
@@ -136,7 +140,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [],
     status: "missing",
-    note: "Not implemented: `MessageReferenceSchema` (`packages/shared/src/schemas/messaging.ts:37`) has no `provider` field, so it passes through unchecked; `authorizeReplyTarget` (`packages/server/src/http/message-mutations.ts:254`) looks the parent up by `reference.id` alone, so a channel reply naming another provider is accepted, and the reference is stored and served verbatim, never canonicalized (`packages/server/src/provider/messages.ts:254`). No test sends a `reference.provider`.",
+    note: "Not implemented: `MessageReferenceSchema` (`packages/shared/src/schemas/messaging.ts:37`) has no `provider` field, so it passes through unchecked; `authorizeReplyTarget` (`packages/server/src/http/message-mutations.ts:267`) looks the parent up by `reference.id` alone, so a channel reply naming another provider is accepted, and the reference is stored and served verbatim, never canonicalized (`packages/server/src/provider/messages.ts:266`). No test sends a `reference.provider`.",
     context:
       "A `provider` equal to the channel's own authority already behaves as absent, but only because the field is ignored.",
   },

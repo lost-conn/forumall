@@ -27,9 +27,9 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/read-markers-http.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: `GET /api/dms/{dmId}/messages` and `…/replies` (`packages/server/src/http/dms.ts:76`, `:104`) decide participation from stored rows only (`isDmThreadParticipant`, `packages/server/src/provider/dms.ts:336`), not by derivation, so a participant with nothing stored yet (a remote caller, or a local caller whose counterparty is local) gets `404` instead of an empty page. Untested: those two reads for such a participant.",
+    note: "Behaviour gap: `GET /api/dms/{dmId}/messages` and `…/replies` (`packages/server/src/http/dms.ts:77`, `:105`) decide participation from stored rows only (`isDmThreadParticipant`, `packages/server/src/provider/dms.ts:336`), not by derivation, so a participant with nothing stored yet (a remote caller, or a local caller whose counterparty is local) gets `404` instead of an empty page. Untested: those two reads for such a participant.",
     context:
-      "`dmId` subscribe and typing decide by derivation (`resolveLocalDmOwner`, `packages/server/src/http/dm-request.ts:42`), and a local caller whose counterparty is remote by its consistent conversation row (an inbox message or a pointer), as §7.4 says; reactions and edits name a message, which exists only once stored. `dm.typing` is delivered to a remote participant's `dmId` subscription (a MAY).",
+      "`dmId` subscribe and typing decide by derivation (`resolveLocalDmOwner`, `packages/server/src/http/dm-request.ts:29`), and a local caller whose counterparty is remote by its consistent conversation row (an inbox message or a pointer), as §7.4 says; reactions and edits name a message, which exists only once stored. `dm.typing` is delivered to a remote participant's `dmId` subscription (a MAY).",
   },
   {
     item: "Support the explicit contacts model (request/accept/remove, local and federated) backing the `contacts` visibility tier (§6.7)",
@@ -128,6 +128,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/notifications-feed.test.ts",
       "packages/server/test/discovery-feed.test.ts",
       "packages/server/test/hidden-channels.test.ts",
+      "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/reader-participation.test.ts",
     ],
     status: "covered",
@@ -143,6 +144,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/discovery-feed.test.ts",
       "packages/server/test/message-create.test.ts",
       "packages/server/test/hidden-channels.test.ts",
+      "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/reader-participation.test.ts",
       "packages/server/test/channels.test.ts",
       "packages/server/test/messages.test.ts",
@@ -153,7 +155,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "`hidden-channels.test.ts` hides one channel three ways (group unreadable, channel tier, `view`) and compares every REST and WS answer with the missing-channel answer. The channel list names only the group, so it answers as `GET /api/groups/{groupId}` does (`403` for an unreadable group, §5.5).",
+      "`hidden-channels.test.ts` hides one channel three ways (group unreadable, channel tier, `view`) and compares every REST and WS answer with the missing-channel answer. The channel-join alias never looks its `{channelId}` up and answers exactly as `POST /api/groups/{groupId}/join` for a readable, hidden, foreign or missing id (§8.2, `channel-join-alias.test.ts`). The channel list names only the group, so it answers as `GET /api/groups/{groupId}` does (`403` for an unreadable group, §5.5).",
   },
   {
     item: "Handle an unsigned request to a route that accepts anonymous readers as an anonymous viewer (`public` access only, never `401`), keeping `401` for signed requests that fail §4.5 and for a permitted provider's signature (§4.5, §8)",
