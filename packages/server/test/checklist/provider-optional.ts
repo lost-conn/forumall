@@ -127,7 +127,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      'A `reference.type` other than `"reply"` is refused with the other reply checks, after the duplicate lookup (§7.4), from a local sender and from another provider; a retry of a stored message gets that message (`dm-replies.test.ts`).',
+      'A `reference.type` other than `"reply"` is refused with the other reply checks, after the duplicate lookup (§7.4), from a local sender and from another provider; a retry of a stored message gets that message if its reference is well-formed, while a malformed one is refused before the lookup (`dm-replies.test.ts`).',
   },
   {
     item: "Keep read markers and unread counts by message id, with `unreadCount` exact and counting tombstones (§7.7)",
