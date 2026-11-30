@@ -35,9 +35,12 @@ export type App = MembershipApp["app"];
 
 /**
  * Registers a temp data dir for the calling test file (removed after it) and
- * returns a factory for a fresh, migrated app in it.
+ * returns a factory for a fresh, migrated app in it. `env` overrides the config's
+ * environment for that app.
  */
-export function useMembershipApp(prefix: string): (name: string) => MembershipApp {
+export function useMembershipApp(
+  prefix: string,
+): (name: string, env?: Record<string, string>) => MembershipApp {
   let tmp = "";
   beforeAll(() => {
     tmp = mkdtempSync(join(tmpdir(), `forumall-${prefix}-`));
@@ -45,12 +48,13 @@ export function useMembershipApp(prefix: string): (name: string) => MembershipAp
   afterAll(() => {
     rmSync(tmp, { recursive: true, force: true });
   });
-  return (name) => {
+  return (name, env = {}) => {
     const base = loadConfig({
       DATA_DIR: tmp,
       DB_PATH: join(tmp, `${name}.sqlite`),
       WEB_DIR: join(tmp, `${name}-web`),
       DOMAIN,
+      ...env,
     });
     const config: Config = Object.freeze({ ...base, argon2: FAST_ARGON2 });
     const db = openDb(config.dbPath);
