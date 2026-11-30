@@ -177,6 +177,8 @@ const SAMPLE_SCHEMAS: Record<string, z.ZodTypeAny> = {
   "notifications-endpoints-response": NotificationEndpointsResponseSchema,
   notification: NotificationSchema,
   "notifications-response": NotificationsResponseSchema,
+  "notifications-mark-request": NotificationsMarkRequestSchema,
+  "notifications-mark-request.empty": NotificationsMarkRequestSchema,
   "notifications-mark-response": NotificationsMarkResponseSchema,
   "notification-setting": NotificationSettingSchema,
   "notification-settings-response": NotificationSettingsResponseSchema,
@@ -618,6 +620,18 @@ describe("notifications-feed schemas (provider-local extension)", () => {
     expect(NotificationsMarkRequestSchema.safeParse({}).success).toBe(true);
     expect(NotificationsMarkRequestSchema.safeParse({ ids: [] }).success).toBe(true);
     expect(NotificationsMarkRequestSchema.safeParse({ ids: ["ntf_1"] }).success).toBe(true);
+  });
+
+  test("the mark request rejects null ids, a non-string id and non-array ids", () => {
+    for (const ids of [null, [5], ["ntf_1", 5], [null], "ntf_1", {}]) {
+      expect(NotificationsMarkRequestSchema.safeParse({ ids }).success).toBe(false);
+    }
+  });
+
+  test("the mark request rejects a non-object body", () => {
+    for (const body of [null, [], "ntf_1"]) {
+      expect(NotificationsMarkRequestSchema.safeParse(body).success).toBe(false);
+    }
   });
 
   test("the mark response parses", () => {
