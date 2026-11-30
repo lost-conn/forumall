@@ -208,12 +208,13 @@ describe("the channel-join alias answers as /join, whatever the channel id (§8.
   });
 
   for (const policy of POLICIES) {
-    test(`private-tier group, stored \`${policy}\`: a non-member → 403, a member → 200`, async () => {
+    test(`private-tier group, stored \`${policy}\`: a non-member → 403, after the non-JSON 400; a member → 200`, async () => {
       const b = await setup(`private-${policy}`, policy, "private");
       const row = b.db.drizzle.select().from(groups).where(eq(groups.id, b.groupId)).all()[0];
       expect([row?.tier, row?.joinPolicy]).toEqual(["private", policy]);
       const joiner = await registerUserWithKey(b.app, "joiner");
       await expectSameAsJoin(b, joiner, 403);
+      await expectSameAsJoin(b, joiner, 400, { body: "abc" });
       const member = await registerUserWithKey(b.app, "member");
       seedMember(b.db, b.groupId, member.actor, "member");
       const answer = await expectSameAsJoin(b, member, 200);
