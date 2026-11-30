@@ -307,6 +307,8 @@ describe("migration 0051_groups_owner_sync", () => {
         left: ["old@p.test", ["new@p.test", "owner", LATER]],
         "to-guest": ["old@p.test", ["old@p.test", "admin"], ["guest_a@p.test", "owner", LATER]],
         same: ["new@p.test", ["new@p.test", "owner", LATER]],
+        // Owning another group is no reason to keep the one it transferred.
+        another: ["old@p.test", ["old@p.test", "owner", LATER]],
       },
       (db) => {
         addUser(db, "guest_a", true);
@@ -321,6 +323,7 @@ describe("migration 0051_groups_owner_sync", () => {
       left: "new@p.test",
       "to-guest": "guest_a@p.test",
       same: "new@p.test",
+      another: "old@p.test",
     });
     expect(log).toEqual([]);
   });
