@@ -116,6 +116,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     level: "provider-may",
     covers: [
       "packages/server/test/dm-typing.test.ts",
+      "packages/server/test/typing-registry.test.ts",
       "packages/server/test/dm-subscriptions.test.ts",
     ],
     status: "covered",
@@ -125,9 +126,12 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "Support DM replies: check the parent only when `reference.provider` is absent or its own (`400` if it is not in the conversation), otherwise require (`400`) a participant's home provider; and serve the reply listing with its `provider` parameter, listing the replies it holds to (`provider`, `{messageId}`) (§7.4)",
     level: "provider-may",
-    covers: ["packages/server/test/dm-replies-typing.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: a DM send (`packages/server/src/http/dms-federation.ts:55`) stores `body.reference` unchecked (`:119`): no parent lookup in the conversation, no participant-home-provider check of `reference.provider`, no §2.2 canonicalization. The reply listing (`packages/server/src/http/dms.ts:97`) takes no `provider` query parameter, and `listDmReplies` matches on `reference.id` alone (`packages/server/src/provider/dm-reactions.ts:307`), so it also lists replies whose parent another provider holds under the same id. Only same-provider listing is tested (`dm-replies-typing.test.ts:13`).",
+    covers: [
+      "packages/server/test/dm-replies.test.ts",
+      "packages/server/test/legacy-references.test.ts",
+      "packages/server/test/dm-replies-typing.test.ts",
+    ],
+    status: "covered",
   },
   {
     item: "Keep read markers and unread counts by message id, with `unreadCount` exact and counting tombstones (§7.7)",

@@ -33,7 +33,7 @@ export interface SentDmMessage {
   /** Media attachments the sender included (retained so reload restores them). */
   attachments?: import("@forumall/shared").Attachment[];
   /** §5.3 reply pointer to the message this was a reply to. */
-  reference?: { type: string; id: string };
+  reference?: { type: string; id: string; provider?: string };
   createdAt: string;
   /** Set when the sender edited this message in place (local-only own-copy edit). */
   editedAt?: string;

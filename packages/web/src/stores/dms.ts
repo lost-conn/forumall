@@ -38,7 +38,7 @@ export interface DmMessage {
   /** Media attachments carried on the message (parity with channel messages). */
   attachments?: Attachment[];
   /** §5.3 reply pointer: `{ type: "reply", id: <parent message id> }`. */
-  reference?: { type: string; id: string };
+  reference?: { type: string; id: string; provider?: string };
   createdAt: string;
   /**
    * Set when the message was edited in place: the holding provider's stamp, or
@@ -313,7 +313,7 @@ export function applyDmEdit(dmId: string, message: DmMessage): void {
 export interface DmVersion {
   content: { mime?: string; text?: string };
   attachments?: Attachment[];
-  reference?: { type: string; id: string };
+  reference?: { type: string; id: string; provider?: string };
   /** Omitted for a never-edited version, in which case the marker is REMOVED. */
   editedAt?: string;
   /** Set when the version is an edit the server has not confirmed. */

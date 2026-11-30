@@ -14,6 +14,7 @@ import {
   createSignal,
 } from "solid-js";
 import { fetchDmReplies } from "../../lib/dm-api.ts";
+import { dmHolder } from "../../lib/dm-reference.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { isStoredId } from "../../lib/optimistic-id.ts";
 import { formatFullTime, formatTime } from "../../lib/time.ts";
@@ -85,7 +86,12 @@ export const DmMessageRow: Component<{
     const me = session.actor;
     if (!client || !me) return;
     setActionError(null);
-    void fetchDmReplies(client, props.dmId, m().id, { limit: 50 })
+    // Asked of the home provider, which may hold replies to a parent held by the
+    // counterparty's provider (one of my own messages).
+    void fetchDmReplies(client, props.dmId, m().id, {
+      limit: 50,
+      provider: dmHolder(m(), me, props.counterparty),
+    })
       .then((page) => {
         const store = props.sentStore();
         for (const r of page.messages) {
@@ -332,15 +338,17 @@ export const DmMessageRow: Component<{
           {/* Per-message actions — hover-revealed on desktop, always on touch. */}
           <Show when={!isDeleted() && !editing()}>
             <span class="flex items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover/dm:opacity-100">
-              <button
-                type="button"
-                class="btn-action"
-                data-testid="dm-reply-button"
-                disabled={!stored()}
-                onClick={() => props.onReply(m())}
-              >
-                Reply
-              </button>
+              {/* An unsent message has no provider id to reply to yet. */}
+              <Show when={stored()}>
+                <button
+                  type="button"
+                  class="btn-action"
+                  data-testid="dm-reply-button"
+                  onClick={() => props.onReply(m())}
+                >
+                  Reply
+                </button>
+              </Show>
               <ReactionPicker disabled={!stored()} onPick={toggleReaction} />
               <Show when={loadedReplies().length > 0}>
                 <button

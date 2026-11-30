@@ -5,6 +5,7 @@
  */
 import { type Accessor, type Component, Show, createSignal } from "solid-js";
 import { COMPOSED_MIME } from "../../lib/content/body.ts";
+import { dmReplyReference } from "../../lib/dm-reference.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
 import type { DmMessage } from "../../stores/dms.ts";
@@ -103,7 +104,7 @@ export const DmComposer: Component<{
             text: body,
             mime: COMPOSED_MIME,
             ...(atts.length > 0 ? { attachments: atts } : {}),
-            ...(target ? { reference: { type: "reply", id: target.id } } : {}),
+            ...(target ? { reference: dmReplyReference(target, me, counterparty) } : {}),
             sentStore: store,
           }),
         );

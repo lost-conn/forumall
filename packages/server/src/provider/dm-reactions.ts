@@ -21,10 +21,7 @@
  * aggregate counts exactly as it does for channels.
  */
 import {
-  type Attachment,
-  type Content,
   type Message,
-  type MessageReference,
   MessageSchema,
   type MetadataList,
   type Reaction,
@@ -34,9 +31,9 @@ import {
 import { and, eq, or, sql } from "drizzle-orm";
 
 import type { Db } from "../db/index.ts";
-import { type DmMessageRow, type DmReactionRow, dmMessages, dmReactions } from "../db/schema.ts";
+import { type DmReactionRow, dmMessages, dmReactions } from "../db/schema.ts";
 import type { ListDmMessagesOptions } from "./dm-history.ts";
-import type { DmViewer } from "./dms.ts";
+import { type DmViewer, rowToDmMessage } from "./dms.ts";
 import { type PageDirection, decodeMessageCursor, encodeMessageCursor } from "./messages.ts";
 
 /** `id` prefix per the §5.3 wire examples (`rct_…`). */
@@ -244,26 +241,6 @@ export function withDmReactions(db: Db, dmId: string, items: Message[]): Message
 // Reply listing (§7.2 thread) over the DM inbox timeline
 // ---------------------------------------------------------------------------
 
-/** Map a stored DM row to a canonical `Message` (local copy of the dms mapper). */
-function rowToDmMessage(row: DmMessageRow): Message {
-  const content = JSON.parse(row.content) as Content;
-  const attachments = JSON.parse(row.attachments) as Attachment[];
-  const reference = row.reference ? (JSON.parse(row.reference) as MessageReference) : undefined;
-  return MessageSchema.parse({
-    id: row.id,
-    author: row.author,
-    type: "message",
-    content,
-    attachments,
-    ...(reference ? { reference } : {}),
-    createdAt: rfc3339Timestamp(new Date(row.createdAt)),
-    ...(row.editedAt != null ? { editedAt: rfc3339Timestamp(new Date(row.editedAt)) } : {}),
-    ...(row.deletedAt != null ? { deletedAt: rfc3339Timestamp(new Date(row.deletedAt)) } : {}),
-    permissions: { editUntil: rfc3339Timestamp(new Date(row.editUntil)) },
-    metadata: [] as MetadataList,
-  });
-}
-
 /** A page of DM reply items plus the §7.2 cursor pair. */
 export interface DmReplyPage {
   readonly items: Message[];
@@ -274,19 +251,31 @@ export interface DmReplyPage {
 }
 
 /**
- * List one page of the replies to `parentMessageId` within the `viewer`'s full
- * conversation view for `dmId` (§7.2), mirroring channel {@link listReplies}: the
- * DM messages whose `reference.id` is `parentMessageId` and `reference.type` is
- * `reply`, over the same `seq` cursor space, scoped to the same union as
- * {@link listDmMessages} (sent ∪, when local, received). `direction` defaults to
- * `backward` (newest reply first), as §7.2 paging does. Reactions are embedded
- * onto each reply.
+ * The parent of a DM reply listing (§7.4): the message `id` held by the provider
+ * whose canonical authority is `provider` — this provider's own, or another.
+ */
+export interface DmReplyParent {
+  readonly provider: string;
+  readonly id: string;
+}
+
+/**
+ * List one page of the replies this provider holds to `parent` within the
+ * `viewer`'s full conversation view for `dmId` (§7.4), mirroring channel
+ * {@link listReplies}: the DM messages whose `reference.type` is `reply` and
+ * whose parent (`reference.provider`, `reference.id`) is `parent` — a stored
+ * reference with no `provider`, or with `ownAuthority` (this provider's
+ * canonical authority), names a parent held here (§7.2). Over the same `seq`
+ * cursor space, scoped to the same union as {@link listDmMessages} (sent ∪,
+ * when local, received). `direction` defaults to `backward` (newest reply
+ * first), as §7.2 paging does. Reactions are embedded onto each reply.
  * Authorization (participation) is the caller's responsibility.
  */
 export function listDmReplies(
   db: Db,
   dmId: string,
-  parentMessageId: string,
+  parent: DmReplyParent,
+  ownAuthority: string,
   viewer: DmViewer,
   opts: ListDmMessagesOptions = {},
 ): DmReplyPage {
@@ -299,12 +288,18 @@ export function listDmReplies(
 
   // Replies: same dm, whose JSON reference is a reply to the parent, scoped to
   // the viewer's sent ∪ (local ? received) union — matching listDmMessages.
+  const referenceProvider = sql`json_extract(${dmMessages.reference}, '$.provider')`;
+  const sameParentProvider =
+    parent.provider === ownAuthority
+      ? sql`(${referenceProvider} IS NULL OR ${referenceProvider} = ${ownAuthority})`
+      : sql`${referenceProvider} = ${parent.provider}`;
   const scope = and(
     eq(dmMessages.dmId, dmId),
     viewer.localHandle !== undefined
       ? or(eq(dmMessages.author, viewer.actor), eq(dmMessages.owner, viewer.localHandle))
       : eq(dmMessages.author, viewer.actor),
-    sql`json_valid(${dmMessages.reference}) AND json_extract(${dmMessages.reference}, '$.type') = 'reply' AND json_extract(${dmMessages.reference}, '$.id') = ${parentMessageId}`,
+    sql`json_valid(${dmMessages.reference}) AND json_extract(${dmMessages.reference}, '$.type') = 'reply' AND json_extract(${dmMessages.reference}, '$.id') = ${parent.id}`,
+    sameParentProvider,
   );
   const where =
     after != null

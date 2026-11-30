@@ -397,6 +397,36 @@ test("replies: A replies to B's message → the reply renders with a quoted pare
   await b.context().close();
 });
 
+test("replies: a DM that was not delivered has no Reply action until a retry delivers it", async ({
+  page,
+  browser,
+  appServer,
+}) => {
+  const { a, b, dmId } = await twoUsersInDm(page, browser, appServer.baseUrl);
+
+  // An undelivered message has no provider-issued id a reply could reference.
+  const delivery = `**/api/federation/dms/${dmId}/messages`;
+  await a.route(delivery, (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 400, json: {} })
+      : route.fallback(),
+  );
+  const text = `undelivered-${Date.now().toString(36)}`;
+  await sendDm(a, text);
+  const row = dmRow(a, text);
+  await expect(row.getByTestId("dm-message-retry")).toBeVisible({ timeout: 10_000 });
+  await row.hover();
+  await expect(row.getByTestId("react-button")).toBeVisible();
+  await expect(row.getByTestId("dm-reply-button")).toHaveCount(0);
+
+  await a.unroute(delivery);
+  await row.getByTestId("dm-message-retry").click();
+  await row.hover();
+  await expect(row.getByTestId("dm-reply-button")).toBeVisible({ timeout: 10_000 });
+
+  await b.context().close();
+});
+
 test("edit + delete: A edits then deletes their own DM → BOTH author and recipient reflect it", async ({
   page,
   browser,
@@ -548,10 +578,13 @@ test("a pending DM offers no action that names the message until its send is ans
 
   const row = dmRow(page, text);
   await expect(row).toHaveAttribute("data-message-id", /^optimistic:/);
-  const actions = ["dm-reply-button", "react-button", "dm-edit-message", "dm-delete-message"];
+  const reply = row.getByTestId("dm-reply-button");
+  const actions = ["react-button", "dm-edit-message", "dm-delete-message"];
   for (const id of actions) await expect(row.getByTestId(id)).toBeDisabled();
+  await expect(reply).toHaveCount(0);
   answer();
   for (const id of actions) await expect(row.getByTestId(id)).toBeEnabled();
+  await expect(reply).toBeEnabled();
 
   await b.page.context().close();
 });

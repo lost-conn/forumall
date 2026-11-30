@@ -142,10 +142,10 @@ lines after L20 in the tables above, which keep their audited numbers.
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 21 (P MUST) | Canonical `reference.provider`; channel reply naming another provider → `400` | behaviour | `MessageReferenceSchema` has no `provider`; `authorizeReplyTarget` (`http/message-mutations.ts:267`) ignores it, so another provider is accepted and stored verbatim. No test. | U16 |
-| 22 (P MUST) | Served `Reaction.reference.provider` is own authority | tests only | Never set (SHOULD omit), so met; the DM `Reaction` `reference` is never asserted (channel one is, `reactions.test.ts:336`, `:570`). | U16 |
-| 65 (P MAY) | DM replies: parent check or participant home provider; listing `provider` parameter | behaviour | DM send stores `reference` unchecked (`http/dms-federation.ts:119`); listing has no `provider` and matches bare `reference.id` (`provider/dm-reactions.ts:307`). Same-provider listing tested only. | U16 |
-| 74 (C MUST) | Key by (holding provider, `id`); set `reference.provider`; show unresolved parents | behaviour | DM store keys messages and reactions by bare id (`stores/dms.ts:148`, `:162`, `:317`); replies sent without `provider` (`DmsPage.tsx:1257`). An unresolved parent renders as "a message", untested. | U17 |
+| 21 (P MUST) | Canonical `reference.provider`; channel reply naming another provider → `400` | met | Done (U16): `message-reference.test.ts`, `dm-replies.test.ts`. | U16 |
+| 22 (P MUST) | Served `Reaction.reference.provider` is own authority | met | Done (U16): `message-reference.test.ts`. | U16 |
+| 65 (P MAY) | DM replies: parent check or participant home provider; listing `provider` parameter | met | Done (U16): `dm-replies.test.ts`. | U16 |
+| 74 (C MUST) | Key by (holding provider, `id`); set `reference.provider`; show unresolved parents | behaviour (partial) | DM store keys messages and reactions by bare id (`stores/dms.ts`). An unresolved parent renders as "a message", untested. DM replies and the reply listing send `provider` since U16 (`lib/dm-reference.ts`). | U17 |
 
 U16 (server: `reference.provider` in the shared schema, canonicalization, the
 channel `400`, DM reply checks and the listing parameter, DM reaction test)
@@ -178,7 +178,7 @@ numbers are in the spec at `e94447d`.
 | 34 (P MUST) | Channel reactions: tombstone `404`, repeated add and no-op remove to the requester only | covered | Fixed by U20: tombstone add `404` before the body check; `addChannelReaction`/`removeChannelReaction` (`http/reaction-mutations.ts`) fan out only changes. `message-tombstone-rules.test.ts`. | U20 |
 | 35 (P MUST) | One correlated copy to the requester, subscribed or not | covered | Fixed by U20: `publishToChannel` takes the requesting connection (`provider/ws-hub.ts`). `ws-requester-copy.test.ts`. | U20 |
 | 36 (P MUST) | `typing.start` needs read access and a `post:*` grant; no-op stop sends nothing | covered | Fixed by U20: grant check in `ws/typing.ts`; typing state per actor (`ws/channel-typing.ts`). `typing-permissions.test.ts`. | U20 |
-| 48 (P MUST) | DMs: a participant by derivation, a local user's remote conversations too | behaviour | History and reply reads decide from stored rows (`http/dms.ts:77`, `:105`), so a derivation participant with nothing stored gets `404`. Subscribe and typing already derive. | U10 |
+| 48 (P MUST) | DMs: a participant by derivation, a local user's remote conversations too | behaviour | History and reply reads decide from stored rows (`http/dms.ts:78`, `:111`), so a derivation participant with nothing stored gets `404`. Subscribe and typing already derive. | U10 |
 | 53 (P MUST) | Resume: current state, deleted → `message.created` then `message.deleted`; cursors shared with REST, DM too | covered | Fixed by U20: replay emits `message.deleted` after a tombstone (`ws/subscriptions.ts`). `ws-resume.test.ts`, `cursor-interchange.test.ts`. | U20 |
 | 77 (P MAY) | DM reactions: tombstone `404`, no-op remove and repeated add emit no `dm.reaction` | behaviour | Tombstone add stored, and both no-ops fan out `dm.reaction` (`http/dm-reaction-routes.ts:102`, `:104`, `:119`). | U10 |
 | 78 (P MAY) | DM edit/delete author-only; tombstone `PATCH` → `404`; repeated `DELETE` no second `dm.message` | behaviour | Inbox owner may delete others' messages (`http/dm-edit-routes.ts:153`); tombstone editable (`http/dm-events.ts:135`); repeat delete re-fans (`:195`). | U10 |
