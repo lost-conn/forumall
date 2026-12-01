@@ -300,15 +300,15 @@ later lines by one. Audited against Forumall `main` at `23be47f`.
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | behaviour | Whitespace counts as absent on the reaction `PUT`s (`http/optional-body.ts`; `reaction-put-body.test.ts` asserts it) and on notification `seen`/`read` (`http/notifications-feed.ts`). Joins are right; whitespace untested there, as are non-JSON and zero-length `seen`/`read` bodies. No `/api/me/groups` (U8). | U32 |
-| 23 (P MUST) | Join: missing group `404` first; non-JSON `400` on any existing group, readable or not; a refused guest's `403` order | tests only | Met (`http/group-join.ts`). The missing-group `404` with a non-JSON body is tested on both routes (`channel-join-alias.test.ts`); a non-JSON body to an unreadable group is not, nor is a guest's join to a missing group (`404` before the guest's `403`). | U32 |
-| 26 (P MUST) | Invite creation: zero-length or non-JSON body → `400`; the listing includes exhausted invites | tests only | Met (`http/invites.ts`, `provider/invites.ts`). Neither is tested. | U32 |
+| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | partial | Met by U32 on every route with an optional body that exists: the reaction `PUT`s, notification `seen`/`read` and both joins (`http/optional-body.ts`; `optional-body.test.ts`). No `/api/me/groups` (U8). | U32 |
+| 23 (P MUST) | Join: missing group `404` first; non-JSON `400` on any existing group, readable or not; a refused guest's `403` order | covered | Met (`http/group-join.ts`). U32 tests a non-JSON body to a group the caller cannot read and a guest's join to a missing group, on both routes (`join-body.test.ts`). | U32 |
+| 26 (P MUST) | Invite creation: zero-length or non-JSON body → `400`; the listing includes exhausted invites | covered | Met (`http/invites.ts`, `provider/invites.ts`). U32 tests the bodies (`invite-creation.test.ts`) and the exhausted invite (`group-listings.test.ts`). | U32 |
 | 62 (P MUST) | `private` join `403` after the non-JSON `400` | tests only | Met (`http/group-join.ts`). Beside the earlier gaps, the `400` is untested in a `private`-tier group. | U24 |
-| 80 (P MAY) | Notification feed: `ids` not an array of strings → `400`, after the remote-actor `403` | tests only | The `400` is met and tested on both routes (`notifications-mark.test.ts`, forumall#69). The `403` first is met and untested. | U32 |
+| 80 (P MAY) | Notification feed: `ids` not an array of strings → `400`, after the remote-actor `403` | covered | Met; the `403` first is tested by U32 on both routes (`optional-body.test.ts`). | U32 |
 
-L23, L26 and L80 were `covered` before; they are now `partial`. New unit: U32
-(optional bodies and the missing body, listing and order tests). U24 takes the
-`private` join's `400` test.
+L23, L26 and L80 were `covered` before and `partial` at `4fed36e`; U32 (optional
+bodies and the missing body, listing and order tests) made them `covered` again.
+U24 takes the `private` join's `400` test.
 
 ## Units of work
 
