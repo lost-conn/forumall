@@ -8,15 +8,18 @@ import type { ChecklistEntry } from "./types.ts";
 
 export const CLIENT: readonly ChecklistEntry[] = [
   {
-    item: "Support Ed25519 request signing over the §4.4.2 canonical string (fresh per-request nonce, body digest) for all authenticated requests",
+    item: "Support Ed25519 request signing over the §4.4.2 canonical string (fresh per-request nonce, body digest) for all authenticated requests, sending and signing only conforming targets (§4.4.2)",
     level: "client-must",
     covers: [
       "packages/web/test/ofscp-client.test.ts",
       "packages/web/test/ofscp-client-retry.test.ts",
       "packages/shared/test/signing.test.ts",
       "packages/shared/test/conformance.test.ts",
+      "packages/shared/test/api-path.test.ts",
     ],
     status: "covered",
+    context:
+      "`OfscpClient` signs the path and query of the URL as parsed and sends that URL (`packages/web/src/lib/ofscp-client.ts`). `urlOf` refuses, before anything is sent, a path that parsing would change (a dot segment, `%2e` included, or a character it encodes), a fragment, and a query other than one `URLSearchParams` writes, which encodes `'`, `^` and every other character parsing would (`ofscp-client.test.ts`). Paths built from values use `apiPath`, which refuses a `.` or `..` segment, so a reaction `key` of either is never sent (`api-path.test.ts`).",
   },
   {
     item: "Never send a body on a `GET` or `HEAD` (§2.5)",

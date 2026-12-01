@@ -209,7 +209,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     context: "Offered unless `ENABLE_WEB_PUSH=false`.",
   },
   {
-    item: "Apply the guest rules only to accounts the provider itself holds; treat an accepted remote guest as any remote actor, and its claimed or merged actor as another user (§4.8, §4.8.1)",
+    item: "Apply the guest rules only to accounts the provider itself holds (but see the item on the group's `owner` for the demotion of extra owners); treat an accepted remote guest as any remote actor, and its claimed or merged actor as another user (§4.8, §4.8.1)",
     level: "provider-must",
     covers: ["packages/server/test/guest-rejoin.test.ts"],
     status: "partial",
