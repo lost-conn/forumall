@@ -16,6 +16,7 @@ import { eq } from "drizzle-orm";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import { type MediaRow, media } from "../db/schema.ts";
+import { hostedPrefix, mediaUrlPrefix } from "../media-origin.ts";
 import { type FormPart, singlePart, textValue } from "./multipart.ts";
 
 /** `id` prefix per the §5.8 wire examples (`att_…`). */
@@ -218,9 +219,9 @@ export function resolveMediaDimensions(
   };
 }
 
-/** Build the hosted attachment URL for a stored blob id. */
+/** Build the hosted attachment URL for a stored blob id (on `MEDIA_ORIGIN`, if set). */
 export function mediaUrl(config: Config, id: string): string {
-  return `https://${config.domain}/api/media/${id}`;
+  return `${mediaUrlPrefix(config)}${id}`;
 }
 
 /** Inputs to persist a stored upload's metadata. */
@@ -267,13 +268,13 @@ export function insertMediaRow(db: Db, input: StoreMediaInput): MediaRow {
 
 /**
  * The `media` row behind `url` when `url` is exactly a URL this provider hosts
- * (the `url` its own `POST /api/media` returned, {@link mediaUrl}); `null` for
- * any other URL, including one on another host or an unknown id. Backs the
- * §6.3 avatar check; `media-url.ts` recognises any other spelling.
+ * (the `url` its own `POST /api/media` returned, {@link mediaUrl}, now or before
+ * a media origin was set); `null` for any other URL, including one on another
+ * host or an unknown id. Backs the §6.3 avatar check; `media-url.ts` recognises any other spelling.
  */
 export function hostedMediaRowForUrl(db: Db, config: Config, url: string): MediaRow | null {
-  const prefix = mediaUrl(config, "");
-  if (!url.startsWith(prefix)) return null;
+  const prefix = hostedPrefix(config, url);
+  if (prefix === undefined) return null;
   const id = url.slice(prefix.length);
   // A bare id only: no further path, query or fragment.
   if (id.length === 0 || /[/?#]/.test(id)) return null;

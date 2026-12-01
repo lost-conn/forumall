@@ -16,8 +16,11 @@
  *    content type and the §5.8 serving headers (`media-headers.ts`:
  *    disposition, sandbox CSP, nosniff, private caching, strong `ETag`).
  *    → 200, `304` for a matching `If-None-Match`, or 404 if unknown or its
- *    blob is gone (conditional or not). There is deliberately no
- *    `GET /api/media` (§5.8: attachment URLs are unlisted).
+ *    blob is gone (conditional or not). With `MEDIA_ORIGIN` set that is the
+ *    answer on the media host only; anywhere else a stored upload is a `307` to
+ *    it, so a URL issued before it was set still works (§5.8 allows a stable URL
+ *    that redirects) and no file is served on the web client's origin. There is
+ *    deliberately no `GET /api/media` (§5.8: attachment URLs are unlisted).
  *
  * ## Body buffering + the signature middleware
  * `requireSignature` (§4.5 step 5) reads the raw request body via
@@ -36,13 +39,20 @@
  */
 import { Hono } from "hono";
 
+import { mediaRedirectTarget } from "../media-origin.ts";
 import { readUploadForm, storeUpload } from "../provider/media-upload.ts";
 import { getMediaRow, hostedAttachment } from "../provider/media.ts";
 import { parseMultipartForm } from "../provider/multipart.ts";
 import { FsStorage, type StorageBackend } from "../provider/storage.ts";
 import { ifNoneMatchMatches } from "./conditional.ts";
 import { AppError } from "./errors.ts";
-import { mediaETag, mediaNotModifiedHeaders, mediaResponseHeaders } from "./media-headers.ts";
+import {
+  mediaETag,
+  mediaNotModifiedHeaders,
+  mediaRedirectHeaders,
+  mediaResponseHeaders,
+} from "./media-headers.ts";
+import { onMediaHost } from "./media-host.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -92,6 +102,11 @@ export function createMediaRouter(opts: MediaRouterOptions = {}): Hono<AppBindin
 
     const row = getMediaRow(db, id);
     if (!row) throw AppError.notFound({ detail: "no such media" });
+
+    if (config.mediaOrigin !== undefined && !onMediaHost(c)) {
+      const headers = mediaRedirectHeaders(row, mediaRedirectTarget(config.mediaOrigin, id));
+      return new Response(null, { status: 307, headers });
+    }
 
     const storage = storageFor(config.mediaDir);
     // A row whose blob is gone (manual deletion / storage drift) is 404.

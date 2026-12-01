@@ -1,8 +1,8 @@
 /**
  * Response headers for serving an attachment (spec §5.8 "Serving attachments").
  *
- * Attachment URLs are capability URLs served from the provider's own origin
- * (the same origin as the web client), and the stored `mime` is the uploader's
+ * Attachment URLs are capability URLs served, unless `MEDIA_ORIGIN` is set, from
+ * the provider's own origin (the same origin as the web client), and the stored `mime` is the uploader's
  * declared type wherever that is not an inline type (an inline one is stored
  * only when the bytes confirm it, `provider/media-type.ts`). So every response
  * is hardened against a file being run as a page of that origin:
@@ -17,6 +17,9 @@
  *    loads, since a subresource's own CSP never applies to it.
  *  - `X-Content-Type-Options: nosniff` on every response (§5.8 SHOULD), so the
  *    browser never reinterprets the bytes as a more dangerous type.
+ *
+ * A media origin relaxes none of this: it also keeps files from acting on each
+ * other.
  *
  * Caching (§5.8 SHOULD NOT): this provider cannot know that every message
  * referencing an upload is publicly readable (it may be posted to a remote
@@ -97,23 +100,41 @@ export function mediaNotModifiedHeaders(row: Pick<MediaRow, "hash">): Record<str
   };
 }
 
-/** Every header of an attachment's `200` response (and its `HEAD`). */
-export function mediaResponseHeaders(
-  row: Pick<MediaRow, "mime" | "size" | "filename" | "hash">,
-): Record<string, string> {
-  const inline = rendersInline(row.mime);
+/** The headers that keep a browser from running an attachment as a page. */
+function guardHeaders(row: Pick<MediaRow, "mime" | "filename">): Record<string, string> {
   const headers: Record<string, string> = {
-    "content-type": row.mime,
-    "content-length": String(row.size),
-    ...mediaNotModifiedHeaders(row),
     "content-security-policy": MEDIA_CSP,
     "x-content-type-options": "nosniff",
   };
-  if (!inline) {
+  if (!rendersInline(row.mime)) {
     headers["content-disposition"] = contentDisposition("attachment", row.filename);
   } else if (row.filename != null && row.filename.length > 0) {
     // Inline types render in place; the filename still names a "Save as".
     headers["content-disposition"] = contentDisposition("inline", row.filename);
   }
   return headers;
+}
+
+/**
+ * Headers of the redirect from an attachment's URL on another host to the one it
+ * is served on. It follows the same rules as its target (§5.8), but is never
+ * stored: where the target is can change with the configuration.
+ */
+export function mediaRedirectHeaders(
+  row: Pick<MediaRow, "mime" | "filename">,
+  location: string,
+): Record<string, string> {
+  return { location, "cache-control": "private, no-store", ...guardHeaders(row) };
+}
+
+/** Every header of an attachment's `200` response (and its `HEAD`). */
+export function mediaResponseHeaders(
+  row: Pick<MediaRow, "mime" | "size" | "filename" | "hash">,
+): Record<string, string> {
+  return {
+    "content-type": row.mime,
+    "content-length": String(row.size),
+    ...mediaNotModifiedHeaders(row),
+    ...guardHeaders(row),
+  };
 }

@@ -33,18 +33,14 @@ import { type Attachment, canonicalAuthority } from "@forumall/shared";
 
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
+import { hostedPrefix } from "../media-origin.ts";
 import { hostedUrl, isStorableJson } from "./media-url.ts";
-import { getMediaRow, hostedAttachment, isLocalUpload, mediaUrl } from "./media.ts";
+import { getMediaRow, hostedAttachment, isLocalUpload } from "./media.ts";
 
 /** The checked attachments to store, or why the message is a 400. */
 export type AttachmentCheckOutcome =
   | { readonly error: string; readonly attachments?: undefined }
   | { readonly error?: undefined; readonly attachments: Attachment[] };
-
-/** Whether `url` names this provider's media endpoint (a URL it would issue). */
-function isHostedUrl(config: Config, url: string): boolean {
-  return url.startsWith(mediaUrl(config, ""));
-}
 
 /** Whether `actor` (`handle@domain`) is a user of this provider. */
 function isLocalAuthor(config: Config, actor: string): boolean {
@@ -83,7 +79,7 @@ export function checkMessageAttachments(
     const row =
       getMediaRow(db, attachment.id) ??
       getMediaRow(db, hostedUrl(db, attachment.url)?.id ?? attachment.id);
-    const claimsHosted = row !== null || isHostedUrl(config, attachment.url);
+    const claimsHosted = row !== null || hostedPrefix(config, attachment.url) !== undefined;
     if (claimsHosted) {
       if (row === null || row.id !== attachment.id) {
         return { error: `${where}: not an upload on this provider` };

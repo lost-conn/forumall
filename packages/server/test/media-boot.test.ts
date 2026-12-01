@@ -1,6 +1,6 @@
 /**
- * The server process itself (`src/index.ts`) records the authority it issues
- * upload URLs under, whether or not DOMAIN is set: without it the sweeper would
+ * The server process itself (`src/index.ts`) records the authorities it issues
+ * upload URLs under, whether or not DOMAIN is set, and MEDIA_ORIGIN's: without it the sweeper would
  * count no avatar or icon as a use (spec §5.8 *Revocation*).
  */
 import { expect, test } from "bun:test";
@@ -24,8 +24,12 @@ function freePort(): number {
   return port;
 }
 
-for (const domain of [undefined, "boot.example"]) {
-  test(`booted ${domain ? "with" : "without"} DOMAIN, an old avatar survives the boot sweep`, async () => {
+for (const [domain, media] of [
+  [undefined, undefined],
+  ["boot.example", undefined],
+  ["boot.example", "media.boot.example"],
+] as const) {
+  test(`booted ${domain ? "with" : "without"} DOMAIN${media ? " and MEDIA_ORIGIN" : ""}, an old avatar survives the boot sweep`, async () => {
     const tmp = mkdtempSync(join(tmpdir(), "forumall-media-boot-"));
     const port = freePort();
     const authority = domain ?? `localhost:${port}`;
@@ -35,7 +39,7 @@ for (const domain of [undefined, "boot.example"]) {
     migrate(before);
     const [used, unused] = [addMedia(before), addMedia(before)];
     before.sqlite.exec("UPDATE media SET created_at = created_at - 172800000");
-    insertRow(before, "users", { ...ROWS.users, avatar: url(used, authority) });
+    insertRow(before, "users", { ...ROWS.users, avatar: url(used, media ?? authority) });
     before.sqlite.close();
 
     const proc = Bun.spawn([process.execPath, ENTRY], {
@@ -47,6 +51,7 @@ for (const domain of [undefined, "boot.example"]) {
         DB_PATH: dbPath,
         MEDIA_DIR: join(tmp, "media"),
         ...(domain !== undefined ? { DOMAIN: domain } : {}),
+        ...(media !== undefined ? { MEDIA_ORIGIN: `https://${media}` } : {}),
       },
       stdout: "ignore",
       stderr: "pipe",
@@ -66,9 +71,10 @@ for (const domain of [undefined, "boot.example"]) {
       expect(getMediaRow(db, used)).not.toBeNull();
       expect(refs(db, used)).toEqual(["user_avatar:r1"]);
       const authorities = db.sqlite
-        .query<{ authority: string }, []>("SELECT authority FROM media_authorities")
+        .query<{ authority: string }, []>("SELECT authority FROM media_authorities ORDER BY 1")
         .all();
-      expect(authorities).toEqual([{ authority }]);
+      const expected = media !== undefined ? [authority, media] : [authority];
+      expect(authorities.map((r) => r.authority)).toEqual(expected);
       db.sqlite.close();
     } finally {
       proc.kill();

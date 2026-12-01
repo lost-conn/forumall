@@ -26,8 +26,8 @@
  * attachment `id` alone (the store check keeps a hosted attachment only under
  * its own id, so the URL says nothing more, and a foreign attachment's URL may
  * say anything). An image field counts by its URL: on an authority this
- * provider has had (`media_authorities`; a changed DOMAIN must not orphan what
- * was stored under the old one), in the form the server issues, which every
+ * provider has had (`media_authorities`; a DOMAIN changed, or a MEDIA_ORIGIN set,
+ * changed or removed, must not orphan what was stored before), in the form the server issues, which every
  * such field is stored in whatever spelling it arrived in
  * (`provider/media-url.ts`). And nobody else's message or reaction keeps a
  * file: those count only while their author owns the upload (`own_only`).
@@ -228,8 +228,9 @@ const RELEASE_TRIGGERS = `
     END;`;
 
 /**
- * Remember that uploads here are issued under `authority` (a DOMAIN). Never
- * forgotten: what was stored under a former DOMAIN is still in use.
+ * Remember that uploads here are issued under `authority` (a DOMAIN, or the
+ * authority of a MEDIA_ORIGIN). Never forgotten: what was stored under a former
+ * one is still in use.
  */
 function recordAuthority(sqlite: Database, authority: string): void {
   const record = sqlite.query("INSERT OR IGNORE INTO media_authorities (authority) VALUES (?)");
@@ -250,17 +251,23 @@ export function dropMediaTriggers(sqlite: Database): void {
 /**
  * (Re)install the triggers and make `media_references` exactly what the data
  * says, in one transaction. Rows that are already right are left alone, so an
- * upload's release time is kept. `authority` is the provider's current DOMAIN.
+ * upload's release time is kept. `authorities` are those uploads are issued
+ * under now: the provider's DOMAIN and, if it has one, its MEDIA_ORIGIN's.
  * A no-op before migration 0049 has created the table.
  */
-export function syncMediaReferences(sqlite: Database, authority?: string): void {
+export function syncMediaReferences(
+  sqlite: Database,
+  ...authorities: readonly (string | undefined)[]
+): void {
   const exists = sqlite
     .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_references'")
     .get();
   if (exists === null) return;
   sqlite.transaction(() => {
     dropMediaTriggers(sqlite);
-    if (authority !== undefined) recordAuthority(sqlite, authority);
+    for (const authority of authorities) {
+      if (authority !== undefined) recordAuthority(sqlite, authority);
+    }
     sqlite.exec(RELEASE_TRIGGERS);
     for (const s of MEDIA_SOURCES) sqlite.exec(sourceTriggers(s));
 

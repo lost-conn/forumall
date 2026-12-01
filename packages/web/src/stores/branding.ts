@@ -10,7 +10,7 @@
  * and against whichever provider the page is served from.
  */
 import { createSignal } from "solid-js";
-import { baseUrlForHost } from "../lib/provider.ts";
+import { baseUrlForHost, resolveFileUrl } from "../lib/provider.ts";
 import { isAdmin } from "./session.ts";
 
 /** Who may create groups on this instance (Forumall extension). */
@@ -62,20 +62,11 @@ export function brandIconUrl(): string | null {
 
 /**
  * Resolve a stored branding URL for use in the page. A bare `/path` is relative
- * to the page origin; an absolute URL on the same host as the page is rewritten
- * to the page origin's scheme (so a canonical `https://localhost:PORT/…` works
- * over the dev `http` origin). Otherwise it's returned unchanged.
+ * to the page origin; an absolute URL is resolved like any hosted file's.
  */
 function resolveBrandUrl(url: string): string {
   if (typeof location === "undefined") return url;
-  if (url.startsWith("/")) return `${location.origin}${url}`;
-  try {
-    const u = new URL(url);
-    if (u.host === location.host) return `${location.origin}${u.pathname}${u.search}`;
-    return url;
-  } catch {
-    return url;
-  }
+  return url.startsWith("/") ? `${location.origin}${url}` : resolveFileUrl(url);
 }
 
 /**
