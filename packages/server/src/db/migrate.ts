@@ -79,6 +79,8 @@ import {
   m0017PrivacySettings,
   m0018Presence,
   m0019Follows,
+  m0046FollowsDropGroupId,
+  m0047FollowsCanonicalChannelRefs,
 } from "./migrations/social.ts";
 
 export { MigrationDeferred } from "./migration-types.ts";
@@ -146,6 +148,8 @@ export const migrations: readonly Migration[] = [
   m0043InvitesTokenDigest,
   m0044UsersGuestGroup,
   m0045MessageReferences,
+  m0046FollowsDropGroupId,
+  m0047FollowsCanonicalChannelRefs,
   m0048MediaTargetThumbnail,
   m0049MediaLifecycle,
   m0050GuestRolesReset,

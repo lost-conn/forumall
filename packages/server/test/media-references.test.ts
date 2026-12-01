@@ -90,7 +90,7 @@ const NOT_SOURCES: Record<string, readonly string[]> = {
     "contacts.direction privacy_settings.handle privacy_settings.presence_visibility",
     "privacy_settings.profile_visibility privacy_settings.membership_visibility",
     "privacy_settings.allow_list privacy_settings.deny_list presence.handle",
-    "presence.availability presence.status follows.owner follows.channel follows.group_id",
+    "presence.availability presence.status follows.owner follows.channel",
     "notification_endpoints.id notification_endpoints.owner notification_endpoints.type",
     "notification_endpoints.target notification_endpoints.events known_providers.domain",
     "known_providers.name dm_reactions.id dm_reactions.dm_id dm_reactions.message_id",
