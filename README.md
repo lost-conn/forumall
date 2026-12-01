@@ -85,7 +85,11 @@ the two when you'd rather host them apart:
 
 ## Run from source (Bun, for development)
 
-Forumall is a [Bun](https://bun.sh) workspace monorepo.
+Forumall is a [Bun](https://bun.sh) workspace monorepo. It needs Bun **1.4.5** or newer:
+[`.tool-versions`](.tool-versions) pins the version that CI tests and the Docker
+image runs. Older versions are not supported: some let through malformed requests
+that the server relies on Bun to refuse (1.3.9, for example, a CORS preflight with
+two different `Content-Length`s).
 
 ```sh
 bun install
@@ -279,6 +283,7 @@ docker compose pull        # or: docker compose build --pull
 docker compose up -d
 
 # From source
+# (check that your Bun is at least the version in .tool-versions)
 git pull && bun install
 # restart your process
 ```

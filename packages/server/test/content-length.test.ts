@@ -16,6 +16,7 @@ import { sign } from "@forumall/shared";
 import { maxJsonBodyBytes } from "../src/http/body-limits.ts";
 import { type Booted, type Signer, boot, registerUserWithKey } from "./helpers/provider-harness.ts";
 import { rawHttp } from "./helpers/raw-http.ts";
+import { raw } from "./helpers/raw-socket.ts";
 
 let tmp: string;
 let b: Booted;
@@ -120,6 +121,39 @@ describe("over a socket", () => {
       }
     }
     expect(groups()).toEqual(before);
+  });
+
+  // CORS answers a preflight before `validContentLength`, so Bun alone refuses it.
+  test("a preflight with differing or malformed lengths is 400, and what follows is not run", async () => {
+    const inner = `GET /api/health HTTP/1.1\r\nHost: ${b.server.url.host}\r\nConnection: close\r\n\r\n`;
+    const all = String(inner.length);
+    const statuses = async (...lengths: string[]) => {
+      const head = [
+        "OPTIONS /api/groups HTTP/1.1",
+        `Host: ${b.server.url.host}`,
+        "Origin: https://client.test",
+        "Access-Control-Request-Method: POST",
+        ...lengths.map((value) => `Content-Length: ${value}`),
+      ];
+      // Read until the second answer, or the close that comes instead of it.
+      const { text } = await raw(b, head.join("\r\n"), { body: inner, until: "HTTP/1.1 200" });
+      return text.match(/HTTP\/1\.1 \d{3}/g);
+    };
+    for (const lengths of [
+      ["0", all],
+      [all, "0"],
+      ["2", all],
+      [`0, ${all}`],
+      [`${all}, 0`],
+      [""],
+    ]) {
+      expect({ lengths, got: await statuses(...lengths) }).toEqual({
+        lengths,
+        got: ["HTTP/1.1 400"],
+      });
+    }
+    // The same requests one after the other, with a length that says so, are two.
+    expect(await statuses("0")).toEqual(["HTTP/1.1 204", "HTTP/1.1 200"]);
   });
 
   test("one length, or the same one repeated, works", async () => {
