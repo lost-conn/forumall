@@ -80,6 +80,7 @@ import {
 import { AppError } from "../http/errors.ts";
 import { conversationDerivesDmId, rekeyCachedMessageAuthor } from "./dms.ts";
 import { renameGroupPointers } from "./group-list.ts";
+import { type RoleChange, demoteGuestBesideOwner } from "./group-ownership.ts";
 import { GUEST_HANDLE_PREFIX, HandleSchema } from "./handle.ts";
 import { hashPassword } from "./password.ts";
 import { deleteReadMarker, moveReadMarker } from "./read-markers.ts";
@@ -100,6 +101,8 @@ export interface ClaimGuestResult {
   readonly actor: string;
   /** The new bare handle. */
   readonly handle: string;
+  /** Memberships demoted before the claim (§5.7), under the guest's old actor. */
+  readonly demoted: readonly RoleChange[];
 }
 
 /**
@@ -167,7 +170,10 @@ export function claimGuestAccount(
   const newActor = `${newHandle}@${domain}`;
   const passwordHash = hashPassword(input.password, config.argon2);
 
-  db.sqlite.transaction(() => {
+  const demoted = db.sqlite.transaction(() => {
+    // Role `owner` beside a group's owner is not carried over (§4.8.1).
+    const demotions = demoteGuestBesideOwner(db, domain, oldActor);
+
     // (a) The users row: flip to a full account + the new identity.
     db.drizzle
       .update(users)
@@ -281,9 +287,11 @@ export function claimGuestAccount(
 
     // (e) Delete the guest's ephemeral, handle-bound bootstrap tokens.
     db.drizzle.delete(bootstrapTokens).where(eq(bootstrapTokens.handle, currentHandle)).run();
+
+    return demotions;
   })();
 
-  return { actor: newActor, handle: newHandle };
+  return { actor: newActor, handle: newHandle, demoted };
 }
 
 /**

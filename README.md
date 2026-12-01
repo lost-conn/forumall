@@ -301,28 +301,80 @@ again by itself, after any login or upgrade.
 A group has one owner: the user in its `owner` field, who is a member with role
 `owner`. Older versions could leave data that does not match: ownership transfers
 did not update the field, and invites could grant role `owner`. Merging a guest
-owner into an account that is already a member also drops the role. The stored
-data cannot show which of these happened, so Forumall changes nothing. On **every
-boot** it warns about such groups (at most 20 by name) until they match:
+owner into an account that was already a member also dropped the role.
+
+**The user in the field has role `owner`, others do too.** The user in the field is
+the owner. The first boot of a version with this rule (migration
+`0055_further_group_owners`) demotes the others, each once, to `admin` (guest
+accounts of this provider to `guest`), and changes nothing else. It cannot be undone
+by itself, so **take a backup before this upgrade**. The log names every one of them;
+in the database their `group_members.owner_demotion` is `done`.
+
+```
+[server] demoted 1 further owner(s) of groups, which have one owner:
+[server]   grp_def: dan@forum.example.com is now admin
+```
+
+Someone with the handle of a guest account may be that guest or a remote user of the
+same name. Such a member is told by the address under which guests were created, as
+their memberships show it. If that does not tell, this member alone keeps the role,
+and every boot tries again and warns, naming them and the reason:
+
+- *DOMAIN is not configured*.
+- *no stored guest is shown to have been created under* your `DOMAIN`: all such guests
+  have left, or this provider was renamed and has had no new guest since. It ends when
+  one is created.
+- *a member under its authority joined when a guest was created*: that address may be
+  a former `DOMAIN`, or that user joined right after the guest on purpose. It may
+  never end by itself.
+
+None of these is a reason to change a `DOMAIN` that is this provider's public
+hostname, and an address in such a warning is not one to set it to. The remedy is the
+group's owner's: they can **remove the member or change their role**, as with any
+other member (and the member can leave). Until then the member has every permission
+of role `owner`, but cannot transfer or delete the group, nor remove or demote its
+owner. A guest under the current `DOMAIN` is demoted before it becomes a full account.
+
+That does not hold for a guest's membership under a **former `DOMAIN`**. A claim or
+merge leaves it as it is, and carries no ownership over from it. But once no guest
+account has its handle (after a claim or merge, or when the account is deleted), the
+next boot takes the member for a remote user and demotes it to `admin`, not `guest`.
+The same happens to a guest of a former `DOMAIN` who is still there, when that
+guest's own first membership is gone and the others show guests created under the
+current `DOMAIN` but none under the former. The log names them like the others, and
+the group's owner can correct it.
+
+If the demotion fails, the server logs that, demotes nobody, starts anyway and tries
+again on the next boot.
+
+A database on which an unreleased version of this migration
+(`0055_group_owners_demoted`) ran is told so in the log once. What that version did
+is kept and nobody is demoted again; if it ran with a wrong `DOMAIN`, some of the
+members in its log may have `guest` for `admin` or the reverse, which the group's
+owner can correct by changing their role. Where it was deferred, it changed nothing.
+
+**The user in the field does not have role `owner`.** The ownership is *disputed*,
+whether other members have the role or nobody does. The stored data cannot show
+which of the above happened, so Forumall changes nothing. On **every boot** it warns
+about such groups (at most 20 by name), and about any with a member still to demote:
 
 ```
 [server]   ⚠ 2 group(s) have ownership data that does not match (nothing was changed).
 [server]     See "Groups whose owner is unsettled" in README.md.
 [server]     grp_abc: owner alice@forum.example.com (member without role owner); other members with role owner: bob@forum.example.com
-[server]     grp_def: owner carol@forum.example.com (has role owner); other members with role owner: dan@forum.example.com
+[server]     grp_ghi: owner carol@forum.example.com (not a member); other members with role owner: none
 ```
 
 In the names, every character but visible ASCII is escaped (`\u{hex}`), and long
 names are cut. If the check itself fails, the server logs that and starts anyway.
 
-**The stored owner `has role owner`, others do too.** The stored owner is the
-owner: only they can transfer or delete the group. There is nothing to settle, but
-the group stays in the report while the others keep the role.
+While the ownership is disputed, **nobody can transfer or delete the group**. The
+user in its `owner` field and every member with role `owner` cannot leave, be kicked
+or get another role. A guest among them can become a full account under a new handle
+(claim), but cannot be merged into an existing one. A command with which the operator
+settles it is planned (unit U36); there is none yet.
 
-**Any other group stays unsettled until the operator settles it.** Nobody can
-transfer it, but the **stored owner can still delete it**, even one who transferred
-it long ago. A command for settling a group is planned (unit U36); there is none
-yet. A settlement follows these rules:
+A settlement follows these rules:
 
 - Only evidence of a transfer tells who the owner is, such as an old backup that
   shows the owner before and after it. Holding role `owner`, even alone, is not

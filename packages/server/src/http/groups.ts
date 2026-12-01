@@ -19,6 +19,7 @@ import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { isProviderAdmin } from "../provider/admin.ts";
 import { listChannelRows } from "../provider/channels.ts";
 import { publishGroupRemoved, publishMembershipListChange } from "../provider/group-list.ts";
+import { isGroupOwner } from "../provider/group-ownership.ts";
 import { getGroupCreationPolicy } from "../provider/group-policy.ts";
 import {
   createGroup,
@@ -149,7 +150,8 @@ export function createGroupsRouter() {
 
     const row = getGroupRow(db, id);
     if (!row) throw AppError.notFound({ detail: "no such group" });
-    if (row.owner !== actor.actor) {
+    // While the ownership is disputed, nobody may (§5.7).
+    if (!isGroupOwner(db, row, actor.actor)) {
       throw AppError.forbidden({ detail: "only the group owner may delete it" });
     }
 

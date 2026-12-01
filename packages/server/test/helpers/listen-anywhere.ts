@@ -1,0 +1,13 @@
+/**
+ * Preloaded into a server process that a test starts (`server-process.ts`): the
+ * process listens on a port the kernel picks, so no other process can take it
+ * first, and tells the test that port over IPC once it listens.
+ */
+export {};
+
+const serve = Bun.serve;
+Bun.serve = ((options: Parameters<typeof serve>[0]) => {
+  const server = serve({ ...options, port: 0 } as typeof options);
+  process.send?.({ port: server.port });
+  return server;
+}) as typeof Bun.serve;

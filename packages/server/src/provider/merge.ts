@@ -14,7 +14,9 @@
  * confirmed policy (see the per-table notes inline) is roughly:
  *
  *  - device_keys           : RE-BIND to target (target gains the guest's device).
- *  - group_members         : role conflict → KEEP TARGET'S role (drop guest's);
+ *  - group_members         : role conflict → KEEP TARGET'S role (drop guest's),
+ *                            but a group the guest owned gets the target as
+ *                            its owner, with role `owner`;
  *                            else re-point (target joins with the guest's role).
  *  - privacy_settings,
  *    presence              : TARGET WINS (drop the guest's singleton row).
@@ -82,6 +84,12 @@ import {
 } from "../db/schema.ts";
 import { AppError } from "../http/errors.ts";
 import { listGroupList, mergeGroupPointers } from "./group-list.ts";
+import {
+  type RoleChange,
+  demoteGuestBesideOwner,
+  isPartyToDisputedOwnership,
+  promoteMergeTarget,
+} from "./group-ownership.ts";
 import { getPendingJoinRequest } from "./membership.ts";
 import {
   dropGuestTargetConversation,
@@ -121,6 +129,10 @@ export interface MergeGuestResult {
   readonly handle: string;
   /** The target's group list (§5.7 My groups) as it was before the merge. */
   readonly groupListBefore: readonly GroupPointer[];
+  /** Memberships of the guest demoted before the merge (§5.7). */
+  readonly demoted: readonly RoleChange[];
+  /** Memberships of the target given the guest's role `owner` (§4.8.1). */
+  readonly promoted: readonly RoleChange[];
 }
 
 /**
@@ -138,7 +150,8 @@ export interface MergeGuestResult {
  *    `AppError.unauthorized` ("invalid handle or password") after a dummy verify
  *    that equalizes timing (no target enumeration; a passwordless guest can never
  *    be a merge target);
- *  - the target must not be the caller itself (`AppError.conflict`).
+ *  - the target must not be the caller itself (`AppError.conflict`);
+ *  - the guest must not be a party to a disputed ownership (`AppError.conflict`).
  *
  * @param guestHandle the caller's (guest's) current bare handle.
  */
@@ -196,7 +209,17 @@ export function mergeGuestIntoAccount(
 
   const groupListBefore = listGroupList(db, domain, targetHandle);
 
-  db.sqlite.transaction(() => {
+  const roleChanges = db.sqlite.transaction(() => {
+    // Nobody knows whether the guest has an ownership to bring (§5.7).
+    if (isPartyToDisputedOwnership(db, guestActor)) {
+      throw AppError.conflict({
+        detail: "you cannot merge while the ownership of a group you own or owned is disputed",
+      });
+    }
+    // Role `owner` beside a group's owner is not carried over (§4.8.1).
+    const demoted = demoteGuestBesideOwner(db, domain, guestActor);
+    const promoted = promoteMergeTarget(db, domain, guestActor, targetActor);
+
     mergeDeviceKeys(db, guestHandle, targetHandle);
     mergeGroupMembers(db, guestActor, targetActor);
     mergeSingletonState(db, guestHandle);
@@ -221,9 +244,11 @@ export function mergeGuestIntoAccount(
     // Finally: the guest is fully merged in; drop its row + ephemeral tokens.
     db.drizzle.delete(bootstrapTokens).where(eq(bootstrapTokens.handle, guestHandle)).run();
     db.drizzle.delete(users).where(eq(users.handle, guestHandle)).run();
+
+    return { demoted, promoted };
   })();
 
-  return { actor: targetActor, handle: targetHandle, groupListBefore };
+  return { actor: targetActor, handle: targetHandle, groupListBefore, ...roleChanges };
 }
 
 // ===========================================================================
@@ -245,7 +270,8 @@ function mergeDeviceKeys(db: Db, guestHandle: string, targetHandle: string): voi
 
 /**
  * group_members: for each group the guest belongs to, if the target is ALREADY a
- * member, DROP the guest's row (target keeps its existing role); otherwise
+ * member, DROP the guest's row (target keeps its role, by now `owner` where the
+ * guest was the owner: {@link promoteMergeTarget}); otherwise
  * re-point the guest's row to the target actor (target joins with the guest's
  * role). The PK is (group_id, user).
  */

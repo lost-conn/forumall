@@ -1,10 +1,10 @@
 /**
  * Groups whose stored ownership does not match (§5.7; `groups.owner` and the
- * members with role `owner`): reported on every boot, and never changed, since
+ * members with role `owner`): reported on every boot, and never changed by it, since
  * histories with different owners leave the same rows. The report never stops
  * the boot, and a stored value can neither forge nor flood the log.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,11 @@ import { join } from "node:path";
 import { type Db, openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { groupMembers } from "../src/db/schema.ts";
-import { groupOwnershipReport } from "../src/provider/group-ownership-report.ts";
+import {
+  groupOwnershipReport,
+  warnOfUnsettledGroups,
+} from "../src/provider/group-ownership-report.ts";
+import { bootOutput } from "./helpers/server-process.ts";
 
 const ALICE = "alice@p.test";
 const BOB = "bob@p.test";
@@ -23,15 +27,8 @@ const LATER = 9_000;
 
 let tmp = "";
 const open: Db[] = [];
-const processes: Bun.Subprocess[] = [];
 beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), "forumall-group-ownership-report-"));
-});
-afterEach(async () => {
-  for (const proc of processes.splice(0)) {
-    proc.kill();
-    await proc.exited;
-  }
 });
 afterAll(() => {
   for (const db of open) db.sqlite.close();
@@ -43,6 +40,16 @@ function freshDb(name: string): Db {
   open.push(db);
   migrate(db);
   return db;
+}
+
+/** What the server process wrote to stderr when booted on the database. */
+function serverOutput(file: string): Promise<string> {
+  return bootOutput({
+    DOMAIN: "p.test",
+    DATA_DIR: tmp,
+    DB_PATH: join(tmp, file),
+    MEDIA_DIR: join(tmp, "media"),
+  });
 }
 
 type Row = [user: string, role: string, joinedAt?: number];
@@ -107,8 +114,8 @@ describe("group ownership report", () => {
     ]);
   });
 
-  test("a former owner who came back through an `owner` invite beside the transferee", () => {
-    const db = freshDb("returned");
+  test("an owner beside whom others hold the role (while their demotion is due)", () => {
+    const db = freshDb("beside");
     addGroup(db, "g", ALICE, [ALICE, "owner", LATER], [BOB, "owner", CREATED + 1]);
     expect(report(db)).toEqual([
       summary(1),
@@ -137,7 +144,7 @@ describe("group ownership report", () => {
     };
     const before = rows();
     for (let boot = 0; boot < 2; boot++) {
-      const stderr = await bootOutput(join(tmp, "boot.sqlite"));
+      const stderr = await serverOutput("boot.sqlite");
       expect(stderr).toContain(`${summary(3)} (nothing was changed)`);
       for (const [id, stored] of histories) {
         expect(stderr).toContain(
@@ -146,7 +153,77 @@ describe("group ownership report", () => {
       }
       expect(rows()).toEqual(before);
     }
-  }, 60_000);
+  }, 120_000);
+
+  test("a guest in the field who no longer holds role `owner`: the owner is unknown", () => {
+    const db = freshDb("guest-lost");
+    addGroup(db, "g", GUEST, [GUEST, "guest", CREATED], [BOB, "owner"]);
+    expect(report(db)).toEqual([
+      summary(1),
+      "g: owner guest_a@p.test (member without role owner); other members with role owner: bob@p.test",
+    ]);
+  });
+
+  test("a boot with nothing to report logs nothing about it", async () => {
+    const db = freshDb("quiet");
+    addGroup(db, "g", ALICE, [ALICE, "owner"], [BOB, "admin"]);
+    const stderr = await serverOutput("quiet.sqlite");
+    expect(stderr).not.toContain("unsettled");
+    expect(stderr).not.toContain("nothing was changed");
+  }, 120_000);
+
+  test("the server demotes on boot, with its DOMAIN, the members who are due", async () => {
+    const db = freshDb("demotes");
+    const addGuest = db.sqlite.prepare(
+      "INSERT INTO users (handle, guest, guest_group_id, created_at) VALUES (?, 1, ?, ?)",
+    );
+    addGuest.run("guest_a", "g", CREATED);
+    addGuest.run("guest_b", "h", CREATED);
+    addGroup(
+      db,
+      "g",
+      ALICE,
+      [ALICE, "owner"],
+      [BOB, "owner"],
+      [GUEST, "owner", CREATED],
+      ["guest_b@evil.test", "owner"],
+    );
+    addGroup(db, "h", ALICE, [ALICE, "owner"], ["guest_b@evil.test", "guest", CREATED]);
+    db.sqlite.exec(
+      `UPDATE group_members SET owner_demotion = 'due' WHERE role = 'owner' AND user <> '${ALICE}'`,
+    );
+    const stderr = await serverOutput("demotes.sqlite");
+    expect(
+      db.sqlite.query("SELECT user, role FROM group_members WHERE group_id = 'g'").values(),
+    ).toEqual([
+      [ALICE, "owner"],
+      [BOB, "admin"],
+      [GUEST, "guest"],
+      ["guest_b@evil.test", "owner"],
+    ]);
+    // Who waits is named, and the group reported, as its owner can act on it.
+    expect(stderr).toContain("g: guest_b@evil.test (a member under its authority joined");
+    expect(stderr).toContain(
+      "g: owner alice@p.test (has role owner); other members with role owner: guest_b@evil.test\n",
+    );
+    expect(stderr).not.toContain(BOB);
+  }, 120_000);
+
+  test("names that are not valid UTF-8 still find the group's members", () => {
+    const db = freshDb("utf8");
+    addGroup(db, "g", ALICE, [ALICE, "owner"], [BOB, "admin"]);
+    addGroup(db, "h", ALICE, [ALICE, "admin"], [BOB, "owner"], [CAROL, "owner"]);
+    // The group's id and its owner, with the byte 0xff in both.
+    db.sqlite.exec(`PRAGMA foreign_keys = OFF;
+      UPDATE groups SET id = CAST(x'67ff' AS TEXT), owner = CAST(x'61ff' AS TEXT) WHERE id = 'h';
+      UPDATE group_members SET group_id = CAST(x'67ff' AS TEXT) WHERE group_id = 'h';
+      UPDATE group_members SET user = CAST(x'61ff' AS TEXT)
+       WHERE group_id = CAST(x'67ff' AS TEXT) AND user = '${ALICE}'`);
+    expect(report(db)).toEqual([
+      summary(1),
+      "g\\u{fffd}: owner a\\u{fffd} (member without role owner); other members with role owner: bob@p.test, carol@p.test",
+    ]);
+  });
 
   test("is bounded: 20 groups, 5 members of each, and the rest counted", () => {
     const db = freshDb("bounded");
@@ -168,10 +245,10 @@ describe("stored values in the log", () => {
     ["line breaks and tabs", "a\n[server]\r\tb", "a\\u{a}[server]\\u{d}\\u{9}b"],
     ["BEL, BS, ESC and DEL", "\x07\b\x1b[31m\x7f", "\\u{7}\\u{8}\\u{1b}[31m\\u{7f}"],
     ["C1 characters", "\x80\x85\x9b\x9f", "\\u{80}\\u{85}\\u{9b}\\u{9f}"],
-    ["bidi marks", "؜‎‏", "\\u{61c}\\u{200e}\\u{200f}"],
-    ["bidi overrides", "‪‮", "\\u{202a}\\u{202e}"],
-    ["bidi isolates", "⁦⁩", "\\u{2066}\\u{2069}"],
-    ["line separators", "  ", "\\u{2028}\\u{2029}"],
+    ["bidi marks", "\u061c\u200e\u200f", "\\u{61c}\\u{200e}\\u{200f}"],
+    ["bidi overrides", "\u202a\u202e", "\\u{202a}\\u{202e}"],
+    ["bidi isolates", "\u2066\u2069", "\\u{2066}\\u{2069}"],
+    ["line separators", "\u2028\u2029", "\\u{2028}\\u{2029}"],
     ["spaces", "x (has role owner)", "x\\u{20}(has\\u{20}role\\u{20}owner)"],
     ["backslashes", "\\u{a}", "\\u{5c}u{a}"],
     ["astral characters", "\u{e0041}", "\\u{e0041}"],
@@ -209,44 +286,49 @@ test("a report that fails is logged, and the server still starts", async () => {
   db.sqlite.exec(`ALTER TABLE group_members RENAME TO hidden;
     CREATE VIEW group_members AS
       SELECT * FROM hidden WHERE json_extract('{}', '${path}') IS NULL`);
-  const stderr = await bootOutput(join(tmp, "failing.sqlite"));
+  const stderr = await serverOutput("failing.sqlite");
   const line = stderr.split("\n").find((l) => l.includes("owner is unsettled failed"));
   expect(line).toContain("; starting without it: bad JSON path: 'role\\u{1b}\\u{9b}x y x");
   expect(line?.length).toBeLessThan(500);
   expect(stderr).not.toContain("\x9b");
   expect(stderr).not.toContain(summary(1));
-}, 60_000);
+}, 120_000);
 
-/** Boots `src/index.ts` on the database until it answers requests; what it wrote to stderr. */
-async function bootOutput(dbPath: string): Promise<string> {
-  const probe = Bun.serve({ port: 0, fetch: () => new Response() });
-  const port = String(probe.port);
-  await probe.stop(true);
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "../src/index.ts")], {
-    env: {
-      ...process.env,
-      PORT: port,
-      DOMAIN: "p.test",
-      DATA_DIR: tmp,
-      DB_PATH: dbPath,
-      MEDIA_DIR: join(tmp, "media"),
-    },
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-  processes.push(proc);
-  const stderr = new Response(proc.stderr).text();
-  // Not "ready at" on stdout: that is written before the server listens.
-  let answered = false;
-  while (!answered && proc.exitCode === null) {
-    answered = await fetch(`http://localhost:${port}/api/health`).then(
-      (res) => res.ok,
-      () => false,
-    );
-    if (!answered) await Bun.sleep(20);
+describe("what is logged of a failure", () => {
+  const PREFIX =
+    "[server]   \u26a0 the check for groups whose owner is unsettled failed; starting without it: ";
+
+  /** The warning when reading the groups throws `thrown`. */
+  function warningFor(thrown: unknown): unknown[] {
+    const db = freshDb(`thrown-${open.length}`);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const query = spyOn(db.sqlite, "query").mockImplementation(() => {
+      throw thrown;
+    });
+    try {
+      warnOfUnsettledGroups(db);
+      return warn.mock.calls.flat();
+    } finally {
+      query.mockRestore();
+      warn.mockRestore();
+    }
   }
-  expect(answered).toBe(true);
-  proc.kill();
-  await proc.exited;
-  return stderr;
-}
+
+  test("its message escaped, spaces kept, cut at 320 characters as written", () => {
+    expect(warningFor(new Error("a b\n\x9b"))).toEqual([`${PREFIX}a b\\u{a}\\u{9b}`]);
+    expect(warningFor("text")).toEqual([`${PREFIX}text`]);
+    const long = `${"\uffff".repeat(39)} `.repeat(50);
+    const [line] = warningFor(new Error(long));
+    expect(String(line)).toEndWith("... [cut: 2000 characters]");
+    expect(String(line).length).toBeLessThanOrEqual(
+      PREFIX.length + 320 + "... [cut: 2000 characters]".length,
+    );
+  });
+
+  test("anything without a text is an unknown error, and never throws", () => {
+    const badMessage = Object.assign(new Error(), { message: Symbol("x") });
+    for (const thrown of [Object.create(null), badMessage, undefined, Symbol("x")]) {
+      expect(warningFor(thrown)).toEqual([`${PREFIX}unknown error`]);
+    }
+  });
+});
