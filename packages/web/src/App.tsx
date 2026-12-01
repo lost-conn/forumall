@@ -1,4 +1,4 @@
-import { Route, Router } from "@solidjs/router";
+import { Route, Router, useLocation } from "@solidjs/router";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import {
   type Component,
@@ -12,6 +12,7 @@ import {
 import { AppShell } from "./components/AppShell";
 import { AuthScreen } from "./components/AuthScreen";
 import { InviteRedeemPage } from "./components/groups/InviteRedeemPage";
+import { isReadablePath } from "./lib/app-paths";
 import { loadProviderHost, probeProvider } from "./lib/provider";
 import {
   ContactsRoutePage,
@@ -100,12 +101,25 @@ const InviteRoot: Component = () => (
   </Show>
 );
 
+/**
+ * A path with a malformed escape (`/invite/%zz`) names no screen: say so instead
+ * of routing it (the router's links throw on one).
+ */
+const ReadablePath: ParentComponent = (props) => {
+  const location = useLocation();
+  return (
+    <Show when={isReadablePath(location.pathname)} fallback={<NotFoundPage />}>
+      {props.children}
+    </Show>
+  );
+};
+
 export const App: Component = () => {
   onMount(bootstrapSession);
   return (
     <QueryClientProvider client={queryClient}>
       <Suspense>
-        <Router>
+        <Router root={ReadablePath}>
           {/* Invite redemption — outside the auth gate so guests can join. */}
           <Route path="/invite/:token" component={InviteRoot} />
           {/* The authenticated application. */}

@@ -11,6 +11,7 @@
 import type { Group, Invite } from "@forumall/shared";
 import { useQuery } from "@tanstack/solid-query";
 import { type Component, For, Show, createSignal } from "solid-js";
+import { invitePath } from "../../lib/app-paths.ts";
 import { createInvite, deleteInvite } from "../../lib/groups-api.ts";
 import { sessionClient } from "../../stores/session.ts";
 import { invitesQuery, useInvalidateGroup } from "./queries.ts";
@@ -19,7 +20,7 @@ import { ErrorLine, Field, errorMessage } from "./ui.tsx";
 /** Build the in-app shareable redeem link for a token (works on any origin). */
 export function inviteLinkFor(token: string): string {
   const origin = typeof location !== "undefined" ? location.origin : "";
-  return `${origin}/invite/${token}`;
+  return `${origin}${invitePath(token)}`;
 }
 
 export const InvitesPanel: Component<{ group: Group; enabled: () => boolean }> = (props) => {

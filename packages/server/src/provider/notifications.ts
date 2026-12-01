@@ -36,7 +36,11 @@
  * that persists the webhook can re-verify it later without the original HTTP
  * headers.
  */
-import { type NotificationsWebhookRegistration, signDetached } from "@forumall/shared";
+import {
+  type NotificationsWebhookRegistration,
+  UnsafePathError,
+  signDetached,
+} from "@forumall/shared";
 import { and, eq } from "drizzle-orm";
 
 import type { Config } from "../config.ts";
@@ -286,7 +290,10 @@ async function deliverOne(
       config,
       {
         method: "POST",
-        url: row.target,
+        // The registrant named a whole URL; its parsed form is what is signed and
+        // sent. A stored target that would not be sent as signed (registration
+        // refuses it now) fails here, unsent; its owner can still list and delete it.
+        url: new URL(row.target).href,
         body,
         headers: { "content-type": "application/json" },
         // Fire-and-forget background delivery: ride out a target's §4.5 warm-up.
@@ -302,9 +309,15 @@ async function deliverOne(
       endpointId: row.id,
       target: row.target,
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: failureDetail(err),
     };
   }
+}
+
+/** What went wrong with a delivery, for logging. */
+function failureDetail(err: unknown): string {
+  if (err instanceof UnsafePathError) return err.detail;
+  return err instanceof Error ? err.message : String(err);
 }
 
 /**
