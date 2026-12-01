@@ -295,14 +295,14 @@ export function mediaRedirectTarget(mediaOrigin: string, id: string): string {
 }
 
 /**
- * The prefix of `url` that marks it as the URL of an upload here: the one
- * uploads are issued under now, or DOMAIN's, under which they were issued
- * before a media origin was set. `undefined` when it has neither.
+ * The authorities whose upload URLs are answered here now: DOMAIN's, the media
+ * origin's and the former ones', each in canonical form.
  */
-export function hostedPrefix(config: Issuing, url: string): string | undefined {
-  return [mediaUrlPrefix(config), `https://${config.domain}${MEDIA_PATH}`].find((prefix) =>
-    url.startsWith(prefix),
-  );
+export function servedAuthorities(config: MediaHosts): ReadonlySet<string> {
+  const { domain, mediaOrigin, formerMediaOrigins } = config;
+  const origins = mediaOrigin === undefined ? [] : [mediaOrigin];
+  const media = [...origins, ...formerMediaOrigins].map(authorityOf);
+  return new Set([domain, ...media].map((a) => canonicalAuthority(a)));
 }
 
 /**

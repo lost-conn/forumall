@@ -30,7 +30,7 @@ import { canonicalAuthority } from "@forumall/shared";
 import type { Config } from "./config.ts";
 import type { Db } from "./db/index.ts";
 import { createApiRouter } from "./http/api.ts";
-import { bodyLimits, maxRequestBodyBytes } from "./http/body-limits.ts";
+import { bodyLimits, maxRequestBodyBytes, validContentLength } from "./http/body-limits.ts";
 import { cors } from "./http/cors.ts";
 import { createDiscoveryRouter } from "./http/discovery.ts";
 import { createProblemHandlers } from "./http/errors.ts";
@@ -207,6 +207,9 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
   // mirror, remote join, §4.6 key reads) and sends them cross-origin. The
   // signature is the credential, so a credential-less wildcard CORS is safe.
   app.use("*", cors());
+
+  // A request whose length is uncertain is refused, whatever it asks for.
+  app.use("*", validContentLength());
 
   // The media host (`MEDIA_ORIGIN`, §5.8) serves uploads and nothing else.
   app.use("*", mediaHostOnly());

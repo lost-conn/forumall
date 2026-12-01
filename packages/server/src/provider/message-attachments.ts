@@ -8,7 +8,7 @@
  *  - An attachment this provider **hosts** (its `POST /api/media` issued it) is
  *    checked against the stored upload: the `id` is a stored upload, the
  *    message's author uploaded it, it is a **local** upload (its §5.8 target is
- *    this provider: a remote upload is for messages on another provider), and
+ *    this provider, or it has none recorded and is treated as local), and
  *    `mime`, `size` and `hash` equal the stored values. The message keeps the
  *    provider's own record of it, its `thumbnail` included, not the client's
  *    copy of the optional fields.
@@ -22,7 +22,8 @@
  *    the provider that mints a short-lived URL sets `expiresAt` (§5.8
  *    *Revocation*). The URL is never fetched.
  *
- * A URL in any spelling of one this provider serves is hosted (`media-url.ts`).
+ * A URL in any spelling of one this provider serves is hosted, and so is one
+ * on a host it serves uploads from that names none (`media-url.ts`).
  * A foreign attachment nested too deeply for the database to read is refused:
  * it would hide the references beside it.
  *
@@ -33,9 +34,8 @@ import { type Attachment, canonicalAuthority } from "@forumall/shared";
 
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
-import { hostedPrefix } from "../media-origin.ts";
-import { hostedUrl, isStorableJson } from "./media-url.ts";
-import { getMediaRow, hostedAttachment, isLocalUpload } from "./media.ts";
+import { hostedUrl, isOwnMediaUrl, isStorableJson } from "./media-url.ts";
+import { getMediaRow, hostedAttachment, isLocalUpload, remoteUploadReason } from "./media.ts";
 
 /** The checked attachments to store, or why the message is a 400. */
 export type AttachmentCheckOutcome =
@@ -79,7 +79,7 @@ export function checkMessageAttachments(
     const row =
       getMediaRow(db, attachment.id) ??
       getMediaRow(db, hostedUrl(db, attachment.url)?.id ?? attachment.id);
-    const claimsHosted = row !== null || hostedPrefix(config, attachment.url) !== undefined;
+    const claimsHosted = row !== null || isOwnMediaUrl(config, attachment.url);
     if (claimsHosted) {
       if (row === null || row.id !== attachment.id) {
         return { error: `${where}: not an upload on this provider` };
@@ -88,9 +88,7 @@ export function checkMessageAttachments(
         return { error: `${where}: uploaded by another user` };
       }
       if (!isLocalUpload(row)) {
-        return {
-          error: `${where}: a remote upload (for messages on ${row.target}); upload it again with this provider as its target`,
-        };
+        return { error: `${where}: ${remoteUploadReason(row)}` };
       }
       if (
         attachment.mime !== row.mime ||

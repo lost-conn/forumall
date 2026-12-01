@@ -1,10 +1,12 @@
 /**
  * The provider-wide replay store over HTTP (§4.5 steps 4 and 7).
  *
- *  - A full store fails closed: a request that verifies but whose nonce cannot
- *    be recorded gets `503` + `Retry-After`, never a `200` with a replayable
- *    nonce; a request that does not verify still gets its `401` (a nonce is
- *    recorded only after the signature verifies).
+ *  - A full store fails closed: a request whose nonce cannot be recorded gets
+ *    `503` + `Retry-After`, never a `200` with a replayable nonce, also when the
+ *    store fills up while the request is verified; one that does not verify
+ *    then still gets its `401`, and so does one whose nonce was recorded
+ *    meanwhile. The check made ahead of the key lookup, and what comes before
+ *    it, are in `replay-store-capacity.test.ts`.
  *  - A replayed provider-signed (§8.1) request gets `401`, like a replayed
  *    user-signed one.
  *  - Two concurrent copies of one request that both pass step 4 while the
@@ -119,7 +121,7 @@ async function expectProblem(res: Response, status: number, errorCode: string) {
 }
 
 describe("a full replay store fails closed (§4.5)", () => {
-  test("a verified request whose nonce cannot be recorded → 503 + Retry-After", async () => {
+  test("a genuine request whose nonce cannot be recorded → 503 + Retry-After", async () => {
     const store = new InMemoryNonceStore({ startedAt: 0, maxEntries: 1 });
     const { app, path } = boot(async () => keysDoc(), store);
     expect((await get(app, path, aliceHeaders(path))).status).toBe(200); // fills the store
@@ -129,16 +131,49 @@ describe("a full replay store fails closed (§4.5)", () => {
     expect(Number(full.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
   });
 
-  test("a request that does not verify still gets 401, not the full-store 503", async () => {
+  type Pair = [keyId: string, nonce: string];
+
+  /** A store with one place, taken by `taken` while the signer's key is fetched. */
+  function filledDuringFetch(taken: () => Pair) {
     const store = new InMemoryNonceStore({ startedAt: 0, maxEntries: 1 });
-    // No re-fetch interval: the forged request's forced re-fetch (§4.6) runs
+    let fetches = 0;
+    // No re-fetch interval: the forced re-fetch of a forged request (§4.6) runs
     // and finds the same key, so the answer is the plain 401.
-    const federationFetch: FederationFetch = async () => keysDoc();
+    const federationFetch: FederationFetch = async () => {
+      fetches += 1;
+      if (fetches === 1) store.remember(...taken(), 600_000);
+      return keysDoc();
+    };
     const userKeysCache = new RemoteUserKeysCache({ federationFetch, refetchIntervalMs: 0 });
-    const { app, path } = boot(federationFetch, store, userKeysCache);
-    expect((await get(app, path, aliceHeaders(path))).status).toBe(200);
+    return { ...boot(federationFetch, store, userKeysCache), store, fetches: () => fetches };
+  }
+  const other: Pair = [nonceKeyId("actor", "dk_other"), "n"];
+
+  test("a store that fills up during verification → 503, nothing recorded", async () => {
+    const { app, path, store, fetches } = filledDuringFetch(() => other);
+    const headers = aliceHeaders(path);
+    const res = await get(app, path, headers);
+    expect(fetches()).toBe(1); // it passed the check made before the fetch
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    await expectProblem(res, 503, "service_unavailable");
+    expect(store.has(nonceKeyId("actor", KEY_ID), headers["X-OFSCP-Nonce"] ?? "")).toBe(false);
+    expect(store.has(...other)).toBe(true);
+  });
+
+  test("a request that then does not verify gets its 401, not the 503", async () => {
+    const { app, path, store } = filledDuringFetch(() => other);
     const forged = aliceHeaders(path, generateKeyPair().privateKey);
     await expectProblem(await get(app, path, forged), 401, "unauthorized");
+    expect(store.isFull()).toBe(true);
+  });
+
+  test("a nonce recorded meanwhile, filling the store → 401, not the 503", async () => {
+    let nonce = "";
+    const { app, path, store } = filledDuringFetch(() => [nonceKeyId("actor", KEY_ID), nonce]);
+    const headers = aliceHeaders(path);
+    nonce = headers["X-OFSCP-Nonce"] ?? "";
+    await expectProblem(await get(app, path, headers), 401, "unauthorized");
+    expect(store.isFull()).toBe(true);
   });
 
   test("the refused request's nonce is not recorded (the 503 burns nothing)", async () => {
@@ -194,6 +229,7 @@ describe("concurrent copies of one request (§4.5: atomic re-check after step 7)
         if (step4 === 2) release(); // both copies have checked step 4
         return inner.has(keyId, nonce);
       },
+      isFull: () => inner.isFull(),
       remember: (keyId, nonce, ttl) => inner.remember(keyId, nonce, ttl),
     };
     const { app, path } = boot(async () => {

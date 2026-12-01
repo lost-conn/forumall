@@ -41,7 +41,8 @@
  * disallowed peer is rejected with a **403** without resolving keys, even if a
  * cached key would match (§4.6), on every route whatever signer kind it
  * accepts. Local actors are unaffected. Neither this `403` nor the not-accepted
- * kind `401` records a nonce, so both precede the replay warm-up `503`.
+ * kind `401` records a nonce, so both precede the replay warm-up `503` and the
+ * `503` of a full replay store.
  *
  * ## Local vs remote identity (read this before using the handle)
  * Because a remote actor authenticates here just as fully as a local one, the
@@ -258,6 +259,18 @@ function assertReplayStoreWarm(
 }
 
 /**
+ * §4.5 "Replay store capacity": the answer of a full store, both before any key
+ * is fetched and when recording: `503` + `Retry-After` rather than evict a live
+ * entry. Entries expire continuously, so a minute is a sensible back-off.
+ */
+function replayStoreFull(): AppError {
+  return AppError.serviceUnavailable({
+    detail: "replay store is full; retry later",
+    headers: { "Retry-After": "60" },
+  });
+}
+
+/**
  * The §4.5 verification core. Runs the ordered checks against the request and,
  * on success, sets `c.var.actor`. Throws an {@link AppError} on the first failed
  * check. Shared by {@link requireSignature} (always required),
@@ -268,8 +281,9 @@ function assertReplayStoreWarm(
  * route does not accept, `401` (§8 *Authorization*). Those two answers verify
  * nothing — no key or discovery fetch, no signature check, no nonce recorded —
  * so they come before the replay warm-up `503`, which §4.5 "Restarts" scopes to
- * a request the provider would go on to verify. Then the warm-up, step 6 (key
- * resolution), step 7 (verify), and the nonce is recorded.
+ * a request the provider would go on to verify. Then the warm-up, the capacity
+ * check (a full store's `503`), step 6 (key resolution), step 7 (verify), and the
+ * nonce is recorded: already recorded → `401`, then a full store → `503`.
  */
 async function verifyAndSetActor(c: Context, vctx: VerifyContext): Promise<void> {
   const { accepts, skewSeconds, nonceRetentionMs, nonceStore } = vctx;
@@ -378,6 +392,10 @@ async function verifyAndSetActor(c: Context, vctx: VerifyContext): Promise<void>
     // Only a request we would go on to verify gets here; see the helper.
     assertReplayStoreWarm(nonceStore, tsMillis, now, skewSeconds);
 
+    // --- §4.5 "Replay store capacity": full store → 503 + Retry-After -------
+    // Before any key lookup or fetch; checked again when recording, below.
+    if (nonceStore.isFull()) throw replayStoreFull();
+
     // --- §4.5 step 6: resolve the signer's key (not revoked) → 401 / 503 ---
     // Remote paths (§4.6 actor, §8.1 provider) verify internally so they can
     // re-fetch on a verification miss, and flag `verified` to skip step 7.
@@ -409,15 +427,8 @@ async function verifyAndSetActor(c: Context, vctx: VerifyContext): Promise<void>
     if (nonceStore.has(nsKeyId, nonce)) {
       throw AppError.unauthorized({ detail: "replayed (key id, nonce): nonce already used" });
     }
-    if (!nonceStore.remember(nsKeyId, nonce, nonceRetentionMs)) {
-      // §4.5: fail closed with 503 + Retry-After rather than evict a live entry.
-      // Entries expire continuously and the store re-sweeps at least every
-      // 60s, so a minute is a sensible back-off.
-      throw AppError.serviceUnavailable({
-        detail: "replay store is full; retry later",
-        headers: { "Retry-After": "60" },
-      });
-    }
+    // The store may have filled up meanwhile: fail closed (§4.5 "Replay store capacity").
+    if (!nonceStore.remember(nsKeyId, nonce, nonceRetentionMs)) throw replayStoreFull();
 
     // Authenticated. Authorization (membership/tier) is applied separately.
     //
