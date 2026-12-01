@@ -172,6 +172,21 @@ describe("the provider's own dm.reaction", () => {
     expect(shows()).toBe(true);
   });
 
+  test("an event of the first toggle does not confirm the third", async () => {
+    toggle();
+    toggle();
+    const third = toggle();
+    await until(() => requests.length === 1);
+    noteDmReactionEvent(DM, "m1", "heart", true);
+    requests[0]?.answer(200, {});
+    await until(() => requests.length === 2);
+    requests[1]?.answer(204);
+    await until(() => requests.length === 3);
+    requests[2]?.answer(500);
+    expect(await third).toBeInstanceOf(DmUnconfirmedError);
+    expect(shows()).toBe(false);
+  });
+
   test("with nothing unsettled it is the caller's to apply", () => {
     expect(noteDmReactionEvent(DM, "m1", "heart", true)).toBe(false);
   });
