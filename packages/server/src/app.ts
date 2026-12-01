@@ -208,7 +208,8 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
   // signature is the credential, so a credential-less wildcard CORS is safe.
   app.use("*", cors());
 
-  // A request whose length is uncertain is refused, whatever it asks for.
+  // A request whose length is uncertain is refused, whatever it asks for (a CORS
+  // preflight, answered above, by Bun's parser).
   app.use("*", validContentLength());
 
   // The media host (`MEDIA_ORIGIN`, §5.8) serves uploads and nothing else.
