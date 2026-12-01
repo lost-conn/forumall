@@ -111,6 +111,12 @@ describe.each([...OPERATIONS])("a forwarded %s", (_name, run) => {
   });
 });
 
+test("an impossible id's 404 comes before a reaction body's 400", async () => {
+  const res = await op("PUT", `${encodeURIComponent("a/b")}/reactions/heart`, { unicode: 1 });
+  expect(res.status).toBe(404);
+  expect(received).toEqual([]);
+});
+
 describe("a forwarded reaction's key", () => {
   test.each([
     "heart",
@@ -157,7 +163,7 @@ test("a live message is still edited and deleted at the peer", async () => {
 describe("dot segments given to the sender", () => {
   const noFetch = () => Promise.reject(new Error("sent"));
   const to = () => ({ dmId, counterpartyDomain: "b.test", actor: alice.actor });
-  const reaction = { method: "PUT" as const, body: {} };
+  const reaction = { method: "PUT" as const, extras: {} };
 
   test.each([".", "..", "%2e%2e"])("message id %j: 404, nothing sent", async (messageId) => {
     const { db, config } = fed.a;

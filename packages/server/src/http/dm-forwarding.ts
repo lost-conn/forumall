@@ -28,14 +28,19 @@ export async function relayPeerResponse(c: Context, res: Response): Promise<Resp
 }
 
 /**
- * The path of a DM message on the peer. The caller names the message, and an id
- * that is not a local id (§2.2) is one no provider can have issued: the missing
- * message's `404` (§7.4), with no request to the peer.
+ * The caller names the message, and an id that is not a local id (§2.2) is one no
+ * provider can have issued: the missing message's `404` (§7.4), with no request
+ * to the peer.
  */
-function peerMessagePath({ dmId, messageId }: { dmId: string; messageId: string }): string {
+export function assertForwardableMessageId(messageId: string): void {
   if (!LocalIdSchema.safeParse(messageId).success) {
     throw AppError.notFound({ detail: "no such message" });
   }
+}
+
+/** The path of a DM message on the peer, or {@link assertForwardableMessageId}'s `404`. */
+function peerMessagePath({ dmId, messageId }: { dmId: string; messageId: string }): string {
+  assertForwardableMessageId(messageId);
   return apiPath`/api/federation/dms/${dmId}/messages/${messageId}`;
 }
 
