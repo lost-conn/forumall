@@ -51,3 +51,23 @@ export const BAD_REACTION_BODIES: Readonly<Record<string, string>> = {
   "a null unicode": '{"unicode":null}',
   "an http image": '{"image":"http://cdn.example/h.png"}',
 };
+
+/** Bodies to ignore: not JSON, and JSON a handler that read it might act on. */
+export const IGNORED: Readonly<Record<string, string | Uint8Array<ArrayBuffer>>> = {
+  ...NOT_JSON,
+  "JSON null": "null",
+  "a JSON array": "[]",
+  "a JSON number": "5",
+  "an empty JSON object": "{}",
+  "a JSON object with fields of other requests": JSON.stringify({
+    actor: 5,
+    groupId: null,
+    ids: "x",
+    key: [],
+    message: null,
+    role: "owner",
+    to: {},
+    unicode: 5,
+    user: "bob",
+  }),
+};

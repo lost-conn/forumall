@@ -3,9 +3,10 @@
  * it carries is ignored, whatever it contains. Its digest (§4.5 step 5) and the
  * payload limit (`413`) still apply.
  *
- * "Every" is checked against the router itself: each registered write route is
- * either in {@link NO_BODY} (tested here) or in {@link TAKES_BODY}, so a new one
- * fails this suite until it is put in one of them. Optional bodies are in
+ * "Every" is checked against the router itself: each registered route of any
+ * method but `GET` is in {@link NO_BODY} (tested here), {@link TAKES_BODY} or
+ * {@link MIDDLEWARE}, so a new one fails this suite until it is put in one of
+ * them. `GET` and `HEAD` are in `undefined-get-body.test.ts`, optional bodies in
  * `optional-body.test.ts`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -16,9 +17,8 @@ import { deriveDmId, sign } from "@forumall/shared";
 
 import { maxJsonBodyBytes } from "../src/http/body-limits.ts";
 import { recordGroupPointer } from "../src/provider/group-list.ts";
-import { NOT_JSON } from "./helpers/bad-bodies.ts";
+import { IGNORED } from "./helpers/bad-bodies.ts";
 import { type FedUser, registerOn, signedRawTo, signedTo } from "./helpers/federation-users.ts";
-import { rawHttp } from "./helpers/raw-http.ts";
 import { type Federation, startFederation } from "./helpers/two-provider.ts";
 
 const TEST_MS = 60_000;
@@ -29,7 +29,10 @@ let alice: FedUser;
 let bob: FedUser;
 beforeAll(async () => {
   tmp = mkdtempSync(join(tmpdir(), "forumall-undefined-body-"));
-  fed = startFederation(tmp, { envB: { ADMIN_HANDLES: "alice", RATE_LIMIT_ENABLED: "false" } });
+  fed = startFederation(tmp, {
+    envA: { MEDIA_ORIGIN: "https://media.test", ENABLE_WEB_PUSH: "false" },
+    envB: { ADMIN_HANDLES: "alice", RATE_LIMIT_ENABLED: "false" },
+  });
   alice = await registerOn(fed.b, "alice");
   bob = await registerOn(fed.b, "bob");
 });
@@ -242,38 +245,30 @@ const TAKES_BODY = [
   "PUT /api/provider",
 ];
 
-/** The registered routes of `methods` (`ALL` is app-wide middleware). */
-function registered(...methods: string[]): string[] {
-  const routes = fed.b.app.routes.filter((r) => methods.includes(r.method));
-  return [...new Set(routes.map((r) => `${r.method} ${r.path}`))].sort();
-}
+/**
+ * The app-wide middleware, in the router's terms: a route of every method. The
+ * router does not tell it apart from a handler added with `app.all`, `app.use`
+ * or `app.mount`, so every such route is listed, as many times as it is added:
+ * the request context, CORS, the `Content-Length` check, the media host and the
+ * body limits.
+ */
+const MIDDLEWARE = ["ALL /*", "ALL /*", "ALL /*", "ALL /*", "ALL /*"];
 
-test("every write route either defines a body or is tested here", () => {
-  const methods = fed.b.app.routes.map((r) => r.method);
-  expect([...new Set(methods)].sort()).toEqual(["ALL", "DELETE", "GET", "PATCH", "POST", "PUT"]);
+test("every route that takes a write either defines a body or is tested here", () => {
   const known = [...TAKES_BODY, ...Object.keys(NO_BODY)].sort();
-  expect(registered("DELETE", "PATCH", "POST", "PUT")).toEqual(known);
+  for (const [provider, middleware] of [
+    [fed.b, MIDDLEWARE],
+    // With a media host, and Web Push off: `/api/push/*` is answered 404 (§10.3).
+    [fed.a, [...MIDDLEWARE, "ALL /api/push/*"]],
+  ] as const) {
+    // Whatever the method: only a `GET` (and so `HEAD`) is elsewhere.
+    const routes = provider.app.routes.filter((r) => r.method !== "GET");
+    const all = routes.map((r) => `${r.method} ${r.path}`);
+    expect(all.filter((r) => r.startsWith("ALL ")).sort()).toEqual([...middleware]);
+    // A route's own middleware (its signature check) repeats its entry.
+    expect([...new Set(all.filter((r) => !r.startsWith("ALL ")))].sort()).toEqual(known);
+  }
 });
-
-/** Bodies to ignore: not JSON, and JSON a handler that read it might act on. */
-const IGNORED: Record<string, string | Uint8Array<ArrayBuffer>> = {
-  ...NOT_JSON,
-  "JSON null": "null",
-  "a JSON array": "[]",
-  "a JSON number": "5",
-  "an empty JSON object": "{}",
-  "a JSON object with fields of other requests": JSON.stringify({
-    actor: 5,
-    groupId: null,
-    ids: "x",
-    key: [],
-    message: null,
-    role: "owner",
-    to: {},
-    unicode: 5,
-    user: "bob",
-  }),
-};
 
 describe.each(Object.entries(NO_BODY))("%s", (route, setUp) => {
   const method = route.split(" ")[0] ?? "";
@@ -314,49 +309,6 @@ describe.each(Object.entries(NO_BODY))("%s", (route, setUp) => {
       // Neither did anything: the request still succeeds, with the largest body allowed.
       const largest = await signedRawTo(fed.b, user, method, target, "x".repeat(limit));
       expect(largest.status).toBe(status);
-    },
-    TEST_MS,
-  );
-});
-
-/**
- * A `GET` (or `HEAD`) with a body, which `fetch` refuses to send. Bun discards
- * that body, so nothing can be asserted about its digest.
- */
-describe("a GET ignores its body", () => {
-  /** The status `GET target` is answered with, unsigned. */
-  const get = (target: string, body: string, declared = Buffer.byteLength(body)) =>
-    rawHttp(fed.b.base, `GET ${target}`, { "Content-Length": String(declared) }, body);
-  const targets = () =>
-    registered("GET")
-      .map((route) => route.slice("GET ".length).replace(/:\w+/g, "x").replace("*", "x"))
-      // It connects to the push services.
-      .filter((path) => path !== "/api/push/_egress-check");
-
-  test(
-    "every GET route answers as it does without one",
-    async () => {
-      expect(targets().length).toBeGreaterThan(30);
-      for (const path of targets()) {
-        const { status } = await fetch(`${fed.b.base}${path}`);
-        for (const body of ["abc", "null", " "]) {
-          expect({ path, body, status: await get(path, body) }).toEqual({ path, body, status });
-        }
-      }
-    },
-    TEST_MS,
-  );
-
-  test(
-    "a declared length over the limit is 413, for a HEAD too",
-    async () => {
-      const limit = maxJsonBodyBytes(fed.b.config);
-      for (const path of [...targets(), "/api/push/_egress-check"]) {
-        expect({ path, status: await get(path, "x", limit + 1) }).toEqual({ path, status: 413 });
-      }
-      const tooLong = { "Content-Length": String(limit + 1) };
-      expect(await rawHttp(fed.b.base, "HEAD /api/health", tooLong, "x")).toBe(413);
-      expect(await get("/api/health", "x".repeat(limit))).toBe(200);
     },
     TEST_MS,
   );

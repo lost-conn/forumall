@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NotificationsMarkResponseSchema } from "@forumall/shared";
+import { NotificationsMarkResponseSchema, sign } from "@forumall/shared";
 
 import { maxJsonBodyBytes } from "../src/http/body-limits.ts";
 import { listNotifications } from "../src/provider/notifications-feed.ts";
@@ -113,6 +113,28 @@ describe.each([...MARKS])("POST /api/me/notifications/%s", (which) => {
     expect(left.length).toBe(before - 2);
     expect(left.map((n) => n.id)).not.toContain(first);
   }, 30_000);
+
+  test("a body over the limit is 413, with many ids or one, and marks nothing", async () => {
+    const id = await mentionBob();
+    const before = unmarked(which).length;
+    const limit = maxJsonBodyBytes(b.config);
+    const ids = [id, ...new Array<string>(Math.floor(limit / '"",'.length)).fill("")];
+    const json = JSON.stringify({ ids });
+    expect(json.length).toBeGreaterThan(limit);
+    const over = [json, JSON.stringify({ ids: [id] }).padEnd(limit + 1, " ")];
+    for (const body of over) {
+      const path = `/api/me/notifications/${which}`;
+      const { headers } = sign({ ...bob, authority: b.config.domain, method: "POST", path, body });
+      const res = await fetch(`${b.server.url.origin}${path}`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body,
+      });
+      const { errorCode } = (await res.json()) as { errorCode: string };
+      expect([res.status, errorCode]).toEqual([413, "payload_too_large"]);
+    }
+    expect(unmarked(which).length).toBe(before);
+  });
 
   test("a repeated id counts once, and one that only resembles the caller's names nothing", async () => {
     const id = await mentionBob();

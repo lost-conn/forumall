@@ -6,17 +6,19 @@ import { connect } from "node:net";
 
 /**
  * Send `requestLine` (method and target) with `headers` and `body` byte for byte
- * to the server at `base`. Resolves with the response's status.
+ * to the server at `base`; a header with several values is sent as that many
+ * fields. Resolves with the response's status.
  */
 export function rawHttp(
   base: string,
   requestLine: string,
-  headers: Readonly<Record<string, string>>,
+  headers: Readonly<Record<string, string | readonly string[]>>,
   body: string,
 ): Promise<number> {
   const { hostname, port, host } = new URL(base);
   const fields = Object.entries({ Host: host, Connection: "close", ...headers });
-  const head = [`${requestLine} HTTP/1.1`, ...fields.map(([name, value]) => `${name}: ${value}`)];
+  const lines = fields.flatMap(([name, value]) => [value].flat().map((v) => `${name}: ${v}`));
+  const head = [`${requestLine} HTTP/1.1`, ...lines];
   return new Promise((resolve, reject) => {
     let received = "";
     const socket = connect(Number(port), hostname, () => {
