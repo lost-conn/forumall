@@ -34,7 +34,7 @@ import { keyStore as defaultKeyStore } from "./key-store.ts";
 import { OfscpClient } from "./ofscp-client.ts";
 import { baseUrlForHost } from "./provider.ts";
 import { registrationRefusalOf } from "./registration.ts";
-import { isSignedOut, recordRebound, recordSignOut } from "./sign-outs.ts";
+import { recordRebound, recordSignOut } from "./sign-outs.ts";
 
 export const SESSION_KEY = "forumall.session";
 
@@ -341,11 +341,6 @@ export async function restore(
 ): Promise<AuthResult | null> {
   const session = loadSession();
   if (!session) return null;
-  if (isSignedOut(session)) {
-    // Logged out in a tab whose logout is still under way, or could not remove it.
-    dropSession(session.keyId);
-    return null;
-  }
   const store = opts.keyStore ?? defaultKeyStore;
   const privateKey = await store.getKey(session.keyId);
   if (!privateKey) {

@@ -55,7 +55,7 @@ async function hold(page: Page, match: (url: string, method: string) => boolean)
   let seen = 0;
   await page.route("**/api/**", async (route) => {
     const req = route.request();
-    if (!match(req.url(), req.method())) return route.continue();
+    if (!match(req.url(), req.method())) return route.fallback();
     seen += 1;
     const response = await route.fetch();
     await new Promise<void>((go) => waiting.push(go));
@@ -192,7 +192,13 @@ test("a guest's own account status answered after the next sign-in is not that a
   await guest.reload();
   await expect.poll(status.seen).toBe(1);
   await logOut(guest);
+  // The guest's answer comes after bob's own, which it would overwrite.
+  const bobs = guest.waitForResponse(
+    (r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/me",
+  );
   await logIn(guest, bob.handle);
+  await bobs;
+  await settle(guest);
   status.release();
   await settle(guest);
   await expect(guest.getByRole("region", { name: "Secure your guest account" })).toHaveCount(0);
@@ -221,14 +227,19 @@ test("a follow list answered after Home was left is not the next account's feed"
   await page.getByTestId("follow-toggle").click();
   await expect(page.getByTestId("follow-toggle")).toHaveAttribute("data-following", "1");
 
-  const follows = await hold(
-    page,
-    (url, method) => method === "GET" && new URL(url).pathname === "/api/me/follows",
+  // A revoke that fails leaves alice's key working: what it reads is hers.
+  await page.route("**/api/auth/device-keys/*", (route) =>
+    route.request().method() === "DELETE" ? route.abort() : route.fallback(),
   );
+  let first = true;
+  const follows = await hold(page, (url, method) => {
+    if (method !== "GET" || new URL(url).pathname !== "/api/me/follows" || !first) return false;
+    first = false;
+    return true;
+  });
   await page.locator('[data-testid="space-rail"] a[href="/"]').click();
   await expect.poll(follows.seen).toBe(1);
   await logOut(page);
-  await page.unroute("**/api/**");
   await logIn(page, bob.handle);
   await page.locator('[data-testid="space-rail"] a[href="/"]').click();
   await page.getByTestId("home-feed").waitFor({ state: "visible" });
