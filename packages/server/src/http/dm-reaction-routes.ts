@@ -19,7 +19,7 @@ import {
 } from "./dm-request.ts";
 import { AppError } from "./errors.ts";
 import { readOptionalBody } from "./json-body.ts";
-import { parseReactionPutBody, reactionBodyToForward, reactionExtras } from "./reaction-body.ts";
+import { parseReactionPutBody, reactionExtras } from "./reaction-body.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -49,8 +49,10 @@ import type { AppBindings } from "./types.ts";
  *
  * A `PUT`'s optional body is judged last (§7.1 "Order of checks", §7.4): a
  * non-participant, an unknown `dmId`, a missing message and (for an add) a
- * tombstone are `404` whatever the body, and only then is a bad body `400`. In
- * case (c) the message's `404`s are the peer's, so the body goes to it unjudged.
+ * tombstone are `404` whatever the body, and only then is a bad body `400`. Case
+ * (c) deviates: the message's `404`s are the peer's alone, and an invalid body is
+ * never forwarded, so its `400` comes before them. It ends with the forward itself,
+ * which §7.4 does not have (unit U23).
  *
  * Unlike the edit/delete table there is NO authorship condition: §7.1 lets
  * EITHER participant react, whoever wrote the message.
@@ -100,7 +102,8 @@ async function handleDmReaction(
   const messageId = requireParam(c, "messageId");
   const key = requireParam(c, "key");
   assertValidReactionKey(key);
-  // Read now, judged only once the message is found (§7.1 step 5). A DELETE
+  // Read now, judged only once the message is found (§7.1 step 5; in case (c),
+  // once this provider's own `404`s are past). A DELETE
   // defines no body, so one it carries is ignored.
   const bytes = state === "added" ? await readOptionalBody(c) : undefined;
   const authority = canonicalAuthority(config.domain);
@@ -165,10 +168,8 @@ async function handleDmReaction(
       key,
       counterpartyDomain: cpDomain,
       actor: actor.actor,
-      body: reactionBodyToForward(bytes),
+      extras: reactionExtras(parseReactionPutBody(bytes)),
     });
-    // An accepting answer is never relayed for a body that is a 400 here.
-    if (res.ok) parseReactionPutBody(bytes);
     return relayPeerResponse(c, res);
   }
 

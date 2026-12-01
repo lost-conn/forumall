@@ -4,8 +4,9 @@
  * route, for every kind of bad body: `401`, then the non-participant's and the
  * unknown `dmId`'s `404`, then the missing message's and the tombstone's, then the
  * body's `400`. A denied peer's `403` (§8) comes before the `404`s.
+ * A forwarded `PUT` is judged before the holder's `404`s, and only validated fields are sent.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -171,42 +172,110 @@ describe("PUT /api/dms/…/reactions/{key}, by the recipient (their own inbox)",
   });
 });
 
-describe("PUT /api/dms/…/reactions/{key}, forwarded to the provider holding the message", () => {
-  const forward = (id: string, body?: Body) =>
-    signedRawTo(fed.a, remote, "PUT", reactionPath("dms", remoteDmId, id), body);
-
-  test("the holder's 404s come before the body's 400; a good body is stored there", async () => {
+describe("/api/dms/…/reactions/{key}, forwarded to the provider holding the message", () => {
+  // Only the holder knows these messages' 404s, so a bad body's 400 comes first:
+  // a deviation until forwarding goes (U23).
+  test("the holder answers a good body; a bad one is 400 before its 404s", async () => {
+    const forward = (id: string, body?: Body) =>
+      signedRawTo(fed.a, remote, "PUT", reactionPath("dms", remoteDmId, id), body);
     const before = reactions();
+    for (const good of [undefined, "{}", '{"unicode":"x"}']) {
+      await expectProblem("missing", await forward("none", good), 404);
+      await expectProblem("tombstone", await forward(remoteTombstone, good), 404);
+    }
     for (const [label, body] of BODIES) {
-      await expectProblem(label, await forward("none", body), 404);
-      await expectProblem(label, await forward(remoteTombstone, body), 404);
-      await expectProblem(label, await forward(remoteLive, body), 400);
+      for (const id of ["none", remoteTombstone, remoteLive]) {
+        await expectProblem(label, await forward(id, body), 400);
+      }
     }
     expect(reactions()).toEqual(before);
-    // An `actor` in the caller's own body never replaces the caller.
     const res = await forward(remoteLive, JSON.stringify({ actor: bob.actor, unicode: "x" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ author: remote.actor, unicode: "x" });
   });
 
-  test("a holder that accepts a body which is 400 here: still 400", async () => {
-    const dir = mkdtempSync(join(tmp, "lax-"));
-    const lax = startFederation(dir);
-    try {
-      const sender = await registerOn(lax.a, "sender");
-      const peer = await registerOn(lax.b, "peer");
-      await send(lax.a, peer, sender, "back");
-      // b answers every reaction as stored, whatever its body.
-      const accept = () => Response.json({ id: "rct_x" }, { status: 200 });
-      lax.b.server.reload({ fetch: accept });
-      const path = reactionPath("dms", deriveDmId(sender.actor, peer.actor), "elsewhere");
+  describe("what is sent", () => {
+    let own: Federation;
+    let sender: FedUser;
+    let stranger: FedUser;
+    let path: string;
+    /** The requests b received: method and body text. */
+    let sent: [string, string][] = [];
+
+    beforeAll(async () => {
+      own = startFederation(mkdtempSync(join(tmp, "forward-")));
+      sender = await registerOn(own.a, "sender");
+      stranger = await registerOn(own.a, "stranger");
+      const peer = await registerOn(own.b, "peer");
+      await send(own.a, peer, sender, "back");
+      path = reactionPath("dms", deriveDmId(sender.actor, peer.actor), "elsewhere");
+      // b accepts everything, whatever the body.
+      own.b.server.reload({
+        fetch: async (req) => {
+          sent.push([req.method, await req.text()]);
+          return req.method === "DELETE"
+            ? new Response(null, { status: 204 })
+            : Response.json({ id: "rct_x" });
+        },
+      });
+    });
+    beforeEach(() => {
+      sent = [];
+    });
+    afterAll(() => own.stop());
+
+    const request = (method: string, body?: Body, user = sender) =>
+      signedRawTo(own.a, user, method, path, body);
+
+    test("an invalid body is never sent", async () => {
       for (const [label, body] of BODIES) {
-        await expectProblem(label, await signedRawTo(lax.a, sender, "PUT", path, body), 400);
+        await expectProblem(label, await request("PUT", body), 400);
       }
-      expect((await signedRawTo(lax.a, sender, "PUT", path)).status).toBe(200);
-    } finally {
-      lax.stop();
-    }
+      expect(sent).toEqual([]);
+    });
+
+    test("a non-participant's bad body is this provider's 404, and is not sent", async () => {
+      for (const [label, body] of BODIES) {
+        await expectProblem(label, await request("PUT", body, stranger), 404);
+      }
+      expect(sent).toEqual([]);
+    });
+
+    const image = "https://cdn.example/h.png";
+    test.each<[string, string | undefined, object]>([
+      ["an absent body", undefined, {}],
+      ["{}", "{}", {}],
+      ["unicode", '{"unicode":"x"}', { unicode: "x" }],
+      ["image", JSON.stringify({ image }), { image }],
+      ["both", JSON.stringify({ image, unicode: "x" }), { unicode: "x", image }],
+      [
+        "unknown fields",
+        '{"unicode":"x","role":"owner","toJSON":1,"__proto__":{"image":"https://p.example/"}}',
+        { unicode: "x" },
+      ],
+      ["an `actor`", '{"actor":"other@a.test","unicode":"x","actor":"b@b.test"}', { unicode: "x" }],
+      [
+        "numbers that grow",
+        `{"unicode":"x","x":[1e20${",1e20".repeat(200_000)}]}`,
+        { unicode: "x" },
+      ],
+      [
+        "deep nesting",
+        `{"unicode":"x","x":${"[".repeat(50_000)}${"]".repeat(50_000)}}`,
+        { unicode: "x" },
+      ],
+    ])("only the protocol's fields and the caller are sent: %s", async (_name, body, fields) => {
+      const res = await request("PUT", body);
+      expect(res.status).toBe(200);
+      expect(sent).toEqual([["PUT", JSON.stringify({ ...fields, actor: sender.actor })]]);
+    });
+
+    test("a DELETE's body is neither judged nor sent", async () => {
+      const bodies = [undefined, '{"unicode":"x"}', ...BODIES.map(([, bad]) => bad)];
+      for (const body of bodies) expect((await request("DELETE", body)).status).toBe(204);
+      const expected: [string, string] = ["DELETE", JSON.stringify({ actor: sender.actor })];
+      expect(sent).toEqual(bodies.map(() => expected));
+    });
   });
 });
 
