@@ -114,6 +114,9 @@ console.log(`[server]   media dir       : ${config.mediaDir}`);
 if (config.mediaOrigin !== undefined) {
   console.log(`[server]   media origin    : ${config.mediaOrigin}`);
 }
+if (config.formerMediaOrigins.length > 0) {
+  console.log(`[server]   former media    : ${config.formerMediaOrigins.join(" ")}`);
+}
 console.log(`[server]   provider key id : ${providerKey.keyId}`);
 
 if (config.domainIsDefault) {

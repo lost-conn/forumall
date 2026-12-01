@@ -259,8 +259,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `packages/server/test/media-serving.test.ts`, `packages/server/test/media-lifecycle.test.ts`, `packages/server/test/media-references.test.ts`, `packages/server/test/media-migration.test.ts`, `packages/server/test/media-boot.test.ts`, `packages/server/test/media-url.test.ts`
     - Context: An unreferenced local upload is removed (no short-lived URLs). Someone else's upload shown as an avatar or icon counts. Of the image fields of its own, which a provider MAY count, a group role's `icon` is counted; free text and `metadata` are not. Uploads from before references were kept that cannot be fully accounted for are kept for good (migration 0049).
 3. **covered**: Serve attachments from an origin other than the web client's (§5.8)
-    - Tests: `packages/server/test/media-origin.test.ts`, `packages/server/test/media-origin-config.test.ts`, `packages/server/test/media-origin-references.test.ts`, `e2e/tests/media-origin.spec.ts`
-    - Context: Opt-in: with `MEDIA_ORIGIN` set, attachments are issued under and served from that origin only, and nothing else is served there. Unset (the default), they are on the web client's own origin.
+    - Tests: `packages/server/test/media-origin.test.ts`, `packages/server/test/media-origin-config.test.ts`, `packages/server/test/media-origin-hosts.test.ts`, `packages/server/test/media-origin-references.test.ts`, `e2e/tests/media-origin.spec.ts`
+    - Context: Opt-in: with `MEDIA_ORIGIN` set, attachments are issued under and served from that origin only, and nothing else is served there; `FORMER_MEDIA_ORIGINS` keeps serving the URLs issued on earlier ones, also once it is unset. Unset (the default), they are on the web client's own origin.
 4. **covered**: Give `article` messages a longer edit window than chat, or none (§7.1)
     - Tests: `packages/server/test/message-edit-window.test.ts`
     - Context: Articles get no window (no `editUntil`) unless `ARTICLE_EDIT_WINDOW_SECONDS` sets one; chat types keep `MESSAGE_EDIT_WINDOW_SECONDS`.

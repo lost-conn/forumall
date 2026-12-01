@@ -18,8 +18,10 @@ services:
     environment:
       # Public authority for this provider (OFSCP `iss` / discovery domain).
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
-      # Optional second origin that serves attachments and nothing else (§5.8).
+      # Optional second origin that serves attachments and nothing else (§5.8),
+      # and its former values, which keep serving the URLs issued on them.
       MEDIA_ORIGIN: ${MEDIA_ORIGIN:-}
+      FORMER_MEDIA_ORIGINS: ${FORMER_MEDIA_ORIGINS:-}
       # In-container listen port; Caddy proxies to this. Not published to the
       # host directly — only Caddy is exposed.
       PORT: ${PORT:-3000}
@@ -54,6 +56,7 @@ services:
       # Consumed by the Caddyfile site block + reverse_proxy upstream.
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
       MEDIA_ORIGIN: ${MEDIA_ORIGIN:-}
+      FORMER_MEDIA_ORIGINS: ${FORMER_MEDIA_ORIGINS:-}
       APP_UPSTREAM: app:${PORT:-3000}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

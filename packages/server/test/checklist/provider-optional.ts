@@ -37,12 +37,13 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/media-origin.test.ts",
       "packages/server/test/media-origin-config.test.ts",
+      "packages/server/test/media-origin-hosts.test.ts",
       "packages/server/test/media-origin-references.test.ts",
       "e2e/tests/media-origin.spec.ts",
     ],
     status: "covered",
     context:
-      "Opt-in: with `MEDIA_ORIGIN` set, attachments are issued under and served from that origin only, and nothing else is served there. Unset (the default), they are on the web client's own origin.",
+      "Opt-in: with `MEDIA_ORIGIN` set, attachments are issued under and served from that origin only, and nothing else is served there; `FORMER_MEDIA_ORIGINS` keeps serving the URLs issued on earlier ones, also once it is unset. Unset (the default), they are on the web client's own origin.",
   },
   {
     item: "Give `article` messages a longer edit window than chat, or none (§7.1)",

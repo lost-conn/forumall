@@ -449,6 +449,7 @@ today; folded into U4.
 
 - L54 (SHOULD): serve attachments from a separate origin. Decided: an optional
   `MEDIA_ORIGIN`, served by the same process and port under a second host name.
+  `FORMER_MEDIA_ORIGINS` keeps the URLs issued on earlier values working.
   Met when it is set (U25; `media-origin.test.ts`); unset, the default,
   attachments are on the web client's origin.
 - L84 (SHOULD): metadata rendering has nothing to render until the client

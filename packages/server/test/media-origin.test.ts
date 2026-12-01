@@ -205,6 +205,8 @@ describe("the media host", () => {
       "/api/health",
       "/api/media",
       "/api/media/",
+      "/api/mediax",
+      `/api/mediax/${att.id}`,
       `${pathOf(att.id)}/`,
       `${pathOf(att.id)}/x`,
       "/api/provider",
@@ -216,6 +218,9 @@ describe("the media host", () => {
       const res = await ask(MEDIA, path);
       expect({ path, status: res.status }).toEqual({ path, status: 404 });
       expect(res.headers.get("content-type")).toContain("application/problem+json");
+      // Refused here, not left to whatever router the path would reach.
+      const { detail } = (await res.json()) as { detail?: string };
+      expect({ path, detail }).toEqual({ path, detail: "only uploads are served on this host" });
     }
     for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
       expect((await ask(MEDIA, pathOf(att.id), { method })).status).toBe(404);

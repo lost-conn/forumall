@@ -2,7 +2,8 @@
 #
 # Caddy obtains and renews a Let's Encrypt certificate for {$DOMAIN} on its own,
 # then proxies all traffic to the app container. {$DOMAIN} and {$APP_UPSTREAM}
-# come from docker-compose.yml (sourced from .env), as does {$MEDIA_ORIGIN}.
+# come from docker-compose.yml (sourced from .env), as do
+# {$MEDIA_ORIGIN} and {$FORMER_MEDIA_ORIGINS}.
 #
 # Requirements for auto-TLS to succeed: DOMAIN must be a real, public DNS name
 # pointing at this host, and ports 80 + 443 must be reachable from the internet
@@ -10,9 +11,11 @@
 
 # MEDIA_ORIGIN, when it is set in .env, is a second site served by the same app,
 # which tells the two apart by the Host header (Caddy passes it on unchanged).
-# Unset, it is nothing and the block has the one address.
+# FORMER_MEDIA_ORIGINS (its former values, separated by spaces) are further
+# sites, so the URLs issued on them keep a certificate and keep working.
+# Unset, both are nothing and the block has the one address.
 
-{$DOMAIN} {$MEDIA_ORIGIN} {
+{$DOMAIN} {$MEDIA_ORIGIN} {$FORMER_MEDIA_ORIGINS} {
 	encode zstd gzip
 	reverse_proxy {$APP_UPSTREAM}
 }

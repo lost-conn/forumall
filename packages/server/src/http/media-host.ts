@@ -1,8 +1,8 @@
 /**
- * The media host (`MEDIA_ORIGIN`, spec §5.8): the same process, told apart by
- * the request's `Host`, serving uploads and nothing else. Every other path there
- * (the web client, the API, the WebSocket endpoint, discovery) is a `404`, so no
- * page can run on the origin that serves files.
+ * The media host (`MEDIA_ORIGIN` and `FORMER_MEDIA_ORIGINS`, spec §5.8): the
+ * same process, told apart by the request's `Host`, serving uploads and nothing
+ * else. Every other path there (the web client, the API, the WebSocket endpoint,
+ * discovery) is a `404`, so no page can run on an origin that serves files.
  */
 import type { Context, MiddlewareHandler } from "hono";
 
@@ -13,10 +13,15 @@ import type { AppBindings } from "./types.ts";
 /** The path of an upload, the one thing the media host has. */
 const UPLOAD_PATH = /^\/api\/media\/[^/]+$/;
 
-/** Whether this request came for the media origin. */
+/**
+ * Whether this request came for a media host. One that names no host (HTTP/1.0
+ * allows it) did not, whatever its request line says: the whole server answers
+ * it, and redirects an upload. `c.req.url` is not read, since without a `Host`
+ * it is not a URL.
+ */
 export function onMediaHost(c: Context<AppBindings>): boolean {
-  // The URL names the same host; only a request made in-process has no header.
-  return isMediaHost(c.var.config, c.req.header("host") ?? new URL(c.req.url).host);
+  const host = c.req.header("host");
+  return host !== undefined && isMediaHost(c.var.config, host);
 }
 
 /**

@@ -8,6 +8,11 @@
  * media host answers `GET /api/media/{id}` only (`http/media-host.ts`), and every
  * other host answers that path with a redirect to it and serves the rest.
  *
+ * `FORMER_MEDIA_ORIGINS` lists the media origins URLs were issued on before the
+ * setting was changed or removed. They stay media hosts: nothing is issued on
+ * them, and they still serve every upload (so those URLs work) and nothing else
+ * (so the files never share an origin with the web client).
+ *
  * The setting changes only where uploads are fetched and the URLs issued for
  * them. DOMAIN stays the provider's authority: signatures (a signed `GET` of an
  * upload included), actors, upload targets and problem types all use it.
@@ -18,8 +23,16 @@ import type { Config } from "./config.ts";
 
 const MEDIA_PATH = "/api/media/";
 
-/** The settings that say where uploads are. */
-type Origins = Pick<Config, "domain" | "mediaOrigin">;
+/** The settings that say where uploads are issued. */
+type Issuing = Pick<Config, "domain" | "mediaOrigin">;
+
+/** The settings that say which hosts are media hosts. */
+type MediaHosts = Issuing & Pick<Config, "formerMediaOrigins">;
+
+/** The authority of `origin`, as {@link parseMediaOrigin} writes one. */
+function authorityOf(origin: string): string {
+  return origin.slice("https://".length);
+}
 
 /** The host of the authority `a`, without its port. */
 function hostOf(a: string): string {
@@ -31,9 +44,21 @@ function isLocalhostName(host: string): boolean {
   return host === "localhost" || host.endsWith(".localhost");
 }
 
+/**
+ * An address that reaches this machine from itself, as a canonical authority
+ * spells it: 127/8, the unspecified 0/8, and their IPv6 forms (`::1`, `::`, and
+ * those ranges embedded in `::ffff:0:0/96` or the old `::/96`).
+ */
 function isLoopbackAddress(host: string): boolean {
-  return /^127\.\d+\.\d+\.\d+$/.test(host) || host === "[::1]";
+  if (host === "[::]" || /^(?:127|0)\.\d+\.\d+\.\d+$/.test(host)) return true;
+  const embedded = /^\[::(?:ffff:)?(?:([0-9a-f]{1,4}):)?[0-9a-f]{1,4}\]$/.exec(host);
+  if (embedded === null) return false;
+  const firstOctet = Number.parseInt(embedded[1] ?? "0", 16) >> 8;
+  return firstOctet === 127 || firstOctet === 0;
 }
+
+/** A dot, in any spelling IDNA maps to one, that ends the host of `host[:port]`. */
+const TRAILING_DOT = /[.\u3002\uff0e\uff61](?::\d*)?$/;
 
 /** `a` without `:80` too: on localhost the page itself is on plain http. */
 function withoutHttpPort(a: string): string {
@@ -58,6 +83,10 @@ export function parseMediaOrigin(value: string, domain: string): MediaOriginOutc
     return {
       error: "must be an https origin: https://host or https://host:port, with nothing after it",
     };
+  }
+  // The same host to this server, but Caddy, given the same value, refuses it.
+  if (TRAILING_DOT.test(given)) {
+    return { error: `"${given}" must not end in a dot` };
   }
   const authority = canonicalAuthority(given);
   const host = hostOf(authority);
@@ -90,13 +119,34 @@ export function parseMediaOrigin(value: string, domain: string): MediaOriginOutc
   return { origin: `https://${authority}` };
 }
 
+/** The `FORMER_MEDIA_ORIGINS` to use, or what is wrong with the list given. */
+export type FormerMediaOriginsOutcome =
+  | { readonly origins: readonly string[]; readonly error?: undefined }
+  | { readonly error: string; readonly origins?: undefined };
+
+/**
+ * Validate `value`, a list of media origins separated by spaces, each like
+ * `MEDIA_ORIGIN` ({@link parseMediaOrigin}). Spaces only: the bundled Caddyfile
+ * takes the same value as site addresses, where a line break would end them.
+ */
+export function parseFormerMediaOrigins(value: string, domain: string): FormerMediaOriginsOutcome {
+  const origins: string[] = [];
+  for (const given of value.split(" ").filter((part) => part !== "")) {
+    if (/\s/.test(given)) return { error: "must be separated by spaces, on one line" };
+    const { origin, error } = parseMediaOrigin(given, domain);
+    if (error !== undefined) return { error: `"${given}" ${error}` };
+    origins.push(origin);
+  }
+  return { origins };
+}
+
 /** The authority of the media origin, when there is one. */
 export function mediaAuthority(config: Pick<Config, "mediaOrigin">): string | undefined {
-  return config.mediaOrigin?.slice("https://".length);
+  return config.mediaOrigin === undefined ? undefined : authorityOf(config.mediaOrigin);
 }
 
 /** The URL prefix under which this provider issues uploads now. */
-export function mediaUrlPrefix(config: Origins): string {
+export function mediaUrlPrefix(config: Issuing): string {
   return `${config.mediaOrigin ?? `https://${config.domain}`}${MEDIA_PATH}`;
 }
 
@@ -116,22 +166,25 @@ export function mediaRedirectTarget(mediaOrigin: string, id: string): string {
  * uploads are issued under now, or DOMAIN's, under which they were issued
  * before a media origin was set. `undefined` when it has neither.
  */
-export function hostedPrefix(config: Origins, url: string): string | undefined {
+export function hostedPrefix(config: Issuing, url: string): string | undefined {
   return [mediaUrlPrefix(config), `https://${config.domain}${MEDIA_PATH}`].find((prefix) =>
     url.startsWith(prefix),
   );
 }
 
 /**
- * Whether a request whose `Host` is `host` is for the media origin. A host name
- * of its own is the media host on any port (a proxy may drop or change it);
- * one shared with DOMAIN is told apart by its port.
+ * Whether a request whose `Host` is `host` is for the media origin or a former
+ * one. A host name of its own is a media host on any port (a proxy may drop or
+ * change it); one shared with DOMAIN is told apart by its port.
  */
-export function isMediaHost(config: Origins, host: string): boolean {
-  const media = mediaAuthority(config);
-  if (media === undefined) return false;
+export function isMediaHost(config: MediaHosts, host: string): boolean {
+  const current = mediaAuthority(config);
+  const former = config.formerMediaOrigins.map(authorityOf);
+  const all = current === undefined ? former : [current, ...former];
+  if (all.length === 0) return false;
   const requested = canonicalAuthority(host);
-  return hostOf(media) === hostOf(canonicalAuthority(config.domain))
-    ? requested === media
-    : hostOf(requested) === hostOf(media);
+  const ownHost = hostOf(canonicalAuthority(config.domain));
+  return all.some((media) =>
+    hostOf(media) === ownHost ? requested === media : hostOf(requested) === hostOf(media),
+  );
 }

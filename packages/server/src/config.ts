@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { canonicalAuthority } from "@forumall/shared";
 import { z } from "zod";
 
-import { parseMediaOrigin } from "./media-origin.ts";
+import { parseFormerMediaOrigins, parseMediaOrigin } from "./media-origin.ts";
 
 /** Coerce a possibly-undefined env string into a positive int port. */
 const PortSchema = z.coerce.number().int().min(1).max(65535);
@@ -51,6 +51,11 @@ const RawEnvFields = z.object({
    * Unset or blank → uploads are served under DOMAIN.
    */
   MEDIA_ORIGIN: blankAsUnset(z.string().optional()),
+  /**
+   * Former values of MEDIA_ORIGIN, separated by spaces: they keep serving
+   * uploads, and nothing else. See `media-origin.ts`.
+   */
+  FORMER_MEDIA_ORIGINS: z.string().default(""),
   /** Root directory for all server-owned state (db + media). */
   DATA_DIR: z.string().min(1).default("./data"),
   /** Override for the media directory; defaults to `${DATA_DIR}/media`. */
@@ -343,6 +348,14 @@ function resolveDomain(raw: { DOMAIN?: string | undefined; PORT: number }): {
 
 /** {@link RawEnvFields} plus the checks that span more than one variable. */
 const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
+  const former = parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, resolveDomain(raw).domain);
+  if (former.error !== undefined) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["FORMER_MEDIA_ORIGINS"],
+      message: former.error,
+    });
+  }
   if (raw.MEDIA_ORIGIN !== undefined) {
     const { error } = parseMediaOrigin(raw.MEDIA_ORIGIN, resolveDomain(raw).domain);
     if (error !== undefined) {
@@ -439,6 +452,8 @@ export interface Config {
    * absent when that is DOMAIN's. See `media-origin.ts`.
    */
   readonly mediaOrigin?: string;
+  /** Origins uploads were issued on before; still media hosts. See `media-origin.ts`. */
+  readonly formerMediaOrigins: readonly string[];
   readonly dataDir: string;
   readonly mediaDir: string;
   readonly dbPath: string;
@@ -565,6 +580,9 @@ export function loadConfig(env: Env = process.env): Config {
     domain,
     domainIsDefault,
     ...(mediaOrigin !== undefined ? { mediaOrigin } : {}),
+    formerMediaOrigins: Object.freeze([
+      ...(parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, domain).origins ?? []),
+    ]),
     dataDir,
     mediaDir,
     dbPath,
