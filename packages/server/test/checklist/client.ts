@@ -237,8 +237,13 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)",
     level: "client-should",
-    covers: [],
-    status: "missing",
-    note: "Not implemented (unit U33): `enablePush` (`packages/web/src/lib/push.ts`) runs only when the user enables push, so nothing re-subscribes at start. The client never rotates its device key.",
+    covers: [
+      "packages/web/test/push-controller.test.ts",
+      "packages/web/test/push-controller-tabs.test.ts",
+      "packages/web/test/push-controller-late.test.ts",
+      "e2e/tests/push.spec.ts",
+    ],
+    status: "partial",
+    note: "Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The client never rotates its device key, so the order when rotating has nothing to apply to yet (unit U33).",
   },
 ];

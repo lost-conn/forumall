@@ -11,11 +11,12 @@
  *  - `POST /unsubscribe` — remove a subscription (by `endpoint`). 204.
  *
  * Subscriptions bind to the authenticated LOCAL `owner` (handle); a client can
- * never register on behalf of another user. Delivery is fired from the message /
+ * never register on behalf of another user. A subscription belongs to the device
+ * key that signed its latest subscribe. Delivery is fired from the message /
  * DM paths (see `provider/push-send.ts`), not from this router.
  */
 import { PushSubscribeRequestSchema, PushUnsubscribeRequestSchema } from "@forumall/shared";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 
 import { isProviderAllowed } from "../provider/federation/policy.ts";
 import { egressCheck } from "../provider/push-egress-check.ts";
@@ -30,6 +31,15 @@ import {
   requireSignature,
 } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
+
+/**
+ * With Web Push off (`ENABLE_WEB_PUSH=false`), the whole push surface is absent:
+ * `404` to anything but a CORS preflight, unverified (§10.3). Mounted app-wide
+ * right after CORS, ahead of every check that could answer first.
+ */
+export const webPushNotOffered: MiddlewareHandler<AppBindings> = async () => {
+  throw AppError.notFound({ detail: "this provider does not offer Web Push" });
+};
 
 /** The push router: VAPID public key + subscribe / unsubscribe. */
 export function createPushRouter() {
@@ -89,11 +99,22 @@ export function createPushRouter() {
       throw AppError.forbidden({ detail: "this provider's policy denies that push endpoint" });
     }
 
-    const id = addSubscription(db, requireLocalHandle(c), {
-      endpoint: parsed.data.endpoint,
-      keys: { p256dh: parsed.data.keys.p256dh, auth: parsed.data.keys.auth },
-    });
-    return c.json({ id }, 201);
+    const outcome = addSubscription(
+      db,
+      { handle: requireLocalHandle(c), keyId: actor.keyId },
+      {
+        endpoint: parsed.data.endpoint,
+        keys: { p256dh: parsed.data.keys.p256dh, auth: parsed.data.keys.auth },
+      },
+    );
+    switch (outcome.kind) {
+      case "conflict":
+        throw AppError.conflict({ detail: "that push endpoint belongs to another user" });
+      case "key_gone":
+        throw AppError.unauthorized({ detail: "the signing key has been revoked" });
+      case "registered":
+        return c.json({ id: outcome.id }, 201);
+    }
   });
 
   // -- POST /unsubscribe (signed) -----------------------------------------

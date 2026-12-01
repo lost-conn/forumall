@@ -100,6 +100,7 @@ const NOT_SOURCES: Record<string, readonly string[]> = {
     "notifications.author push_keys.key_id push_keys.public_key push_keys.private_key",
     "push_keys.algorithm push_subscriptions.id push_subscriptions.recipient",
     "push_subscriptions.endpoint push_subscriptions.p256dh push_subscriptions.auth",
+    "push_subscriptions.device_key_id",
     "notification_preferences.id notification_preferences.owner",
     "notification_preferences.scope_type notification_preferences.scope_id",
     "notification_preferences.mode discover_features.id discover_features.group_id",

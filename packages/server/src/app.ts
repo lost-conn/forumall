@@ -36,6 +36,7 @@ import { createDiscoveryRouter } from "./http/discovery.ts";
 import { createProblemHandlers } from "./http/errors.ts";
 import { mediaHostOnly } from "./http/media-host.ts";
 import { createProblemsRouter } from "./http/problems.ts";
+import { webPushNotOffered } from "./http/push.ts";
 import { createStaticHandler } from "./http/static.ts";
 import type { AppBindings } from "./http/types.ts";
 import { createUserKeysRouter } from "./http/user-keys.ts";
@@ -208,6 +209,9 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
 
   // The media host (`MEDIA_ORIGIN`, §5.8) serves uploads and nothing else.
   app.use("*", mediaHostOnly());
+
+  // §10.3: before the body limits and any signature check, so nothing else answers.
+  if (!config.enableWebPush) app.use("/api/push/*", webPushNotOffered);
 
   // Request body size limits, before anything buffers a body. After CORS, so a
   // cross-origin client can read the 413.

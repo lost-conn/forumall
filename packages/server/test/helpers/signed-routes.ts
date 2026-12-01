@@ -106,7 +106,7 @@ export function freshApp(tmp: string, opts: FreshAppOptions = {}) {
     new InMemoryNonceStore(opts.warmup === true ? {} : { startedAt: 0 }),
   );
   const app = createApp(config, { db, federationFetch, nonceStore: nonces });
-  return { app, db, calls, nonces };
+  return { app, db, config, calls, nonces };
 }
 export type App = ReturnType<typeof freshApp>["app"];
 

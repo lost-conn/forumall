@@ -147,7 +147,9 @@ export const pushSubscriptions = sqliteTable(
     p256dh: text("p256dh").notNull(),
     /** The subscription's auth secret (`auth`), base64url. */
     auth: text("auth").notNull(),
-    /** Creation time (epoch millis). */
+    /** The device key that signed the latest registration (§10.3). Added in 0052. */
+    deviceKeyId: text("device_key_id").notNull(),
+    /** Time of the latest registration (epoch millis). */
     createdAt: integer("created_at", { mode: "number" })
       .notNull()
       .$defaultFn(() => Date.now()),
@@ -159,6 +161,8 @@ export const pushSubscriptions = sqliteTable(
     endpointIdx: uniqueIndex("idx_push_subscriptions_endpoint").on(t.endpoint),
     // Fan-out scan: all of a recipient's subscriptions.
     recipientIdx: index("idx_push_subscriptions_recipient").on(t.recipient),
+    // Deletion of a revoked key's subscriptions.
+    deviceKeyIdx: index("idx_push_subscriptions_device_key").on(t.deviceKeyId),
   }),
 );
 

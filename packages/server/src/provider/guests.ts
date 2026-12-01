@@ -44,6 +44,14 @@ export function getUserRow(db: Db, handle: string): UserRow | null {
   return db.drizzle.select().from(users).where(eq(users.handle, handle)).limit(1).all()[0] ?? null;
 }
 
+/**
+ * Whether `row` is a guest past its `expiresAt` (§4.8), revoked by the provider
+ * yet or not. Such an account is no longer active.
+ */
+export function isExpiredGuest(row: UserRow): boolean {
+  return row.guest && row.expiresAt !== null && Date.now() >= row.expiresAt;
+}
+
 /** Parse a stored JSON `MetadataList` column, tolerating null/garbage. */
 function parseProfileMetadata(json: string | null): MetadataList {
   if (json == null) return [];

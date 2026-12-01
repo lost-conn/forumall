@@ -40,6 +40,7 @@ import { clearNotifyFx, installNotifyFx } from "./notify-fx.ts";
 import { installPresenceListener, resetPresenceSubscriptions } from "./presence-controller.ts";
 import { clearPresence } from "./presence.ts";
 import { clearProfiles } from "./profiles.ts";
+import { releaseSignedOut, startPush, stopPush } from "./push-controller.ts";
 import { clearReadMarkers, hydrateReadMarkers, installReadMarkerListener } from "./read-markers.ts";
 import {
   clearSession,
@@ -117,6 +118,8 @@ async function adopt(result: AuthResult, store: KeyStore): Promise<void> {
   void ws.connect().catch(() => undefined);
 
   setSessionAuth({ client: result.client, stored: session, ws });
+  // Re-subscribe to Web Push if this account has it on here (§10.3).
+  startPush(result.client, session, ws);
   // Seed the unread summary now that the signing client is adopted (the WS
   // connect re-hydrates too, but this covers the pre-connect window).
   void hydrateReadMarkers();
@@ -160,7 +163,11 @@ export async function doRedeemGuest(
 export async function doRestore(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
   const store = opts.keyStore ?? defaultKeyStore;
   const result = await authRestore({ keyStore: store });
-  if (!result) return false;
+  if (!result) {
+    // What a page left that was closed before it could (§10.3).
+    void releaseSignedOut();
+    return false;
+  }
   await adopt(result, store);
   return true;
 }
@@ -173,9 +180,13 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   let revoked = false;
   // First: revoking waits for the provider, and nothing may act for the user meanwhile.
   endSessionWork();
+  // Not awaited: an unreachable push service must not hold up the logout.
+  void stopPush();
   if (client && stored) {
     revoked = await authLogout(client, stored, { keyStore: store });
   }
+  // A page opened before the session was dropped may have subscribed again.
+  void releaseSignedOut();
   // Tear down the live WS + reactive state. The local DM sent-store (localStorage)
   // is intentionally preserved so re-login restores the sender's own history.
   clearDms();

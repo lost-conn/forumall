@@ -9,7 +9,6 @@ import {
   ReactionSchema,
   canonicalAuthority,
   deriveDmId,
-  previewText,
 } from "@forumall/shared";
 import { type Context, Hono } from "hono";
 import type { Config } from "../config.ts";
@@ -174,22 +173,13 @@ export function createFederationDmsRouter() {
       publishDmConversation(hub, db, author, authorHandle, dmId);
     }
 
-    // --- Web Push: notify a DISCONNECTED recipient (no live WS) -------------
-    // Gate strictly on liveConnectionCount === 0 (a connected recipient already
-    // got the in-app dm.message). Fire-and-forget — never block/fail the send.
-    if (hub.liveConnectionCount(recipientActor) === 0) {
-      const authorHandle = author.includes("@") ? author.slice(0, author.lastIndexOf("@")) : author;
-      const text =
-        typeof (body.content as { text?: unknown }).text === "string"
-          ? (body.content as { text: string }).text
-          : "";
-      void sendPushToRecipient(db, config, recipientActor, {
-        title: authorHandle,
-        body: previewText(text),
-        tag: `dm:${dmId}`,
-        data: { type: "dm", dmId, messageId: record.message.id, targetUrl: `/dms/${dmId}` },
-      });
-    }
+    // --- Web Push (§10.3): fire-and-forget, never blocking or failing the send.
+    // The sender decides whether the recipient may be pushed to.
+    void sendPushToRecipient({ db, config, hub }, recipientActor, {
+      kind: "dm",
+      dmId,
+      messageId: record.message.id,
+    });
 
     // Respond with the stored canonical message (the local sender's confirmation;
     // the sender still keeps its own optimistic copy client-side, §7.4).

@@ -26,7 +26,7 @@
 import { canonicalAuthority } from "@forumall/shared";
 
 import type { Db } from "../db/index.ts";
-import { getUserRow } from "../provider/guests.ts";
+import { getUserRow, isExpiredGuest } from "../provider/guests.ts";
 import { localHandleOfUserRef } from "../provider/user-refs.ts";
 import { AppError } from "./errors.ts";
 import type { AuthenticatedActor } from "./types.ts";
@@ -58,7 +58,7 @@ function guestRow(db: Db, actor: LocalIdentity) {
 export function admitJoiner(db: Db, actor: LocalIdentity, groupId: string): { guest: boolean } {
   const row = guestRow(db, actor);
   if (!row) return { guest: false };
-  if (row.expiresAt !== null && Date.now() >= row.expiresAt) {
+  if (isExpiredGuest(row)) {
     throw AppError.forbidden({ detail: "this guest account has expired (§4.8)" });
   }
   if (row.guestGroupId !== groupId) {

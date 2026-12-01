@@ -5,10 +5,10 @@
  *  - subscribe → list reflects it → unsubscribe removes it (signed CRUD).
  *  - the 410-cleanup path: `sendPushToRecipient` with an injected fetch that
  *    returns 410 deletes the dead subscription; a 201 stamps `lastDeliveredAt`.
- *  - the remote-recipient no-op + the disconnected-gate are exercised at the
- *    `sendPushToRecipient` level (no real push service required).
+ *  - the remote-recipient no-op is exercised at the `sendPushToRecipient` level
+ *    (no real push service required; `push-recheck.test.ts` has the other gates).
  */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ import { type Db, openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { type PushFetch, sendPushToRecipient } from "../src/provider/push-send.ts";
 import { listSubscriptions } from "../src/provider/push.ts";
+import { offlineDeps, storeDmSource } from "./helpers/push-fixture.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 const DOMAIN = "providera.test";
@@ -178,33 +179,69 @@ describe("subscription CRUD over HTTP", () => {
 });
 
 describe("sendPushToRecipient delivery + cleanup", () => {
-  test("410 deletes the dead subscription; 201 stamps lastDeliveredAt", async () => {
-    const b = boot("send");
-    const alice = await registerUser(b, "alice");
-    // Two subscriptions: one push service returns 201 (ok), the other 410 (gone).
-    const okSub = { ...SUB, endpoint: "https://push.example.net/ok" };
-    const goneSub = { ...SUB, endpoint: "https://push.example.net/gone" };
-    expect((await signedReq(b, alice, "POST", "/api/push/subscribe", okSub)).status).toBe(201);
-    expect((await signedReq(b, alice, "POST", "/api/push/subscribe", goneSub)).status).toBe(201);
-    expect(listSubscriptions(b.db, "alice").length).toBe(2);
+  for (const gone of [404, 410]) {
+    test(`${gone} deletes the dead subscription; 201 stamps lastDeliveredAt`, async () => {
+      const b = boot(`send-${gone}`);
+      const alice = await registerUser(b, "alice");
+      // Two subscriptions: one push service returns 201 (ok), the other that it is gone.
+      const okSub = { ...SUB, endpoint: "https://push.example.net/ok" };
+      const goneSub = { ...SUB, endpoint: "https://push.example.net/gone" };
+      expect((await signedReq(b, alice, "POST", "/api/push/subscribe", okSub)).status).toBe(201);
+      expect((await signedReq(b, alice, "POST", "/api/push/subscribe", goneSub)).status).toBe(201);
+      expect(listSubscriptions(b.db, "alice").length).toBe(2);
 
-    const fakeFetch: PushFetch = async (url) => ({
-      status: url.endsWith("/gone") ? 410 : 201,
+      const fakeFetch: PushFetch = async (url) => ({
+        status: url.endsWith("/gone") ? gone : 201,
+      });
+
+      const accepted = await sendPushToRecipient(
+        offlineDeps(b.db, b.config),
+        `alice@${DOMAIN}`,
+        storeDmSource(b.db, b.config, "alice"),
+        {},
+        fakeFetch,
+      );
+      expect(accepted).toBe(1); // the ok endpoint
+
+      const rows = listSubscriptions(b.db, "alice");
+      expect(rows.length).toBe(1); // the dead row was cleaned up
+      expect(rows[0]?.endpoint).toBe(okSub.endpoint);
+      expect(rows[0]?.lastDeliveredAt).not.toBeNull();
     });
+  }
 
-    const accepted = await sendPushToRecipient(
-      b.db,
-      b.config,
-      `alice@${DOMAIN}`,
-      { title: "Hi", body: "there", tag: "t", data: { type: "dm", targetUrl: "/dms/x" } },
-      fakeFetch,
-    );
-    expect(accepted).toBe(1); // the ok endpoint
+  test("any other failure keeps the subscription", async () => {
+    const b = boot("send-failed");
+    const alice = await registerUser(b, "alice");
+    expect((await signedReq(b, alice, "POST", "/api/push/subscribe", SUB)).status).toBe(201);
+    for (const status of [400, 403, 413, 429, 500, 503]) {
+      const accepted = await sendPushToRecipient(
+        offlineDeps(b.db, b.config),
+        `alice@${DOMAIN}`,
+        storeDmSource(b.db, b.config, "alice"),
+        {},
+        async () => ({ status }),
+      );
+      expect(accepted).toBe(0);
+    }
+    expect(listSubscriptions(b.db, "alice")).toMatchObject([{ lastDeliveredAt: null }]);
+  });
 
-    const rows = listSubscriptions(b.db, "alice");
-    expect(rows.length).toBe(1); // the 410 row was cleaned up
-    expect(rows[0]?.endpoint).toBe(okSub.endpoint);
-    expect(rows[0]?.lastDeliveredAt).not.toBeNull();
+  test("a connected recipient costs no query", async () => {
+    const b = boot("connected");
+    const source = storeDmSource(b.db, b.config, "alice");
+    const queries = () => {
+      throw new Error("the store was read");
+    };
+    const db = new Proxy(b.db, { get: queries });
+    const deps = { db, config: b.config, hub: { liveConnectionCount: () => 1 } };
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await sendPushToRecipient(deps, `alice@${DOMAIN}`, source)).toBe(0);
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   test("a remote recipient is a no-op (no local subscriptions touched)", async () => {
@@ -218,10 +255,10 @@ describe("sendPushToRecipient delivery + cleanup", () => {
       return { status: 201 };
     };
     const accepted = await sendPushToRecipient(
-      b.db,
-      b.config,
-      "bob@other.test", // remote domain
-      { title: "x", body: "y", tag: "t", data: { type: "dm", targetUrl: "/x" } },
+      offlineDeps(b.db, b.config),
+      "alice@other.test", // a local handle, at a remote domain
+      storeDmSource(b.db, b.config, "alice"),
+      {},
       fakeFetch,
     );
     expect(accepted).toBe(0);

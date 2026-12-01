@@ -1,59 +1,66 @@
 /**
- * Web Push delivery (provider-LOCAL, fire-and-forget). Given a LOCAL recipient
- * actor and a small payload, encrypt + POST a real Web Push to each of the
- * recipient's registered browser subscriptions.
+ * Web Push delivery (§10.3), fire-and-forget: push a notification-feed entry or
+ * a DM to each of a LOCAL user's registered browser subscriptions.
  *
- * Contract (honour at every call site):
+ * Contract:
  *  - **Fire-and-forget**: never blocks or fails the triggering message/DM send —
  *    callers do NOT await, and every error is swallowed/logged here.
  *  - **Local recipients only**: a remote actor (domain ≠ `config.domain`) is a
  *    no-op (we don't hold their subscriptions; their home provider pushes).
- *  - **Gating is the caller's job**: this is only invoked when the recipient has
- *    no live WS connection (`hub.liveConnectionCount(actor) === 0`).
+ *  - **Gating happens here, at each attempt** ({@link checkAttempt}), not in the
+ *    callers: once before the host is looked up, and again once it is resolved.
+ *    The payload is built and encrypted only after that, from the message and the
+ *    keys as they are then, and made anew if either changed while it was.
  *  - **410/404 → cleanup**: a push service reporting the endpoint gone deletes
  *    the dead subscription; `ok` stamps `lastDeliveredAt`.
+ *
+ * Each subscription gets one attempt: there is no queue and no retry.
  */
 import { canonicalAuthority } from "@forumall/shared";
 
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
+import type { PushSubscriptionRow } from "../db/schema.ts";
 import { buildPushRequest } from "../lib/web-push.ts";
 import { type Resolver, guardedFetch } from "./federation/egress-guard.ts";
 import { isProviderAllowed } from "./federation/policy.ts";
+import { getUserRow, isExpiredGuest } from "./guests.ts";
 import {
+  type PreviewMemo,
+  type PushPayload,
+  type PushSource,
+  readPushSource,
+} from "./push-source.ts";
+import {
+  type StoredVapidKey,
   deleteSubscriptionByEndpoint,
+  getUsableSubscription,
   getVapidKey,
   listSubscriptions,
   markDelivered,
 } from "./push.ts";
 
-/** The notification payload delivered to the service worker (kept small). */
-export interface PushPayload {
-  /** Notification title (e.g. the author / "New mention"). */
-  readonly title: string;
-  /** Notification body: the message text through `previewText` (§10.3 limit). */
-  readonly body: string;
-  /** Coalescing tag (replaces a prior notification with the same tag). */
-  readonly tag: string;
-  /**
-   * Click-through routing data (OFSCP §10.3): `type` plus the structured ids
-   * any client can route on, and Forumall's own web-app `targetUrl`.
-   */
-  readonly data: {
-    readonly type: string;
-    readonly groupId?: string;
-    readonly channelId?: string;
-    readonly messageId?: string;
-    readonly dmId?: string;
-    readonly targetUrl: string;
-  };
+/** An encrypted push, ready to POST to its endpoint. */
+export interface EncryptedPush {
+  readonly headers: Record<string, string>;
+  readonly body: Uint8Array<ArrayBuffer>;
 }
 
-/** The minimal fetch surface, injectable so tests can simulate 410/ok. */
+/**
+ * Sends one push to `url`. `prepare` is called right before the request is sent
+ * (after any name lookup) and answers the push as it is then, or `null` if it
+ * may no longer be sent. Injectable so tests can simulate 410/ok.
+ */
 export type PushFetch = (
   url: string,
-  init: { method: "POST"; headers: Record<string, string>; body: Uint8Array<ArrayBuffer> },
+  prepare: () => Promise<EncryptedPush | null>,
 ) => Promise<{ status: number }>;
+
+/** How often one attempt's push is encrypted before it is given up on. */
+const MAX_ENCRYPTIONS = 5;
+
+/** A push given up on because it became disallowed while it was being prepared. */
+class PushWithdrawnError extends Error {}
 
 /** Options for {@link guardedPushFetch}. */
 export interface GuardedPushFetchOptions {
@@ -74,19 +81,18 @@ export interface GuardedPushFetchOptions {
  */
 export function guardedPushFetch(opts: GuardedPushFetchOptions = {}): PushFetch {
   const underlying = opts.fetch ?? fetch;
-  return async (url, init) => {
-    const request = new Request(url, {
-      method: init.method,
-      headers: init.headers,
-      body: init.body,
-    });
-    const res = await guardedFetch(request, {
+  return async (url, prepare) => {
+    const res = await guardedFetch(new Request(url, { method: "POST" }), {
       ...(opts.resolve ? { resolve: opts.resolve } : {}),
-      fetch: (req, guardInit) => {
+      fetch: async (_unprepared, guardInit) => {
+        // The guard has resolved the host, which takes as long as DNS does.
+        const push = await prepare();
+        if (push === null) throw new PushWithdrawnError();
+        const { headers, body } = push;
         // `proxy` is a Bun fetch extension; typed locally so this stays valid TS.
         const withProxy: RequestInit & { proxy?: string } = { ...guardInit };
         if (opts.proxy) withProxy.proxy = opts.proxy;
-        return underlying(req, withProxy);
+        return underlying(new Request(url, { method: "POST", headers, body }), withProxy);
       },
     });
     await res.body?.cancel();
@@ -101,69 +107,136 @@ function splitActor(actor: string): { handle: string; domain: string } | null {
   return { handle: actor.slice(0, at), domain: actor.slice(at + 1) };
 }
 
+/** What sending needs: the stores to re-check against and the live connections. */
+export interface PushDeps {
+  readonly db: Db;
+  readonly config: Config;
+  readonly hub: { liveConnectionCount(actor: string): number };
+}
+
+/** What a passing check says to send: how to build the payload, and whom to encrypt it to. */
+interface AllowedPush {
+  readonly sub: PushSubscriptionRow;
+  readonly build: (memo: PreviewMemo) => PushPayload;
+}
+
 /**
- * Deliver `payload` as a real Web Push to every subscription of `recipientActor`
- * (a canonical `handle@domain`). Fire-and-forget: resolves when all attempts
- * settle, but callers should NOT await it on the hot path. Returns the number of
- * pushes accepted by a push service (mostly for tests).
+ * The §10.3 re-check of one send attempt to subscription `id` of the local user
+ * `handle` (`actor`): the subscription as it is now and how to build the
+ * payload, or `null` if nothing may be sent.
+ */
+function checkAttempt(
+  { db, config, hub }: PushDeps,
+  actor: string,
+  handle: string,
+  id: string,
+  source: PushSource,
+): AllowedPush | null {
+  if (hub.liveConnectionCount(actor) > 0) return null;
+  const sub = getUsableSubscription(db, handle, id);
+  if (sub === null) return null;
+  // §8: never send to a push host the federation policy denies, whatever
+  // stored subscription names it (canonicalized by `isProviderAllowed`).
+  if (!isProviderAllowed(config, new URL(sub.endpoint).host)) return null;
+  const account = getUserRow(db, handle);
+  if (account === null || isExpiredGuest(account)) return null;
+  const build = readPushSource(db, config, handle, source);
+  return build === null ? null : { sub, build };
+}
+
+/**
+ * The push `check` allows now, encrypted, or `null` if it allows none. Encrypting
+ * is asynchronous: a push out of date by its end (the message was edited, the
+ * browser's keys were renewed) is made anew, and one no longer allowed is dropped.
+ * So is one out of date {@link MAX_ENCRYPTIONS} times in a row: what is out of
+ * date is never sent, and somebody's edits cannot keep the provider encrypting.
+ */
+async function preparePush(
+  check: () => AllowedPush | null,
+  memo: PreviewMemo,
+  vapid: StoredVapidKey,
+  subject: string,
+): Promise<EncryptedPush | null> {
+  const current = () => {
+    const allowed = check();
+    if (allowed === null) return null;
+    const { endpoint, p256dh, auth } = allowed.sub;
+    return { to: { endpoint, p256dh, auth }, payload: JSON.stringify(allowed.build(memo)) };
+  };
+  let push = current();
+  for (let n = 0; push !== null && n < MAX_ENCRYPTIONS; n += 1) {
+    const payload = new TextEncoder().encode(push.payload);
+    const { headers, body } = await buildPushRequest(push.to, payload, vapid, subject);
+    const now = current();
+    if (Bun.deepEquals(now, push)) return { headers, body };
+    push = now;
+  }
+  if (push !== null) throw new Error(`changed during each of ${MAX_ENCRYPTIONS} encryptions`);
+  return null;
+}
+
+/**
+ * Push `source` to every subscription of `recipientActor` (a canonical
+ * `handle@domain`). Fire-and-forget: resolves when all attempts settle, but
+ * callers should NOT await it on the hot path. Returns the number of pushes
+ * accepted by a push service (mostly for tests). `memo` shares the preview
+ * between the recipients of one message.
  *
  * `fetchImpl` defaults to {@link guardedPushFetch}; tests inject one that returns a
  * fixed status (e.g. 410) to exercise the cleanup path without a real service.
  */
 export async function sendPushToRecipient(
-  db: Db,
-  config: Config,
+  deps: PushDeps,
   recipientActor: string,
-  payload: PushPayload,
+  source: PushSource,
+  memo: PreviewMemo = {},
   fetchImpl?: PushFetch,
 ): Promise<number> {
+  const { db, config } = deps;
   try {
+    if (!config.enableWebPush) return 0;
     const parts = splitActor(recipientActor);
     if (!parts) return 0;
     // Local recipients only — a remote actor is pushed by its home provider.
     if (canonicalAuthority(parts.domain) !== canonicalAuthority(config.domain)) return 0;
 
-    const subs = listSubscriptions(db, parts.handle);
+    const { handle } = parts;
+    // Checked by `checkAttempt` too, and here first so that a connected recipient
+    // (many are, of a large channel's `all` members) costs no query.
+    if (deps.hub.liveConnectionCount(recipientActor) > 0) return 0;
+    const subs = listSubscriptions(db, handle);
     if (subs.length === 0) return 0;
 
     const vapid = getVapidKey(db);
     const subject = `https://${canonicalAuthority(config.domain)}`;
-    const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
     const doFetch: PushFetch =
       fetchImpl ?? guardedPushFetch(config.pushProxy ? { proxy: config.pushProxy } : {});
 
     let accepted = 0;
     await Promise.all(
-      subs.map(async (sub) => {
+      subs.map(async ({ id, endpoint }) => {
         try {
-          // §8: never send to a push host the federation policy denies, whatever
-          // stored subscription names it (canonicalized by `isProviderAllowed`).
-          if (!isProviderAllowed(config, new URL(sub.endpoint).host)) return;
-          const req = await buildPushRequest(
-            { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth },
-            payloadBytes,
-            vapid,
-            subject,
+          const check = () => checkAttempt(deps, recipientActor, handle, id, source);
+          // Before the host is looked up: a denied one is not even that.
+          if (check() === null) return;
+          const { status } = await doFetch(endpoint, () =>
+            preparePush(check, memo, vapid, subject),
           );
-          const { status } = await doFetch(req.url, {
-            method: "POST",
-            headers: req.headers,
-            body: req.body,
-          });
           if (status === 404 || status === 410) {
-            deleteSubscriptionByEndpoint(db, sub.endpoint);
+            deleteSubscriptionByEndpoint(db, endpoint);
           } else if (status >= 200 && status < 300) {
-            markDelivered(db, sub.id);
+            markDelivered(db, id);
             accepted += 1;
           } else {
-            console.error(`web push to ${sub.endpoint} failed: status ${status}`);
+            console.error(`web push to ${endpoint} failed: status ${status}`);
           }
         } catch (err) {
+          if (err instanceof PushWithdrawnError) return;
           // Concise one-liner (the raw error otherwise dumps a source snippet).
           const code = (err as { code?: string })?.code ?? String(err);
-          let host = sub.endpoint;
+          let host = endpoint;
           try {
-            host = new URL(sub.endpoint).host;
+            host = new URL(endpoint).host;
           } catch {
             /* keep the raw endpoint */
           }

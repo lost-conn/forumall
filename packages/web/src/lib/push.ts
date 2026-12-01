@@ -1,61 +1,42 @@
 /**
- * Web Push enrolment (client side). Bridges the browser PushManager to the
- * provider's `/api/push/*` endpoints, all signed through the OFSCP client.
+ * Web Push enrolment (client side): the browser's push subscription and the
+ * provider's `/api/push/*` endpoints (§10.3), all signed through the OFSCP client.
  *
- * Lifecycle:
- *  - {@link enablePush}  — request Notification permission, fetch the provider's
- *    VAPID public key, `pushManager.subscribe(...)`, and POST the resulting
- *    subscription to `/api/push/subscribe`. Persists the enabled flag.
- *  - {@link disablePush} — unsubscribe the browser subscription and POST
- *    `/api/push/unsubscribe`. Clears the flag.
- *  - {@link isPushSupported} / {@link pushPermission} — capability + permission
- *    probes the settings toggle reads to render its enabled/disabled state.
+ *  - {@link registerPush} — make the browser's subscription and the provider's
+ *    agree that this account gets push here, creating or renewing what is missing.
+ *  - {@link removePush} — the opposite.
+ *  - {@link isPushSupported} / {@link pushPermission} — capability + permission.
+ *
+ * When each of them runs, and for whom, is `stores/push-controller.ts`; what the
+ * account chose is `push-prefs.ts`.
  *
  * The service worker only registers in PROD (see `main.tsx`), so in dev there is
- * no SW/PushManager and {@link enablePush} fails gracefully (the toggle reflects
- * unavailability). The enabled flag is device-local (localStorage).
+ * no SW/PushManager and registering fails gracefully.
  */
-import type { OfscpClient } from "./ofscp-client.ts";
-
-const ENABLED_KEY = "forumall.notify.push";
-const PROMPT_DISMISSED_KEY = "forumall.notify.push-prompt-dismissed";
+import { type OfscpClient, OfscpHttpError } from "./ofscp-client.ts";
+import { isPushOwner, setPushOwner } from "./push-prefs.ts";
 
 /** How long to wait for a registered service worker before giving up (ms). */
 const SW_READY_TIMEOUT_MS = 5000;
+/** How long to wait for the service worker, the push service and the provider (ms). */
+const REQUEST_TIMEOUT_MS = 30_000;
 
-/**
- * Pure visibility predicate for the first-load push nudge. Kept DOM-free so it
- * can be unit-tested without a browser env. The banner shows only when push is
- * supported, permission is still un-asked (`default`), the user hasn't already
- * enabled push, and they haven't dismissed the nudge on this device.
- */
-export function shouldShowPushPrompt(args: {
-  supported: boolean;
-  permission: NotificationPermission;
-  enabledPref: boolean;
-  dismissed: boolean;
-}): boolean {
-  return args.supported && args.permission === "default" && !args.enabledPref && !args.dismissed;
-}
-
-/** Has the user dismissed the first-load push nudge on this device? */
-export function pushPromptDismissed(): boolean {
-  try {
-    return localStorage.getItem(PROMPT_DISMISSED_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
-/** Persist that the first-load push nudge was dismissed (never show again). */
-export function setPushPromptDismissed(dismissed: boolean): void {
-  try {
-    if (dismissed) localStorage.setItem(PROMPT_DISMISSED_KEY, "true");
-    else localStorage.removeItem(PROMPT_DISMISSED_KEY);
-  } catch {
-    /* private mode — best effort */
-  }
-}
+/** Whether this account gets push in this browser, or why not. */
+export type PushStatus =
+  | { readonly kind: "on" }
+  | { readonly kind: "off" }
+  /** The browser has no service worker, Push or Notification API. */
+  | { readonly kind: "unsupported" }
+  /** The user denied notifications. */
+  | { readonly kind: "blocked" }
+  /** Wanted, but the browser needs to ask for permission (again). */
+  | { readonly kind: "permission" }
+  /** The provider does not offer Web Push (`404`). */
+  | { readonly kind: "not_offered" }
+  /** The browser is no longer signed in to the account of this tab. */
+  | { readonly kind: "elsewhere" }
+  /** It did not work; `retryInMs` only if it may later, at the earliest then. */
+  | { readonly kind: "failed"; readonly message: string; readonly retryInMs?: number };
 
 /** Whether this browser exposes the Service Worker + Push + Notification APIs. */
 export function isPushSupported(): boolean {
@@ -74,26 +55,8 @@ export function pushPermission(): NotificationPermission {
   return Notification.permission;
 }
 
-/** Reactive-friendly read of the persisted enabled flag (device-local). */
-export function pushEnabledPref(): boolean {
-  try {
-    return localStorage.getItem(ENABLED_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
-function setPushEnabledPref(on: boolean): void {
-  try {
-    if (on) localStorage.setItem(ENABLED_KEY, "true");
-    else localStorage.removeItem(ENABLED_KEY);
-  } catch {
-    /* private mode — best effort */
-  }
-}
-
 /** Decode a base64url VAPID key into the `Uint8Array` `subscribe` expects. */
-export function urlBase64ToUint8Array(base64url: string): Uint8Array {
+export function urlBase64ToUint8Array(base64url: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64url.length % 4)) % 4);
   const base64 = (base64url + padding).replace(/-/g, "+").replace(/_/g, "/");
   const raw = atob(base64);
@@ -111,36 +74,43 @@ function arrayBufferToBase64Url(buf: ArrayBuffer | null): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/** `promise`, or a rejection with `message` if it has not settled after `ms`. */
+function within<T>(ms: number, promise: Promise<T>, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 /**
- * Await the registered service worker, but race it against a timeout that
- * REJECTS. `navigator.serviceWorker.ready` never resolves when no SW is (or
- * will be) registered — which is the case in dev/`vite dev`, where the SW only
- * registers in PROD. Without this guard `enablePush` would hang forever (the
- * banner Enable + Settings toggle would spin); with it both fail gracefully.
+ * Await the registered service worker. `navigator.serviceWorker.ready` never
+ * resolves when no SW is (or will be) registered — which is the case in
+ * `vite dev`, where the SW only registers in PROD — hence the deadline.
  */
 function serviceWorkerReady(): Promise<ServiceWorkerRegistration> {
-  return new Promise<ServiceWorkerRegistration>((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error("No service worker is registered (push is unavailable here)"));
-    }, SW_READY_TIMEOUT_MS);
-    navigator.serviceWorker.ready.then(
-      (reg) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(reg);
-      },
-      (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
+  return within(
+    SW_READY_TIMEOUT_MS,
+    navigator.serviceWorker.ready,
+    "No service worker is registered (push is unavailable here)",
+  );
+}
+
+function subscriptionOf(registration: ServiceWorkerRegistration): Promise<PushSubscription | null> {
+  return within(
+    REQUEST_TIMEOUT_MS,
+    registration.pushManager.getSubscription(),
+    "The browser did not say whether it is subscribed",
+  );
+}
+
+/** The browser's subscription, if it has one. Unlike `ready`, needs no service worker. */
+async function existingSubscription(): Promise<PushSubscription | null> {
+  const registration = await within(
+    REQUEST_TIMEOUT_MS,
+    navigator.serviceWorker.getRegistration(),
+    "The browser's service worker did not answer",
+  );
+  return registration ? subscriptionOf(registration) : null;
 }
 
 /** The serialisable view of a browser PushSubscription the server stores. */
@@ -157,62 +127,158 @@ function serializeSubscription(sub: PushSubscription): {
   };
 }
 
-/**
- * Enable push on THIS device for the signed-in `client`:
- *  1. request Notification permission (rejects if the user denies),
- *  2. await the registered service worker,
- *  3. fetch the provider VAPID public key,
- *  4. `pushManager.subscribe(...)` (reusing an existing subscription),
- *  5. POST the subscription to `/api/push/subscribe` (signed).
- *
- * Resolves `true` on success. Throws on a genuine failure (no SW, permission
- * denied, network) so the caller can surface it and revert the toggle.
- */
-export async function enablePush(client: OfscpClient): Promise<boolean> {
-  if (!isPushSupported()) throw new Error("Push notifications are not supported on this device");
+/** Whether `sub` was made for the VAPID key `publicKey`, so its pushes are accepted. */
+function isForKey(sub: PushSubscription, publicKey: string): boolean {
+  const bytes = sub.options.applicationServerKey;
+  return bytes !== null && arrayBufferToBase64Url(bytes) === publicKey.replace(/=+$/, "");
+}
 
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") throw new Error("Notification permission was not granted");
+/** The provider's VAPID public key, or `null` if it does not offer Web Push. */
+async function vapidPublicKey(client: OfscpClient): Promise<string | null> {
+  try {
+    const res = await client.get<{ publicKey: string }>("/api/push/public-key", {
+      anonymous: true,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    });
+    if (!res.data.publicKey) throw new Error("The provider returned no push key");
+    return res.data.publicKey;
+  } catch (err) {
+    if (err instanceof OfscpHttpError && err.status === 404) return null;
+    throw err;
+  }
+}
 
-  const reg = await serviceWorkerReady();
+/** Whether the provider offers Web Push. Throws if it cannot be asked. */
+export async function isPushOffered(client: OfscpClient): Promise<boolean> {
+  return (await vapidPublicKey(client)) !== null;
+}
 
-  const keyRes = await client.get<{ publicKey: string }>("/api/push/public-key", {
-    anonymous: true,
-  });
-  const publicKey = keyRes.data.publicKey;
-  if (!publicKey) throw new Error("Server did not return a VAPID public key");
-
-  const existing = await reg.pushManager.getSubscription();
-  const subscription =
-    existing ??
-    (await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
-    }));
-
-  await client.post("/api/push/subscribe", serializeSubscription(subscription));
-  setPushEnabledPref(true);
-  return true;
+/** What went wrong, for the user, and whether trying again later may help. */
+function failure(err: unknown): PushStatus {
+  const message = err instanceof Error && err.message ? err.message : "Something went wrong.";
+  if (err instanceof OfscpHttpError && err.status < 500 && err.status !== 429) {
+    return { kind: "failed", message };
+  }
+  const seconds = err instanceof OfscpHttpError ? err.retryAfterSeconds : undefined;
+  return { kind: "failed", message, retryInMs: (seconds ?? 0) * 1000 };
 }
 
 /**
- * Disable push on THIS device: tell the server to forget the subscription and
- * unsubscribe the browser PushSubscription. Best-effort — always clears the
- * local flag even if a step fails.
+ * Register this browser for push as `client`'s account, if permission was given:
+ * the browser's subscription (kept if it is for this provider's VAPID key, else
+ * made anew) is posted to the provider, which binds it to the account and to the
+ * device key that signs. Registering it again is harmless, and is how a client
+ * recovers a registration the provider has dropped (§10.3).
+ *
+ * A subscription found here that is not known to be `client`'s device key's alone
+ * ends first, whatever comes of the rest: the key of an account that was not logged
+ * out may be live, and its pushes would arrive here for as long as the rest fails.
+ *
+ * `isCurrent` is asked before every step that changes something: `null` is the
+ * answer if this is no longer to be done. The browser may then hold a subscription
+ * made just before, which no provider knows.
  */
-export async function disablePush(client: OfscpClient): Promise<void> {
+export async function registerPush(
+  client: OfscpClient,
+  isCurrent: () => boolean,
+): Promise<PushStatus | null> {
+  if (!isPushSupported()) return { kind: "unsupported" };
+  const { keyId = "" } = client;
+
   try {
-    if (isPushSupported()) {
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      if (sub) {
-        await client
-          .post("/api/push/unsubscribe", { endpoint: sub.endpoint })
-          .catch(() => undefined);
-        await sub.unsubscribe().catch(() => undefined);
-      }
+    const found = await existingSubscription();
+    if (found !== null && !isPushOwner(keyId, found.endpoint)) {
+      if (!isCurrent()) return null;
+      await unsubscribeBrowser(found);
     }
+    const permission = pushPermission();
+    if (permission === "denied") return { kind: "blocked" };
+    if (permission === "default") return { kind: "permission" };
+
+    const publicKey = await vapidPublicKey(client);
+    if (publicKey === null) return { kind: "not_offered" };
+
+    const registration = await serviceWorkerReady();
+    let subscription = await subscriptionOf(registration);
+    const renew = async (): Promise<PushSubscription | null> => {
+      if (!isCurrent()) return null;
+      await unsubscribeBrowser(subscription);
+      if (!isCurrent()) return null;
+      const made = await within(
+        REQUEST_TIMEOUT_MS,
+        registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        }),
+        "The browser's push service did not answer",
+      );
+      if (!isCurrent()) return null;
+      setPushOwner(keyId, made.endpoint);
+      return made;
+    };
+    const post = (sub: PushSubscription) =>
+      client.post("/api/push/subscribe", serializeSubscription(sub), {
+        // Registering an endpoint twice is registering it once.
+        idempotent: true,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
+
+    if (!isCurrent()) return null;
+    // Looked up anew: another tab may have made one that is not ours meanwhile.
+    const keeps = (sub: PushSubscription) =>
+      isForKey(sub, publicKey) && isPushOwner(keyId, sub.endpoint);
+    if (subscription === null || !keeps(subscription)) subscription = await renew();
+    if (subscription === null) return null;
+    try {
+      await post(subscription);
+    } catch (err) {
+      if (!(err instanceof OfscpHttpError)) throw err;
+      if (err.status === 404) return { kind: "not_offered" };
+      if (err.status !== 409) throw err;
+      // The endpoint is another account's, under an `auth` this browser no longer
+      // has: leave it to them and get an endpoint of our own.
+      subscription = await renew();
+      if (subscription === null) return null;
+      await post(subscription);
+    }
+    return isCurrent() ? { kind: "on" } : null;
+  } catch (err) {
+    return isCurrent() ? failure(err) : null;
+  }
+}
+
+async function unsubscribeBrowser(sub: PushSubscription | null): Promise<void> {
+  if (sub === null) return;
+  await within(REQUEST_TIMEOUT_MS, sub.unsubscribe(), "The browser could not be unsubscribed");
+}
+
+/**
+ * Remove this browser's push subscription, whoever it was made for: in the
+ * browser, after which its push service accepts nothing more for it and any
+ * provider still holding it drops it, and at the provider if it is `client`'s
+ * account's (a client can remove only its own). Rejects only if the browser
+ * refuses or does not answer.
+ *
+ * `isCurrent` is asked once the subscription is known, and the browser told in the
+ * same step, so a subscription made for someone else meanwhile is not removed.
+ */
+export async function removePush(
+  client: OfscpClient | null,
+  isCurrent: () => boolean,
+): Promise<void> {
+  if (!isPushSupported()) return;
+  const sub = await existingSubscription();
+  if (sub === null || !isCurrent()) return;
+  try {
+    // First, because it needs no answer from the provider, which may hang.
+    await unsubscribeBrowser(sub);
   } finally {
-    setPushEnabledPref(false);
+    await client
+      ?.post(
+        "/api/push/unsubscribe",
+        { endpoint: sub.endpoint },
+        { idempotent: true, timeoutMs: REQUEST_TIMEOUT_MS },
+      )
+      .catch(() => undefined);
   }
 }

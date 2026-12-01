@@ -127,3 +127,40 @@ export const m0031NotificationPreferences: Migration = {
     );
   },
 };
+
+export const m0052PushSubscriptionsDeviceKey: Migration = {
+  // The device key a push subscription belongs to (§10.3). An existing row
+  // recorded none, and §10.3 requires a subscription with no recorded key to be
+  // deleted or never sent to. Which key registered it cannot be known, not even
+  // for a user who has only ever had one key (key rows are never deleted): until
+  // 2026-08-12 (ddc9d4b) `subscribe` stored the bare handle of any verified
+  // signer, so a remote account with the same handle may have registered the row,
+  // signing with a key this provider never held. Every existing row is therefore
+  // deleted; a client registers its browser again when it next subscribes. With
+  // no row to keep, the table is made anew so the column is NOT NULL. Guarded so
+  // a re-run keeps the rows registered since.
+  id: "0052_push_subscriptions_device_key",
+  up: (sqlite) => {
+    const cols = sqlite
+      .query<{ name: string }, []>("PRAGMA table_info(push_subscriptions)")
+      .all()
+      .map((c) => c.name);
+    if (cols.includes("device_key_id")) return;
+    sqlite.exec(`
+      DROP TABLE push_subscriptions;
+      CREATE TABLE push_subscriptions (
+        id                TEXT PRIMARY KEY,
+        recipient         TEXT NOT NULL,
+        endpoint          TEXT NOT NULL,
+        p256dh            TEXT NOT NULL,
+        auth              TEXT NOT NULL,
+        device_key_id     TEXT NOT NULL,
+        created_at        INTEGER NOT NULL,
+        last_delivered_at INTEGER
+      ) STRICT;
+      CREATE UNIQUE INDEX idx_push_subscriptions_endpoint ON push_subscriptions (endpoint);
+      CREATE INDEX idx_push_subscriptions_recipient ON push_subscriptions (recipient);
+      CREATE INDEX idx_push_subscriptions_device_key ON push_subscriptions (device_key_id);
+    `);
+  },
+};
