@@ -24,7 +24,7 @@
  *    holds it is the owner, like anyone else.)
  * It is a check at boot and not a migration: a migration runs once, and the
  * report is due until the operator has settled the group (README, "Groups whose
- * owner is unsettled").
+ * owner is unsettled"; `ownership-settlement.ts`).
  */
 import type { Db } from "../db/index.ts";
 import { loggable, loggableFailure } from "../lib/loggable.ts";

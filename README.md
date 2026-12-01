@@ -376,21 +376,75 @@ names are cut. If the check itself fails, the server logs that and starts anyway
 While the ownership is disputed, **nobody can transfer or delete the group**. The
 user in its `owner` field and every member with role `owner` cannot leave, be kicked
 or get another role. A guest among them can become a full account under a new handle
-(claim), but cannot be merged into an existing one. A command with which the operator
-settles it is planned (unit U36); there is none yet.
+(claim), but cannot be merged into an existing one.
 
-A settlement follows these rules:
+**You settle it with the operator's commands**, which the running server carries out:
+
+```bash
+# Docker (the container's shell is enough; no account and no network access is needed)
+docker compose exec app bun run operator groups list
+docker compose exec app bun run operator groups settle grp_abc bob@forum.example.com
+
+# Without Docker: as the server's user, in its working directory, with its environment
+bun run operator groups list
+```
+
+- `groups list` names every disputed group, the user in its `owner` field, the members
+  with role `owner` (marking guests) and the members who can be named the owner.
+- `groups settle <groupId> <handle@domain>` makes that member the owner. It sets both
+  the `owner` field and the member's role, also when nobody held role `owner`, and
+  demotes every other member with that role to `admin` (guest accounts to `guest`),
+  like the demotion above. Invites, nicknames and everyone else stay as they are.
+- `groups add-member <groupId> <handle@domain>`, only when no member has a full
+  account: adds an account of this provider with role `member`, for you to name next.
+- `groups remove <groupId>`, also only then: says what it would remove; with `--yes` it
+  removes the group with its channels and messages. **This cannot be undone.**
+
+A command says exactly what it changed, and the server logs the same; connected clients
+see it at once. If it is refused, nothing was changed. The exit code is 0 when done, 1
+when refused or failed, 2 for what is not a command, and 3 when no server is running or
+can be reached: start it first, as nothing is done without it. **Take a backup before
+you settle a group**: there is no command to undo it, though the new owner can transfer
+the group.
+
+```
+$ bun run operator groups settle grp_abc carol@forum.example.com
+grp_abc: the owner field names carol@forum.example.com (was alice@forum.example.com)
+grp_abc: carol@forum.example.com has role owner (was member)
+grp_abc: bob@forum.example.com is now admin (was owner)
+```
+
+The rules of a settlement:
 
 - Only evidence of a transfer tells who the owner is, such as an old backup that
   shows the owner before and after it. Holding role `owner`, even alone, is not
-  evidence; nor is a join date, or that no invite exists. Without evidence the
-  ownership is disputed: no rule picks an owner, and whom to name is the operator's
-  decision.
+  evidence; nor is a join date, or that no invite exists. Without evidence, whom to
+  name is your decision. No rule picks an owner.
 - The owner named must be a **member** of the group with a **full account**, not a
-  guest.
-- Settling sets **both** the group's `owner` field and that member's role.
-- If no member has a full account, the operator may add one and name it, or remove
-  the group.
+  guest; it may be an account on another provider.
+- A member with the handle of a guest account but another domain is **never** accepted,
+  as it may be that guest under a former `DOMAIN`. If nobody else has a full account,
+  such a group can be given a member to name, but not be removed.
+- Another holder of role `owner` with the handle of a guest account, also one that
+  `groups list` marks as a guest, may keep the role for now, as above; the command says
+  so and why, and each boot tries again.
+- After a change of `DOMAIN`, an account's membership under the former one looks like a
+  user of another provider, and nobody can sign in as it any more. Name a member under
+  the current `DOMAIN`. This includes a guest of the former `DOMAIN` whose account has
+  since been claimed, merged or deleted.
+
+The commands reach the server through a Unix socket, `DATA_DIR/operator/control.sock`,
+in a directory (mode 700) that only the server's user and root can enter: whoever can
+use it could change the database anyway. Nothing listens on the network. If the server
+cannot open it, it logs why and runs without it; with `OPERATOR_SOCKET_DIR` it is
+elsewhere (a host folder mounted by Docker Desktop, for example, may not hold sockets;
+`OPERATOR_SOCKET_DIR=/tmp/forumall-operator` in `.env` then puts it in the container).
+
+One server at a time uses that directory: it holds a lock on `control.lock` there, which
+the system releases when the process ends, also when it is killed. The next server then
+replaces the socket. A second server started meanwhile runs without the commands, and
+says so in its log; restart it once the first has ended. Do not delete the lock file
+while a server runs.
 
 ---
 

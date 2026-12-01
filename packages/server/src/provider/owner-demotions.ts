@@ -3,7 +3,9 @@
  * "The group's owner"): each once, to `admin`, or to `guest` for a guest account
  * of this provider. Migration 0055 recorded who is due
  * (`group_members.owner_demotion`); this is run on each boot, after the
- * migrations, until nobody is.
+ * migrations, until nobody is. The settlement of a disputed ownership
+ * (`ownership-settlement.ts`) does the same for its group: it records who is due
+ * and demotes them at once, and who cannot be judged waits for a later boot.
  *  - Each member is judged alone (`guestJudge`). One who cannot be judged stays as
  *    it is, due, and keeps nobody else from being demoted. Until then its
  *    permissions follow role `owner` (§5.7), but nothing holds it in place: the
@@ -14,8 +16,8 @@
  *    once no guest account has its handle.
  *  - A disputed group is never touched, nor the user in the `owner` field.
  *  - The demotions and their record commit together, before the log names them.
- * `member.updated` goes to live connections, and there are none before the server
- * listens. Invites, nicknames and `joined_at` stay; the trigger of 0053 dates the
+ * `member.updated` goes to live connections: whoever runs a settlement sends it,
+ * and on boot, before the server listens, there are none. Invites, nicknames and `joined_at` stay; the trigger of 0053 dates the
  * entry in the member's group list.
  */
 import type { Db } from "../db/index.ts";
@@ -45,6 +47,15 @@ export interface OwnerDemotions {
  * `domain` is the configured authority (`migrationDomain`), if any.
  */
 export function demoteFurtherOwners(db: Db, domain: string | undefined): OwnerDemotions {
+  return demoteDue(db, domain, null);
+}
+
+/** {@link demoteFurtherOwners} for the group with rowid `group` only; `null`: for all. */
+export function demoteDue(
+  db: Db,
+  domain: string | undefined,
+  group: number | null,
+): OwnerDemotions {
   const { sqlite } = db;
   return sqlite.transaction((): OwnerDemotions => {
     const result: OwnerDemotions = { demoted: [], pending: [] };
@@ -53,7 +64,7 @@ export function demoteFurtherOwners(db: Db, domain: string | undefined): OwnerDe
       "UPDATE group_members SET owner_demotion = NULL WHERE owner_demotion = 'due' AND role <> 'owner'",
     );
     const due = sqlite
-      .query<Due, []>(
+      .query<Due, [number | null]>(
         `SELECT m.rowid AS member, m.group_id AS groupId, m.user, u.handle AS guest
            FROM group_members m
            JOIN groups g ON g.id = m.group_id
@@ -61,9 +72,10 @@ export function demoteFurtherOwners(db: Db, domain: string | undefined): OwnerDe
            LEFT JOIN users u
              ON u.guest = 1 AND u.handle = substr(m.user, 1, instr(m.user, '@') - 1)
           WHERE m.owner_demotion = 'due' AND m.user <> g.owner
+            AND (?1 IS NULL OR g.rowid = ?1)
           ORDER BY m.group_id, m.user`,
       )
-      .all();
+      .all(group);
     if (due.length === 0) return result;
 
     const judge = guestJudge(sqlite, domain);
