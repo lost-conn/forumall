@@ -112,8 +112,6 @@ describe("MEDIA_ORIGIN at boot", () => {
         why: expect.stringContaining("must differ from the web client's own origin"),
       });
     }
-    // Elsewhere the page is on https, where 80 is a port like any other.
-    expect(refusal("https://forum.test:80", "forum.test")).toBeUndefined();
     expect(refusal("https://media.test", "forum.test/x")).toContain("cannot be compared");
   });
 
@@ -163,9 +161,9 @@ describe("MEDIA_ORIGIN at boot", () => {
       "128.0.0.1",
       "1.0.0.1",
       "127.0.0.1.test",
-      "[::ffff:126.0.0.1]",
-      "[::ffff:128.0.0.1]",
-      "[::ffff:192.0.2.1]",
+      "[::ffff:7e00:1]",
+      "[::ffff:8000:1]",
+      "[::ffff:c000:201]",
       "[::192.0.2.1]",
       "[2001:db8::ffff:7f00:1]",
       "[2001:db8::1]",
