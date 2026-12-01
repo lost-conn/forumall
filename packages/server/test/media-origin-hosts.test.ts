@@ -6,7 +6,6 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Attachment, AttachmentSchema } from "@forumall/shared";
@@ -14,6 +13,7 @@ import { type Attachment, AttachmentSchema } from "@forumall/shared";
 import { pngHeader } from "./helpers/media-samples.ts";
 import { uploadMedia } from "./helpers/media-upload.ts";
 import { type Booted, DOMAIN, boot, registerUserWithKey } from "./helpers/provider-harness.ts";
+import { raw } from "./helpers/raw-socket.ts";
 
 const MEDIA = "media.test";
 const OLD = "old.test";
@@ -82,21 +82,6 @@ function ask(p: Booted, host: string, path: string, init: RequestInit = {}): Pro
   });
 }
 
-/** What `p` answers to the request `head` (written as given, then ended). */
-function raw(p: Booted, head: string): Promise<{ status: number; text: string }> {
-  return new Promise((resolve, reject) => {
-    let text = "";
-    const socket = connect(Number(p.server.port), "127.0.0.1", () => {
-      socket.write(`${head}\r\nconnection: close\r\n\r\n`);
-    });
-    socket.on("data", (chunk) => {
-      text += chunk.toString("latin1");
-    });
-    socket.on("error", reject);
-    socket.on("close", () => resolve({ status: Number(text.split(" ")[1]), text }));
-  });
-}
-
 describe("a request without a Host header", () => {
   for (const state of Object.keys(STATES)) {
     test(`${state}: is answered, as without the settings`, async () => {
@@ -106,21 +91,17 @@ describe("a request without a Host header", () => {
       expect(page.status).toBe(200);
       expect(page.text).toContain(PAGE);
       expect((await raw(p, "OPTIONS / HTTP/1.0")).status).toBe(404);
-      // Bun gives such a request a relative URL, which Hono takes a host off
-      // before routing it, so it is routed by the rest of its path: an upload is
-      // named by the second form. Its bytes never come from the client's origin
-      // once there is another for them.
+      // Its bytes never come from the client's origin once there is another for them.
       const set = p.config.mediaOrigin !== undefined;
-      for (const prefix of ["", "/xx"]) {
-        for (const method of ["GET", "HEAD"]) {
-          const res = await raw(p, `${method} ${prefix}${pathOf(file.id)} HTTP/1.0`);
-          const ok = res.status < 400 && !(set && res.text.includes(SECRET));
-          expect({ prefix, method, ok }).toEqual({ prefix, method, ok: true });
-        }
+      for (const method of ["GET", "HEAD"]) {
+        const res = await raw(p, `${method} ${pathOf(file.id)} HTTP/1.0`);
+        expect({ method, status: res.status }).toEqual({ method, status: set ? 307 : 200 });
+        if (set) expect(res.text).toContain(file.url);
+        expect(res.text.includes(SECRET)).toBe(!set && method === "GET");
       }
-      const { text } = await raw(p, `GET /xx${pathOf(file.id)} HTTP/1.0`);
-      if (set) expect(text).toContain(file.url);
-      else expect(text).toContain(SECRET);
+      // Nothing is taken off its path: this is the web client's, not an upload's.
+      const deeper = await raw(p, `GET /xx${pathOf(file.id)} HTTP/1.0`);
+      expect(deeper.text).toContain(PAGE);
     });
   }
 

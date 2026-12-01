@@ -7,7 +7,8 @@
  * (`https` `url` and `thumbnail.url`, no nested thumbnail, no `expiresAt`
  * kept) and stores it. B, asked to hold a message with that same upload,
  * refuses it: it is not a local upload there. The single-provider half is
- * `media-target.test.ts`.
+ * `media-target.test.ts`. A reaction's image, too, is a remote upload when the
+ * message it reacts to is on another provider.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -23,7 +24,9 @@ import {
   sign,
 } from "@forumall/shared";
 
+import { MediaSweeper } from "../src/provider/media-sweeper.ts";
 import { at } from "./helpers/at.ts";
+import { DAY, NO_STORAGE } from "./helpers/media-rows.ts";
 import { SAMPLES, pngHeader } from "./helpers/media-samples.ts";
 import { type UploadSigner, uploadMedia } from "./helpers/media-upload.ts";
 import { type Federation, type Provider, startFederation } from "./helpers/two-provider.ts";
@@ -54,12 +57,12 @@ async function register(p: Provider, handle: string): Promise<UploadSigner> {
   return { keyId: key_id, privateKey: keypair.privateKey, actor: `${handle}@${p.domain}` };
 }
 
-/** POST `bodyObj` to `p` as `signer`, signed for `p`'s authority. */
-function postTo(p: Provider, signer: UploadSigner, path: string, bodyObj: unknown) {
+/** Send `bodyObj` to `p` as `signer`, signed for `p`'s authority. */
+function sendTo(p: Provider, signer: UploadSigner, method: string, path: string, bodyObj: unknown) {
   const body = JSON.stringify(bodyObj);
-  const { headers } = sign({ ...signer, authority: p.domain, method: "POST", path, body });
+  const { headers } = sign({ ...signer, authority: p.domain, method, path, body });
   return fetch(`${p.base}${path}`, {
-    method: "POST",
+    method,
     headers: { ...headers, "content-type": "application/json" },
     body,
   });
@@ -83,7 +86,7 @@ async function bobUpload(target: string): Promise<Attachment> {
 /** bob sends a DM carrying `attachments` to `to`, delivered at `to`'s provider `p`. */
 function bobDm(p: Provider, to: UploadSigner, key: string, attachments: unknown[]) {
   const dmId = deriveDmId(bob.actor, to.actor);
-  return postTo(p, bob, `/api/federation/dms/${dmId}/messages`, {
+  return sendTo(p, bob, "POST", `/api/federation/dms/${dmId}/messages`, {
     clientMessageId: key,
     content: { mime: "text/plain", text: "a clip" },
     attachments,
@@ -122,6 +125,41 @@ describe("a remote upload in a DM to its target provider (§5.8, §8.3)", () => 
     // Uploaded again for B (its own target), it posts there.
     const local = await bobUpload(fed.b.domain);
     expect((await bobDm(fed.b, carol, "k_local", [local])).status).toBe(201);
+  });
+});
+
+describe("a reaction's image (§5.8 Target): its target is the provider holding the message", () => {
+  test("A keeps the url as sent; B never removes it, and removes one it was the target of", async () => {
+    const sent = await bobDm(fed.a, alice, "k_react", []);
+    const { id } = (await sent.json()) as Message;
+    const dmId = deriveDmId(bob.actor, alice.actor);
+    const png = {
+      request: (path: string, init: RequestInit) => fetch(`${fed.b.base}${path}`, init),
+    };
+    const image = async (target: string) => {
+      const fields = [["target", target]] as const;
+      const res = await uploadMedia(png, bob, pngHeader(8, 8), "p.png", "image/png", fields);
+      expect(res.status).toBe(201);
+      return AttachmentSchema.parse(await res.json());
+    };
+    const right = await image(fed.a.domain);
+    const wrong = await image(fed.b.domain);
+    for (const att of [right, wrong]) {
+      const path = `/api/federation/dms/${dmId}/messages/${id}/reactions/${att.id}`;
+      const res = await sendTo(fed.a, bob, "PUT", path, { image: att.url });
+      expect(res.status).toBe(200);
+      // B does not see A's reaction: only the target tells it that one is in use.
+      expect(await res.json()).toMatchObject({ image: att.url });
+    }
+    const sweeper = new MediaSweeper(fed.b.db, NO_STORAGE, {
+      pendingMs: DAY,
+      releaseGraceMs: 0,
+      now: () => Date.now() + 365 * DAY,
+    });
+    const removed = await sweeper.sweep();
+    expect(removed).toContain(wrong.id);
+    expect(removed).not.toContain(right.id);
+    expect((await fetch(`${fed.b.base}/api/media/${right.id}`)).status).toBe(200);
   });
 });
 

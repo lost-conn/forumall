@@ -43,7 +43,12 @@ import { isProviderAdmin } from "../provider/admin.ts";
 import { claimGuestAccount } from "../provider/claim.ts";
 import { listGroupList, publishGroupListDiff } from "../provider/group-list.ts";
 import { buildUserProfile, getUserRow, updateUserProfile } from "../provider/guests.ts";
-import { hostedMediaRowForUrl, isLocalUpload } from "../provider/media.ts";
+import {
+  hostedMediaRowForUrl,
+  isLocalUpload,
+  mediaUrl,
+  remoteUploadReason,
+} from "../provider/media.ts";
 import { fanOutMemberUpdated, publishDemotions } from "../provider/member-updated.ts";
 import { groupIdsReadableBy } from "../provider/membership.ts";
 import { mergeGuestIntoAccount } from "../provider/merge.ts";
@@ -267,11 +272,13 @@ export function createMeUserRouter() {
     // §6.3: `null` removes the avatar; a NEW URL must be an image this provider
     // hosts (one its own `POST /api/media` returned) as a local upload (a
     // remote upload is for messages on another provider, §5.8 *Target*) —
-    // anything else is a 400.
+    // anything else is a 400. It is stored as the URL issued for it now: the one
+    // sent may be under a former DOMAIN or media origin, and an avatar's `url`
+    // must be stable.
     // Re-sending the avatar already stored is not a change: it is grandfathered,
     // so an avatar set before this check existed (e.g. an external URL) does not
     // block saving the rest of the profile.
-    const { avatar } = parsed.data;
+    let { avatar } = parsed.data;
     if (typeof avatar === "string" && avatar !== current.avatar) {
       const hosted = hostedMediaRowForUrl(db, config, avatar);
       if (!hosted) {
@@ -284,13 +291,13 @@ export function createMeUserRouter() {
       }
       if (!isLocalUpload(hosted)) {
         throw AppError.badRequest({
-          detail:
-            "avatar must be uploaded with this provider as its target (it is a remote upload)",
+          detail: `avatar must not be ${remoteUploadReason(hosted)}`,
         });
       }
+      avatar = mediaUrl(config, hosted.id);
     }
 
-    updateUserProfile(db, handle, parsed.data);
+    updateUserProfile(db, handle, { ...parsed.data, avatar });
 
     const host = canonicalAuthority(config.domain);
     const profile = buildUserProfile(db, host, handle);

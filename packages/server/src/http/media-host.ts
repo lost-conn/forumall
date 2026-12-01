@@ -16,8 +16,8 @@ const UPLOAD_PATH = /^\/api\/media\/[^/]+$/;
 /**
  * Whether this request came for a media host. One that names no host (HTTP/1.0
  * allows it) did not, whatever its request line says: the whole server answers
- * it, and redirects an upload. `c.req.url` is not read, since without a `Host`
- * it is not a URL.
+ * it, and redirects an upload. The host of `c.req.url` is not read: without a
+ * usable `Host` it says nothing (`request-url.ts`).
  */
 export function onMediaHost(c: Context<AppBindings>): boolean {
   const host = c.req.header("host");

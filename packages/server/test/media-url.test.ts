@@ -276,3 +276,24 @@ describe("nesting deeper than the database reads (1000 levels)", () => {
     );
   });
 });
+
+describe("a DOMAIN that is not in canonical form", () => {
+  const forms: Readonly<Record<string, string>> = {
+    "Upper.Test": "upper.test",
+    "port.test:443": "port.test",
+    "dot.test.": "dot.test",
+    "b\u00fccher.test": "xn--bcher-kva.test",
+  };
+  for (const [domain, canonical] of Object.entries(forms)) {
+    test(`${domain}: a URL on it that names no upload is this provider's own`, () => {
+      const config = { ...b.config, domain };
+      const check = (host: string) =>
+        checkMessageAttachments(b.db, config, "bob@remote.test", [
+          { id: "att_x", mime: "image/png", url: `https://${host}/api/media/att_x`, size: 1 },
+        ]).error;
+      const refused = "attachments[0]: not an upload on this provider";
+      expect([domain, canonical].map(check)).toEqual([refused, refused]);
+      expect(check("elsewhere.test")).toBeUndefined();
+    });
+  }
+});

@@ -1,7 +1,8 @@
 /**
  * §7.1 + §8.5 `authenticate`: verify the signed challenge, resolve the device
  * key (locally, or from a remote actor's home provider), burn the challenge in
- * the provider-wide replay store and register the connection in the hub.
+ * the provider-wide replay store (unless it is full, which never fails a
+ * handshake) and register the connection in the hub.
  */
 import {
   WsAuthenticateSchema,
@@ -219,14 +220,14 @@ export async function handleAuthenticate(
   }
 
   // Verified: burn the pair provider-wide (re-check — another connection may
-  // have verified the same pair while we awaited key resolution).
-  if (
-    nonceStore.has(nsKeyId, state.challengeNonce) ||
-    !nonceStore.remember(nsKeyId, state.challengeNonce, nonceRetentionMs(TIMESTAMP_SKEW_SECONDS))
-  ) {
+  // have verified the same pair while we awaited key resolution). A full store
+  // is no failure here (§4.5, §7.1): `remember` then records nothing, and the
+  // challenge, bound to this one connection and used once, is protection enough.
+  if (nonceStore.has(nsKeyId, state.challengeNonce)) {
     fail("challenge nonce already used");
     return;
   }
+  nonceStore.remember(nsKeyId, state.challengeNonce, nonceRetentionMs(TIMESTAMP_SKEW_SECONDS));
 
   // §7.1 connection cap, checked once the handshake has succeeded: the `error`
   // goes in place of `authenticated`, then close 1013 (never 4001: the
