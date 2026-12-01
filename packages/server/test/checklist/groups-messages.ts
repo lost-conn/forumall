@@ -61,13 +61,17 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [
       "packages/server/test/channel-join-alias.test.ts",
+      "packages/server/test/dm-reaction-order.test.ts",
       "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/join-body.test.ts",
+      "packages/server/test/my-groups.test.ts",
       "packages/server/test/notifications-mark.test.ts",
+      "packages/server/test/optional-body.test.ts",
       "packages/server/test/reaction-put-body.test.ts",
     ],
-    status: "partial",
-    note: "A whitespace-only body is taken as absent on every reaction `PUT` (channel, DM and federation DM; `packages/server/src/http/optional-body.ts`, asserted by `reaction-put-body.test.ts`) and on notification `seen` and `read`, where it marks all entries (`packages/server/src/http/notifications-feed.ts`). Both joins answer it `400`, as required, but untested. Non-JSON bodies to `seen` and `read` are refused, untested; a zero-length one is accepted there, untested. `PUT /api/me/groups/{groupRef}` is not implemented.",
+    status: "covered",
+    context:
+      "JSON is strict UTF-8: invalid UTF-8 anywhere, inside a string included, or a leading BOM is not JSON (`http/json-body.ts`, which reads every JSON body; required ones: `json-body.test.ts`). The `400` comes where the route checks its body: last on the reaction `PUT`s (`reaction-put-body.test.ts`, `dm-reaction-order.test.ts`), but before the holder's `404`s on a forwarded DM reaction (unit U23).",
   },
   {
     item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; under the `request` policy, check a JSON `join` body against `join-create-request.json` (absent and `{}` valid; a `null` `message` invalid) and answer a mismatch, or a `message` over any provider maximum, with `400` `bad_request`, and ignore a JSON body on any other join; answer a join to a missing group with `404`, whether or not the body is JSON, and a non-JSON `join` body with `400` on every join to a group that exists, readable by the caller or not; refuse a guest's join with `403` (§4.8) before the schema and length checks, but after the missing-group `404`, the non-JSON `400` and the already-a-member `200`; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
@@ -78,9 +82,9 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/join-body.test.ts",
       "packages/server/test/membership.test.ts",
       "packages/server/test/membership-rules.test.ts",
+      "packages/server/test/optional-body.test.ts",
     ],
-    status: "partial",
-    note: "Test gap: a non-JSON body to a group the caller cannot read is asserted on neither route (`join-body.test.ts` uses only `public` groups), and no test sends a guest's join to a missing group, whose `404` comes before the guest's `403` (`channel-join-alias.test.ts` uses a full account). The code answers `400` (`packages/server/src/http/group-join.ts`) and `404` (`packages/server/src/http/membership.ts` and `channels.ts` look up the group first) there.",
+    status: "covered",
     context:
       "Forumall sets no maximum `message` length, so the provider-maximum clause has nothing to check. A refused guest's `403` comes after the non-JSON `400` and the already-a-member `200`, and before the schema check, on `/join` and the channel-join alias (`http/group-join.ts`; `join-body.test.ts`, `guest-rejoin.test.ts`).",
   },
@@ -90,13 +94,13 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/group-listings.test.ts",
       "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/guest-unbound.test.ts",
       "packages/server/test/membership-requests.test.ts",
       "packages/server/test/membership-rules.test.ts",
     ],
-    status: "partial",
-    note: "Test gap: the approval of a guest with no recorded binding (`403`, request left pending) and the denial of a request by a guest bound to a different group or unbound are not asserted; the code does all three (`packages/server/src/http/membership.ts`, `packages/server/src/http/guest-binding.ts`).",
+    status: "covered",
     context:
-      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`): the moderate-only approver in `membership-rules.test.ts` lacks a permission the approved `member` role holds. `guest-rejoin.test.ts` asserts that a guest requester is approved as `guest`, that approving an expired non-member guest answers `403` with the request left pending and deniable, that approving a guest bound to another group answers `403` with the request left pending, and that approving an expired guest who is still a member answers `200` with the existing `Member` and marks the request `approved`.",
+      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`): the moderate-only approver in `membership-rules.test.ts` lacks a permission the approved `member` role holds. `guest-rejoin.test.ts` asserts that a guest requester is approved as `guest`, that approving an expired non-member guest answers `403` with the request left pending and deniable, that approving a guest bound to another group answers `403` with the request left pending, and that approving an expired guest who is still a member answers `200` with the existing `Member` and marks the request `approved`; `guest-unbound.test.ts` that a request of an unbound or differently bound guest cannot be approved but can be denied.",
   },
   {
     item: "Keep pending join requests across tier and `joinPolicy` changes; reject an approval with `409` `conflict` while the effective join policy is `invite` (including a group whose tier makes it invite-only, such as `private`), leaving the request `pending`, and check this first, before the already-a-member case, so a requester who is already a member still gets `409`; still allow deny (§5.7)",
@@ -114,8 +118,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/invite-token-logging.test.ts",
       "packages/server/test/invites.test.ts",
     ],
-    status: "partial",
-    note: "Test gap: a zero-length or non-JSON body to invite creation (answered `400`) and an exhausted invite in the listing (listed) are asserted nowhere. The code does both (`packages/server/src/http/invites.ts`, `packages/server/src/provider/invites.ts`).",
+    status: "covered",
     context:
       "Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts`) and stored only as a SHA-256 digest (`invites.token_digest`, migration 0043 converted plaintext rows). The paged listing carries neither the token nor its digest (`group-listings.test.ts`). `invite-token-logging.test.ts` captures console and stdout/stderr across create, list, the join-link page, redeem, `/guest` and the 404/409/403/500 paths and finds neither a token nor its digest.",
   },
@@ -139,21 +142,27 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/guest-binding.test.ts",
       "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/guest-unbound.test.ts",
       "packages/server/test/invite-redemption.test.ts",
       "packages/server/test/invites.test.ts",
       "packages/server/test/join-body.test.ts",
     ],
-    status: "partial",
-    note: "Test gap: the `403` of a guest with no recorded binding is asserted only for `/join` of an `open` group (`guest-rejoin.test.ts`), not for a redemption or the channel-join alias; `admitJoiner` (`packages/server/src/http/guest-binding.ts`) refuses it on every path.",
+    status: "covered",
     context:
       "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`; `/join` and the channel-join alias apply it in the shared `http/group-join.ts`). An expired guest that is still a member gets `200` with the membership unchanged from redeem, join and the channel-join alias (`guest-rejoin.test.ts`).",
   },
   {
     item: "Refuse with `403`, after the authorization checks and changing nothing, a role change that gives a guest account a role other than `guest` (an ownership transfer or a role the group does not define included), and any role change of a guest owner other than by a transfer, to `guest` included (what the provider does under the next item is not such a change); refuse with `403` the creation of a group by a guest account; on a transfer by a guest who already owned a group, make the former owner `guest` rather than `admin`; and, when adopting this, reset to `guest` the non-owner guests that hold another role (SHOULD) (§4.8, §5.5, §5.7)",
     level: "provider-must",
-    covers: ["packages/server/test/guest-binding.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: only the refusal of group creation by a guest is implemented and asserted (`refuseGuestGroupCreation`, `packages/server/src/http/guest-binding.ts`). The role change (`PATCH …/members/{userRef}`, `packages/server/src/http/membership.ts:197`) never looks at whether the member is a guest: a guest can be given any role the subset rule allows, an ownership transfer to a guest succeeds, and a role the group does not define answers a guest's role change `400`, checked before the subset rule, rather than `403`. `transferOwnership` (`packages/server/src/provider/membership.ts:292`) always makes the former owner `admin`, a guest included, and no migration resets non-owner guests that hold another role. A role change of a guest owner to a role other than `owner` already answers `403` (the single-owner guard, for any owner), but no test has a guest owner; a guest owner naming `owner` for itself gets `200`, unchanged.",
+    covers: [
+      "packages/server/test/guest-binding.test.ts",
+      "packages/server/test/guest-role-migration.test.ts",
+      "packages/server/test/guest-role-rules.test.ts",
+      "packages/server/test/ownership-transfer.test.ts",
+    ],
+    status: "covered",
+    context:
+      "`PATCH …/members/{userRef}` (`packages/server/src/http/membership.ts`) refuses with `refuseGuestRoleChange` (`packages/server/src/http/guest-binding.ts`) after `manage`, the owner rules and the subset rule on the current role, and before the known-role check. Migration 0050 resets the non-owner guests; it defers while `DOMAIN` is unset or is not shown to be the authority the guests were created under. Only the group's owner transfers (the member `groups.owner` names, holding role `owner`), which changes that membership and the new owner's, whatever others hold role `owner`. A guest owner naming `owner` for itself is refused too.",
   },
   {
     item: "Treat the user in the group's `owner` field as its only owner, the only one who may transfer the ownership (which changes the field in the same change as the roles; a full-account owner's transfer to themselves is `200` and changes nothing) or delete the group: when they hold role `owner`, demote each other member with it once, to `admin` (`guest` for a guest account, before any claim or merge of it), leaving their invites and settings, and emit `member.updated` for each; when they do not but another member does, and it can be told who the owner is, first set `owner` to the owner it identified and that person's role to `owner`; do so when adopting this and again once the operator settles a dispute (§4.8.1, §5.2, §5.5, §5.7)",
@@ -308,7 +317,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      'The history and reply listing of messages that carry reactions hold no `Reaction` item, and a tombstoned reply stays in the reply listing (`messages.test.ts`, "history and replies hold messages only"). A tombstone stays in history (`message-edit-delete.test.ts:408`, `:569`). Both live pages validate against the spec\'s `messages-page` schema (`conformance.test.ts`), and `MessagesPageSchema`, which both routes parse with, rejects a page whose item is a `Reaction` (`schemas.test.ts`, "history and reply pages hold messages only").',
+      'The history and reply listing of messages that carry reactions hold no `Reaction` item, and a tombstoned reply stays in the reply listing (`messages.test.ts`, "history and replies hold messages only"). A tombstone stays in history (`message-edit-delete.test.ts:407`, `:568`). Both live pages validate against the spec\'s `messages-page` schema (`conformance.test.ts`), and `MessagesPageSchema`, which both routes parse with, rejects a page whose item is a `Reaction` (`schemas.test.ts`, "history and reply pages hold messages only").',
   },
   {
     item: "Accept `text/plain` and `text/markdown` bodies for every message type; store the article fields `title`, `summary` and `cover` (rejecting a `cover` that names none of the message's attachments) and ignore them on other types; store `mentions` (§5.3) and, if the provider offers the §10.1 feed, take a message's mentions from it in place of text parsing when present (§10.1)",

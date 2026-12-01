@@ -24,6 +24,7 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
+import { groupPath } from "../../lib/app-paths.ts";
 import { formatTime } from "../../lib/time.ts";
 import { reactionsFor } from "../../stores/chat.ts";
 import { type FeedItem, activeFollows, feed, mergedTimeline } from "../../stores/feed.ts";
@@ -140,7 +141,7 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
   const reactions = () => reactionsFor(item().channelId, item().id);
   const openSource = (): void => {
     const gid = item().groupId;
-    if (gid) navigate(`/groups/${gid}`);
+    if (gid) navigate(groupPath(gid));
   };
   return (
     <li

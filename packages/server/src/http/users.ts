@@ -41,6 +41,7 @@ import { z } from "zod";
 import { terminateHandleSessions } from "../provider/access-revocation.ts";
 import { isProviderAdmin } from "../provider/admin.ts";
 import { claimGuestAccount } from "../provider/claim.ts";
+import { listGroupList, publishGroupListDiff } from "../provider/group-list.ts";
 import { buildUserProfile, getUserRow, updateUserProfile } from "../provider/guests.ts";
 import { hostedMediaRowForUrl, isLocalUpload } from "../provider/media.ts";
 import { groupIdsReadableBy } from "../provider/membership.ts";
@@ -56,6 +57,7 @@ import { localHandleOfUserRef } from "../provider/user-refs.ts";
 import { canView } from "../provider/visibility.ts";
 import { assertCanonicalActorField } from "./canonical-fields.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import {
   optionalSignature,
   requireLocalActor,
@@ -166,9 +168,7 @@ export function createMeUserRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = ClaimRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -209,9 +209,7 @@ export function createMeUserRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = MergeRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -227,6 +225,10 @@ export function createMeUserRouter() {
     });
     // The guest account is deleted: end its sockets (4003), as for a claim.
     terminateHandleSessions(c.var.hub, guestHandle, "account merged");
+    // The target's group list gained what the guest brought (§5.7 My groups).
+    const host = canonicalAuthority(config.domain);
+    const groupList = listGroupList(db, host, result.handle);
+    publishGroupListDiff(c.var.hub, result.actor, result.groupListBefore, groupList);
 
     const profile = buildUserProfile(db, canonicalAuthority(config.domain), result.handle);
     if (!profile) throw AppError.notFound({ detail: "no such user" });
@@ -245,9 +247,7 @@ export function createMeUserRouter() {
     const current = getUserRow(db, handle);
     if (!current) throw AppError.notFound({ detail: "no such user" });
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = UserUpdateProfileRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -324,9 +324,7 @@ export function createMeUserRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = PrivacySettingsUpdateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -382,9 +380,7 @@ export function createMeUserRouter() {
     const handle = requireLocalHandle(c);
     if (!getUserRow(db, handle)) throw AppError.notFound({ detail: "no such user" });
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = PresenceUpdateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({

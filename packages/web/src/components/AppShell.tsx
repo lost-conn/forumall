@@ -1,5 +1,5 @@
 import { A, useLocation } from "@solidjs/router";
-import { useQuery } from "@tanstack/solid-query";
+import { useQuery, useQueryClient } from "@tanstack/solid-query";
 import {
   type Component,
   For,
@@ -8,14 +8,17 @@ import {
   Show,
   createEffect,
   createSignal,
+  on,
 } from "solid-js";
+import { groupPath } from "../lib/app-paths.ts";
 import { resolveAttachmentUrl } from "../lib/chat-api";
 import { brandIconUrl, brandName } from "../stores/branding";
+import { groupListRevision } from "../stores/group-list";
 import { displayNameFor, warmProfile } from "../stores/profiles";
 import { unreadForGroup } from "../stores/read-markers";
 import { session } from "../stores/session";
 import { Icon, type IconName } from "./Icon";
-import { myGroupsQuery } from "./groups/queries";
+import { myGroupsQuery, refetchGroupLists } from "./groups/queries";
 import { UnreadBadge } from "./shared/UnreadBadge";
 import { Avatar } from "./social/Avatar";
 import { GuestUpgradeBanner } from "./social/GuestUpgradeBanner";
@@ -44,6 +47,10 @@ export const AppShell: ParentComponent = (props) => {
     href === "/" ? location.pathname === "/" : location.pathname.startsWith(href);
 
   const groups = useQuery(myGroupsQuery);
+
+  // The group list changed on another device, or on the provider (§5.7).
+  const queryClient = useQueryClient();
+  createEffect(on(groupListRevision, () => refetchGroupLists(queryClient), { defer: true }));
 
   // Warm the signed-in user's own profile so their avatar (settings entries,
   // etc.) resolves — nothing else fetches self at startup.
@@ -86,10 +93,10 @@ export const AppShell: ParentComponent = (props) => {
         <div class="flex w-full flex-col items-center gap-2 overflow-y-auto">
           <For each={groups.data ?? []}>
             {(grp) => {
-              const active = () => location.pathname.startsWith(`/groups/${grp.id}`);
+              const active = () => location.pathname.startsWith(groupPath(grp.id));
               return (
                 <A
-                  href={`/groups/${grp.id}`}
+                  href={groupPath(grp.id)}
                   title={grp.name}
                   class="fa-ava fa-ava--rail relative transition-colors"
                   classList={{ "fa-ava--phosphor": active() }}

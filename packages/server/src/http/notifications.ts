@@ -13,13 +13,14 @@
  * `signature` (see `provider/notifications.ts`); it is fired from the event flow
  * (the WS `message.create` fan-out), not from this router.
  */
-import { NotificationsWebhookRegistrationSchema } from "@forumall/shared";
+import { NotificationsWebhookRegistrationSchema, isSentAsParsed } from "@forumall/shared";
 import { type Context, Hono } from "hono";
 
 import { isProviderAllowed } from "../provider/federation/policy.ts";
 import { deleteEndpoint, listEndpoints, registerEndpoint } from "../provider/notifications.ts";
 import { assertCanonicalUriAuthority } from "./canonical-fields.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -40,9 +41,7 @@ export function createNotificationsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = NotificationsWebhookRegistrationSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -55,6 +54,13 @@ export function createNotificationsRouter() {
     // POST to — reject a non-canonical spelling, then apply allow/deny, before
     // storing it. (Delivery re-checks policy at the outbound door, `app.ts`.)
     const targetHost = assertCanonicalUriAuthority(parsed.data.target, "target");
+    // Deliveries are signed over the path (§4.4.2), so a target whose path
+    // would be sent differently could never be verified.
+    if (!isSentAsParsed(new URL(parsed.data.target))) {
+      throw AppError.badRequest({
+        detail: "`target` must not have a path that starts with `//`",
+      });
+    }
     if (!isProviderAllowed(c.var.config, targetHost)) {
       throw AppError.forbidden({ detail: "federation with that provider is not allowed" });
     }

@@ -62,7 +62,8 @@ export const ChatComposer: Component<{
   let inputRef: HTMLTextAreaElement | undefined;
   const [members] = createResource(groupId, (gid) => {
     const c = sessionClient();
-    return c ? listMembers(c, gid) : Promise.resolve([]);
+    // Suggestions only: without the list there are none.
+    return c ? listMembers(c, gid).catch(() => []) : Promise.resolve([]);
   });
   const [mentionQ, setMentionQ] = createSignal<{ start: number; query: string } | null>(null);
   const [mentionIdx, setMentionIdx] = createSignal(0);

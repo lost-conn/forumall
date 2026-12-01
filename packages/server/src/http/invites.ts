@@ -24,7 +24,8 @@
  *        consumes no use. A since-deleted `channelId` is omitted. A guest
  *        rejoins its own group as `guest`; another group's invite, or any
  *        once it has expired, → 403 (§4.8, `guest-binding.ts`). For anyone
- *        else, an invite whose custom role the group no longer defines → 403.
+ *        else, an invite whose custom role the group no longer defines → 403,
+ *        as does one stored with role `owner` (§5.7: only by transfer).
  *      - `POST /invites/{token}/guest`  (**unsigned**): provision a guest
  *        account (§4.8) + bind its first device key → 201. The guest's role
  *        is always `guest`, whatever the invite's `role`.
@@ -48,6 +49,7 @@ import { type Context, Hono } from "hono";
 import type { InviteRow } from "../db/schema.ts";
 import { getChannelRow } from "../provider/channels.ts";
 import { isValidEd25519PublicKey, registerDeviceKey } from "../provider/device-keys.ts";
+import { publishMembershipListChange } from "../provider/group-list.ts";
 import { getGroupRow, rowToGroup } from "../provider/groups.ts";
 import { buildUserProfile, createGuestUser } from "../provider/guests.ts";
 import {
@@ -65,6 +67,7 @@ import { addMember, getMemberRow } from "../provider/membership.ts";
 import { canActor, getMembership, isKnownRole, roleHoldsAll } from "../provider/permissions.ts";
 import { AppError } from "./errors.ts";
 import { admitJoiner } from "./guest-binding.ts";
+import { readJsonBody } from "./json-body.ts";
 import { pageQuery } from "./page-query.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -121,9 +124,7 @@ export function createGroupInvitesRouter() {
     if (!actor) throw AppError.unauthorized(); // unreachable: middleware sets it
     const groupId = requireParam(c, "groupId");
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = InviteCreateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -261,6 +262,12 @@ export function createInvitesRouter() {
     // custom role removed from the `roles` catalogue since the invite was
     // created is no longer one the invite may grant → 403 (§5.6), before a use
     // is consumed. A guest joins as `guest` without regard to that role.
+    if (!guest && invite.role === "owner") {
+      // Stored before creation refused it: ownership passes only by transfer (§5.7).
+      throw AppError.forbidden({
+        detail: "an invite cannot grant `owner`; ownership passes only by transfer",
+      });
+    }
     if (!guest && !isKnownRole(invite.role, rowToGroup(groupRow))) {
       throw AppError.forbidden({
         detail: `this invite grants role \`${invite.role}\`, which the group no longer defines`,
@@ -275,6 +282,7 @@ export function createInvitesRouter() {
     }
 
     addMember(db, invite.groupId, actor.actor, role);
+    publishMembershipListChange(c.var, invite.groupId, [actor.actor]);
     return c.json(redeemBody(db, invite, role), 200);
   });
 
@@ -286,9 +294,7 @@ export function createInvitesRouter() {
     const { db, config } = c.var;
     const token = requireParam(c, "token");
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = GuestCreateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -346,6 +352,7 @@ export function createInvitesRouter() {
 
     const actor = `${user.handle}@${config.domain}`;
     addMember(db, invite.groupId, actor, guestRole);
+    publishMembershipListChange(c.var, invite.groupId, [actor]);
 
     const profile = buildUserProfile(db, config.domain, user.handle);
 

@@ -28,7 +28,7 @@
  * Logout (§4.7): revoke THIS device's key on the server (so its credential is
  * dead immediately), then wipe the private seed locally and clear the session.
  */
-import { generateKeyPair, publicKeyFromPrivate } from "@forumall/shared";
+import { apiPath, generateKeyPair, publicKeyFromPrivate } from "@forumall/shared";
 import type { KeyStore } from "./key-store.ts";
 import { keyStore as defaultKeyStore } from "./key-store.ts";
 import { OfscpClient } from "./ofscp-client.ts";
@@ -87,6 +87,12 @@ export function loadSession(): StoredSession | null {
   } catch {
     return null;
   }
+}
+
+/** Whether the persisted session is `session`: no other tab signed out of it or replaced it. */
+export function isStoredSession(session: StoredSession): boolean {
+  const stored = loadSession();
+  return stored?.keyId === session.keyId && stored.actor === session.actor;
 }
 
 /**
@@ -292,7 +298,7 @@ export async function redeemGuest(input: GuestRedeemInput): Promise<GuestRedeemR
   const publicKey = publicKeyFromPrivate(privateKey);
 
   const res = await anon.post<GuestRedeemResponse>(
-    `/api/invites/${input.token}/guest`,
+    apiPath`/api/invites/${input.token}/guest`,
     {
       public_key: publicKey,
       algorithm: "Ed25519",
@@ -368,7 +374,7 @@ export async function logout(
   let revoked = false;
   try {
     if (client.canSign()) {
-      const res = await client.delete(`/api/auth/device-keys/${session.keyId}`);
+      const res = await client.delete(apiPath`/api/auth/device-keys/${session.keyId}`);
       revoked = res.status === 204;
     }
   } catch {

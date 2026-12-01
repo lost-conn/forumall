@@ -54,6 +54,7 @@
 import {
   type UserKeysResponse,
   UserKeysResponseSchema,
+  apiPath,
   canonicalActor,
   findUsablePublishedKey,
   isCanonicalActor,
@@ -228,7 +229,7 @@ export class RemoteUserKeysCache {
   ): Promise<DocumentFetch<UserKeysResponse>> {
     const fetched = await fetchKeyDocument<UserKeysResponse>(this.#fetch, {
       host,
-      url: `https://${host}/.well-known/ofscp/users/${encodeURIComponent(handle)}/keys`,
+      url: `https://${host}${apiPath`/.well-known/ofscp/users/${handle}/keys`}`,
       notFoundMeansNoKeys: true,
       maxBodyBytes: this.#maxDocumentBytes,
       validate: (body) => {

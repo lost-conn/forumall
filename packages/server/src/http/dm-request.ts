@@ -3,7 +3,7 @@
  * local inbox-owner resolution, viewer scoping and reaction-key
  * validation.
  */
-import { canonicalActor, canonicalAuthority, deriveDmId } from "@forumall/shared";
+import { canonicalActor, canonicalAuthority, deriveDmId, isPathSegment } from "@forumall/shared";
 import type { Context } from "hono";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
@@ -12,7 +12,7 @@ import { type DmViewer, getDmConversationRow } from "../provider/dms.ts";
 import { AppError } from "./errors.ts";
 import type { AppBindings, AuthenticatedActor } from "./types.ts";
 
-/** Max length of a reaction key (matches the channel reaction key bound). */
+/** Max length of a DM reaction key. The channel reaction routes set no bound. */
 const MAX_REACTION_KEY_LENGTH = 64;
 
 /** Read a path param guaranteed present by the mounted route. */
@@ -72,9 +72,12 @@ export function domainOf(actor: string): string {
   return canonicalAuthority(actor.slice(at + 1));
 }
 
-/** Reject an empty / over-long reaction key with a clean 400 (mirrors channels). */
+/**
+ * Reject with a clean 400 an over-long reaction key (mirrors channels), or one
+ * that is not a path segment and so could not name a reaction on a peer.
+ */
 export function assertValidReactionKey(key: string): void {
-  if (key.length === 0 || key.length > MAX_REACTION_KEY_LENGTH) {
+  if (!isPathSegment(key) || key.length > MAX_REACTION_KEY_LENGTH) {
     throw AppError.badRequest({ detail: "invalid reaction key" });
   }
 }

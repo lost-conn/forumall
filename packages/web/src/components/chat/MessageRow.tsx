@@ -14,6 +14,7 @@ import {
   createMemo,
   createSignal,
 } from "solid-js";
+import { isStoredId } from "../../lib/optimistic-id.ts";
 import { formatTime } from "../../lib/time.ts";
 import { type ChatMessage, type ReactionGroup, reactionsFor } from "../../stores/chat.ts";
 import { displayNameForInGroup, initialsFor } from "../../stores/profiles.ts";
@@ -113,6 +114,8 @@ const MessageRow: Component<{
   const m = () => props.message;
   const isAuthor = () => m().author === session.actor;
   const isDeleted = () => m().deletedAt !== undefined;
+  // A pending or failed send has no id yet that a command could name.
+  const stored = () => isStoredId(m().id);
   const [editing, setEditing] = createSignal(false);
   const [editText, setEditText] = createSignal("");
   const [editError, setEditError] = createSignal<string | null>(null);
@@ -245,6 +248,7 @@ const MessageRow: Component<{
                 type="button"
                 class="btn-action"
                 data-testid="reply-button"
+                disabled={!stored()}
                 onClick={() => props.onReply()}
               >
                 Reply
@@ -260,12 +264,16 @@ const MessageRow: Component<{
                   Promote
                 </button>
               </Show>
-              <ReactionPicker onPick={(key, unicode) => toggleReaction(key, unicode)} />
+              <ReactionPicker
+                disabled={!stored()}
+                onPick={(key, unicode) => toggleReaction(key, unicode)}
+              />
               <Show when={isAuthor()}>
                 <button
                   type="button"
                   class="btn-action"
                   data-testid="edit-message"
+                  disabled={!stored()}
                   onClick={startEdit}
                 >
                   Edit
@@ -276,6 +284,7 @@ const MessageRow: Component<{
                   type="button"
                   class="btn-action-danger"
                   data-testid="delete-message"
+                  disabled={!stored()}
                   onClick={doDelete}
                 >
                   Delete

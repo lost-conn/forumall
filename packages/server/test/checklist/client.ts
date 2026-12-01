@@ -61,7 +61,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-must",
     covers: ["packages/web/test/dm-reference.test.ts", "e2e/tests/federation.spec.ts"],
     status: "partial",
-    note: "Keying not implemented: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` and DM reactions are keyed by bare `reference.id`; a reply's parent and replies are matched by bare id (`packages/web/src/components/dms/DmMessageRow.tsx`). Channel stores key by bare `channelId` (`packages/web/src/stores/chat.ts:75`). A reply whose parent is unresolved is untested.",
+    note: "Keying not implemented: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` and DM reactions are keyed by bare `reference.id`; a reply's parent and replies are matched by bare id (`packages/web/src/components/dms/DmMessageRow.tsx`). Channel stores key by bare `channelId` (`ChatState`, `packages/web/src/stores/chat.ts`). A reply whose parent is unresolved is untested.",
     context:
       'A DM reply names the parent\'s provider when another provider holds it, and the reply listing asks for that parent (`dm-reference.ts`). A reply whose parent is not loaded still renders, quoting "a message" (`packages/web/src/components/shared/ReplyQuote.tsx:28`).',
   },
@@ -215,9 +215,15 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Record a membership pointer at the home provider after joining a remote group, and remove it after leaving (§5.7)",
     level: "client-should",
-    covers: [],
-    status: "missing",
-    note: "Not implemented: the web client never calls the home membership-pointer API and has no remote-group join UI.",
+    covers: [
+      "e2e/tests/remote-groups.spec.ts",
+      "packages/web/test/departure-session.test.ts",
+      "packages/web/test/group-departures.test.ts",
+      "packages/web/test/my-groups.test.ts",
+      "packages/web/test/remote-groups-query.test.ts",
+    ],
+    status: "partial",
+    note: "The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. A `403` does not remove it: it may be a federation denial, and a lost pointer can't be rebuilt. It never records one: it has no remote-group join (U15).",
   },
   {
     item: "Refresh an expired or failing attachment `url` by re-reading its message (§5.8)",

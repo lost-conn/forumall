@@ -14,6 +14,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { type Presence, rfc3339Timestamp } from "@forumall/shared";
 
+import { ManualTimers } from "./helpers/manual-timers.ts";
 import {
   type Booted,
   FAST_TIMINGS,
@@ -182,27 +183,32 @@ describe("PUT /api/me/presence fans out like presence.set (§7.5 reconciliation)
 
 describe("heartbeat timeout → offline (§7.5, §7.1)", () => {
   test("an idle-closed connection marks the subject offline with lastSeen and fans it out", async () => {
-    // The idle sweep runs every ping interval; a connection that sends nothing
-    // for `idleTimeoutMs` is closed (1000) — the heartbeat timeout.
-    const b = boot("live-idle", { ...FAST_TIMINGS, pingIntervalMs: 50, idleTimeoutMs: 400 });
+    const timers = new ManualTimers();
+    const pingIntervalMs = 25_000;
+    const timings = { ...FAST_TIMINGS, pingIntervalMs, idleTimeoutMs: 60_000 };
+    const b = boot("live-idle", timings, undefined, { wsTimers: timers });
     const alice = await registerUserWithKey(b, "alice");
     const bob = await registerUserWithKey(b, "bob");
     await putPrivacy(b, alice, { presenceVisibility: "public" });
 
     const aliceWs = await connect(b, alice);
     const bobWs = await connect(b, bob);
-    // bob stays live by answering every heartbeat ping with a pong (§7.1).
-    bobWs.ws.addEventListener("message", (e) => {
-      const frame = JSON.parse(String(e.data)) as { type: string };
-      if (frame.type === "ping") bobWs.send({ id: `pong-${Date.now()}`, type: "pong", data: {} });
-    });
     expect((await presenceSubscribe(bobWs, [alice.actor])).get(alice.actor)?.availability).toBe(
       "online",
     );
 
     const before = Date.now();
-    // alice never answers a ping: the server closes her socket normally.
-    await aliceWs.waitClosed(3000);
+    // alice never answers a ping, bob answers each. The sweeps at 25 s and 50 s
+    // find her idle for less than 60 s; the one at 75 s closes her normally.
+    for (let sweep = 1; sweep <= 3; sweep++) {
+      expect(b.hub.liveConnectionCount(alice.actor)).toBe(1);
+      await timers.advance(pingIntervalMs);
+      await bobWs.ofType("ping");
+      bobWs.send({ id: `pong-${sweep}`, type: "pong", data: {} });
+      // Answered after the pong before it was processed.
+      expect(await bobWs.noneSent((f) => f.type === "error")).toBe(true);
+    }
+    await aliceWs.waitClosed();
     expect(aliceWs.closeCode).toBe(1000);
 
     const update = await nextUpdate(bobWs, alice.actor);

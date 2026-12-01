@@ -22,6 +22,8 @@ import {
   JoinRequestSchema,
   type Member,
   MemberSchema,
+  type Membership,
+  MembershipSchema,
   rfc3339Timestamp,
 } from "@forumall/shared";
 import { and, eq, or, sql } from "drizzle-orm";
@@ -30,6 +32,7 @@ import { z } from "zod";
 import type { Db } from "../db/index.ts";
 import {
   type GroupMemberRow,
+  type GroupRow,
   type JoinRequestRow,
   groupMembers,
   groups,
@@ -79,6 +82,22 @@ export function rowToMember(row: GroupMemberRow): Member {
   });
 }
 
+/** Map a stored membership row to the caller's own `Membership` (§5.5). */
+export function rowToMembership(row: GroupMemberRow): Membership {
+  const { user: _user, ...membership } = rowToMember(row);
+  return MembershipSchema.parse(membership);
+}
+
+/** Every member actor of `groupId`. */
+export function listMemberActors(db: Db, groupId: string): string[] {
+  return db.drizzle
+    .select({ user: groupMembers.user })
+    .from(groupMembers)
+    .where(eq(groupMembers.groupId, groupId))
+    .all()
+    .map((row) => row.user);
+}
+
 /** The raw membership row for (groupId, user), or `null` if not a member. */
 export function getMemberRow(db: Db, groupId: string, user: string): GroupMemberRow | null {
   return (
@@ -86,18 +105,6 @@ export function getMemberRow(db: Db, groupId: string, user: string): GroupMember
       .select()
       .from(groupMembers)
       .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.user, user)))
-      .limit(1)
-      .all()[0] ?? null
-  );
-}
-
-/** The single owner row of `groupId` (the single-owner invariant holds), or null. */
-export function getOwnerRow(db: Db, groupId: string): GroupMemberRow | null {
-  return (
-    db.drizzle
-      .select()
-      .from(groupMembers)
-      .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.role, "owner")))
       .limit(1)
       .all()[0] ?? null
   );
@@ -240,6 +247,7 @@ export function addMember(db: Db, groupId: string, user: string, role = "member"
     role,
     displayNameOverride: null,
     joinedAt: Date.now(),
+    entryChangedAt: null,
   };
   db.drizzle.insert(groupMembers).values(row).run();
   return rowToMember(row);
@@ -283,27 +291,41 @@ export function setMemberDisplayName(
 }
 
 /**
- * Transfer ownership of `groupId` to `newOwner` atomically, enforcing the
- * single-owner invariant: the current owner is demoted to `admin` and
- * `newOwner` is promoted to `owner` in one transaction. Caller guarantees
- * `newOwner` is an existing member and the actor is the current owner. Returns
- * the new owner's canonical `Member`.
+ * Whether `user` is the owner of `group` (§5.7): the member `groups.owner` names,
+ * holding role `owner`. The role is not enough: an old database can hold further
+ * `owner` memberships (from invites that granted it before that was refused).
+ * Where `groups.owner` names no `owner` member, nobody is.
  */
-export function transferOwnership(db: Db, groupId: string, newOwner: string): Member {
-  db.sqlite.transaction(() => {
-    // Demote every current owner (there is exactly one) to admin, then promote.
+export function isGroupOwner(db: Db, group: Pick<GroupRow, "id" | "owner">, user: string): boolean {
+  return group.owner === user && getMemberRow(db, group.id, user)?.role === "owner";
+}
+
+/**
+ * Transfer the ownership of `groupId` from `owner` to `newOwner`: `owner` is
+ * demoted to `formerOwnerRole` (`guest` for a guest account, §5.7), `newOwner`
+ * is promoted to `owner` and becomes the group's `owner` (who may delete it), in
+ * one transaction. No other membership changes, one that holds role `owner`
+ * included. Caller guarantees that `owner` is the group's owner
+ * ({@link isGroupOwner}) and `newOwner` another member. Returns both members.
+ */
+export function transferOwnership(
+  db: Db,
+  groupId: string,
+  transfer: { owner: string; formerOwnerRole: "admin" | "guest"; newOwner: string },
+): { formerOwner: Member; newOwner: Member } {
+  const { owner, formerOwnerRole, newOwner } = transfer;
+  return db.sqlite.transaction(() => {
+    const members = {
+      formerOwner: setMemberRole(db, groupId, owner, formerOwnerRole),
+      newOwner: setMemberRole(db, groupId, newOwner, "owner"),
+    };
     db.drizzle
-      .update(groupMembers)
-      .set({ role: "admin" })
-      .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.role, "owner")))
+      .update(groups)
+      .set({ owner: newOwner, updatedAt: Date.now() })
+      .where(eq(groups.id, groupId))
       .run();
-    db.drizzle
-      .update(groupMembers)
-      .set({ role: "owner" })
-      .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.user, newOwner)))
-      .run();
+    return members;
   })();
-  return rowToMember(getMemberRow(db, groupId, newOwner) as GroupMemberRow);
 }
 
 // ---------------------------------------------------------------------------

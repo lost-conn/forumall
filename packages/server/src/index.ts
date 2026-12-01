@@ -16,6 +16,7 @@ import { type Config, loadConfig } from "./config.ts";
 import { openDb } from "./db/index.ts";
 import { migrate, migrationDomain } from "./db/migrate.ts";
 import { installShutdown } from "./lib/shutdown.ts";
+import { warnOfUnsettledGroups } from "./provider/group-ownership-report.ts";
 import { getProviderSigningKey } from "./provider/signing-key.ts";
 
 /**
@@ -115,6 +116,9 @@ if (config.domainIsDefault) {
       "[server]     authority / `iss`). Set DOMAIN in .env and restart before going public.",
   );
 }
+
+// On every boot while any group is unsettled: an operator has to act on it.
+warnOfUnsettledGroups(db);
 
 console.log(`[server] ready at ${scheme}://${config.domain}`);
 

@@ -71,9 +71,12 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
   {
     item: "Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated` (§5.7)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "Not implemented: no `/api/me/groups` route, pointer storage or `groups.updated` emission in the server; only the shared schemas exist (`packages/shared/test/edits-media-groups.test.ts`).",
+    covers: [
+      "packages/server/test/my-groups-federation.test.ts",
+      "packages/server/test/my-groups.test.ts",
+      "packages/shared/test/edits-media-groups.test.ts",
+    ],
+    status: "covered",
   },
   {
     item: 'Answer `PATCH /api/me/profile` with the updated `UserProfile`, clear the avatar on `"avatar": null`, reject a non-`https` `avatar` (SHOULD also reject one it does not host, one whose `mime` is not `image/*`, and a remote upload), and keep a hosted avatar\'s `url` stable, never short-lived (§6.3)',
@@ -84,7 +87,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/media-target.test.ts",
     ],
     status: "partial",
-    note: "The SHOULD on remote uploads: an upload without a recorded target is never refused as an avatar, even one the spec treats as remote (§5.8, ofscp#52), because `isLocalUpload` reads its NULL `media.target` as local (`packages/server/src/http/users.ts:277`). Untested (unit U7).",
+    note: "The SHOULD on remote uploads: an upload without a recorded target is never refused as an avatar, even one the spec treats as remote (§5.8, ofscp#52), because `isLocalUpload` reads its NULL `media.target` as local (`packages/server/src/http/users.ts:272`). Untested (unit U7).",
     context:
       "A hosted avatar's `url` is the upload's stable `url` (Forumall mints no short-lived URLs).",
   },

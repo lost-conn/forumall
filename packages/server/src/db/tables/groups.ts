@@ -76,6 +76,13 @@ export const groupMembers = sqliteTable(
     joinedAt: integer("joined_at", { mode: "number" })
       .notNull()
       .$defaultFn(() => Date.now()),
+    /**
+     * When the user's group-list entry (§5.7 My groups) last changed after the
+     * join (epoch millis), or NULL if it has not. The `group_members_role_changed`
+     * trigger (migration 0053) maintains it on every role change; a merge that
+     * moves the membership to another account sets it explicitly.
+     */
+    entryChangedAt: integer("entry_changed_at", { mode: "number" }),
   },
   (t) => ({
     pk: primaryKey({ columns: [t.groupId, t.user] }),
@@ -84,6 +91,29 @@ export const groupMembers = sqliteTable(
 
 export type GroupMemberRow = typeof groupMembers.$inferSelect;
 export type NewGroupMemberRow = typeof groupMembers.$inferInsert;
+
+/**
+ * Pointers to groups on OTHER providers that a local user's client recorded
+ * (spec §5.7 "My groups"): unchecked references, never a membership record.
+ */
+export const groupPointers = sqliteTable(
+  "group_pointers",
+  {
+    /** The LOCAL handle whose group list this is. */
+    owner: text("owner").notNull(),
+    /** Group object URI (§2.2), authority in canonical form. */
+    group: text("group_uri").notNull(),
+    /** The role the client last recorded: a hint, NULL when it recorded none. */
+    role: text("role"),
+    /** When the pointer last changed (epoch millis). */
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.owner, t.group] }),
+  }),
+);
+
+export type GroupPointerRow = typeof groupPointers.$inferSelect;
 
 /**
  * Channels (spec §5.2, §5.5). A channel belongs to one group (`group_id` FK →

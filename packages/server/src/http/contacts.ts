@@ -45,6 +45,7 @@ import {
 import { getUserRow } from "../provider/guests.ts";
 import { assertCanonicalActorField } from "./canonical-fields.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -87,7 +88,7 @@ export function createMeContactsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const body = parseRequestBody(ContactCreateRequestSchema, await c.req.json());
+    const body = parseRequestBody(ContactCreateRequestSchema, await readJsonBody(c));
     const other = body.user;
     assertCanonicalActorField(other, "user");
     if (other === actor.actor) {
@@ -182,7 +183,7 @@ export function createFederationContactsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const body = parseRequestBody(ContactEventSchema, await c.req.json());
+    const body = parseRequestBody(ContactEventSchema, await readJsonBody(c));
     assertCanonicalActorField(body.from, "from");
     assertCanonicalActorField(body.to, "to");
 

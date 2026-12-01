@@ -23,6 +23,7 @@
  *     shared source message id.
  */
 import { previewText } from "@forumall/shared";
+import { dmPath, groupPath } from "../lib/app-paths.ts";
 
 /** The per-scope sound policy. The seam for the future per-channel settings card. */
 export type NotifyPolicy = "all" | "mentions" | "none";
@@ -229,7 +230,7 @@ export function notifyContentFor(c: SoundCandidate): NotifyContent {
       title: handle,
       body: c.text ? previewText(c.text) : "",
       tag: `dm:${c.scopeId}`,
-      targetUrl: `/dms/${c.scopeId}`,
+      targetUrl: dmPath(c.scopeId),
     };
   }
   // notification.created — a mention, reply, or (rarely) a plain message notif.
@@ -240,7 +241,7 @@ export function notifyContentFor(c: SoundCandidate): NotifyContent {
     title: `New ${verb} from ${handle}`,
     body: "",
     tag: `chan:${groupId}`,
-    targetUrl: groupId ? `/groups/${groupId}` : "/",
+    targetUrl: groupId ? groupPath(groupId) : "/",
   };
 }
 

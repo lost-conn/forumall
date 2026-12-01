@@ -23,6 +23,8 @@
 import {
   type AuthBootstrapResponse,
   type DeviceKeyResponse,
+  UnsafePathError,
+  assertPathAsWritten,
   contentDigest,
   generateNonce,
   parseRetryAfterMs,
@@ -137,8 +139,10 @@ export interface RequestOptions {
   anonymous?: boolean;
   /** Bearer token to attach (e.g. the bootstrap token for device-key registration). */
   bearer?: string;
-  /** AbortSignal forwarded to fetch. */
+  /** Forwarded to fetch; once it aborts, no (further) attempt is signed or sent. */
   signal?: AbortSignal;
+  /** How fetch uses the browser's HTTP cache; `no-store` always asks the provider. */
+  cache?: RequestCache;
   /**
    * Bound on the whole request, in ms: every attempt, every `Retry-After` wait
    * and reading the response body. When it passes, the request is aborted with
@@ -147,6 +151,8 @@ export interface RequestOptions {
    * already have applied it. Unset: no bound beyond `fetch`'s own.
    */
   timeoutMs?: number;
+  /** Send the request once: a `503` + `Retry-After` is not retried, whatever the method. */
+  once?: boolean;
   /**
    * Mark a POST/PATCH as safe to resend — its body carries an idempotency key
    * the server dedupes on (e.g. a message/DM `clientMessageId`) or it replaces
@@ -207,8 +213,9 @@ function formatWait(seconds: number): string {
  * Whether `err` is a DEFINITIVE rejection — the provider answered and refused, so
  * the request certainly did NOT take effect.
  *
- * Only a 4xx {@link OfscpHttpError} qualifies. Everything else is an UNKNOWN
- * OUTCOME and must not be treated as "it didn't happen":
+ * Only a 4xx {@link OfscpHttpError} qualifies, or an `UnsafePathError`: that
+ * request was refused here and never sent. Everything else is an UNKNOWN OUTCOME
+ * and must not be treated as "it didn't happen":
  *   - `TypeError` — `fetch` never got a response (network drop, DNS, CORS
  *     pre-flight); the request may still have reached the server.
  *   - `DOMException` (`AbortError`, or `TimeoutError` from
@@ -224,6 +231,7 @@ function formatWait(seconds: number): string {
  * where §8.3 leaves the author no server copy to re-sync a bad revert from.
  */
 export function isDefinitiveRejection(err: unknown): boolean {
+  if (err instanceof UnsafePathError) return true;
   return err instanceof OfscpHttpError && err.status >= 400 && err.status < 500;
 }
 
@@ -314,7 +322,7 @@ export class OfscpClient {
     contentType: string,
     opts: RequestOptions = {},
   ): Promise<OfscpResponse<T>> {
-    const url = new URL(path, this.config.baseUrl);
+    const url = this.urlOf(path);
     const headers: Record<string, string> = { ...opts.headers, "content-type": contentType };
     if (!opts.anonymous && this.canSign()) {
       const { headers: signed } = sign({
@@ -360,6 +368,24 @@ export class OfscpClient {
     return withDeadline(opts, (signal) => this.send<T>(method, path, body, opts, signal));
   }
 
+  /**
+   * The URL of `path` on this provider. Throws `UnsafePathError` when parsing
+   * would send any other path (or leave the provider) than the one written, or
+   * when a `?` or `#` in a raw value may have cut the path short: there is a
+   * fragment, or a query `URLSearchParams` would not have written.
+   */
+  private urlOf(path: string): URL {
+    const url = new URL(path, this.config.baseUrl);
+    assertPathAsWritten(url, path);
+    const queryAt = path.indexOf("?");
+    const query = path.slice(queryAt + 1);
+    const builtQuery = query !== "" && new URLSearchParams(query).toString() === query;
+    if (path.includes("#") || (queryAt >= 0 && !builtQuery)) {
+      throw new UnsafePathError("the path has a `?` or `#` that does not start a built query");
+    }
+    return url;
+  }
+
   /** {@link request}'s attempts and retries, under `signal`. */
   private async send<T>(
     method: string,
@@ -370,6 +396,7 @@ export class OfscpClient {
   ): Promise<OfscpResponse<T>> {
     const { text } = serializeBody(body);
     const send = (): Promise<Response> => {
+      signal?.throwIfAborted();
       // Re-built (and so RE-SIGNED, with a fresh timestamp + nonce) per attempt:
       // a resent signed request can never pass the server's replay check (§4.5).
       const { url, headers } = this.buildRequest(method, path, body, opts);
@@ -378,6 +405,7 @@ export class OfscpClient {
         headers,
         // Only send a body for methods that carry one.
         ...(method !== "GET" && method !== "HEAD" && text !== "" ? { body: text } : {}),
+        ...(opts.cache ? { cache: opts.cache } : {}),
         ...(signal ? { signal } : {}),
       });
     };
@@ -389,7 +417,8 @@ export class OfscpClient {
     // while the summed waits stay within `retryMaxWaitMs` (default 15s). Past
     // that the 503 surfaces as an OfscpHttpError with a user-facing message and
     // `retryAfterSeconds`.
-    const retryable = IDEMPOTENT_METHODS.has(method.toUpperCase()) || opts.idempotent === true;
+    const retryable =
+      !opts.once && (IDEMPOTENT_METHODS.has(method.toUpperCase()) || opts.idempotent === true);
     const maxWait = this.config.retryMaxWaitMs ?? DEFAULT_RETRY_MAX_WAIT_MS;
     const sleep = this.config.sleep ?? abortableSleep;
     let waited = 0;
@@ -417,7 +446,7 @@ export class OfscpClient {
     body?: unknown,
     opts: RequestOptions = {},
   ): { url: URL; headers: Record<string, string>; canonicalString?: string } {
-    const url = new URL(path, this.config.baseUrl);
+    const url = this.urlOf(path);
     const { text, contentType } = serializeBody(body);
 
     const headers: Record<string, string> = { ...opts.headers };

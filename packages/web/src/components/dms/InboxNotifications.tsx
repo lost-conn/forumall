@@ -5,6 +5,7 @@
 import type { Notification } from "@forumall/shared";
 import { useNavigate } from "@solidjs/router";
 import { type Component, For, Show, createEffect, createMemo } from "solid-js";
+import { groupPath } from "../../lib/app-paths.ts";
 import { formatTime } from "../../lib/time.ts";
 import { markReadLocal, markSeenLocal, notificationsFor } from "../../stores/notifications.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
@@ -34,7 +35,7 @@ const NotificationRow: Component<{ n: Notification }> = (props) => {
     // internal store state, so we land the user on the space). Mark the
     // notification READ on click-through (read implies seen).
     markReadLocal([props.n.id]);
-    navigate(`/groups/${props.n.groupId}`);
+    navigate(groupPath(props.n.groupId));
   };
   return (
     <button

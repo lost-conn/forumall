@@ -100,6 +100,17 @@ export function signedRequest(
   bodyObj?: unknown,
 ) {
   const body = bodyObj === undefined ? undefined : JSON.stringify(bodyObj);
+  return signedRawRequest(app, signer, method, path, body);
+}
+
+/** {@link signedRequest} with the body given byte for byte, e.g. one that is not JSON. */
+export function signedRawRequest(
+  app: App,
+  signer: Signer,
+  method: string,
+  path: string,
+  body?: string,
+) {
   const { headers } = sign({
     actor: signer.actor,
     keyId: signer.keyId,

@@ -10,9 +10,11 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "Include the caller's `membership` in `GET /api/groups/{groupId}` for a signed member, never marking that answer publicly cacheable (§5.5)",
     level: "provider-should",
-    covers: [],
-    status: "missing",
-    note: "`GET /api/groups/{groupId}` never includes `membership` and sets no `Cache-Control`; once it does, it must omit it for unsigned/non-members and send `private` or `no-store`.",
+    covers: [
+      "packages/server/test/group-membership-field.test.ts",
+      "packages/server/test/my-groups-federation.test.ts",
+    ],
+    status: "covered",
   },
   {
     item: "Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version, profile (a user's or group's avatar, or the provider's icon) or reaction (an `image` its author uploaded) it holds references it, nor any image field of its own that it counts (a **MAY**), a conversation pointer's `lastMessage` not counting: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)",
@@ -73,6 +75,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/notifications-feed.test.ts",
       "packages/server/test/notifications-mark.test.ts",
+      "packages/server/test/optional-body.test.ts",
       "packages/server/test/notification-prefs.test.ts",
       "packages/server/test/push.test.ts",
       "packages/server/test/push-body.test.ts",
@@ -82,7 +85,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/shared/test/push-preview.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap (ofscp#55, unit U36): Forumall sets no maximum on `ids` (a MAY), so a request with any number of strings is to be answered `200`, but each id is one SQL variable (`markSeen` and `markRead`, `packages/server/src/provider/notifications-feed.ts`) and a body within the JSON limit can hold more than SQLite allows: 349,000 empty strings are `500`. Untested, as is a request with 100 ids (met), the smallest maximum allowed. Test gap: the remote-actor `403` before the body's `400` on `seen` and `read` is asserted nowhere (`packages/server/src/http/notifications-feed.ts` does it). The `400` for a bad `ids` is (`notifications-mark.test.ts`).",
+    note: "Behaviour gap (ofscp#55, unit U36): Forumall sets no maximum on `ids` (a MAY), so a request with any number of strings is to be answered `200`, but each id is one SQL variable (`markSeen` and `markRead`, `packages/server/src/provider/notifications-feed.ts`) and a body within the JSON limit can hold more than SQLite allows: 349,000 empty strings are `500`. Untested, as is a request with 100 ids (met), the smallest maximum allowed.",
   },
   {
     item: "For Web Push subscriptions: reject a denied host with `403` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",
@@ -122,29 +125,36 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "Embed DM reactions inline in DM history (§7.4)",
     level: "provider-may",
-    covers: ["packages/server/test/dm-reactions.test.ts"],
+    covers: [
+      "packages/server/test/dm-reactions.test.ts",
+      "packages/server/test/dm-reactions-direct.test.ts",
+    ],
     status: "covered",
   },
   {
     item: "Support DM reactions with the §7.1 checks and no-op rules: `404` for a non-participant or an add to a tombstone, a remove on a tombstone handled as on a live message, `204` with no `dm.reaction` for one that removes nothing, and the existing `Reaction` with no `dm.reaction` for a repeated add (§7.1, §7.4)",
     level: "provider-may",
-    covers: ["packages/server/test/dm-reactions.test.ts"],
+    covers: [
+      "packages/server/test/dm-reaction-order.test.ts",
+      "packages/server/test/dm-reactions.test.ts",
+      "packages/server/test/dm-reactions-direct.test.ts",
+    ],
     status: "partial",
-    note: "Behaviour gap: an add to a tombstone is stored (no `deletedAt` check in `applyHere`, `packages/server/src/http/dm-reaction-routes.ts:102`); a remove that removes nothing still fans out `dm.reaction` (`:104`), and so does a repeated add (`:119`). Untested: all three, and a remove on a tombstone.",
+    note: "Behaviour gaps: an add this provider forwards to the one holding the message answers an invalid body `400` (never forwarding it) before the missing message's or tombstone's `404`, which only the holder knows; temporary, until unit U23 removes forwarding (§7.4). A remove that removes nothing still fans out `dm.reaction`, and so does a repeated add (`applyHere`, `packages/server/src/http/dm-reaction-routes.ts`; `handleFederationDmReaction`, `packages/server/src/http/dms-federation.ts`). Untested: both, and a remove of a held reaction on a tombstone.",
     context:
-      "A non-participant gets `404` on add and remove (`dm-reactions.test.ts:396`, `:1394`); a repeated add returns the existing `Reaction` with `200` (`dm-reaction-routes.ts:130`).",
+      "An add answers `401`, the non-participant's or unknown `dmId`'s `404`, the missing message's or tombstone's `404`, then the body's `400`, on both routes, for every message this provider holds (`dm-reaction-order.test.ts`). A provider-signed request (unit U23) needs a readable `actor` in the body first. A `key` over 64 characters is `400` before the `404`s. A non-participant's remove is `404` (`dm-reactions.test.ts`). A repeated add returns the existing `Reaction` with `200` (`dm-reaction-routes.ts`).",
   },
   {
     item: "Support DM edits and deletes by the original author only (no `moderate`): `404` for a `PATCH` of a tombstone, `204` with no second `dm.message` for a repeated `DELETE` (§7.1, §7.4)",
     level: "provider-may",
     covers: [
-      "packages/server/test/dm-reactions.test.ts",
+      "packages/server/test/dm-edits.test.ts",
       "packages/server/test/message-edit-dm.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:153`, asserted as intended by `dm-reactions.test.ts:820`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
+    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:154`, asserted as intended by `dm-edits.test.ts:111`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
     context:
-      "Edits are author-only within the edit window (`dm-reactions.test.ts:820`, `:851`); a third party gets `404` (`:1043`). There is no `moderate` path.",
+      "Edits are author-only within the edit window (`dm-edits.test.ts:111`, `:142`); a third party gets `404` (`:328`). There is no `moderate` path.",
   },
   {
     item: "Support DM typing for any participant (no `post` grant), answering a non-participant `not_found`, sending no acknowledgement of a successful `typing.start` and nothing for a `typing.stop` with no active `start` (§7.4)",
@@ -165,7 +175,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/dm-replies.test.ts",
       "packages/server/test/dm-send-order.test.ts",
       "packages/server/test/legacy-references.test.ts",
-      "packages/server/test/dm-reactions.test.ts",
+      "packages/server/test/dm-replies-typing.test.ts",
     ],
     status: "covered",
     context:

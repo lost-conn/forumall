@@ -11,6 +11,7 @@
  * throw `OfscpHttpError` on non-2xx) so the screens + TanStack queries stay terse
  * and the server remains the single source of truth for authorization.
  */
+import { apiPath } from "@forumall/shared";
 import type {
   Channel,
   ChannelCreateRequest,
@@ -26,62 +27,19 @@ import type {
   Member,
   TiersResponse,
 } from "@forumall/shared";
+import { fetchGroupList } from "./my-groups.ts";
 import type { OfscpClient } from "./ofscp-client.ts";
+import { readAllPages } from "./paged-list.ts";
 
-/** Largest page a §7.2 listing serves; whole-list reads ask for this. */
-const MAX_PAGE_LIMIT = 100;
-
-/**
- * Read every item of a §7.2 paged listing at `path`, following `nextCursor`
- * in the default (`backward`) direction until the last page.
- */
-async function listAllPages<T>(client: OfscpClient, path: string): Promise<T[]> {
-  const items: T[] = [];
-  let cursor: string | undefined;
-  do {
-    const query = new URLSearchParams({ limit: String(MAX_PAGE_LIMIT) });
-    if (cursor !== undefined) query.set("cursor", cursor);
-    const res = await client.get<{ items?: T[]; page?: { nextCursor?: string | null } }>(
-      `${path}?${query.toString()}`,
-    );
-    items.push(...(res.data.items ?? []));
-    cursor = res.data.page?.nextCursor ?? undefined;
-  } while (cursor !== undefined);
-  return items;
-}
-
-/** Encode an actor `handle@domain` for a `{userRef}` path segment (the `@`). */
-export function encodeUserRef(actor: string): string {
-  return encodeURIComponent(actor);
-}
-
-/**
- * The `GET /api/users/{ref}/groups` (§6.5) response lists group refs as canonical
- * HTTPS URIs (`https://{host}/api/groups/{id}`). Pull the bare group id out.
- */
-export function groupIdFromRef(ref: string): string {
-  const m = ref.match(/\/api\/groups\/([^/]+)$/);
-  return m ? decodeURIComponent(m[1] as string) : ref;
-}
-
-interface UserGroupsResponse {
-  groups: { id: string }[];
-}
-
-/**
- * The ids of the groups the signed-in user belongs to. Uses the self-view of
- * `GET /api/users/{me}/groups` (self-visibility always returns the full set).
- */
+/** The ids of the groups the home provider hosts that the signed-in user belongs to. */
 export async function fetchMyGroupIds(client: OfscpClient): Promise<string[]> {
-  const actor = client.actor;
-  if (!actor) throw new Error("not authenticated");
-  const res = await client.get<UserGroupsResponse>(`/api/users/${encodeUserRef(actor)}/groups`);
-  return (res.data.groups ?? []).map((g) => groupIdFromRef(g.id));
+  const { home } = await fetchGroupList(client);
+  return home.map((ref) => ref.groupId);
 }
 
 /** Fetch one group object (§5.5). */
 export async function fetchGroup(client: OfscpClient, groupId: string): Promise<Group> {
-  const res = await client.get<Group>(`/api/groups/${groupId}`);
+  const res = await client.get<Group>(apiPath`/api/groups/${groupId}`);
   return res.data;
 }
 
@@ -104,18 +62,18 @@ export async function updateGroup(
   groupId: string,
   body: GroupUpdateRequest,
 ): Promise<Group> {
-  const res = await client.patch<Group>(`/api/groups/${groupId}`, body);
+  const res = await client.patch<Group>(apiPath`/api/groups/${groupId}`, body);
   return res.data;
 }
 
 /** Delete a group (owner only, §5.5). */
 export async function deleteGroup(client: OfscpClient, groupId: string): Promise<void> {
-  await client.delete(`/api/groups/${groupId}`);
+  await client.delete(apiPath`/api/groups/${groupId}`);
 }
 
 /** List the channels visible to the caller in a group (§5.5). */
 export async function listChannels(client: OfscpClient, groupId: string): Promise<Channel[]> {
-  const res = await client.get<{ items: Channel[] }>(`/api/groups/${groupId}/channels`);
+  const res = await client.get<{ items: Channel[] }>(apiPath`/api/groups/${groupId}/channels`);
   return res.data.items ?? [];
 }
 
@@ -125,7 +83,7 @@ export async function fetchChannel(
   groupId: string,
   channelId: string,
 ): Promise<Channel> {
-  const res = await client.get<Channel>(`/api/groups/${groupId}/channels/${channelId}`);
+  const res = await client.get<Channel>(apiPath`/api/groups/${groupId}/channels/${channelId}`);
   return res.data;
 }
 
@@ -135,7 +93,7 @@ export async function createChannel(
   groupId: string,
   body: ChannelCreateRequest,
 ): Promise<Channel> {
-  const res = await client.post<Channel>(`/api/groups/${groupId}/channels`, body);
+  const res = await client.post<Channel>(apiPath`/api/groups/${groupId}/channels`, body);
   return res.data;
 }
 
@@ -146,7 +104,10 @@ export async function updateChannel(
   channelId: string,
   body: ChannelUpdateRequest,
 ): Promise<Channel> {
-  const res = await client.patch<Channel>(`/api/groups/${groupId}/channels/${channelId}`, body);
+  const res = await client.patch<Channel>(
+    apiPath`/api/groups/${groupId}/channels/${channelId}`,
+    body,
+  );
   return res.data;
 }
 
@@ -156,7 +117,7 @@ export async function deleteChannel(
   groupId: string,
   channelId: string,
 ): Promise<void> {
-  await client.delete(`/api/groups/${groupId}/channels/${channelId}`);
+  await client.delete(apiPath`/api/groups/${groupId}/channels/${channelId}`);
 }
 
 /** The result of joining a group (the new `Member`, a pending `JoinRequest`, or 403). */
@@ -173,7 +134,7 @@ export async function joinGroup(
 ): Promise<JoinOutcome> {
   try {
     const res = await client.post<Member | JoinRequest>(
-      `/api/groups/${groupId}/join`,
+      apiPath`/api/groups/${groupId}/join`,
       message ? { message } : {},
     );
     if (res.status === 202) {
@@ -191,12 +152,12 @@ export async function joinGroup(
 
 /** Leave a group (§5.7). The owner must transfer ownership first (409). */
 export async function leaveGroup(client: OfscpClient, groupId: string): Promise<void> {
-  await client.post(`/api/groups/${groupId}/leave`, {});
+  await client.post(apiPath`/api/groups/${groupId}/leave`, {});
 }
 
 /** List all of a group's members, following `nextCursor` across pages (§5.7/§7.2). */
 export async function listMembers(client: OfscpClient, groupId: string): Promise<Member[]> {
-  return listAllPages<Member>(client, `/api/groups/${groupId}/members`);
+  return readAllPages<Member>(client, apiPath`/api/groups/${groupId}/members`);
 }
 
 /** Change a member's role (manage; owner transfer is owner-only, §5.7). */
@@ -206,10 +167,9 @@ export async function setMemberRole(
   userRef: string,
   role: string,
 ): Promise<Member> {
-  const res = await client.patch<Member>(
-    `/api/groups/${groupId}/members/${encodeUserRef(userRef)}`,
-    { role },
-  );
+  const res = await client.patch<Member>(apiPath`/api/groups/${groupId}/members/${userRef}`, {
+    role,
+  });
   return res.data;
 }
 
@@ -226,7 +186,7 @@ export async function setMemberDisplayName(
   displayNameOverride: string | null,
 ): Promise<Member> {
   const res = await client.patch<Member>(
-    `/api/groups/${groupId}/members/${encodeUserRef(userRef)}/display-name`,
+    apiPath`/api/groups/${groupId}/members/${userRef}/display-name`,
     { displayNameOverride },
   );
   return res.data;
@@ -238,7 +198,7 @@ export async function removeMember(
   groupId: string,
   userRef: string,
 ): Promise<void> {
-  await client.delete(`/api/groups/${groupId}/members/${encodeUserRef(userRef)}`);
+  await client.delete(apiPath`/api/groups/${groupId}/members/${userRef}`);
 }
 
 /** List every pending join request, newest first (manage/moderate, §5.7). */
@@ -246,7 +206,7 @@ export async function listJoinRequests(
   client: OfscpClient,
   groupId: string,
 ): Promise<JoinRequest[]> {
-  return listAllPages<JoinRequest>(client, `/api/groups/${groupId}/requests`);
+  return readAllPages<JoinRequest>(client, apiPath`/api/groups/${groupId}/requests`);
 }
 
 /** Approve a pending join request (manage/moderate, §5.7). */
@@ -255,7 +215,10 @@ export async function approveJoinRequest(
   groupId: string,
   requestId: string,
 ): Promise<Member> {
-  const res = await client.post<Member>(`/api/groups/${groupId}/requests/${requestId}/approve`, {});
+  const res = await client.post<Member>(
+    apiPath`/api/groups/${groupId}/requests/${requestId}/approve`,
+    {},
+  );
   return res.data;
 }
 
@@ -265,7 +228,7 @@ export async function denyJoinRequest(
   groupId: string,
   requestId: string,
 ): Promise<void> {
-  await client.post(`/api/groups/${groupId}/requests/${requestId}/deny`, {});
+  await client.post(apiPath`/api/groups/${groupId}/requests/${requestId}/deny`, {});
 }
 
 /**
@@ -283,13 +246,13 @@ export async function createInvite(
   groupId: string,
   body: InviteCreateRequest,
 ): Promise<CreatedInvite> {
-  const res = await client.post<CreatedInvite>(`/api/groups/${groupId}/invites`, body);
+  const res = await client.post<CreatedInvite>(apiPath`/api/groups/${groupId}/invites`, body);
   return res.data;
 }
 
 /** List every invite of a group, newest first (manage, §5.6). Their `token`s may be omitted. */
 export async function listInvites(client: OfscpClient, groupId: string): Promise<Invite[]> {
-  return listAllPages<Invite>(client, `/api/groups/${groupId}/invites`);
+  return readAllPages<Invite>(client, apiPath`/api/groups/${groupId}/invites`);
 }
 
 /** Revoke an invite (manage, §5.6). */
@@ -298,7 +261,7 @@ export async function deleteInvite(
   groupId: string,
   inviteId: string,
 ): Promise<void> {
-  await client.delete(`/api/groups/${groupId}/invites/${inviteId}`);
+  await client.delete(apiPath`/api/groups/${groupId}/invites/${inviteId}`);
 }
 
 /** Redeem an invite as an existing signed-in account (§5.6). */
@@ -308,7 +271,7 @@ export interface RedeemResult {
   role?: string;
 }
 export async function redeemInvite(client: OfscpClient, token: string): Promise<RedeemResult> {
-  const res = await client.post<RedeemResult>(`/api/invites/${token}/redeem`, {});
+  const res = await client.post<RedeemResult>(apiPath`/api/invites/${token}/redeem`, {});
   return res.data;
 }
 
