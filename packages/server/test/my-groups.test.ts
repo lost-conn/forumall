@@ -5,7 +5,7 @@
  * `group-membership-field.test.ts`; the two-provider cases are in
  * `my-groups-federation.test.ts`.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
   type GroupPointer,
   GroupPointersResponseSchema,
@@ -131,6 +131,32 @@ describe("GET /api/me/groups", () => {
   });
 });
 
+test("the role trigger dates the changed entry only, and only for a changed role", async () => {
+  const b = boot("trigger");
+  const alice = await registerUserWithKey(b, "alice");
+  const bob = await registerUserWithKey(b, "bob");
+  const { groupId } = await openGroup(b, alice);
+  const other = await openGroup(b, alice);
+  for (const id of [groupId, other.groupId]) {
+    await expectStatus(signedReq(b, bob, "POST", `/api/groups/${id}/join`), 201);
+  }
+  const setRole = (role: string) =>
+    b.db.sqlite.run("UPDATE group_members SET role = ? WHERE group_id = ? AND user = ?", [
+      role,
+      groupId,
+      bob.actor,
+    ]);
+  const dated = () =>
+    b.db.sqlite
+      .query("SELECT group_id, user FROM group_members WHERE entry_changed_at IS NOT NULL")
+      .all();
+
+  setRole("member");
+  expect(dated()).toEqual([]);
+  setRole("admin");
+  expect(dated()).toEqual([{ group_id: groupId, user: bob.actor }]);
+});
+
 describe("PUT /api/me/groups/{groupRef}", () => {
   test("converts the authority to canonical form: two spellings are one pointer", async () => {
     const b = boot("canonical");
@@ -196,6 +222,7 @@ describe("PUT /api/me/groups/{groupRef}", () => {
       '"member"',
       '{"role":1}',
       '{"role":null}',
+      "\uFEFF",
     ]) {
       const res = await signedRawReq(b, alice, "PUT", refPath(REMOTE), body);
       expect([body, res.status]).toEqual([body, 400]);
@@ -254,8 +281,13 @@ describe("DELETE /api/me/groups/{groupRef}", () => {
     const { groupId } = await openGroup(b, alice);
     await expectStatus(signedReq(b, alice, "PUT", refPath(REMOTE)), 200);
     await expectStatus(signedReq(b, bob, "PUT", refPath(REMOTE)), 200);
+    const second = "https://b.example/api/groups/grp_10";
+    await expectStatus(signedReq(b, alice, "PUT", refPath(second)), 200);
 
     await expectStatus(signedReq(b, alice, "DELETE", refPath(REMOTE)), 204);
+    // Only the named pointer goes; the caller's others stay.
+    expect((await list(b, alice)).map((e) => e.group)).toEqual([uriOf(groupId), second]);
+    await expectStatus(signedReq(b, alice, "DELETE", refPath(second)), 204);
     await expectStatus(signedReq(b, alice, "DELETE", refPath(REMOTE)), 204);
     await expectStatus(signedReq(b, alice, "DELETE", refPath("grp_9")), 204);
     // Another user's pointer to the same group is theirs alone.
@@ -335,6 +367,8 @@ describe("groups.updated", () => {
     await expectStatus(signedReq(b, alice, "DELETE", path), 204);
     expect(await update(aliceWs)).toEqual(gone);
     expect(await update(bobWs)).toEqual(gone);
+    expect(await aliceWs.none(isUpdate)).toBe(true);
+    expect(await bobWs.none(isUpdate)).toBe(true);
     expect(await list(b, bob)).toEqual([]);
   });
 
@@ -360,6 +394,7 @@ describe("groups.updated", () => {
     const { id } = (await pending.json()) as { id: string };
     await expectStatus(signedReq(b, alice, "POST", `${path}/requests/${id}/approve`), 200);
     expect(await update(bobWs)).toMatchObject(entry("member"));
+    expect(await bobWs.none(isUpdate)).toBe(true);
   });
 
   test("a role change, and a transfer for both members; an unchanged role emits nothing", async () => {
@@ -390,10 +425,50 @@ describe("groups.updated", () => {
     await expectStatus(setRole("owner"), 200);
     expect(at((await update(bobWs)).groups, 0).role).toBe("owner");
     expect(at((await update(aliceWs)).groups, 0).role).toBe("admin");
+    expect(await bobWs.none(isUpdate)).toBe(true);
+    expect(await aliceWs.none(isUpdate)).toBe(true);
   });
 });
 
+test("deleting a group reads nothing back per member, and reaches each local one once", async () => {
+  const b = boot("bulk-delete");
+  const alice = await registerUserWithKey(b, "alice");
+  const { groupId } = await openGroup(b, alice);
+  const add = b.db.sqlite.prepare(
+    "INSERT INTO group_members (group_id, user, role, joined_at) VALUES (?, ?, 'member', 0)",
+  );
+  for (let i = 0; i < 50; i++) add.run(groupId, `user${i}@${DOMAIN}`);
+  add.run(groupId, "carol@c.example");
+  const connection = (actor: string) => {
+    const socket = { send: mock((_frame: string) => undefined) };
+    b.hub.add({ socket, actor, subscriptions: new Set() });
+    return () => socket.send.mock.calls.map(([frame]) => JSON.parse(frame)).filter(isUpdate);
+  };
+  const local = connection(`user7@${DOMAIN}`);
+  const remote = connection("carol@c.example");
+  const selects = spyOn(b.db.drizzle, "select");
+
+  await expectStatus(signedReq(b, alice, "DELETE", `/api/groups/${groupId}`), 204);
+  expect(selects.mock.calls.length).toBeLessThan(50);
+  expect(local().map((f) => f.data)).toEqual([{ groups: [], removed: [uriOf(groupId)] }]);
+  expect(remote()).toEqual([]);
+});
+
 describe("guests (§4.8)", () => {
+  test("a guest account's first membership is published to it, once", async () => {
+    const b = boot("guest-publish");
+    const alice = await registerUserWithKey(b, "alice");
+    const { groupId } = await openGroup(b, alice);
+    const token = await invite(b, alice, groupId, { grantsGuest: true });
+    // No socket can be open for an account that does not exist yet, so the hub is watched.
+    const published = spyOn(b.hub, "publishToActor");
+    const guest = await redeemAsGuest(b, token);
+    const groups = await list(b, guest);
+    expect(published.mock.calls.filter(([, event]) => isUpdate(event))).toEqual([
+      [guest.actor, { type: "groups.updated", data: { groups, removed: [] } }],
+    ]);
+  });
+
   test("a guest has a list; a claim renames it", async () => {
     const b = boot("claim");
     const alice = await registerUserWithKey(b, "alice");
@@ -422,6 +497,7 @@ describe("guests (§4.8)", () => {
     await expectStatus(signedReq(b, guest, "PUT", refPath(shared), { role: "guest" }), 200);
     await expectStatus(signedReq(b, ada, "PUT", refPath(shared), { role: "admin" }), 200);
     b.db.sqlite.run("UPDATE group_members SET joined_at = 0");
+    b.db.sqlite.run("UPDATE group_pointers SET updated_at = 0");
     const ws = await connect(b, ada);
 
     const body = { handle: "ada", password: "correct-horse" };
@@ -432,8 +508,8 @@ describe("guests (§4.8)", () => {
       [REMOTE, "member"],
       [shared, "admin"],
     ]);
-    // The moved membership is an entry that changed now, not when the guest joined.
-    expect(at(after, 0).updatedAt).not.toBe("1970-01-01T00:00:00Z");
+    // The moved entries changed now, not when the guest got them; ada's own did not.
+    expect(after.map((e) => e.updatedAt === "1970-01-01T00:00:00Z")).toEqual([false, false, true]);
     expect(await update(ws)).toEqual({ groups: after.slice(0, 2), removed: [] });
     expect(await ws.none(isUpdate)).toBe(true);
     expect(b.db.sqlite.query("SELECT DISTINCT owner FROM group_pointers").all()).toEqual([

@@ -4,34 +4,60 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/solid-query";
 import { type Component, For, Show, createSignal } from "solid-js";
-import { type RemoteGroup, leaveRemoteGroup } from "../../lib/my-groups.ts";
-import { clientForProvider } from "../../stores/provider-client.ts";
-import { sessionClient } from "../../stores/session.ts";
+import {
+  type RemoteGroup,
+  forgetGroup,
+  leaveRemoteGroup,
+  offersListRemoval,
+} from "../../lib/my-groups.ts";
+import { groupListSession } from "../../stores/provider-client.ts";
 import { groupsKeys, remoteGroupsQuery } from "./queries.ts";
 import { ErrorLine, errorMessage } from "./ui.tsx";
 
 export const RemoteGroups: Component = () => {
   const qc = useQueryClient();
   const groups = useQuery(remoteGroupsQuery);
-  const [leaving, setLeaving] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
+  /** The group, if any, that could not be left but may be taken off the list. */
+  const [unleavable, setUnleavable] = createSignal<string | null>(null);
 
   const nameOf = (entry: RemoteGroup) => entry.group?.name ?? entry.ref.groupId;
 
-  const leave = async (entry: RemoteGroup) => {
-    if (!confirm(`Leave "${nameOf(entry)}" on ${entry.ref.authority}?`)) return;
-    setLeaving(entry.ref.uri);
+  const act = async (entry: RemoteGroup, run: () => Promise<void>, failure: string) => {
+    setBusy(entry.ref.uri);
     setError(null);
+    setUnleavable(null);
     try {
-      const client = sessionClient();
-      if (!client) throw new Error("not authenticated");
-      await leaveRemoteGroup(client, clientForProvider, entry.ref);
+      await run();
     } catch (err) {
-      setError(errorMessage(err, "Could not leave the space."));
+      setError(errorMessage(err, failure));
+      if (offersListRemoval(err)) setUnleavable(entry.ref.uri);
     } finally {
-      setLeaving(null);
+      setBusy(null);
       void qc.invalidateQueries({ queryKey: groupsKeys.remoteGroups() });
     }
+  };
+
+  const leave = async (entry: RemoteGroup) => {
+    if (!confirm(`Leave "${nameOf(entry)}" on ${entry.ref.authority}?`)) return;
+    await act(
+      entry,
+      () => leaveRemoteGroup(groupListSession(), entry.ref),
+      "Could not leave the space.",
+    );
+  };
+
+  /** The user's own choice: the space's provider is not told, and may still count them in. */
+  const removeFromList = async (entry: RemoteGroup) => {
+    const { authority } = entry.ref;
+    const question = `Remove "${nameOf(entry)}" from your list? ${authority} is not told: you may still be a member there.`;
+    if (!confirm(question)) return;
+    await act(
+      entry,
+      () => forgetGroup(groupListSession(), entry.ref),
+      "Could not remove the space from your list.",
+    );
   };
 
   return (
@@ -55,11 +81,22 @@ export const RemoteGroups: Component = () => {
                     <Show when={!entry.group}> (unreachable)</Show>
                   </span>
                 </span>
+                <Show when={!entry.group || unleavable() === entry.ref.uri}>
+                  <button
+                    type="button"
+                    class="text-sm text-muted hover:text-danger"
+                    onClick={() => void removeFromList(entry)}
+                    disabled={busy() === entry.ref.uri}
+                    data-testid="remove-remote-group"
+                  >
+                    Remove from list
+                  </button>
+                </Show>
                 <button
                   type="button"
                   class="text-sm text-muted hover:text-danger"
                   onClick={() => void leave(entry)}
-                  disabled={leaving() === entry.ref.uri}
+                  disabled={busy() === entry.ref.uri}
                   data-testid="leave-remote-group"
                 >
                   Leave

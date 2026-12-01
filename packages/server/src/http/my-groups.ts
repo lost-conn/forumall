@@ -59,13 +59,15 @@ export function createMeGroupsRouter() {
     const ref = groupRefOf(c);
     if (!ref) throw AppError.badRequest({ detail: "{groupRef} must be a group object URI (§2.2)" });
     // Absent means zero-length; anything else, whitespace included, is JSON (§2.5).
-    const text = await c.req.text();
+    // Bytes, not text: decoding drops a byte order mark, so a body of only one would
+    // look absent.
+    const { byteLength } = await c.req.arrayBuffer();
     const role =
-      text.length === 0
+      byteLength === 0
         ? undefined
         : parseRequestBody(
             GroupPointerRequestSchema,
-            parseJsonText(text, POINTER_BODY),
+            parseJsonText(await c.req.text(), POINTER_BODY),
             POINTER_BODY,
           ).role;
 

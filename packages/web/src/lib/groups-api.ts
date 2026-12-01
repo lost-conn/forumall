@@ -28,28 +28,7 @@ import type {
 } from "@forumall/shared";
 import { fetchGroupList } from "./my-groups.ts";
 import type { OfscpClient } from "./ofscp-client.ts";
-
-/** Largest page a §7.2 listing serves; whole-list reads ask for this. */
-const MAX_PAGE_LIMIT = 100;
-
-/**
- * Read every item of a §7.2 paged listing at `path`, following `nextCursor`
- * in the default (`backward`) direction until the last page.
- */
-async function listAllPages<T>(client: OfscpClient, path: string): Promise<T[]> {
-  const items: T[] = [];
-  let cursor: string | undefined;
-  do {
-    const query = new URLSearchParams({ limit: String(MAX_PAGE_LIMIT) });
-    if (cursor !== undefined) query.set("cursor", cursor);
-    const res = await client.get<{ items?: T[]; page?: { nextCursor?: string | null } }>(
-      `${path}?${query.toString()}`,
-    );
-    items.push(...(res.data.items ?? []));
-    cursor = res.data.page?.nextCursor ?? undefined;
-  } while (cursor !== undefined);
-  return items;
-}
+import { readAllPages } from "./paged-list.ts";
 
 /** Encode an actor `handle@domain` for a `{userRef}` path segment (the `@`). */
 export function encodeUserRef(actor: string): string {
@@ -179,7 +158,7 @@ export async function leaveGroup(client: OfscpClient, groupId: string): Promise<
 
 /** List all of a group's members, following `nextCursor` across pages (§5.7/§7.2). */
 export async function listMembers(client: OfscpClient, groupId: string): Promise<Member[]> {
-  return listAllPages<Member>(client, `/api/groups/${groupId}/members`);
+  return readAllPages<Member>(client, `/api/groups/${groupId}/members`);
 }
 
 /** Change a member's role (manage; owner transfer is owner-only, §5.7). */
@@ -229,7 +208,7 @@ export async function listJoinRequests(
   client: OfscpClient,
   groupId: string,
 ): Promise<JoinRequest[]> {
-  return listAllPages<JoinRequest>(client, `/api/groups/${groupId}/requests`);
+  return readAllPages<JoinRequest>(client, `/api/groups/${groupId}/requests`);
 }
 
 /** Approve a pending join request (manage/moderate, §5.7). */
@@ -272,7 +251,7 @@ export async function createInvite(
 
 /** List every invite of a group, newest first (manage, §5.6). Their `token`s may be omitted. */
 export async function listInvites(client: OfscpClient, groupId: string): Promise<Invite[]> {
-  return listAllPages<Invite>(client, `/api/groups/${groupId}/invites`);
+  return readAllPages<Invite>(client, `/api/groups/${groupId}/invites`);
 }
 
 /** Revoke an invite (manage, §5.6). */

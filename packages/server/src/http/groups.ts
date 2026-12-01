@@ -18,7 +18,7 @@ import { Hono } from "hono";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { isProviderAdmin } from "../provider/admin.ts";
 import { listChannelRows } from "../provider/channels.ts";
-import { publishMembershipListChange } from "../provider/group-list.ts";
+import { publishGroupRemoved, publishMembershipListChange } from "../provider/group-list.ts";
 import { getGroupCreationPolicy } from "../provider/group-policy.ts";
 import {
   createGroup,
@@ -160,7 +160,7 @@ export function createGroupsRouter() {
     const channelIds = listChannelRows(db, id).map((ch) => ch.id);
     const members = listMemberActors(db, id);
     deleteGroup(db, id);
-    publishMembershipListChange(c.var, id, members);
+    publishGroupRemoved(c.var, id, members);
     revalidateGroupSubscriptions(db, hub, id, channelIds);
     return c.body(null, 204);
   });

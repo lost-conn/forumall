@@ -1,13 +1,25 @@
-/** The live session's signing client for any provider, home or remote. */
+/** The live session's group list access, with signing clients for any provider. */
 import { clientForHost } from "../lib/federation.ts";
 import { keyStore } from "../lib/key-store.ts";
-import type { OfscpClient } from "../lib/ofscp-client.ts";
-import { session } from "./session.ts";
+import type { GroupListSession } from "../lib/my-groups.ts";
+import { ownRemovals } from "./group-list.ts";
+import { session, sessionClient } from "./session.ts";
 
-/** A client for the provider `host`, signed with the session's home identity. */
-export async function clientForProvider(host: string): Promise<OfscpClient> {
+/**
+ * The signed-in user's {@link GroupListSession}. The identity is taken once, here:
+ * after an account switch it still acts as the user it was taken for, or fails.
+ */
+export function groupListSession(): GroupListSession {
+  const home = sessionClient();
   const { actor, keyId } = session;
-  const privateKey = keyId ? await keyStore.getKey(keyId) : null;
-  if (!actor || !keyId || !privateKey) throw new Error("not authenticated");
-  return clientForHost(host, { actor, keyId, privateKey });
+  if (!home || !actor || !keyId || home.actor !== actor) throw new Error("not authenticated");
+  return {
+    home,
+    ownRemovals,
+    clientFor: async (host) => {
+      const privateKey = await keyStore.getKey(keyId);
+      if (!privateKey) throw new Error("not authenticated");
+      return clientForHost(host, { actor, keyId, privateKey });
+    },
+  };
 }

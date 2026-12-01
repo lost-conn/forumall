@@ -11,26 +11,55 @@ import {
   parseGroupObjectUri,
 } from "@forumall/shared";
 import { domainOf } from "./federation.ts";
-import type { OfscpClient } from "./ofscp-client.ts";
+import { type OfscpClient, OfscpHttpError } from "./ofscp-client.ts";
+import { type RemoteGroupRead, isProviderNotFound, readRemoteGroup } from "./remote-membership.ts";
+
+/** How long a remote provider may take to answer about one group. */
+export const REMOTE_GROUP_TIMEOUT_MS = 8_000;
 
 /** A request client signed as the home identity, for the provider `host`. */
 export type ClientForHost = (host: string) => Promise<OfscpClient>;
 
-/** The list split by where each group lives. */
-export interface GroupListRefs {
-  readonly home: GroupObjectRef[];
-  readonly remote: GroupObjectRef[];
+/** Told of this client's own pointer removals, whose `groups.updated` is no news. */
+export interface OwnRemovals {
+  /** The removal of `uri` is about to be asked for. */
+  expect(uri: string): void;
+  /** It may not have happened, so its event is news again. */
+  forget(uri: string): void;
 }
 
-/** A group on another provider; `group` is `null` while its provider can't be read. */
+/** Everything the list is read and changed with, all of one signed-in identity. */
+export interface GroupListSession {
+  /** The client for the home provider. */
+  readonly home: OfscpClient;
+  /** Clients for the other providers, signing as `home`'s actor. */
+  readonly clientFor: ClientForHost;
+  readonly ownRemovals: OwnRemovals;
+}
+
+/** A group in the list, and when its entry last changed. */
+export interface GroupListRef extends GroupObjectRef {
+  readonly updatedAt: string;
+}
+
+/** The list split by where each group lives. */
+export interface GroupListRefs {
+  readonly home: GroupListRef[];
+  readonly remote: GroupListRef[];
+}
+
+/** A group on another provider; `group` is `null` while it can't be read there. */
 export interface RemoteGroup {
-  readonly ref: GroupObjectRef;
+  readonly ref: GroupListRef;
   readonly group: Group | null;
 }
 
 /** Split list entries into the groups `homeHost` hosts and the remote ones. */
 export function splitGroupList(entries: readonly GroupPointer[], homeHost: string): GroupListRefs {
-  const refs = entries.flatMap((entry) => parseGroupObjectUri(entry.group) ?? []);
+  const refs = entries.flatMap((entry) => {
+    const ref = parseGroupObjectUri(entry.group);
+    return ref ? [{ ...ref, updatedAt: entry.updatedAt }] : [];
+  });
   return {
     home: refs.filter((ref) => ref.authority === homeHost),
     remote: refs.filter((ref) => ref.authority !== homeHost),
@@ -45,55 +74,103 @@ export async function fetchGroupList(home: OfscpClient): Promise<GroupListRefs> 
 }
 
 /** Remove the pointer to a remote group from the user's list. */
-export async function forgetGroup(home: OfscpClient, ref: GroupObjectRef): Promise<void> {
-  await home.delete(`/api/me/groups/${encodeURIComponent(ref.uri)}`);
+export async function forgetGroup(
+  { home, ownRemovals }: GroupListSession,
+  ref: GroupObjectRef,
+): Promise<void> {
+  ownRemovals.expect(ref.uri);
+  try {
+    await home.delete(`/api/me/groups/${encodeURIComponent(ref.uri)}`);
+  } catch (err) {
+    ownRemovals.forget(ref.uri);
+    throw err;
+  }
 }
 
-function statusOf(err: unknown): number | null {
-  if (typeof err !== "object" || err === null || !("status" in err)) return null;
-  return typeof err.status === "number" ? err.status : null;
+/** A list entry together with what its provider answered. */
+type EntryRead = RemoteGroup & RemoteGroupRead;
+
+/** Ask each group's own provider about it. */
+function readEntries(
+  session: GroupListSession,
+  refs: readonly GroupListRef[],
+  timeoutMs: number,
+): Promise<EntryRead[]> {
+  return Promise.all(
+    refs.map(async (ref) => {
+      const client = await session.clientFor(ref.authority);
+      return { ref, ...(await readRemoteGroup(client, ref.groupId, timeoutMs)) };
+    }),
+  );
 }
 
 /**
- * Read every remote group from its own provider. A `403` or `404` means the user
- * is no longer in the group, so its pointer is removed (§5.7); any other failure
- * says nothing about the membership and keeps the entry.
+ * Remove the pointers to groups the user was found to have left, and return the
+ * ones that turn out to belong in the list. Another device may have rejoined
+ * since, and the DELETE has no precondition: so the group's provider is asked once
+ * more, and then the entry must be as it was when the list was first read.
+ */
+async function removeDeparted(
+  session: GroupListSession,
+  refs: readonly GroupListRef[],
+  timeoutMs: number,
+): Promise<EntryRead[]> {
+  const reads = await readEntries(session, refs, timeoutMs);
+  const { remote } = await fetchGroupList(session.home);
+  const updatedAt = new Map(remote.map((ref) => [ref.uri, ref.updatedAt]));
+  const gone: EntryRead[] = [];
+  const kept: EntryRead[] = [];
+  for (const read of reads) {
+    const now = updatedAt.get(read.ref.uri);
+    if (now === undefined) continue; // already removed elsewhere
+    (read.departed && now === read.ref.updatedAt ? gone : kept).push(read);
+  }
+  // Best effort: a failed removal is retried on the next read.
+  await Promise.allSettled(gone.map(({ ref }) => forgetGroup(session, ref)));
+  return kept;
+}
+
+/**
+ * Read every remote group from its own provider, each within `timeoutMs`, and
+ * remove the pointers to those the user has left (§5.7; what counts as that is
+ * {@link readRemoteGroup}'s to say). A group that can't be read stays in the list.
  */
 export async function fetchRemoteGroups(
-  home: OfscpClient,
-  clientFor: ClientForHost,
+  session: GroupListSession,
+  timeoutMs = REMOTE_GROUP_TIMEOUT_MS,
 ): Promise<RemoteGroup[]> {
-  const { remote } = await fetchGroupList(home);
-  const read = await Promise.all(
-    remote.map(async (ref): Promise<RemoteGroup[]> => {
-      try {
-        const client = await clientFor(ref.authority);
-        const res = await client.get<Group>(`/api/groups/${ref.groupId}`);
-        return [{ ref, group: res.data }];
-      } catch (err) {
-        const status = statusOf(err);
-        if (status !== 403 && status !== 404) return [{ ref, group: null }];
-        // Best effort: a failed removal is retried on the next read.
-        await forgetGroup(home, ref).catch(() => undefined);
-        return [];
-      }
-    }),
-  );
-  return read.flat();
+  const { remote } = await fetchGroupList(session.home);
+  const reads = await readEntries(session, remote, timeoutMs);
+  const departed = reads.filter((read) => read.departed).map((read) => read.ref);
+  const kept = departed.length > 0 ? await removeDeparted(session, departed, timeoutMs) : [];
+  const still = new Map(kept.map((read) => [read.ref.uri, read]));
+  return reads.flatMap((read) => {
+    const shown = read.departed ? still.get(read.ref.uri) : read;
+    return shown ? [{ ref: shown.ref, group: shown.group }] : [];
+  });
 }
 
 /** Leave a remote group at its provider, then remove its pointer at home (§5.7). */
 export async function leaveRemoteGroup(
-  home: OfscpClient,
-  clientFor: ClientForHost,
+  session: GroupListSession,
   ref: GroupObjectRef,
+  timeoutMs = REMOTE_GROUP_TIMEOUT_MS,
 ): Promise<void> {
-  const client = await clientFor(ref.authority);
+  const client = await session.clientFor(ref.authority);
   try {
-    await client.post(`/api/groups/${ref.groupId}/leave`, {});
+    await client.post(`/api/groups/${ref.groupId}/leave`, {}, { timeoutMs });
   } catch (err) {
-    // 404: not a member (any more), so only the pointer is left to remove.
-    if (statusOf(err) !== 404) throw err;
+    // The provider's 404: not a member (any more), so only the pointer is left.
+    if (!isProviderNotFound(err)) throw err;
   }
-  await forgetGroup(home, ref);
+  await forgetGroup(session, ref);
+}
+
+/**
+ * Whether a group that could not be left may be taken off the list instead
+ * ({@link forgetGroup}, the user's own choice). Not after a `409`: its provider
+ * answered that the user is the owner, who must hand the group over first.
+ */
+export function offersListRemoval(err: unknown): boolean {
+  return !(err instanceof OfscpHttpError && err.status === 409);
 }

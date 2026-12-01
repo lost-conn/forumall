@@ -7,7 +7,8 @@
  *
  * `groups.updated` tells every connection of the user about a change. A mutation
  * that creates or ends a membership, or changes its role, MUST call
- * {@link publishMembershipListChange} after committing.
+ * {@link publishMembershipListChange} after committing ({@link publishGroupRemoved}
+ * for a deleted group).
  */
 import {
   type GroupPointer,
@@ -184,6 +185,26 @@ export function publishMembershipListChange(
       entry ? { groups: [entry] } : { removed: [groupObjectUri(host, groupId)] },
     );
   }
+}
+
+/**
+ * Publish that the hosted group `groupId` was deleted, to `members`, the users
+ * captured before it was. Their memberships are gone with it, so nothing is read
+ * back: one frame serves them all, and a member without a connection costs a lookup.
+ */
+export function publishGroupRemoved(
+  { config, hub }: Pick<GroupListContext, "config" | "hub">,
+  groupId: string,
+  members: readonly string[],
+): void {
+  const host = canonicalAuthority(config.domain);
+  hub.publishToChannelsAndActors(
+    { channelIds: [], actors: members.filter((user) => user.endsWith(`@${host}`)) },
+    {
+      type: "groups.updated",
+      data: { groups: [], removed: [groupObjectUri(host, groupId)] },
+    },
+  );
 }
 
 /** Publish what differs between two {@link listGroupList} reads of `actor`'s list. */
