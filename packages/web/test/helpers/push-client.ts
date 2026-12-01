@@ -137,7 +137,16 @@ export const loginAs = async (handle: string, tab?: Tab) => start(await login(wh
 export async function logoutOf(auth: AuthResult, tab: Tab = firstTab): Promise<void> {
   const released = tab.stopPush();
   await logout(auth.client, auth.session, { keyStore: t.keyStore });
+  await tab.releaseSignedOut();
   await released;
+}
+
+/** A page is loaded in `tab`, as `doRestore` does it. Whether somebody is signed in. */
+export async function openPage(tab: Tab): Promise<boolean> {
+  const auth = await restore({ keyStore: t.keyStore, fetch: send });
+  if (auth) await start(auth, tab);
+  else await tab.releaseSignedOut();
+  return auth !== null;
 }
 
 /** The stored session, as a page that is loaded restores it. */

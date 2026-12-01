@@ -39,7 +39,7 @@ import { clearNotifyFx, installNotifyFx } from "./notify-fx.ts";
 import { installPresenceListener, resetPresenceSubscriptions } from "./presence-controller.ts";
 import { clearPresence } from "./presence.ts";
 import { clearProfiles } from "./profiles.ts";
-import { startPush, stopPush } from "./push-controller.ts";
+import { releaseSignedOut, startPush, stopPush } from "./push-controller.ts";
 import { clearReadMarkers, hydrateReadMarkers, installReadMarkerListener } from "./read-markers.ts";
 import {
   clearSession,
@@ -159,7 +159,11 @@ export async function doRedeemGuest(
 export async function doRestore(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
   const store = opts.keyStore ?? defaultKeyStore;
   const result = await authRestore({ keyStore: store });
-  if (!result) return false;
+  if (!result) {
+    // What a page left that was closed before it could (§10.3).
+    void releaseSignedOut();
+    return false;
+  }
   await adopt(result, store);
   return true;
 }
@@ -175,6 +179,8 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   if (client && stored) {
     revoked = await authLogout(client, stored, { keyStore: store });
   }
+  // A page opened before the session was dropped may have subscribed again.
+  void releaseSignedOut();
   // Tear down the live WS + reactive state. The local DM sent-store (localStorage)
   // is intentionally preserved so re-login restores the sender's own history.
   clearDms();

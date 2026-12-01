@@ -11,13 +11,19 @@
  *  - {@link enablePush} / {@link disablePush} are the user's choice. Nothing else
  *    ever turns push on for an account, and nothing asks for permission unbidden.
  *  - {@link stopPush} (logout) unsubscribes the browser and keeps the choice.
+ *  - A browser with no stored session is unsubscribed: by {@link releaseSignedOut}
+ *    (the session was just dropped, or a page that is loaded finds none) and by
+ *    every tab that sees it go. So a subscription made by a page that was
+ *    opened before a logout ended, does not outlive the session.
  *
  * All tabs share the browser's one subscription:
  *
- *  - Operations run one at a time, in order, over all tabs (a Web Lock). Logout
- *    alone does not wait, as what it waits for may hang; what comes after it does.
+ *  - Operations run one at a time, in order, over all tabs (a Web Lock). Only
+ *    the removals of a logout, or where nobody is signed in, do not wait, as what
+ *    they wait for may hang; what comes after them does.
  *  - The stored session says whose the browser is. A tab whose account is no
- *    longer that one touches nothing, also in the middle of an operation.
+ *    longer that one touches nothing, also in the middle of an operation, unless
+ *    there is no stored session at all.
  *  - A change made by one tab is seen by the others (`storage` events).
  *
  * Without Web Locks the tabs still end in step: the choice is stored before the
@@ -111,6 +117,10 @@ function isWanted(of: Account): boolean {
   return pushPref(of.session.actor) === "on";
 }
 
+function isSignedOut(): boolean {
+  return loadSession() === null;
+}
+
 /** Why an account that is not {@link isActive} gets no push. */
 function inactive(): PushStatus {
   return { kind: storageWorks() ? "elsewhere" : "unsupported" };
@@ -179,13 +189,16 @@ async function register(of: Account): Promise<PushStatus | null> {
 
 async function reconcile(of: Account): Promise<PushStatus> {
   for (let pass = 0; pass < MAX_PASSES; pass += 1) {
-    if (!isActive(of)) return inactive();
+    if (!isActive(of)) break;
     const wanted = isWanted(of);
     const status = await (wanted ? register(of) : turnOff(of));
     // Changed meanwhile in another tab, which may have acted on it before this one did.
     if (status !== null && isActive(of) && isWanted(of) === wanted) return status;
   }
-  if (!isActive(of)) return inactive();
+  if (!isActive(of)) {
+    await removePush(null, isSignedOut).catch(() => undefined);
+    return inactive();
+  }
   const message = "The setting keeps changing in another tab.";
   return { kind: "failed", message, retryInMs: 0 };
 }
@@ -225,14 +238,29 @@ function retryNow(of: Account): void {
 }
 
 /**
+ * Unsubscribe the browser, whoever it was subscribed for, if `isCurrent` once its
+ * subscription is known. At once; operations asked for from now on wait for it.
+ */
+function release(isCurrent: () => boolean): Promise<void> {
+  const released = removePush(null, isCurrent).catch(() => undefined);
+  void enqueue(() => released);
+  return released;
+}
+
+/** Unsubscribe the browser if nobody is signed in. Call where that has been found or done. */
+export function releaseSignedOut(): Promise<void> {
+  return release(isSignedOut);
+}
+
+/**
  * Logout: let go of the browser's subscription, so that nothing meant for this
  * account arrives here even if its device key could not be revoked. Its choice
  * stays for when it logs in again. Call before the session is dropped.
  *
  * At once, whatever is under way (which stops at its next step): the network may
  * hang, or the page be closed. At the provider, revoking the device key deletes
- * the registration. A browser that refuses is asked again when the next account
- * starts.
+ * the registration. A browser that refuses is asked again when the session is
+ * dropped, when a page is loaded, and when an account starts.
  */
 export function stopPush(): Promise<void> {
   const of = account;
@@ -240,10 +268,7 @@ export function stopPush(): Promise<void> {
   adopt(null);
   if (of === null || !ours) return Promise.resolve();
   markLeaving(of.session.keyId);
-  const released = removePush(null, () => isLast(of)).catch(() => undefined);
-  // Operations asked for from now on wait for it.
-  void enqueue(() => released);
-  return released;
+  return release(() => isLast(of));
 }
 
 /**

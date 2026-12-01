@@ -5,7 +5,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 
 import { type AuthResult, register } from "../src/lib/auth.ts";
-import { pushPref, setPushPref } from "../src/lib/push-prefs.ts";
+import { clearPushPref, pushPref, setPushPref } from "../src/lib/push-prefs.ts";
 import * as push from "../src/lib/push.ts";
 import { disablePush, enablePush, pushStatus, syncPush } from "../src/stores/push-controller.ts";
 import {
@@ -248,4 +248,169 @@ describe("a step that comes too late is not taken", () => {
       expectOff(auth);
     });
   }
+});
+
+describe("an account that is left does not end what is the next one's", () => {
+  test("it was just subscribing: the subscription that came of it is the next one's", async () => {
+    await enabledAs("alice");
+    t.browser.subscription = null;
+    const made = holdBrowser("subscribed");
+    const sync = syncPush();
+    await made.reached;
+    const bob = await bobElsewhere();
+    expect(await push.registerPush(bob.client, () => true)).toEqual({ kind: "on" });
+    const subscription = t.browser.subscription;
+    made.open();
+    await sync;
+    expect(subscription).not.toBeNull();
+    expect(t.browser.subscription).toBe(subscription);
+    expect(held("bob")).toHaveLength(1);
+  });
+
+  test("a subscription that comes after another tab looked is not kept, but made anew", async () => {
+    const auth = await registerAs("alice");
+    const key = holdRequest(PUBLIC_KEY);
+    const enabling = enablePush();
+    await key.reached;
+    const { publicKey } = t.db.sqlite
+      .query<{ publicKey: string }, []>("SELECT public_key AS publicKey FROM push_keys")
+      .get() ?? { publicKey: "" };
+    const foreign = await t.browser.pushManager.subscribe({
+      applicationServerKey: push.urlBase64ToUint8Array(publicKey),
+    });
+    key.open();
+    expect(await enabling).toEqual({ kind: "on" });
+    expect(t.browser.subscription).not.toBe(foreign);
+    expectOn(auth);
+  });
+
+  for (const next of ["another account", "another tab's choice"]) {
+    test(`enabling failed and is being undone: not what is ${next}'s`, async () => {
+      const auth = await registerAs("alice");
+      let found = gate();
+      t.intercept = (_, path) => {
+        if (path !== SUBSCRIBE) return null;
+        found = holdBrowser("finding");
+        return new Response(null, { status: 500 });
+      };
+      const enabling = enablePush();
+      await until(() => t.requests.includes(`POST ${SUBSCRIBE}`));
+      await found.reached;
+      t.intercept = () => null;
+      const before = t.browser.subscription;
+      if (next === "another account") await bobElsewhere();
+      else setPushPref(auth.session.actor, "on");
+      found.open();
+      await enabling;
+      expect(before).not.toBeNull();
+      expect(t.browser.subscription).toBe(before);
+    });
+  }
+});
+
+describe("enabling that fails goes back to what was chosen before", () => {
+  const refuse = () => {
+    t.intercept = (_, path) => (path === SUBSCRIBE ? new Response(null, { status: 500 }) : null);
+  };
+
+  test("on: it stays on, and is tried again", async () => {
+    const auth = await enabledAs("alice");
+    const before = t.browser.subscription;
+    refuse();
+    expect(await enablePush()).toMatchObject({ kind: "failed", retryInMs: 0 });
+    expect(pushPref(auth.session.actor)).toBe("on");
+    expect(t.browser.subscription).toBe(before);
+  });
+
+  test("off: it is off, which is a choice", async () => {
+    const auth = await registerAs("alice");
+    await disablePush();
+    refuse();
+    expect(await enablePush()).toMatchObject({ kind: "failed" });
+    expect(pushPref(auth.session.actor)).toBe("off");
+  });
+
+  for (const before of ["on", "off", null] as const) {
+    test(`${before}, but another tab has turned it off meanwhile: off`, async () => {
+      const auth = await registerAs("alice");
+      const { actor } = auth.session;
+      if (before === null) clearPushPref(actor);
+      else setPushPref(actor, before);
+      const key = gate();
+      t.intercept = async (_, path) => {
+        if (path !== PUBLIC_KEY) return null;
+        t.intercept = () => null;
+        await key.wait();
+        // Not offered, which is answered whatever the choice is by now.
+        return new Response(null, { status: 404 });
+      };
+      const enabling = enablePush();
+      await key.reached;
+      setPushPref(actor, "off");
+      key.open();
+      expect(await enabling).toEqual({ kind: "not_offered" });
+      expect(pushPref(actor)).toBe("off");
+    });
+  }
+});
+
+describe("a service worker that does not answer holds nothing up for good", () => {
+  /** Run `what` with the browser not answering `call`, and no patience. */
+  async function unanswered(
+    call: "getRegistration" | "getSubscription",
+    what: () => Promise<unknown>,
+  ): Promise<void> {
+    const never = () => new Promise<never>(() => {});
+    const asked =
+      call === "getRegistration"
+        ? spyOn(navigator.serviceWorker, call).mockImplementation(never)
+        : spyOn(t.browser.pushManager, call).mockImplementation(never);
+    const realTimeout = setTimeout;
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => realTimeout(run, ms === 30_000 ? 5 : ms)) as typeof setTimeout);
+    try {
+      await what();
+      expect(asked).toHaveBeenCalled();
+    } finally {
+      timers.mockRestore();
+      asked.mockRestore();
+    }
+  }
+
+  for (const call of ["getRegistration", "getSubscription"] as const) {
+    for (const choice of ["on", "off"] as const) {
+      test(`${call}, when push is to be ${choice}: a failure, to try again`, async () => {
+        const auth = await enabledAs("alice");
+        setPushPref(auth.session.actor, choice);
+        await unanswered(call, syncPush);
+        expect(pushStatus()).toMatchObject({ kind: "failed", retryInMs: 0 });
+        await syncPush();
+        if (choice === "on") expectOn(auth);
+        else expectOff(auth);
+      });
+    }
+
+    test(`${call} at logout: what comes next does not wait for ever`, async () => {
+      const auth = await enabledAs("alice");
+      await unanswered(call, () => logoutOf(auth));
+      const bob = await register(who("bob"));
+      startNow(bob);
+      await until(() => pushStatus() !== null);
+      expectOff(bob);
+    });
+  }
+
+  test("getSubscription, the second time it is asked", async () => {
+    const auth = await registerAs("alice");
+    const key = holdRequest(PUBLIC_KEY);
+    const enabling = enablePush();
+    await key.reached;
+    await unanswered("getSubscription", async () => {
+      key.open();
+      expect(await enabling).toMatchObject({ kind: "failed" });
+    });
+    expect(pushPref(auth.session.actor)).toBeNull();
+  });
 });

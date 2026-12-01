@@ -14,10 +14,11 @@
  * no SW/PushManager and registering fails gracefully.
  */
 import { type OfscpClient, OfscpHttpError } from "./ofscp-client.ts";
+import { isPushOwner, setPushOwner } from "./push-prefs.ts";
 
 /** How long to wait for a registered service worker before giving up (ms). */
 const SW_READY_TIMEOUT_MS = 5000;
-/** How long to wait for the browser's push service, and for the provider (ms). */
+/** How long to wait for the service worker, the push service and the provider (ms). */
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /** Whether this account gets push in this browser, or why not. */
@@ -94,6 +95,24 @@ function serviceWorkerReady(): Promise<ServiceWorkerRegistration> {
   );
 }
 
+function subscriptionOf(registration: ServiceWorkerRegistration): Promise<PushSubscription | null> {
+  return within(
+    REQUEST_TIMEOUT_MS,
+    registration.pushManager.getSubscription(),
+    "The browser did not say whether it is subscribed",
+  );
+}
+
+/** The browser's subscription, if it has one. Unlike `ready`, needs no service worker. */
+async function existingSubscription(): Promise<PushSubscription | null> {
+  const registration = await within(
+    REQUEST_TIMEOUT_MS,
+    navigator.serviceWorker.getRegistration(),
+    "The browser's service worker did not answer",
+  );
+  return registration ? subscriptionOf(registration) : null;
+}
+
 /** The serialisable view of a browser PushSubscription the server stores. */
 function serializeSubscription(sub: PushSubscription): {
   endpoint: string;
@@ -151,6 +170,10 @@ function failure(err: unknown): PushStatus {
  * device key that signs. Registering it again is harmless, and is how a client
  * recovers a registration the provider has dropped (§10.3).
  *
+ * A subscription found here that is not known to be `client`'s device key's alone
+ * ends first, whatever comes of the rest: the key of an account that was not logged
+ * out may be live, and its pushes would arrive here for as long as the rest fails.
+ *
  * `isCurrent` is asked before every step that changes something: `null` is the
  * answer if this is no longer to be done. The browser may then hold a subscription
  * made just before, which no provider knows.
@@ -160,29 +183,38 @@ export async function registerPush(
   isCurrent: () => boolean,
 ): Promise<PushStatus | null> {
   if (!isPushSupported()) return { kind: "unsupported" };
-  const permission = pushPermission();
-  if (permission === "denied") return { kind: "blocked" };
-  if (permission === "default") return { kind: "permission" };
+  const { keyId = "" } = client;
 
   try {
+    const found = await existingSubscription();
+    if (found !== null && !isPushOwner(keyId, found.endpoint)) {
+      if (!isCurrent()) return null;
+      await unsubscribeBrowser(found);
+    }
+    const permission = pushPermission();
+    if (permission === "denied") return { kind: "blocked" };
+    if (permission === "default") return { kind: "permission" };
+
     const publicKey = await vapidPublicKey(client);
     if (publicKey === null) return { kind: "not_offered" };
 
-    const { pushManager } = await serviceWorkerReady();
-    let subscription = await pushManager.getSubscription();
+    const registration = await serviceWorkerReady();
+    let subscription = await subscriptionOf(registration);
     const renew = async (): Promise<PushSubscription | null> => {
       if (!isCurrent()) return null;
       await unsubscribeBrowser(subscription);
       if (!isCurrent()) return null;
       const made = await within(
         REQUEST_TIMEOUT_MS,
-        pushManager.subscribe({
+        registration.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: urlBase64ToUint8Array(publicKey),
         }),
         "The browser's push service did not answer",
       );
-      return isCurrent() ? made : null;
+      if (!isCurrent()) return null;
+      setPushOwner(keyId, made.endpoint);
+      return made;
     };
     const post = (sub: PushSubscription) =>
       client.post("/api/push/subscribe", serializeSubscription(sub), {
@@ -192,7 +224,10 @@ export async function registerPush(
       });
 
     if (!isCurrent()) return null;
-    if (subscription === null || !isForKey(subscription, publicKey)) subscription = await renew();
+    // Looked up anew: another tab may have made one that is not ours meanwhile.
+    const keeps = (sub: PushSubscription) =>
+      isForKey(sub, publicKey) && isPushOwner(keyId, sub.endpoint);
+    if (subscription === null || !keeps(subscription)) subscription = await renew();
     if (subscription === null) return null;
     try {
       await post(subscription);
@@ -222,7 +257,7 @@ async function unsubscribeBrowser(sub: PushSubscription | null): Promise<void> {
  * browser, after which its push service accepts nothing more for it and any
  * provider still holding it drops it, and at the provider if it is `client`'s
  * account's (a client can remove only its own). Rejects only if the browser
- * refuses.
+ * refuses or does not answer.
  *
  * `isCurrent` is asked once the subscription is known, and the browser told in the
  * same step, so a subscription made for someone else meanwhile is not removed.
@@ -232,9 +267,7 @@ export async function removePush(
   isCurrent: () => boolean,
 ): Promise<void> {
   if (!isPushSupported()) return;
-  // Not `ready`, which never resolves without one.
-  const registration = await navigator.serviceWorker.getRegistration();
-  const sub = (await registration?.pushManager.getSubscription()) ?? null;
+  const sub = await existingSubscription();
   if (sub === null || !isCurrent()) return;
   try {
     // First, because it needs no answer from the provider, which may hang.

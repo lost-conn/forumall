@@ -101,6 +101,62 @@ test("push turned on is back after logging in again, and not for another account
   expect(subscribed).toHaveLength(before);
 });
 
+for (const locks of [true, false]) {
+  test(`signed out, the browser is not subscribed (Web Locks: ${locks})`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    if (!baseURL) throw new Error("no baseURL");
+    const second = await context.newPage();
+    for (const tab of [page, second]) {
+      await fakePushService(tab, "granted");
+      if (!locks) {
+        await tab.addInitScript(() =>
+          Object.defineProperty(navigator, "locks", { value: undefined }),
+        );
+      }
+    }
+    const STORED = "e2e.push-subscription";
+    const stored = () => page.evaluate((key) => localStorage.getItem(key), STORED);
+
+    await registerUser(page, baseURL);
+    await openPushSettings(page);
+    await toggle(page).click();
+    await expect(toggle(page)).toHaveAttribute("aria-checked", "true");
+    const left = await stored();
+    expect(left).not.toBeNull();
+
+    // Logging out, while the revoke of the device key gets no answer …
+    const answer = Promise.withResolvers<void>();
+    await page.route("**/api/auth/device-keys/*", async (route) => {
+      await answer.promise;
+      await route.abort();
+    });
+    const revoke = page.waitForRequest((req) => req.method() === "DELETE");
+    await page.getByTestId("logout").click();
+    await revoke;
+    await expect.poll(stored).toBeNull();
+
+    // … the client is opened in another tab, which subscribes anew, and closed.
+    await openPushSettings(second);
+    await expect(toggle(second)).toHaveAttribute("aria-checked", "true");
+    expect(await stored()).not.toBeNull();
+    await second.close();
+    answer.resolve();
+    await page.getByTestId("credentials-form").waitFor({ state: "visible" });
+    await expect.poll(stored).toBeNull();
+
+    // Left by a page that was closed at the wrong moment: gone when one is loaded.
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
+      STORED,
+      left ?? "",
+    ] as const);
+    await page.reload();
+    await expect.poll(stored).toBeNull();
+  });
+}
+
 test("a failure to enable from the banner is reported and is no dismissal", async ({
   page,
   baseURL,

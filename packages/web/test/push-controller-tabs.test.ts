@@ -353,6 +353,14 @@ describe("what one tab changes, the others show", () => {
     expect(t.browser.prompts).toBe(prompts);
   });
 
+  test("a logout as it begins, before the session ends", async () => {
+    const { auth, other } = await twoTabs();
+    await other.stopPush();
+    await until(() => pushStatus()?.kind === "elsewhere");
+    await expect(restored()).resolves.toMatchObject({ session: auth.session });
+    expect(t.browser.subscription).toBeNull();
+  });
+
   test("another account's session, whatever else is stored", async () => {
     const { auth } = await twoTabs();
     const bob = { ...auth.session, actor: "bob@localhost:8787", keyId: "dk_bob" };

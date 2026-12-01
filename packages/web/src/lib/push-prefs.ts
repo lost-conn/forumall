@@ -15,6 +15,8 @@ const OLD_FLAG = "forumall.notify.push";
 const CHANGED_KEY = "forumall.notify.push-changed";
 /** The device key of the session that is being logged out, or last was. */
 const LEAVING_KEY = "forumall.notify.push-leaving";
+/** Whose the browser's subscription is: the device key it was made for, and its endpoint. */
+const OWNER_KEY = "forumall.notify.push-owner";
 const PROMPT_DISMISSED_KEY = "forumall.notify.push-prompt-dismissed";
 
 function read(key: string): string | null {
@@ -78,6 +80,18 @@ export function isLeaving(keyId: string): boolean {
 /** The session of `keyId` starts (again): its logout was never finished. */
 export function unmarkLeaving(keyId: string): void {
   if (isLeaving(keyId)) write(LEAVING_KEY, "");
+}
+
+const ownerOf = (keyId: string, endpoint: string) => JSON.stringify([keyId, endpoint]);
+
+/** Note that the browser's subscription with `endpoint` is the device key `keyId`'s. */
+export function setPushOwner(keyId: string, endpoint: string): void {
+  write(OWNER_KEY, ownerOf(keyId, endpoint));
+}
+
+/** Whether `endpoint` is `keyId`'s alone, as far as is known: a provider may have it as another's. */
+export function isPushOwner(keyId: string, endpoint: string): boolean {
+  return read(OWNER_KEY) === ownerOf(keyId, endpoint);
 }
 
 /** Whether the browser keeps what is stored (it may block that, or be full). */
