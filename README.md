@@ -168,6 +168,7 @@ MEDIA_ORIGIN=https://media.forum.example.com
 - It is still one process on one port. The server tells the two names apart by the
   `Host` header, so a proxy of your own must pass it on unchanged and route both
   names here. The bundled Caddy does, and gets a certificate for the second name.
+  With a port other than 443 in `MEDIA_ORIGIN`, publish it on the `caddy` service too.
 - The media host answers `GET /api/media/{id}` and nothing else. `DOMAIN` remains
   the provider's identity; nothing changes for other providers or for clients.
 - It must be `https://host[:port]`, not `DOMAIN` itself. A name outside `DOMAIN`'s

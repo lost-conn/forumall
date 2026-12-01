@@ -34,7 +34,7 @@ test("an image is loaded from the media origin, and an older URL of it still sho
   await attach(page, "pic.png", "image/png", PNG);
   await compose(page, "look");
 
-  const image = rowWith(page, "look").getByTestId("attachment-image").locator("img").first();
+  const image = rowWith(page, "look").getByTestId("attachment-image").first();
   await expect(image).toBeVisible({ timeout: 10_000 });
   const src = (await image.getAttribute("src")) ?? "";
   expect(src.startsWith(`${mediaOrigin}/api/media/att_`)).toBe(true);
