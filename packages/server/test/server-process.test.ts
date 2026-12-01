@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootOutput } from "./helpers/server-process.ts";
+import { BOOT_LIMIT_MS, bootOutput } from "./helpers/server-process.ts";
 
 let tmp = "";
 beforeAll(() => {
@@ -19,10 +19,12 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 async function outcome(source: string, limitMs?: number): Promise<string> {
   const entry = join(tmp, `${crypto.randomUUID()}.ts`);
   writeFileSync(entry, `console.error("pid " + process.pid);\n${source}`);
-  const output = await bootOutput(
-    {},
-    { entry, ...(limitMs === undefined ? {} : { limitMs }) },
-  ).catch((err: Error) => err.message);
+  const output = await Promise.race([
+    bootOutput({}, { entry, ...(limitMs === undefined ? {} : { limitMs }) }).catch(
+      (err: Error) => err.message,
+    ),
+    Bun.sleep((limitMs ?? BOOT_LIMIT_MS) + 5_000).then(() => "still waiting"),
+  ]);
   const pid = Number(/pid (\d+)/.exec(output)?.[1]);
   expect(pid).toBeGreaterThan(0);
   expect(() => process.kill(pid, 0)).toThrow("ESRCH"); // it is gone
