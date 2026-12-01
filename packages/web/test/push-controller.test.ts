@@ -374,6 +374,12 @@ describe("the status is what is really the case", () => {
     expectOn(auth);
   });
 
+  test("permission not asked for yet: an account that chose nothing is simply off", async () => {
+    browser.permission = "default";
+    await registerAs("alice");
+    expect(pushStatus()).toEqual({ kind: "off" });
+  });
+
   test("permission refused when enabling: off, and nothing chosen", async () => {
     const auth = await registerAs("alice");
     for (const [answer, kind] of [

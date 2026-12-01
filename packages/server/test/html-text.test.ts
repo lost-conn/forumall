@@ -109,6 +109,7 @@ describe("where only a tree would tell, the text ends", () => {
     ["raw text in MathML", "a<math><mi><style></mi>secret</style></math>"],
     ["raw text in a select", "a<select><title><script></title>secret</script></select>"],
     ["an element inside", "a<noscript><div></noscript>secret</div></noscript>"],
+    ["anything in a frameset", "a<frameset><frame>secret</frameset>"],
   ];
   for (const [name, html] of cases) {
     test(name, () => expect(textOf(`${html}b`)).toBe("a"));
