@@ -50,10 +50,7 @@ const RawEnvFields = z.object({
    * uploads and nothing else, told apart by `Host` (§5.8; `media-origin.ts`).
    * Unset or blank → uploads are served under DOMAIN.
    */
-  MEDIA_ORIGIN: z
-    .string()
-    .transform((value) => (isBlankMediaOrigin(value) ? undefined : value))
-    .optional(),
+  MEDIA_ORIGIN: z.string().optional(),
   /**
    * Former values of MEDIA_ORIGIN, separated by spaces: they keep serving
    * uploads, and nothing else. See `media-origin.ts`.
@@ -363,8 +360,9 @@ const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
       message: former.error,
     });
   }
-  if (raw.MEDIA_ORIGIN !== undefined) {
-    const { error } = parseMediaOrigin(raw.MEDIA_ORIGIN, resolveDomain(raw).domain);
+  const { domain } = resolveDomain(raw);
+  if (raw.MEDIA_ORIGIN !== undefined && !isBlankMediaOrigin(raw.MEDIA_ORIGIN, domain)) {
+    const { error } = parseMediaOrigin(raw.MEDIA_ORIGIN, domain);
     if (error !== undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MEDIA_ORIGIN"], message: error });
     }

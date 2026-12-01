@@ -61,6 +61,12 @@ function isLoopbackAddress(host: string): boolean {
 /** A dot, in any spelling IDNA maps to one, that ends the host of `host[:port]`. */
 const TRAILING_DOT = /[.\u3002\uff0e\uff61](?::\d*)?$/;
 
+/** Whether `domain`, the value of `DOMAIN`, is this machine. */
+function isLocalDomain(domain: string): boolean {
+  const host = hostOf(canonicalAuthority(domain));
+  return isLocalhostName(host) || isLoopbackAddress(host);
+}
+
 /** `a` without `:80` too: on localhost the page itself is on plain http. */
 function withoutHttpPort(a: string): string {
   return a.replace(/:80$/, "");
@@ -99,18 +105,25 @@ function caddySpelling(given: string, host: string): string | undefined {
   return agrees && labels.length === canonical.length ? spelling : undefined;
 }
 
-/** What `trim` takes for space around a value, and Caddy does not. */
+/**
+ * What `trim` takes for space around a value, and Caddy does not: a line break
+ * ends the line of its site addresses, and a byte order mark is part of one.
+ */
 const NOT_ON_A_LINE = /[\n\ufeff]/;
 
 /**
- * Whether the value of `MEDIA_ORIGIN` sets nothing. A line break is not blank:
- * the bundled Caddyfile's site line would end there.
+ * Whether the value of `MEDIA_ORIGIN` sets nothing. A line break or a byte order
+ * mark is not blank, but on this machine (see {@link parseMediaOrigin}).
  */
-export function isBlankMediaOrigin(value: string): boolean {
-  return value.trim() === "" && !NOT_ON_A_LINE.test(value);
+export function isBlankMediaOrigin(value: string, domain: string): boolean {
+  return value.trim() === "" && (isLocalDomain(domain) || !NOT_ON_A_LINE.test(value));
 }
 
-/** The `MEDIA_ORIGIN` to use and how its host was spelled, or what is wrong with it. */
+/**
+ * The `MEDIA_ORIGIN` to use, and the same origin with its host spelled as given,
+ * or what is wrong with it: an `error` names the value to write instead, or the
+ * reason when there is none.
+ */
 export type MediaOriginOutcome =
   | { readonly origin: string; readonly spelling: string; readonly error?: undefined }
   | { readonly error: string; readonly origin?: undefined; readonly spelling?: undefined };
@@ -122,27 +135,51 @@ export type MediaOriginOutcome =
  * and is on this machine exactly when `domain` is: there the scheme stays
  * `https` (§5.8: an attachment `url` MUST be), as it does for DOMAIN.
  *
- * Caddy is given the same value as a site address, and must take it for the same
- * origin: one it refuses keeps it from starting, with every site it serves.
+ * The bundled Caddy is given the same value as a site address, so it must take it
+ * for the same origin. Unless `domain` is this machine, where it is not used, boot
+ * refuses, whatever the proxy (behind nginx they would work), naming the value to
+ * write instead. What Caddy 2.10.2 does to each:
+ *
+ * - percent-encoding, port 80, a line break, a byte order mark before the value,
+ *   one IDN host in two spellings: Caddy refuses it, and starts with no site at all.
+ * - a host only mapping makes the canonical one (full-width letters, `1.2.3`, a
+ *   dotted IPv4-mapped address) and a byte order mark after the value: Caddy
+ *   starts, but takes it for another host, and would not serve this one.
+ * - port 80 with leading zeros (`:080`): Caddy starts, but serves plain http on it.
+ * - a byte order mark alone: Caddy starts, with a site of that name. Only an empty
+ *   value, or spaces, is how to set nothing.
  */
 export function parseMediaOrigin(value: string, domain: string): MediaOriginOutcome {
-  if (NOT_ON_A_LINE.test(value)) {
-    return { error: "must be on one line, without a line break or a byte order mark" };
-  }
-  const given = /^https:\/\/([^/?#@\\\s]+)$/i.exec(value.trim())?.[1];
+  const outcome = parseTrimmed(value.trim(), domain);
+  if (isLocalDomain(domain) || !NOT_ON_A_LINE.test(value)) return outcome;
+  const blank = value.trim() === "";
+  if (!blank && outcome.error !== undefined) return outcome;
+  const instead = blank ? "leave it empty" : `write ${outcome.spelling}`;
+  return {
+    error: `must be on one line, without a line break or a byte order mark: ${instead}`,
+  };
+}
+
+/** A host and port written almost as an origin: without the scheme, or with a `/`. */
+const NEARLY_ORIGIN = /^(?:(?:https?:)?\/\/)?([^/?#@\\\s]*[^/?#@\\\s:])\/*$/i;
+
+/** {@link parseMediaOrigin}, of a value without the space around it. */
+function parseTrimmed(value: string, domain: string): MediaOriginOutcome {
+  const given = /^https:\/\/([^/?#@\\\s]+)$/i.exec(value)?.[1];
   if (given === undefined) {
-    return {
-      error: "must be an https origin: https://host or https://host:port, with nothing after it",
-    };
-  }
-  // The same host to this server, but Caddy, given the same value, refuses it.
-  if (TRAILING_DOT.test(given)) {
-    return { error: `"${given}" must not end in a dot` };
+    const nearly = NEARLY_ORIGIN.exec(value)?.[1];
+    const meant =
+      nearly !== undefined && /[.:]/.test(nearly)
+        ? parseTrimmed(`https://${nearly}`, domain).spelling
+        : undefined;
+    const rule = "must be an https origin: https://host or https://host:port, with nothing after";
+    return { error: meant === undefined ? `${rule} it` : `${rule} it: write ${meant}` };
   }
   const authority = canonicalAuthority(given);
   const host = hostOf(authority);
   if (!isCanonicalAuthority(authority) || !/^(?:[a-z0-9_.-]+|\[[0-9a-f:.]+\])$/.test(host)) {
-    return { error: `"${given}" is not a host name with an optional port` };
+    const why = TRAILING_DOT.test(given) ? "must not end in a dot, and " : "";
+    return { error: `"${given}" ${why}is not a host name with an optional port` };
   }
   const own = canonicalAuthority(domain);
   if (!isCanonicalAuthority(own)) {
@@ -154,8 +191,7 @@ export function parseMediaOrigin(value: string, domain: string): MediaOriginOutc
         "must be a name, not a loopback address (health checks use those); locally, use https://media.localhost:<port>",
     };
   }
-  const ownHost = hostOf(own);
-  const ownIsLocal = isLocalhostName(ownHost) || isLoopbackAddress(ownHost);
+  const ownIsLocal = isLocalDomain(domain);
   if (isLocalhostName(host) !== ownIsLocal) {
     return {
       error: ownIsLocal
@@ -167,15 +203,30 @@ export function parseMediaOrigin(value: string, domain: string): MediaOriginOutc
   if (same) {
     return { error: `must differ from the web client's own origin (https://${own}, from DOMAIN)` };
   }
-  const spelling = caddySpelling(given.replace(/:\d*$/, ""), host);
-  if (spelling === undefined) {
-    return { error: `"${given}" must be written as the host it names: ${host}` };
+  const origin = `https://${authority}`;
+  const hostGiven = given.replace(/:\d*$/, "");
+  const hostSpelling = caddySpelling(hostGiven, host);
+  if (!ownIsLocal && authority === `${host}:80`) {
+    // Without the port, a host of its own is the same media host (`isMediaHost`).
+    const instead =
+      host === hostOf(own)
+        ? "use another port (a former value has no equivalent: on DOMAIN's own host, the port tells them apart)"
+        : `write https://${hostSpelling ?? host} (or use another port)`;
+    return {
+      error: `"${given}" has the port of plain http, where Caddy serves no https: ${instead}`,
+    };
   }
-  // Caddy refuses https on its plain http port.
-  if (authority === `${host}:80`) {
-    return { error: `"${given}" has the port of plain http: leave it out, or use another` };
+  // Caddy refuses it. As before, also where DOMAIN is this machine.
+  if (TRAILING_DOT.test(given)) {
+    return { error: `"${given}" must not end in a dot: write ${origin}` };
   }
-  return { origin: `https://${authority}`, spelling };
+  if (hostSpelling === undefined && !ownIsLocal) {
+    const why = hostGiven.includes("%") ? "Caddy refuses this" : "Caddy would not serve this";
+    return {
+      error: `"${given}" must be written as the host it names (${why} spelling): write ${origin}`,
+    };
+  }
+  return { origin, spelling: `https://${hostSpelling ?? host}${authority.slice(host.length)}` };
 }
 
 /** The `FORMER_MEDIA_ORIGINS` to use, or what is wrong with the list given. */
@@ -187,25 +238,34 @@ export type FormerMediaOriginsOutcome =
  * Validate `value`, a list of media origins separated by spaces, each like
  * `MEDIA_ORIGIN` ({@link parseMediaOrigin}). Spaces only: the bundled Caddyfile
  * takes the same value as site addresses, where a line break would end them.
- * An origin may be listed twice, or be `current` (`MEDIA_ORIGIN`) too, but only
- * spelled the same way: Caddy refuses an IDN host given in two spellings.
+ * An origin may be listed twice, or be `current` (`MEDIA_ORIGIN`) too, but, unless
+ * `domain` is this machine, only with its host spelled the same way: Caddy refuses
+ * an IDN host given in two spellings.
  */
 export function parseFormerMediaOrigins(
   value: string,
   current: string | undefined,
   domain: string,
 ): FormerMediaOriginsOutcome {
+  const given = value.split(" ").filter((part) => part !== "");
+  if (given.some((part) => /\s/.test(part))) {
+    const list = value.trim().split(/\s+/).join(" ");
+    const { error } = parseFormerMediaOrigins(list, current, domain);
+    const instead = list === "" ? "leave it empty" : `write ${list}`;
+    return { error: error ?? `must be separated by spaces, on one line: ${instead}` };
+  }
   const origins: string[] = [];
   const spellings = new Map<string, string>();
   const now = current === undefined ? undefined : parseMediaOrigin(current, domain);
   if (now?.origin !== undefined) spellings.set(now.origin, now.spelling);
-  for (const given of value.split(" ").filter((part) => part !== "")) {
-    if (/\s/.test(given)) return { error: "must be separated by spaces, on one line" };
-    const { origin, spelling, error } = parseMediaOrigin(given, domain);
-    if (error !== undefined) return { error: `"${given}" ${error}` };
+  for (const part of given) {
+    const { origin, spelling, error } = parseMediaOrigin(part, domain);
+    if (error !== undefined) return { error: `"${part}" ${error}` };
     const other = spellings.get(origin);
-    if (other !== undefined && other !== spelling) {
-      return { error: `"${given}" must be spelled like the same host elsewhere ("${other}")` };
+    if (other !== undefined && other !== spelling && !isLocalDomain(domain)) {
+      return {
+        error: `"${part}" must be spelled like the same host elsewhere (Caddy refuses two spellings): write ${other}`,
+      };
     }
     spellings.set(origin, spelling);
     origins.push(origin);

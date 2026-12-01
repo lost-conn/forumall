@@ -1,13 +1,15 @@
 /**
  * `MEDIA_ORIGIN` and `FORMER_MEDIA_ORIGINS` are also site addresses of the bundled
- * Caddyfile: a value Caddy would refuse, or take for another host than the server
- * does, is refused at boot (`src/media-origin.ts`). What each value is to Caddy
- * was found with Caddy 2.10.2 (`validate`, and requests to the running server).
+ * Caddyfile: a value Caddy would refuse, or would not serve, is refused at boot
+ * unless DOMAIN is local (`src/media-origin.ts`), with the value to write instead.
+ * What each is to Caddy was found with Caddy 2.10.2 (`adapt --validate`, and https
+ * requests to the running server).
  */
 import { describe, expect, test } from "bun:test";
 import { ZodError } from "zod";
 
 import { loadConfig } from "../src/config.ts";
+import { isMediaHost } from "../src/media-origin.ts";
 
 /** What boot says is wrong with each setting, by its name. */
 function refusals(env: Record<string, string | undefined>): Record<string, string> {
@@ -33,6 +35,22 @@ const refusedFor = (why: string | RegExp) => ({
   MEDIA_ORIGIN: expect.stringMatching(why),
   FORMER_MEDIA_ORIGINS: expect.stringMatching(why),
 });
+
+/** The value a refusal names, which must be accepted as `env` has it. */
+function instead(why: string | undefined, env: Record<string, string | undefined> = {}) {
+  const value = /: (?:write (.+?)(?: \(or use another port\))?|leave it empty)$/.exec(why ?? "");
+  expect({ why, value: value !== null }).toEqual({ why, value: true });
+  const written = value?.[1] ?? "";
+  for (const name of ["MEDIA_ORIGIN", "FORMER_MEDIA_ORIGINS"]) {
+    if (name === "MEDIA_ORIGIN" && written.includes(" ")) continue;
+    expect({ why, written, found: refusals({ ...env, [name]: written }) }).toEqual({
+      why,
+      written,
+      found: {},
+    });
+  }
+  return written;
+}
 
 test("a host written as another one, percent-encoded or mapped, is refused", () => {
   for (const [given, host] of [
@@ -61,7 +79,12 @@ test("a host written as another one, percent-encoded or mapped, is refused", () 
       given,
       found: refusedFor("must be written as the host it names"),
     });
-    for (const why of Object.values(found)) expect(why).toEndWith(`names: ${host}`);
+    const caddy = given.includes("%") ? "Caddy refuses this" : "Caddy would not serve this";
+    const port = /:8443$/.exec(given)?.[0] ?? "";
+    for (const why of Object.values(found)) {
+      expect(why).toContain(caddy);
+      expect(instead(why)).toBe(`https://${host}${port}`);
+    }
   }
 });
 
@@ -94,17 +117,27 @@ test("a host to both, the same one, is accepted", () => {
   }
 });
 
-test("the port of plain http is refused", () => {
-  for (const [origin, domain] of [
-    ["https://media.test:80", undefined],
-    ["https://media.test:080", undefined],
-    ["https://forum.test:80", undefined],
-    ["https://média.test:80", undefined],
-    ["https://[2001:db8::1]:80", undefined],
-    ["https://media.localhost:80", "localhost:80"],
+test("the port of plain http is refused, however it is written", () => {
+  for (const [origin, written] of [
+    ["https://media.test:80", "https://media.test"],
+    ["https://media.test:080", "https://media.test"],
+    ["https://media.test.:0080", "https://media.test"],
+    ["https://MÉDIA.test:80", "https://média.test"],
+    ["https://ｍedia.test:80", "https://media.test"],
+    ["https://o%6cd.test:80", "https://old.test"],
+    ["https://[2001:db8::1]:80", "https://[2001:db8::1]"],
   ] as const) {
-    const found = both(origin, domain);
+    const found = both(origin);
     expect({ origin, found }).toEqual({ origin, found: refusedFor("the port of plain http") });
+    for (const why of Object.values(found)) expect(instead(why)).toBe(written);
+  }
+  // Nothing is the same on DOMAIN's own host: without the port it is the client's.
+  for (const domain of ["forum.test", "forum.test:8443"]) {
+    for (const origin of ["https://forum.test:80", "https://forum.test:080"]) {
+      const found = both(origin, domain);
+      expect(found).toEqual(refusedFor(/port of plain http.*: use another port \(.*no equivalent/));
+      expect(found).not.toEqual(refusedFor("write"));
+    }
   }
   // The last group of an address is no port.
   for (const origin of ["https://[2001:db8::80]", "https://media.test:8080"]) {
@@ -131,6 +164,10 @@ describe("one IDN host", () => {
         former,
         found: { FORMER_MEDIA_ORIGINS: expect.stringContaining("spelled like the same host") },
       });
+      // The one to write is the other one, which the list then repeats.
+      const why = found(current, former).FORMER_MEDIA_ORIGINS;
+      expect(why).toContain("Caddy refuses two spellings");
+      expect(instead(why, { MEDIA_ORIGIN: current })).toBe(current ?? former.split(" ")[0] ?? "");
     }
   });
 
@@ -153,6 +190,110 @@ describe("one IDN host", () => {
   });
 });
 
+describe("where DOMAIN is this machine, Caddy is not used, and what it takes is not asked", () => {
+  const DOMAINS = [
+    ...[undefined, "forum.example.com", "localhost", "localhost:80", "localhost:3000"],
+    ...["a.localhost", "127.0.0.1:3000", "[::1]"],
+  ];
+
+  test("every spelling and port 80 are accepted", () => {
+    for (const DOMAIN of DOMAINS) {
+      for (const [given, origin] of [
+        ["https://media.localhost:80", "https://media.localhost:80"],
+        ["https://media.localhost:080", "https://media.localhost:80"],
+        ["https://media.localhost", "https://media.localhost"],
+        ["https://media.localhost:3000", "https://media.localhost:3000"],
+        ["https://ｍedia.localhost:3000", "https://media.localhost:3000"],
+        ["https://m%65dia.localhost", "https://media.localhost"],
+        ["https://média.localhost", "https://xn--mdia-bpa.localhost"],
+      ] as const) {
+        const config = loadConfig({ DOMAIN, MEDIA_ORIGIN: given, FORMER_MEDIA_ORIGINS: given });
+        expect({ DOMAIN, given, is: config.mediaOrigin }).toEqual({ DOMAIN, given, is: origin });
+        expect(config.formerMediaOrigins).toEqual([origin]);
+      }
+      const spellings = "https://média.localhost:80 https://xn--mdia-bpa.localhost:80";
+      expect(refusals({ DOMAIN, FORMER_MEDIA_ORIGINS: spellings })).toEqual({});
+    }
+  });
+
+  test("port 80 of the media host is the media host, as is its name alone", () => {
+    for (const DOMAIN of ["localhost", "localhost:80", "localhost:3000"]) {
+      const config = loadConfig({ DOMAIN, MEDIA_ORIGIN: "https://media.localhost:80" });
+      expect(isMediaHost(config, "media.localhost")).toBe(true);
+      expect(isMediaHost(config, "media.localhost:80")).toBe(true);
+      expect(isMediaHost(config, DOMAIN)).toBe(false);
+    }
+  });
+
+  test("a line break or a byte order mark around the value is, and alone it is blank", () => {
+    for (const DOMAIN of DOMAINS) {
+      for (const space of ["\n", "\ufeff", "\r\n"]) {
+        const around = `${space}https://media.localhost${space}`;
+        const load = (MEDIA_ORIGIN: string) => loadConfig({ DOMAIN, MEDIA_ORIGIN }).mediaOrigin;
+        expect({ DOMAIN, space, is: load(around) }).toEqual({
+          DOMAIN,
+          space,
+          is: "https://media.localhost",
+        });
+        expect({ DOMAIN, space, is: load(space) ?? "unset" }).toEqual({
+          DOMAIN,
+          space,
+          is: "unset",
+        });
+      }
+    }
+  });
+});
+
+test("every other refusal names the value too, when there is one", () => {
+  for (const [given, why, written] of [
+    ["https://media.test.", "must not end in a dot", "https://media.test"],
+    ["https://media.test.:8443", "must not end in a dot", "https://media.test:8443"],
+    ["https://média.test。", "must not end in a dot", "https://xn--mdia-bpa.test"],
+    ["https://media.test/", "must be an https origin", "https://media.test"],
+    ["http://Média.test//", "must be an https origin", "https://média.test"],
+    ["//media.test:8443", "must be an https origin", "https://media.test:8443"],
+    ["media.test", "must be an https origin", "https://media.test"],
+    ["[2001:db8:0::1]", "must be an https origin", "https://[2001:db8::1]"],
+  ] as const) {
+    for (const found of Object.values(both(given))) {
+      expect(found).toContain(why);
+      expect({ given, written: instead(found) }).toEqual({ given, written });
+    }
+  }
+  // None that would be accepted, or none that can be told: the reason alone.
+  for (const [given, why] of [
+    ["https://forum.test.", "must differ from"],
+    ["forum.test", "nothing after it"],
+    ["http://media.test:80", "nothing after it"],
+    ["https://media.test/files", "nothing after it"],
+    ["on", "nothing after it"],
+    ["https://", "nothing after it"],
+    ["https:/", "nothing after it"],
+    ["https://localhost.", "is on this machine"],
+    ["https://127.0.0.1.", "loopback address"],
+    ["https://.", "must not end in a dot, and is not a host name"],
+  ] as const) {
+    const found = both(given);
+    expect({ given, found }).toEqual({ given, found: refusedFor(why) });
+    expect(Object.values(found).join()).not.toContain("write ");
+  }
+  for (const [list, written] of [
+    ["\n", ""],
+    ["https://a.test\n", "https://a.test"],
+    ["\ufeffhttps://a.test\r\nhttps://B.test", "https://a.test https://B.test"],
+    ["https://a.test\t https://b.test", "https://a.test https://b.test"],
+  ] as const) {
+    const why = refusals({ FORMER_MEDIA_ORIGINS: list }).FORMER_MEDIA_ORIGINS;
+    expect(why).toContain("separated by spaces, on one line");
+    expect(instead(why)).toBe(written);
+  }
+  // What is wrong with the list itself comes first.
+  expect(refusals({ FORMER_MEDIA_ORIGINS: "https://a.test:80\nhttps://b.test" })).toEqual({
+    FORMER_MEDIA_ORIGINS: expect.stringContaining("write https://a.test (or"),
+  });
+});
+
 test("a line break or a byte order mark, around the value or alone, is refused", () => {
   for (const value of [
     ...["https://media.test\n", "\nhttps://media.test", "\n", " \n "],
@@ -162,7 +303,19 @@ test("a line break or a byte order mark, around the value or alone, is refused",
       value,
       found: { MEDIA_ORIGIN: expect.stringContaining("must be on one line") },
     });
+    const written = instead(refusals({ MEDIA_ORIGIN: value }).MEDIA_ORIGIN);
+    expect({ value, written }).toEqual({ value, written: value.trim() });
   }
+  // Any other thing wrong with the value comes first: the one to write has neither.
+  for (const [value, written] of [
+    ["https://ｍedia.test:8443\n", "https://media.test:8443"],
+    ["https://media.test:80\ufeff", "https://media.test"],
+  ] as const) {
+    expect(instead(refusals({ MEDIA_ORIGIN: value }).MEDIA_ORIGIN)).toBe(written);
+  }
+  expect(refusals({ MEDIA_ORIGIN: "https://MÉDIA.test:8443\n" }).MEDIA_ORIGIN).toEndWith(
+    ": write https://média.test:8443",
+  );
   // Caddy takes other white space as this server does.
   for (const value of ["\thttps://media.test\t", "https://media.test\r", " "]) {
     expect({ value, found: refusals({ MEDIA_ORIGIN: value }) }).toEqual({ value, found: {} });

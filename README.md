@@ -173,13 +173,25 @@ MEDIA_ORIGIN=https://media.forum.example.com
   With a port other than 443 in `MEDIA_ORIGIN`, publish it on the `caddy` service too.
 - The media host answers `GET /api/media/{id}` and nothing else. `DOMAIN` remains
   the provider's identity; nothing changes for other providers or for clients.
-- It must be `https://host[:port]`, not `DOMAIN` itself and not on port 80 (leave
-  that port out, locally too). Write the
-  host as it is: no percent-encoding, and an international name in Unicode or as
-  `xn--`, spelled the same way in both settings. The server refuses to start with a
-  value that the bundled Caddy would refuse or take for another host. A name outside `DOMAIN`'s
+- It must be `https://host[:port]`, not `DOMAIN` itself. A name outside `DOMAIN`'s
   own domain is safest. For local testing, with `DOMAIN` on `localhost`, use
   `https://media.localhost:<PORT>`.
+- Unless `DOMAIN` is on this machine, the server refuses to start with a value of
+  either setting that the bundled Caddy could not use, behind nginx or any other
+  proxy too. The error names the value to write instead, or says why there is none:
+  - **Caddy refuses it**, and would serve nothing at all: percent-encoding, port 80,
+    a line break around the value, a byte order mark before it, or one international
+    name written both in Unicode and as `xn--` (either is fine, the same way wherever
+    it occurs with that port).
+  - **Caddy starts, but would not serve it**: a host written in characters that have
+    to be mapped first (full-width letters, decomposed accents, `1.2.3`, a dotted
+    IPv4-mapped IPv6 address), port 80 as `:080` (plain http there), a byte order
+    mark after the value.
+  - **There is one spelling for it**: a byte order mark alone; leave the value empty.
+
+  Upgrading: the value named is the same origin, so nothing is lost, except that a
+  value on port 80 loses its port. As a former value it still covers that port, but
+  not on `DOMAIN`'s own name: that one has no equivalent.
 - If you host the web client separately (`SERVE_STATIC=false`), do not use the
   client's origin.
 - It can be set on an existing server: attachment URLs issued earlier keep working,

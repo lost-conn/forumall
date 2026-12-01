@@ -140,6 +140,21 @@ describe("a request whose Host gives no usable URL", () => {
     }
   });
 
+  test("an origin within a target is kept, whatever the target starts with", () => {
+    for (const [url, seen] of [
+      ["/x/https://y/z", "/x/https://y/z"],
+      ["/https://y/z", "/https://y/z"],
+      ["/x?u=http://y/z", "/x?u=http://y/z"],
+      ["x:https://y/z", "/x:https://y/z"],
+      ["http://a:99999/x/https://y/z", "/x/https://y/z"],
+      ["http://a:99999", "/"],
+    ] as const) {
+      const request = new Request("http://x.test");
+      Object.defineProperty(request, "url", { value: url, configurable: true });
+      expect(withParseableUrl(request).url).toBe(`http://localhost${seen}`);
+    }
+  });
+
   test("has its body", async () => {
     const body = JSON.stringify({ handle: "carol", password: "correct-horse" });
     const head = `content-type: application/json\r\ncontent-length: ${body.length}`;
@@ -186,6 +201,10 @@ describe("a request whose Host gives no usable URL", () => {
           [`${path}?limit=1`, path, "limit=1", 200],
           [`http://x.test${path}`, path, "", 200],
           [`/x/..${path}`, path, "", 200],
+          // An origin within the target is part of the path, or of the query.
+          [`/api/https://y${path.slice("/api".length)}`, path, "", 404],
+          [`${path}?next=https://y/z`, path, "next=https://y/z", 200],
+          [`${path}?next=https://y/z`, path, "next=/z", 401],
           [path, "/api/groups/other/members", "", 401],
           [path, path.slice("/api".length), "", 401],
           [path, `/x${path}`, "", 401],
