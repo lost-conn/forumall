@@ -101,6 +101,17 @@ export function mediaUrlPrefix(config: Origins): string {
 }
 
 /**
+ * Where a request for the upload `id` on another host is redirected: its URL on
+ * the media origin. On this machine that is served over plain http while its
+ * URL is `https` (see {@link parseMediaOrigin}), so there the reference leaves
+ * the scheme to the request's own (RFC 3986 §4.2).
+ */
+export function mediaRedirectTarget(mediaOrigin: string, id: string): string {
+  const { hostname, host } = new URL(mediaOrigin);
+  return `${isLocalhostName(hostname) ? `//${host}` : mediaOrigin}${MEDIA_PATH}${id}`;
+}
+
+/**
  * The prefix of `url` that marks it as the URL of an upload here: the one
  * uploads are issued under now, or DOMAIN's, under which they were issued
  * before a media origin was set. `undefined` when it has neither.

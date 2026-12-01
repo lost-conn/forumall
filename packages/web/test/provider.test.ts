@@ -63,6 +63,7 @@ describe("resolveFileUrl: where a hosted file is loaded from", () => {
       ["http://a.example", `https://media.localhost${path}`],
       ["https://localhost:3000", `https://media.localhost:3000${path}`],
       ["http://localhost:3000", path],
+      ["http://localhost:3000", `ftp://media.localhost${path}`],
       ["http://localhost:3000", "blob:https://media.localhost/x"],
     ] as const) {
       expect({ page, url: from(page, url) }).toEqual({ page, url });

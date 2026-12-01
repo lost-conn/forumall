@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { ZodError } from "zod";
 
 import { loadConfig } from "../src/config.ts";
-import { isMediaHost, mediaAuthority } from "../src/media-origin.ts";
+import { isMediaHost, mediaAuthority, mediaRedirectTarget } from "../src/media-origin.ts";
 import { mediaUrl } from "../src/provider/media.ts";
 
 const load = (MEDIA_ORIGIN: string | undefined, DOMAIN?: string, PORT?: string) =>
@@ -152,4 +152,14 @@ describe("which Host is the media host", () => {
     const both = ["forum.test", "forum.test:8443"];
     expect(hosts("https://forum.test", "forum.test:8443", both)).toEqual(["forum.test"]);
   });
+});
+
+test("a redirect names the media origin; on this machine it keeps the request's scheme", () => {
+  const to = (origin: string) => mediaRedirectTarget(origin, "att_1");
+  expect(to("https://media.test")).toBe("https://media.test/api/media/att_1");
+  expect(to("https://media.test:8443")).toBe("https://media.test:8443/api/media/att_1");
+  expect(to("https://localhost.media.test")).toBe("https://localhost.media.test/api/media/att_1");
+  for (const host of ["media.localhost:3000", "localhost:3001", "media.localhost"]) {
+    expect(to(`https://${host}`)).toBe(`//${host}/api/media/att_1`);
+  }
 });

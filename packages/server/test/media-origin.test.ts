@@ -132,6 +132,22 @@ describe("issuing", () => {
 });
 
 describe("the media host", () => {
+  test("is the Host header's, and refuses every other method on an upload's path itself", async () => {
+    const { id } = await upload();
+    const url = `http://internal.test${pathOf(id)}`;
+    expect((await b.app.request(url, { headers: { host: MEDIA } })).status).toBe(200);
+    expect((await b.app.request(url, { headers: { host: DOMAIN } })).status).toBe(307);
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      const res = await ask(MEDIA, pathOf(id), { method });
+      expect(res.status).toBe(404);
+      const { detail } = (await res.json()) as { detail?: string };
+      expect({ method, detail }).toEqual({
+        method,
+        detail: "only uploads are served on this host",
+      });
+    }
+  });
+
   test("serves an upload to an unsigned GET and HEAD, with every §5.8 header", async () => {
     for (const [bytes, name, mime, disposition] of [
       [pngHeader(8, 8), "a.png", "image/png", "inline"],

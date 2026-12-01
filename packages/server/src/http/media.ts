@@ -39,8 +39,9 @@
  */
 import { Hono } from "hono";
 
+import { mediaRedirectTarget } from "../media-origin.ts";
 import { readUploadForm, storeUpload } from "../provider/media-upload.ts";
-import { getMediaRow, hostedAttachment, mediaUrl } from "../provider/media.ts";
+import { getMediaRow, hostedAttachment } from "../provider/media.ts";
 import { parseMultipartForm } from "../provider/multipart.ts";
 import { FsStorage, type StorageBackend } from "../provider/storage.ts";
 import { ifNoneMatchMatches } from "./conditional.ts";
@@ -103,7 +104,7 @@ export function createMediaRouter(opts: MediaRouterOptions = {}): Hono<AppBindin
     if (!row) throw AppError.notFound({ detail: "no such media" });
 
     if (config.mediaOrigin !== undefined && !onMediaHost(c)) {
-      const headers = mediaRedirectHeaders(row, mediaUrl(config, id));
+      const headers = mediaRedirectHeaders(row, mediaRedirectTarget(config.mediaOrigin, id));
       return new Response(null, { status: 307, headers });
     }
 
