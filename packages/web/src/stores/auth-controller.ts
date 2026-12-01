@@ -39,6 +39,7 @@ import { clearNotifyFx, installNotifyFx } from "./notify-fx.ts";
 import { installPresenceListener, resetPresenceSubscriptions } from "./presence-controller.ts";
 import { clearPresence } from "./presence.ts";
 import { clearProfiles } from "./profiles.ts";
+import { startPush, stopPush } from "./push-controller.ts";
 import { clearReadMarkers, hydrateReadMarkers, installReadMarkerListener } from "./read-markers.ts";
 import {
   clearSession,
@@ -113,6 +114,8 @@ async function adopt(result: AuthResult, store: KeyStore): Promise<void> {
   void ws.connect().catch(() => undefined);
 
   setSessionAuth({ client: result.client, stored: session, ws });
+  // Re-subscribe to Web Push if this account has it on here (§10.3).
+  startPush(result.client, session, ws);
   // Seed the unread summary now that the signing client is adopted (the WS
   // connect re-hydrates too, but this covers the pre-connect window).
   void hydrateReadMarkers();
@@ -167,6 +170,8 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   const client = sessionClient();
   const stored: StoredSession | null = storedSession();
   let revoked = false;
+  // Not awaited: an unreachable push service must not hold up the logout.
+  void stopPush();
   if (client && stored) {
     revoked = await authLogout(client, stored, { keyStore: store });
   }

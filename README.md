@@ -221,6 +221,14 @@ logs `applied migrations: …`) and continues. Take a backup first if you want a
 safety net; a backup from an older version restores cleanly onto a newer image
 because migrations run on the restored DB.
 
+**Upgrading past migration 0052 (Web Push):** it deletes every stored push
+subscription, because older versions did not record which device key each belongs
+to. Your users get no push notifications until their browser registers again:
+each has to open the web client once. It asks whether to turn push back on
+(a banner, or Settings → Notifications), since older versions did not record which
+account of a browser had turned it on either. From then on the client registers
+again by itself, after any login or upgrade.
+
 ---
 
 ## Federation prerequisites

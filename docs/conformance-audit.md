@@ -281,9 +281,9 @@ items shift later lines. L9, L11 and L13 were audited above under the same numbe
 | 63 (P MUST) | Web Push not offered → `404` on the three `/api/push` routes | met | Fixed in U26a: `ENABLE_WEB_PUSH=false` answers `404` before anything is read or verified (`push-not-offered.test.ts`). | U26a |
 | 64 (P MUST) | Guest rules only for the provider's own accounts | tests only | Met: guests are looked up by local handle only (`http/guest-binding.ts`). Asserted only for the binding backfill (`guest-rejoin.test.ts`); no test of a remote guest's joins, group creation, or claimed or merged actor. | U24 |
 | 80 (P MAY) | Push subscriptions: denied host, converted endpoint, takeover `409`, device key, bound, revoke, claim and merge | met | Fixed in U26a (`push-subscriptions.test.ts`); existing subscriptions, which recorded no key, are deleted by migration 0052. No bound (a MAY). | U26a |
-| 81 (P MAY) | Push sends: re-check before every attempt, payload built after it | met | Fixed in U26a: every condition checked at the start of the one attempt and right before the request (`push-recheck.test.ts`). | U26a |
-| 82 (P MAY) | Push payloads: full actor for a remote author, 120 code points, HTML preview (SHOULD) | met | Fixed in U26a (`push-body.test.ts`, `push-preview.test.ts`); the 120-code-point limit in forumall#66. | U29 (forumall#66), U26a |
-| 117 (C SHOULD) | Re-subscribe at start, and before revoking the old key | missing | `enablePush` (`lib/push.ts`) runs only when the user enables push; the client never rotates keys. | U33 |
+| 81 (P MAY) | Push sends: re-check before every attempt, payload built after it | met | Fixed in U26a: every condition checked before the host is resolved and right before the request; the payload is built in between, and again if the message or the keys change meanwhile (`push-recheck.test.ts`). | U26a |
+| 82 (P MAY) | Push payloads: full actor for a remote author, 120 code points, HTML preview (SHOULD) | met | Fixed in U26a (`push-body.test.ts`, `push-preview.test.ts`, `html-text.test.ts`); the 120-code-point limit in forumall#66. | U29 (forumall#66), U26a |
+| 117 (C SHOULD) | Re-subscribe at start, and before revoking the old key | partial | Start part met: `stores/push-controller.ts` re-subscribes at start, login and reconnect (`push-controller.test.ts`, `e2e/tests/push.spec.ts`). Left: the order when rotating, once the client rotates keys. | U33 |
 
 L9 and L13 were `covered` before; they are now `partial`. New units: U26 (replay
 store capacity and the handshake; the rest of Web Push on the server), U29
@@ -372,7 +372,7 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U26a | Web Push on the server: subscription device key (revoke, claim, merge), takeover `409`, registration time, converted endpoints in `unsubscribe`, re-check before every send, full actor in `title`, HTML preview, `404` when not offered; tests. Done. | 63, 80–82 (at `0cc8314`) |
 | U29 | Push payload `body` at most 120 Unicode code points (forumall#66). | 82 (at `0cc8314`) |
 | U32 | Optional bodies (ofscp#50): only a zero-length body is absent, so whitespace is `400` on the reaction `PUT`s and notification `seen`/`read`; tests for it on those routes and both joins, for a non-JSON join to an unreadable group, a guest's join to a missing group (`404`), invite creation bodies, an exhausted invite listed, and the remote-actor `403` before a mark's `400`. | 22, 23, 26, 80 (at `4fed36e`) |
-| U33 | Client re-subscribes to Web Push at start (key rotation when the client has one). | 117 (at `0cc8314`) |
+| U33 | Client re-subscribes to Web Push at start: done. Left: when the client gains key rotation, re-subscribe with the new key before revoking the old one. | 117 (at `0cc8314`) |
 | U34 | Merged guest owners (ofscp#52): a target who is already a member gets role `owner`, keeping `joinedAt` and `displayNameOverride`, with `member.updated` for that member only and the owner listed as `owner`; tests for a member and a non-member target and for a claim by an owner. | 20, 21, 79 (at `c86c75d`) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and

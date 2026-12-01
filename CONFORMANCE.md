@@ -56,8 +56,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 | Provider SHOULD | 4 | 1 | 1 | 2 |
 | Provider MAY (optional) | 13 | 8 | 5 | 0 |
 | Client MUST | 14 | 10 | 4 | 0 |
-| Client SHOULD | 9 | 3 | 2 | 4 |
-| **Total** | 102 | 64 | 31 | 7 |
+| Client SHOULD | 9 | 3 | 3 | 3 |
+| **Total** | 102 | 64 | 32 | 6 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -280,9 +280,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Context: A non-canonical endpoint host is rejected rather than converted at subscribe (§2.2 allows either). There is no per-user bound (a MAY), so nothing is evicted. Migration `0052_push_subscriptions_device_key` deletes the subscriptions registered before device keys were recorded; a row without a key cannot be stored since. Sends to a revoked key are stopped in `push-recheck.test.ts`.
 6. **covered**: For Web Push sends: before every send attempt, retries included, re-check the federation policy, that the user has no live WebSocket connection, that the subscription exists and still belongs to the user, that its device key is not revoked, that the account is active (a guest past its `expiresAt` is not), that the message (or DM copy) exists and is not deleted and, for channel activity, that the channel is still readable and the mode still allows it, and otherwise send nothing; build the payload after the re-check, encrypted to the subscription's current keys (§10.3)
     - Tests: `packages/server/test/push-recheck.test.ts`, `packages/server/test/push-delivery-egress.test.ts`
-    - Context: Each subscription gets one attempt: there is no queue and no retry. Every condition is checked at the start of the attempt and again after the push host is resolved, right before the request; `push-recheck.test.ts` breaks each at both points.
+    - Context: Each subscription gets one attempt: there is no queue and no retry. Every condition is checked at the start of the attempt and again after the push host is resolved, right before the request; the payload is built in between, and made anew if the message or the keys change meanwhile. `push-recheck.test.ts` breaks each condition at both points.
 7. **covered**: For Web Push payloads: show a remote author as the full actor in `title`; limit `body` to 120 Unicode code points; preview `text/html` with its markup removed (SHOULD) (§10.3)
-    - Tests: `packages/server/test/push-body.test.ts`, `packages/server/test/push-preview.test.ts`, `packages/shared/test/push-preview.test.ts`, `packages/shared/test/push.test.ts`, `packages/shared/test/schemas.test.ts`
+    - Tests: `packages/server/test/push-body.test.ts`, `packages/server/test/push-preview.test.ts`, `packages/server/test/html-text.test.ts`, `packages/shared/test/push-preview.test.ts`, `packages/shared/test/push.test.ts`, `packages/shared/test/schemas.test.ts`
     - Context: `push-body.test.ts` decrypts the push a real request makes for a mention, reply, message and DM: at most 120 code points, the ellipsis included, an astral character never split. A remote author's push is made by the sender directly. Markdown is previewed as written (§10.3 leaves it to the provider).
 8. **covered**: Embed DM reactions inline in DM history (§7.4)
     - Tests: `packages/server/test/dm-reactions.test.ts`
@@ -368,8 +368,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Note: Not implemented: the web client never calls the home membership-pointer API and has no remote-group join UI.
 8. **missing**: Refresh an expired or failing attachment `url` by re-reading its message (§5.8)
     - Note: Not implemented: no `expiresAt` handling and no refetch of the message on an attachment load error.
-9. **missing**: Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)
-    - Note: Not implemented (unit U33): `enablePush` (`packages/web/src/lib/push.ts`) runs only when the user enables push, so nothing re-subscribes at start. The client never rotates its device key.
+9. **partial**: Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)
+    - Tests: `packages/web/test/push-controller.test.ts`, `e2e/tests/push.spec.ts`
+    - Note: Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The client never rotates its device key, so the order when rotating has nothing to apply to yet (unit U33).
 
 ## Beyond §12: WebSocket limits
 

@@ -106,7 +106,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "Each subscription gets one attempt: there is no queue and no retry. Every condition is checked at the start of the attempt and again after the push host is resolved, right before the request; `push-recheck.test.ts` breaks each at both points.",
+      "Each subscription gets one attempt: there is no queue and no retry. Every condition is checked at the start of the attempt and again after the push host is resolved, right before the request; the payload is built in between, and made anew if the message or the keys change meanwhile. `push-recheck.test.ts` breaks each condition at both points.",
   },
   {
     item: "For Web Push payloads: show a remote author as the full actor in `title`; limit `body` to 120 Unicode code points; preview `text/html` with its markup removed (SHOULD) (§10.3)",
@@ -114,6 +114,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/push-body.test.ts",
       "packages/server/test/push-preview.test.ts",
+      "packages/server/test/html-text.test.ts",
       "packages/shared/test/push-preview.test.ts",
       "packages/shared/test/push.test.ts",
       "packages/shared/test/schemas.test.ts",
