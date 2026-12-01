@@ -88,9 +88,13 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
   {
     item: "Answer `400` `bad_request` to a request (signed or not) whose query gives more than once a parameter this specification defines for the endpoint, names compared after form-urlencoded decoding, after authentication and after any answer as for a nonexistent resource (§7.4, §11.3); ignore an unknown parameter, repeated or not; give a repeatable provider-defined parameter no meaning that depends on the order of its occurrences (§2.5)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "Behaviour gap (ofscp#59, Q99, unit U51): no endpoint refuses a repeated parameter. Handlers read the first occurrence (Hono's `c.req.query`, which decodes names, so `limit=5&%6Cimit=9` is served with `limit` 5), and since §4.4.2 item 4 sorts the pairs, a signature stays valid when the copies are reordered. Met: unknown parameters are ignored, repeated or not, and Forumall defines no repeatable parameter of its own. No test asserts any of it.",
+    covers: [
+      "packages/server/test/repeated-query-params.test.ts",
+      "packages/server/test/query-params.test.ts",
+    ],
+    status: "covered",
+    context:
+      "Every route reads its query through `readQuery` (`packages/server/src/http/query-params.ts`), naming the parameters it defines where it reads them: the URL's own `searchParams` (names and values form-urlencoded-decoded once, `+` a space, a name without `=` counted), and `400` `bad_request` naming each one given more than once; the rest are not read. A source scan fails on any other way to read a request's query (`query-params.test.ts`). `repeated-query-params.test.ts` sends every route that reads one (the §7.2 listings, the DM reply listing's `provider`, the notifications feed's `type`, `limit` and `cursor`, the notification-setting delete's `scopeType` and `scopeId`) each parameter twice, with one value, with a percent-encoded name and without `=`, unsigned on the anonymous-reader routes and signed (both orders under one signature); unknown ones, another case and a parameter only other endpoints define are served; the `401`, a missing group's `404` and the `404`s of an unreadable channel (§11.3) and of a non-participant's conversation (§7.4) come first. The WebSocket upgrade defines none, so repeated ones are ignored. Every paginated listing defines all three §7.2 paging parameters, since §7.2 applies them unless an endpoint says otherwise, so a repeated `direction` is refused also by listings with a single order (members, reactions, discovery, the conversation list); the notifications feed names its own (§10.1), with no `direction`. Forumall defines no parameter of its own.",
   },
   {
     item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; under the `request` policy, check a JSON `join` body against `join-create-request.json` (absent and `{}` valid; a `null` `message` invalid) and answer a mismatch, or a `message` over any provider maximum, with `400` `bad_request`, and ignore a JSON body on any other join; answer a join to a missing group with `404`, whether or not the body is JSON, and a non-JSON `join` body with `400` on every join to a group that exists, readable by the caller or not; refuse a guest's join with `403` (§4.8) before the schema and length checks, but after the missing-group `404`, the non-JSON `400` and the already-a-member `200`; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
@@ -314,6 +318,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [
       "packages/server/test/reactions.test.ts",
+      "packages/server/test/reaction-dot-keys-rest.test.ts",
       "packages/server/test/reaction-put-body.test.ts",
       "packages/server/test/ws-correlation.test.ts",
       "packages/server/test/message-tombstone-rules.test.ts",
@@ -321,7 +326,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "An add to a tombstone is `404` (its body judged after) and a remove on one proceeds; a repeated add returns the existing `Reaction` (`200` over REST) and over WebSocket answers the requesting connection alone; a remove that removes nothing is `204` / requester-only (`message-tombstone-rules.test.ts`, `reactions.test.ts`). A `reaction.add` whose `key` is `.` or `..` fails its schema (`WsReactionAddSchema`, `packages/shared/src/schemas/ws-commands.ts`), so it is `bad_request` after authentication and before the channel or message is looked up (the early check §7.1 allows), also when the actor holds that reaction; one already stored is listed unchanged and removed with `reaction.remove` (`reactions.test.ts`). Over REST no request names such a key: Bun resolves a `.` or `..` segment, `%2e` included, before routing, so the request names another path, and a `DELETE` of the message's path with a trailing slash does not reach the message delete.",
+      "An add to a tombstone is `404` (its body judged after) and a remove on one proceeds; a repeated add returns the existing `Reaction` (`200` over REST) and over WebSocket answers the requesting connection alone; a remove that removes nothing is `204` / requester-only (`message-tombstone-rules.test.ts`, `reactions.test.ts`). A `reaction.add` whose `key` is `.` or `..` fails its schema (`WsReactionAddSchema`, `packages/shared/src/schemas/ws-commands.ts`), so it is `bad_request` after authentication and before the channel or message is looked up (the early check §7.1 allows), also when the actor holds that reaction; one already stored is listed unchanged and removed with `reaction.remove` (`reactions.test.ts`). Over REST no request names such a key: Bun resolves a `.` or `..` segment, `%2e` included, before routing, so the request names another path (`…/reactions/` or the message's path with a trailing slash), which no route serves: every spelling of either, on the group, DM and DM federation routes, with `PUT` and `DELETE`, signed over the target as sent or over its parsed form, is answered as an unrouted path, and stores or deletes nothing (`reaction-dot-keys-rest.test.ts`, on raw sockets).",
   },
   {
     item: "Send the connection that issued a successful timeline or reaction command exactly one copy of the resulting event, with `correlationId`, whether or not it is subscribed to the channel (§7.1)",
