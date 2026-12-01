@@ -30,10 +30,16 @@
  *   the confirmed version (the provider applies it over that one), so after a
  *   reload the earlier edit's server copy cannot replace it, while the later
  *   edit's own copy, or any newer one, still does.
+ * - A chain is one account's: another account of the same page, the message's
+ *   other participant say, neither waits for it nor settles to its versions. A
+ *   mutation settling after its sign-in ended installs nothing in the thread,
+ *   which is the next sign-in's by then, only in its own account's sent store.
  */
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { type LocalVersion, localVersionOf } from "../../lib/merge-message.ts";
 import { type DmVersion, dmVersionOf, settleDmMessage } from "../../stores/dms.ts";
+import { session } from "../../stores/session.ts";
+import { holdSignIn } from "../../stores/sign-in-hold.ts";
 
 /** The fields `editDm` / `deleteDm` read off the current message. */
 export interface DmMessageLike extends DmVersion {
@@ -78,9 +84,9 @@ interface Chain {
 
 const chains = new Map<string, Chain>();
 
-/** The {@link chains} key of a message. */
+/** The {@link chains} key of a message, for the signed-in account. */
 function chainKey(dmId: string, messageId: string): string {
-  return `${dmId}\u0000${messageId}`;
+  return `${session.actor ?? ""}\u0000${dmId}\u0000${messageId}`;
 }
 
 /** Whether a mutation of the message is begun and not yet settled. */
@@ -100,6 +106,7 @@ export function beginDmMutation(args: {
   const { dmId, sentStore } = args;
   const { id, author, createdAt, clientMessageId } = args.message;
   const key = chainKey(dmId, id);
+  const signIn = holdSignIn();
   let chain = chains.get(key);
   if (chain === undefined) {
     // Detached now: `message` may be the thread's stored object, which the
@@ -144,7 +151,8 @@ export function beginDmMutation(args: {
         return;
       }
       chains.delete(key);
-      const installed = settleDmMessage(dmId, id, own.settled) ?? own.settled;
+      const installed =
+        (signIn.ownsStores() ? settleDmMessage(dmId, id, own.settled) : null) ?? own.settled;
       sentStore.restore(dmId, {
         id,
         author,

@@ -27,6 +27,7 @@ import type { KeyStore } from "../lib/key-store.ts";
 import { keyStore as defaultKeyStore } from "../lib/key-store.ts";
 import { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { baseUrlForHost } from "../lib/provider.ts";
+import { clearChat } from "./chat.ts";
 import { clearDms, installDmConversationSync } from "./dms.ts";
 import { clearFeed } from "./feed.ts";
 import { installGroupListSync } from "./group-list.ts";
@@ -190,6 +191,8 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   // Tear down the live WS + reactive state. The local DM sent-store (localStorage)
   // is intentionally preserved so re-login restores the sender's own history.
   clearDms();
+  // A failed post kept here would offer the next account to retry it.
+  clearChat();
   clearFeed();
   resetFollowCache();
   clearPresence();

@@ -95,6 +95,8 @@ async function loadConversations(me: string, sentStore: DmSentStore): Promise<vo
   if (!client) return;
   // Server side: conversations reconstructed from the caller's inbox.
   const server = await fetchDmConversations(client).catch(() => []);
+  // Another account's by now: this list is not theirs.
+  if (sessionClient() !== client) return;
   for (const conv of server) {
     const counterparty = conv.participants.find((p) => p !== me) ?? conv.participants[0] ?? "";
     upsertConversation({
