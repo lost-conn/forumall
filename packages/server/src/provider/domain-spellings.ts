@@ -74,7 +74,7 @@ function storedActors(sqlite: Database, domain: string): string[] {
       table,
       column,
       sql: `SELECT e.value FROM ${table} AS t, json_each(${json(`t.${column}`)}) AS e
-        WHERE e.type = 'text' AND ${outside("e.value")}`,
+        WHERE ${outside("e.value")}`,
     })),
     ...MESSAGE_COLUMNS.flatMap(([table, column]) => [
       {
@@ -87,15 +87,18 @@ function storedActors(sqlite: Database, domain: string): string[] {
         table,
         column,
         sql: `SELECT e.value FROM ${table} AS t, json_each(${json(`t.${column}`)}, '$.mentions') AS e
-          WHERE e.type = 'text' AND ${outside("e.value")}`,
+          WHERE ${outside("e.value")}`,
       },
     ]),
   ].filter(({ table, column }) => hasColumn(sqlite, table, column));
-  return sqlite
-    .query<{ v: string }, [string]>(parts.map(({ sql }) => sql).join(" UNION "))
-    .all(`@${domain}`)
-    .map(({ v }) => v)
-    .filter((v) => typeof v === "string");
+  return (
+    sqlite
+      .query<{ v: string }, [string]>(parts.map(({ sql }) => sql).join(" UNION "))
+      .all(`@${domain}`)
+      .map(({ v }) => v)
+      // A list or a stored message may hold anything: only text is an actor.
+      .filter((v) => typeof v === "string")
+  );
 }
 
 /**

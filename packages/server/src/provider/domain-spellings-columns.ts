@@ -71,24 +71,11 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
     column: "user",
     unique: { partition: ["owner"], order: "t.state = 'accepted' DESC, t.created_at" },
   },
-  // Their keys include `dm_id`, which can move too: `domain-spellings-dms.ts` makes
-  // them unique first, and these statements find nothing left to resolve.
-  {
-    table: "dm_messages",
-    column: "author",
-    unique: {
-      partition: ["owner", "dm_id", "client_message_id"],
-      where: "t.client_message_id IS NOT NULL",
-      order: "t.seq",
-      clear: "client_message_id",
-    },
-  },
+  // Their keys include `dm_id`, which can move too: `domain-spellings-dms.ts`
+  // resolves their clashes (an idempotency key, a reaction) as it moves them.
+  { table: "dm_messages", column: "author" },
   { table: "dm_conversations", column: "counterparty" },
-  {
-    table: "dm_reactions",
-    column: "author",
-    unique: { partition: ["dm_id", "message_id", "key"], order: "t.created_at" },
-  },
+  { table: "dm_reactions", column: "author" },
 ];
 
 /** Every column that holds a JSON array of actors. */
@@ -166,7 +153,7 @@ function respellList(list: unknown, by: ReadonlyMap<string, string>): unknown[] 
 
 /** A stored `Message` with its author and mentions respelled; `null` when unchanged. */
 function respellMessage(message: unknown, by: ReadonlyMap<string, string>): object | null {
-  if (typeof message !== "object" || message === null || Array.isArray(message)) return null;
+  if (typeof message !== "object" || message === null) return null;
   const record = message as Record<string, unknown>;
   const author = typeof record.author === "string" ? by.get(record.author) : undefined;
   const mentions = respellList(record.mentions, by);

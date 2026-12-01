@@ -177,3 +177,12 @@ test("an inbox thread whose authors would move it to different ids is left, and 
     `the direct messages of alice under ${old}`,
   );
 });
+
+test("a step that throws reports a failure; an 0036 applied already is not deferred", () => {
+  const broken = freshDb();
+  broken.sqlite.exec("DROP TABLE dm_conversations");
+  insertRow(broken, "messages", { ...ROWS.messages, author: "alice@Forum.TEST" });
+  expect(respellStoredDomain(broken.sqlite, D)).toBe(false);
+  current = freshDb();
+  expect(boot(current, D, true)).toEqual([]);
+});

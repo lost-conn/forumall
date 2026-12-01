@@ -93,9 +93,10 @@ function findMoves(sqlite: Database, domain: string, hosts: readonly string[], l
   const kept: string[] = [];
   for (const [key, targets] of to) {
     const [owner, from] = JSON.parse(key) as [string, string];
-    const [target, ...others] = [...targets].filter((t): t is string => t !== null);
+    // Every target found is one: an id is made from one pair of participants.
+    const [target] = [...targets].filter((t): t is string => t !== null);
     if (target === undefined) continue;
-    if (others.length > 0 || targets.has(null)) {
+    if (targets.has(null)) {
       kept.push(
         `the direct messages of ${loggable(owner)} under ${loggable(from)}: authors of different conversations`,
       );
@@ -135,12 +136,13 @@ function moveMessages(sqlite: Database): void {
 
 /**
  * A reaction moves with its message; one on a message not stored here, with its
- * conversation when every inbox moves it to the same id.
+ * conversation. Every inbox that moves an id moves it to the same one: an id is
+ * made from one pair of participants, and it moves to their canonical spellings'.
  */
 function moveReactions(sqlite: Database): void {
   const target = `coalesce(
     (SELECT dm_id FROM dm_messages WHERE id = r.message_id),
-    (SELECT min(to_id) FROM ${MOVES} WHERE from_id = r.dm_id HAVING count(DISTINCT to_id) = 1),
+    (SELECT to_id FROM ${MOVES} WHERE from_id = r.dm_id LIMIT 1),
     r.dm_id)`;
   const affected = `(r.dm_id IN (SELECT from_id FROM ${MOVES}) OR r.dm_id IN (SELECT to_id FROM ${MOVES}) OR ${involved("r.author")})`;
   sqlite.exec(`CREATE TEMP TABLE domain_dm_reactions AS
