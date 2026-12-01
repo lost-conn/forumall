@@ -16,6 +16,7 @@ import { assertCanonicalActorField, assertCanonicalAuthorityField } from "./cano
 import { publishDmConversation, wireConversation } from "./dm-events.ts";
 import { requireParam } from "./dm-request.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import { pageQuery } from "./page-query.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -59,9 +60,7 @@ export function createMeDmsRouter() {
     if (!actor) throw AppError.unauthorized();
     const dmId = requireParam(c, "dmId");
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = DmConversationPointerRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({

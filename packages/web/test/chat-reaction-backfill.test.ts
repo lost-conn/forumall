@@ -17,7 +17,7 @@ import {
 } from "../src/components/chat/reaction-backfill.ts";
 import type { OfscpClient } from "../src/lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
-import { clearChat, messagesFor, reactionsFor } from "../src/stores/chat.ts";
+import { clearChat, messagesFor, olderCursorFor, reactionsFor } from "../src/stores/chat.ts";
 
 const G = "g1";
 const CH = "ch1";
@@ -259,6 +259,32 @@ describe("closing the channel cancels its backfill", () => {
     await settle();
     expect(keysFor("m1")).toEqual([]);
     expect(keysFor("m2")).toEqual([]);
+  });
+
+  test("loadOlder makes every change to the store inside `applying`", async () => {
+    const { client } = fakeClient({
+      [`${BASE}?limit=50&direction=backward`]: page([message("m3")], "c_old"),
+      [`${BASE}/m3/reactions`]: { items: [] },
+      [`${BASE}?cursor=c_old&limit=50&direction=backward`]: page([message("m2"), message("m1")]),
+      [`${BASE}/m1/reactions`]: { items: [reaction("m1", "+1")] },
+      [`${BASE}/m2/reactions`]: { items: [] },
+    });
+    const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
+    const seen = () => [messagesFor(CH).map((m) => m.id), olderCursorFor(CH), keysFor("m1")];
+    const steps: ReturnType<typeof seen>[] = [];
+    await handle.loadOlder((apply) => {
+      const before = seen();
+      apply();
+      steps.push(before, seen());
+    });
+    expect(steps).toEqual([
+      [["m3"], "c_old", []],
+      [["m1", "m2", "m3"], null, []],
+      [["m1", "m2", "m3"], null, []],
+      [["m1", "m2", "m3"], null, ["+1:bob@h"]],
+    ]);
+    expect(steps.at(-1)).toEqual(seen());
+    handle.close();
   });
 
   test("close() during loadOlder aborts its in-flight listings and writes none", async () => {

@@ -53,7 +53,6 @@ const DOMAIN = "providera.test";
 const RECEIVER_DOMAIN = "receiver.test";
 
 const FAST_TIMINGS = {
-  authTimeoutMs: 1000,
   challengeTtlMs: 10_000,
   pingIntervalMs: 5_000,
   idleTimeoutMs: 100_000,

@@ -20,6 +20,7 @@ import {
   createSignal,
   onCleanup,
 } from "solid-js";
+import { dmPath } from "../../lib/app-paths.ts";
 import { clientForHost, domainOf, isLocalActor } from "../../lib/federation.ts";
 import { keyStore } from "../../lib/key-store.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
@@ -154,7 +155,7 @@ export const UserProfileCard: Component = () => {
     const dmId = deriveDmId(me, a);
     upsertConversation({ dmId, counterparty: a });
     closeUserProfile();
-    navigate(`/dms/${dmId}`);
+    navigate(dmPath(dmId));
   };
 
   const fullActor = () => actor() ?? "";

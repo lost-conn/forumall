@@ -10,6 +10,7 @@ import { applyDmDelete, applyDmEdit } from "./dm-events.ts";
 import { forwardDmDelete, forwardDmEdit, relayPeerResponse } from "./dm-forwarding.ts";
 import { counterpartyOf, domainOf, requireParam, resolveLocalDmOwner } from "./dm-request.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBodyOrUndefined } from "./json-body.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -65,7 +66,7 @@ export function registerDmEditRoutes(router: Hono<AppBindings>): void {
     // The `MessageUpdate` body is checked only once the message is found (else
     // 404) and the caller is its author within the edit window (else 403): by
     // `applyDmEdit` for (a)/(b), by the peer for (c), which gets it in full.
-    const body: unknown = await c.req.json().catch(() => undefined);
+    const body: unknown = await readJsonBodyOrUndefined(c);
 
     // (a) The target lives in the caller's own LOCAL inbox.
     const me = actor.localHandle;

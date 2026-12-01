@@ -41,6 +41,7 @@ import type { AppBindings } from "./http/types.ts";
 import { createUserKeysRouter } from "./http/user-keys.ts";
 import { type WsTimings, createWsHandlers } from "./http/ws.ts";
 import { WS_CLOSE_GOING_AWAY } from "./http/ws/connection.ts";
+import type { WsTimers } from "./http/ws/timers.ts";
 import { channelDeliveryGate } from "./provider/access-revocation.ts";
 import { RemoteDiscoveryCache } from "./provider/federation/discovery-cache.ts";
 import {
@@ -63,6 +64,8 @@ export interface AppDeps {
   readonly presenceRegistry?: PresenceRegistry;
   /** Heartbeat / handshake timings (§7.1); tests pass short values. */
   readonly wsTimings?: Partial<WsTimings>;
+  /** The timers the WebSocket layer runs on; tests inject a clock they move. */
+  readonly wsTimers?: WsTimers;
   /**
    * Override the WS challenge-nonce generator (test-only; see
    * {@link WsHandlerDeps.mintChallengeNonce}) — lets a test force a nonce
@@ -243,6 +246,7 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
     // replayed into a WS handshake and vice versa.
     nonceStore,
     ...(deps.wsTimings !== undefined ? { timings: deps.wsTimings } : {}),
+    ...(deps.wsTimers !== undefined ? { timers: deps.wsTimers } : {}),
     ...(deps.mintChallengeNonce !== undefined
       ? { mintChallengeNonce: deps.mintChallengeNonce }
       : {}),

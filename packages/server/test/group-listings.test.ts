@@ -298,6 +298,29 @@ describe("GET /invites is a §7.2 page (§5.6)", () => {
     ]);
   });
 
+  test("lists an exhausted invite, in place, until it is revoked", async () => {
+    const { app, db, owner, group } = await inviteGroup("inv-exhausted");
+    const { id, token } = await createInviteToken(app, owner, group.id, { maxUses: 1 });
+    seedInvite(db, group.id, "inv_older", 0, owner.actor);
+    const redeem = async (handle: string) => {
+      const user = await registerUserWithKey(app, handle);
+      return signedRequest(app, user, "POST", `/api/invites/${token}/redeem`);
+    };
+    expect((await redeem("first")).status).toBe(200);
+    expect((await redeem("second")).status).toBe(409);
+
+    const fetch = (q: string) => getInvites(app, owner, group.id, q);
+    const { items } = await fetch("");
+    expect(items.map((i) => i.id)).toEqual([id, "inv_older"]);
+    expect(items[0]).toMatchObject({ maxUses: 1, uses: 1 });
+    expect(await walk(fetch, "limit=1")).toEqual([id, "inv_older"]);
+    expect(await walk(fetch, "limit=1&direction=forward")).toEqual(["inv_older", id]);
+
+    const path = `/api/groups/${group.id}/invites/${id}`;
+    expect((await signedRequest(app, owner, "DELETE", path)).status).toBe(204);
+    expect(await walk(fetch, "limit=1")).toEqual(["inv_older"]);
+  });
+
   test("revoking the invite at the cursor neither skips nor repeats", async () => {
     const { app, db, owner, group } = await inviteGroup("inv-cursor-revoke");
     for (const [id, at] of [

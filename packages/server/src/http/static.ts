@@ -31,10 +31,18 @@ function isInviteLinkPage(pathname: string): boolean {
   return pathname === "/register" || pathname === "/register/" || pathname.startsWith("/invite/");
 }
 
-/** Resolve a URL pathname to a safe absolute path inside `webDir`. */
-function resolveSafe(webDir: string, pathname: string): string {
+/**
+ * Resolve a URL pathname to a safe absolute path inside `webDir`, or `null` when
+ * its escapes are malformed (it names no file).
+ */
+function resolveSafe(webDir: string, pathname: string): string | null {
   // Strip query/hash already handled by URL; normalize collapses `..`.
-  const decoded = decodeURIComponent(pathname);
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
   const rel = normalize(decoded)
     .replace(/^(\.\.(\/|\\|$))+/, "")
     .replace(/^[/\\]+/, "");
@@ -52,8 +60,9 @@ export function createStaticHandler(webDir: string) {
 
     // Try the concrete asset first (only for non-root, file-looking paths).
     if (pathname !== "/" && pathname.length > 1) {
-      const candidate = Bun.file(resolveSafe(webDir, pathname));
-      if (await candidate.exists()) {
+      const file = resolveSafe(webDir, pathname);
+      const candidate = file === null ? null : Bun.file(file);
+      if (candidate && (await candidate.exists())) {
         return new Response(candidate);
       }
     }
