@@ -234,6 +234,29 @@ describe("settle", () => {
     expect(rolesOf(b.db)).toEqual({ [DAN]: "owner", [BOB]: "admin", [former]: "admin" });
   });
 
+  test("a guest by the list is not said to be possibly none, when the DOMAIN is not shown", () => {
+    const why = `no stored guest is shown to have been created under ${DOMAIN}`;
+    const b = setup("pending-guest", ALICE, [
+      [DAN, "member"],
+      [GUEST, "owner"],
+    ]);
+    addGuest(b.db, "guest_a", "elsewhere");
+    expect(list(b)).toContain(`  members with role owner: ${GUEST} (guest)`);
+    expect(settle(b, DAN).lines.slice(2)).toEqual([
+      `g: ${GUEST} keeps role owner for now: it is a guest account by this provider's present authority, but the data does not confirm that authority (${why}). Each boot tries again; the owner can remove it or change its role`,
+    ]);
+    expect(rolesOf(b.db)).toEqual({ [DAN]: "owner", [GUEST]: "owner" });
+  });
+
+  test("what it replaces is escaped", () => {
+    const b = setup("escaped", "Ev\x1b[31m\nil", [[DAN, "r\x1b]0;x\x07\u202e"]]);
+    expect(list(b)).toContain("  owner field: Ev\\u{1b}[31m\\u{a}il (not a member)");
+    expect(settle(b, DAN).lines).toEqual([
+      `g: the owner field names ${DAN} (was Ev\\u{1b}[31m\\u{a}il)`,
+      `g: ${DAN} has role owner (was r\\u{1b}]0;x\\u{7}\\u{202e})`,
+    ]);
+  });
+
   test("a member due in another group is left to the boot", () => {
     const b = setup("elsewhere", ALICE, [[DAN, "member"]]);
     addGroup(b.db, "h", ALICE, [ALICE, "owner"], [BOB, "owner"]);
@@ -344,6 +367,17 @@ describe("list", () => {
       `  can be named the owner: ${ALICE}, ${BOB}, ${REMOTE} (on another provider)`,
     ]);
     expect(contents(b.db)).toEqual(before);
+  });
+
+  test("escapes the names and the role of members", () => {
+    const b = setup("list-escaped", "a\x1bb", [
+      ["a\x1bb", "r\n\x1b"],
+      ["Evil\n\x1b[2J", "owner"],
+    ]);
+    expect(list(b).slice(2, 4)).toEqual([
+      "  owner field: a\\u{1b}b (a member with role r\\u{a}\\u{1b})",
+      "  members with role owner: Evil\\u{a}\\u{1b}[2J (no usable account)",
+    ]);
   });
 
   test("names at most 50 members who can be named, and says how many more there are", () => {

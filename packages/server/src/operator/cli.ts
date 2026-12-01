@@ -10,7 +10,7 @@ import { ZodError } from "zod";
 import { loadConfig } from "../config.ts";
 import { loggableFailure } from "../lib/loggable.ts";
 import { OperatorAnswerSchema, USAGE, parseCommand } from "./command-line.ts";
-import { type SocketState, controlSocketPath, probeSocket } from "./control-socket.ts";
+import { type SocketState, controlSocketPath, probeSocket } from "./socket-state.ts";
 
 async function main(args: readonly string[]): Promise<number> {
   const command = parseCommand(args);
@@ -62,10 +62,15 @@ function socketPath(): string | null {
 }
 
 function whyUnreachable(path: string, state: Exclude<SocketState, "live">): string {
-  if (state === "dead") {
-    return `Nothing was done: no server is listening on ${path}. The running server carries out the command. Start it, and use the same DATA_DIR and working directory; if it is running, its log says why it does not listen.`;
+  const start =
+    "The running server carries out the command. Start it, and use the same DATA_DIR (or OPERATOR_SOCKET_DIR) and working directory; if it is running, its log says why it does not listen.";
+  if (state === "absent") return `Nothing was done: there is no socket ${path}. ${start}`;
+  if (state === "silent") {
+    return `Nothing was done: no server answers on ${path}. The one that made it has ended, or is too busy. ${start}`;
   }
-  return `Nothing was done: ${path} cannot be reached (${state.unknown}). Run this as the server's user.`;
+  const { unreachable } = state;
+  const hint = unreachable === "EACCES" ? " Run this as the server's user." : "";
+  return `Nothing was done: ${path} cannot be reached (${unreachable}).${hint}`;
 }
 
 process.exit(await main(process.argv.slice(2)));

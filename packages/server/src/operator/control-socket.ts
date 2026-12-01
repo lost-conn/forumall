@@ -8,50 +8,29 @@
  * (the hub is in memory). So the CLI (`cli.ts`) only sends its command here, and a
  * command that no server takes is not run at all.
  */
-import { chmodSync, lstatSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
-import { connect } from "node:net";
+import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { loggableFailure } from "../lib/loggable.ts";
 import { OperatorRefusal } from "../provider/ownership-settlement.ts";
 import { type OperatorAnswer, OperatorCommandSchema } from "./command-line.ts";
 import { type OperatorContext, runCommand } from "./commands.ts";
+import { takeSocketLock } from "./socket-lock.ts";
+import { controlSocketPath, probeSocket } from "./socket-state.ts";
 
 /** A command is a few names; nothing larger is read. */
 const MAX_COMMAND_BYTES = 64 * 1024;
 
-export function controlSocketPath(directory: string): string {
-  return resolve(join(directory, "control.sock"));
-}
-
-/** Whether a server accepts connections at `path`; a text when that cannot be told. */
-export type SocketState = "live" | "dead" | { readonly unknown: string };
-
-/** `dead`: there is no socket, or the process that made it is gone. */
-export function probeSocket(path: string): Promise<SocketState> {
-  const { promise, resolve: done } = Promise.withResolvers<SocketState>();
-  const socket = connect({ path });
-  socket.once("connect", () => {
-    socket.destroy();
-    done("live");
-  });
-  socket.once("error", (err: NodeJS.ErrnoException) => {
-    const dead = err.code === "ENOENT" || err.code === "ECONNREFUSED";
-    done(dead ? "dead" : { unknown: err.code ?? err.message });
-  });
-  return promise;
-}
-
 /**
- * Create the directory, or check the one that exists: it must belong to this
- * process's user, and nobody else may enter it. It is not chmodded, as it may be a
+ * Create the directory, or check the one that exists: it must belong to `uid`
+ * (this process's user), and nobody else may enter it. It is not chmodded, as it may be a
  * directory with another purpose.
  */
-function ensurePrivateDirectory(directory: string): void {
+export function ensurePrivateDirectory(directory: string, uid: number): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = lstatSync(directory);
   if (!stat.isDirectory()) throw new Error(`${directory} is not a directory`);
-  if (stat.uid !== process.getuid?.()) {
+  if (stat.uid !== uid) {
     throw new Error(`${directory} belongs to another user than the server's`);
   }
   if ((stat.mode & 0o077) !== 0) {
@@ -86,39 +65,81 @@ export async function openControlSocket(
   const listening = shared[LISTENING];
   await listening.get(path)?.stop();
 
-  ensurePrivateDirectory(resolve(directory));
-  const existing = lstatSync(path, { throwIfNoEntry: false });
-  if (existing !== undefined) {
-    if (!existing.isSocket()) throw new Error(`${path} exists and is not a socket`);
-    const state = await probeSocket(path);
-    if (state === "live") throw new Error(`another process is listening on ${path}`);
-    if (state !== "dead") throw new Error(`${path} cannot be checked (${state.unknown})`);
-    // Left by a server that was killed.
-    unlinkSync(path);
+  ensurePrivateDirectory(resolve(directory), process.getuid());
+  const lock = takeSocketLock(join(resolve(directory), "control.lock"));
+  try {
+    const { server, id } = await listen(ctx, path, log);
+    const opened: ControlSocket = {
+      path,
+      stop: async () => {
+        // Not once another of this process has taken its place.
+        if (listening.get(path) !== opened) return;
+        listening.delete(path);
+        // Before the server stops: while it listens, no other file can get its inode.
+        try {
+          if (fileId(path) === id) unlinkSync(path);
+        } catch (err) {
+          log(`[server] ${path} could not be removed: ${loggableFailure(err)}`);
+        }
+        try {
+          await server.stop(true);
+        } finally {
+          lock.release();
+        }
+      },
+    };
+    listening.set(path, opened);
+    return opened;
+  } catch (err) {
+    lock.release();
+    throw err;
   }
+}
 
+/**
+ * Listen on `path`, replacing a socket that is there: the caller has the lock, so no
+ * running server made it. The one exception is another program's that accepts
+ * connections, which is left alone.
+ *
+ * It is made beside it and moved there when ready, as Bun deals in paths: 1.3 takes
+ * over one in use, and 1.4 removes, when it stops, whatever is at the one it was
+ * given.
+ */
+async function listen(ctx: OperatorContext, path: string, log: (line: string) => void) {
+  const making = `${path}.new`;
+  for (const existing of [path, making]) {
+    const stat = lstatSync(existing, { throwIfNoEntry: false });
+    if (stat?.isSocket() === false) throw new Error(`${existing} exists and is not a socket`);
+  }
+  if ((await probeSocket(path)) === "live") {
+    throw new Error(
+      `another process is listening on ${path}; restart this server once that one has ended`,
+    );
+  }
+  rmSync(making, { force: true });
   const server = Bun.serve({
-    unix: path,
+    unix: making,
     maxRequestBodySize: MAX_COMMAND_BYTES,
     fetch: async (req) => {
       const { status, answer } = await answerTo(ctx, req, log);
       return Response.json(answer, { status });
     },
   });
-  chmodSync(path, 0o600);
-  const opened: ControlSocket = {
-    path,
-    stop: async () => {
-      // Not once another has taken its place: the file is that one's.
-      if (listening.get(path) !== opened) return;
-      listening.delete(path);
-      // Bun removes it only since 1.4.
-      rmSync(path, { force: true });
-      await server.stop(true);
-    },
-  };
-  listening.set(path, opened);
-  return opened;
+  try {
+    chmodSync(making, 0o600);
+    const id = fileId(making);
+    renameSync(making, path);
+    return { server, id };
+  } catch (err) {
+    await server.stop(true);
+    throw err;
+  }
+}
+
+/** Which file is at `path`, whatever its name; undefined for none. */
+function fileId(path: string): string | undefined {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat && `${stat.dev}:${stat.ino}`;
 }
 
 async function answerTo(

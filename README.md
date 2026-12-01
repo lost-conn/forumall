@@ -420,8 +420,9 @@ The rules of a settlement:
 - A member with the handle of a guest account but another domain is **never** accepted,
   as it may be that guest under a former `DOMAIN`. If nobody else has a full account,
   such a group can be given a member to name, but not be removed.
-- Another holder of role `owner` with the handle of a guest account may keep the role
-  for now, as above; the command says so and why, and each boot tries again.
+- Another holder of role `owner` with the handle of a guest account, also one that
+  `groups list` marks as a guest, may keep the role for now, as above; the command says
+  so and why, and each boot tries again.
 - After a change of `DOMAIN`, an account's membership under the former one looks like a
   user of another provider, and nobody can sign in as it any more. Name a member under
   the current `DOMAIN`. This includes a guest of the former `DOMAIN` whose account has
@@ -431,7 +432,14 @@ The commands reach the server through a Unix socket, `DATA_DIR/operator/control.
 in a directory (mode 700) that only the server's user and root can enter: whoever can
 use it could change the database anyway. Nothing listens on the network. If the server
 cannot open it, it logs why and runs without it; with `OPERATOR_SOCKET_DIR` it is
-elsewhere (a host folder mounted by Docker Desktop, for example, may not hold sockets).
+elsewhere (a host folder mounted by Docker Desktop, for example, may not hold sockets;
+`OPERATOR_SOCKET_DIR=/tmp/forumall-operator` in `.env` then puts it in the container).
+
+One server at a time uses that directory: it holds a lock on `control.lock` there, which
+the system releases when the process ends, also when it is killed. The next server then
+replaces the socket. A second server started meanwhile runs without the commands, and
+says so in its log; restart it once the first has ended. Do not delete the lock file
+while a server runs.
 
 ---
 

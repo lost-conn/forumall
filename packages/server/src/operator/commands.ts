@@ -102,12 +102,19 @@ function report(settlement: Settlement): string[] {
       `${owner} has role owner (${formerRole === "owner" ? "as before" : `was ${loggable(formerRole)}`})`,
     ),
     ...demoted.map(({ user, role }) => about(`${loggable(user)} is now ${role} (was owner)`)),
-    ...pending.map(({ user, why }) =>
+    ...pending.map(({ user, account, why }) =>
       about(
-        `${loggable(user)} keeps role owner for now: it has the handle of a guest account, and it cannot be told whether it is that guest (${why}). Each boot tries again; the owner can remove it or change its role`,
+        `${loggable(user)} keeps role owner for now: ${whyPending(account)} (${why}). Each boot tries again; the owner can remove it or change its role`,
       ),
     ),
   ];
+}
+
+/** In the terms of {@link ACCOUNT_LABELS}: `groups list` calls the first one a guest. */
+function whyPending(account: Account): string {
+  return account === "guest"
+    ? "it is a guest account by this provider's present authority, but the data does not confirm that authority"
+    : "it has the handle of a guest account, and it cannot be told whether it is that guest";
 }
 
 function quoted(name: string): string {

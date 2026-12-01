@@ -144,7 +144,9 @@ export interface Settlement {
   readonly formerRole: string;
   readonly demoted: readonly { readonly user: string; readonly role: "admin" | "guest" }[];
   /** Other holders of role `owner` who keep it until it can be told whether they are guests. */
-  readonly pending: readonly { readonly user: string; readonly why: string }[];
+  readonly pending: readonly (Pick<MemberStanding, "user" | "account"> & {
+    readonly why: string;
+  })[];
   /** The memberships whose role changed, as they are now: the subjects of `member.updated`. */
   readonly changed: readonly Member[];
 }
@@ -194,7 +196,11 @@ export function settleOwnership(
       formerField: group.owner,
       formerRole,
       demoted,
-      pending,
+      pending: pending.map(({ user: other, why }) => ({
+        user: other,
+        account: find(other)?.account ?? "none",
+        why,
+      })),
       changed: [
         ...(formerRole === "owner" ? [] : [member]),
         ...demoted.flatMap((other) => {
