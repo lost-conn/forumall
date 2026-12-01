@@ -14,8 +14,9 @@
  * (so the files never share an origin with the web client).
  *
  * The setting changes only where uploads are fetched and the URLs issued for
- * them. DOMAIN stays the provider's authority: signatures (a signed `GET` of an
- * upload included), actors, upload targets and problem types all use it.
+ * them. DOMAIN stays the provider's authority: signatures, actors, upload targets
+ * and problem types all use it. A signed `GET` of an upload is verified under it
+ * too, except on a media host, where a signature is ignored.
  */
 import { domainToUnicode } from "node:url";
 import { canonicalAuthority, isCanonicalAuthority } from "@forumall/shared";
@@ -83,6 +84,15 @@ function lowerCase(host: string): string {
   }).join("");
 }
 
+/** `text` in quotes, for a message, with what could disturb a terminal escaped. */
+function quoted(text: string): string {
+  const escaped = text.replace(
+    /[\p{Cc}\p{Bidi_Control}]/gu,
+    (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`,
+  );
+  return `"${escaped}"`;
+}
+
 /** An IPv4-mapped IPv6 address, as a canonical authority spells it. */
 const IPV4_MAPPED = /^\[::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}\]$/;
 
@@ -91,10 +101,12 @@ const IPV4_MAPPED = /^\[::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}\]$/;
  * `undefined` where it takes it for another host or none (checked with Caddy
  * 2.10.2). Caddy decodes and maps nothing: a name has to be the canonical one
  * already, but for the case of its letters, and each label may be in Unicode.
- * Caddy does canonicalize IPv6 addresses, except IPv4-mapped ones.
+ * Caddy does canonicalize IPv6 addresses, except IPv4-mapped ones. Unlike the URL
+ * parser, it drops no control character from the end.
  */
 function caddySpelling(given: string, host: string): string | undefined {
   const spelling = lowerCase(given);
+  if (/\p{Cc}/u.test(given)) return undefined;
   if (host.startsWith("[")) return spelling === host || !IPV4_MAPPED.test(host) ? host : undefined;
   const canonical = host.split(".");
   const labels = spelling.split(".");
@@ -128,6 +140,26 @@ export type MediaOriginOutcome =
   | { readonly origin: string; readonly spelling: string; readonly error?: undefined }
   | { readonly error: string; readonly origin?: undefined; readonly spelling?: undefined };
 
+/** How the settings spell each origin in them, by origin. */
+export type MediaOriginSpellings = ReadonlyMap<string, string>;
+
+/**
+ * The spelling of each valid origin in the settings: first the value of
+ * `MEDIA_ORIGIN`, if given, then the list of former ones.
+ */
+export function mediaOriginSpellings(
+  current: string | undefined,
+  former: string,
+  domain: string,
+): MediaOriginSpellings {
+  const spellings = new Map<string, string>();
+  for (const value of [current ?? "", ...former.split(/\s+/)]) {
+    const { origin, spelling } = parseMediaOrigin(value, domain);
+    if (origin !== undefined && !spellings.has(origin)) spellings.set(origin, spelling);
+  }
+  return spellings;
+}
+
 /**
  * Validate `value` as the media origin of the provider at `domain`, and write it
  * the way URLs on it are issued (`https://host[:port]`, lower case, no default
@@ -141,20 +173,29 @@ export type MediaOriginOutcome =
  * write instead. What Caddy 2.10.2 does to each:
  *
  * - percent-encoding, port 80, a line break, a byte order mark before the value,
- *   one IDN host in two spellings: Caddy refuses it, and starts with no site at all.
+ *   a control character after an IPv6 address, one IDN host in two spellings: Caddy
+ *   refuses it, and starts with no site at all.
  * - a host only mapping makes the canonical one (full-width letters, `1.2.3`, a
  *   dotted IPv4-mapped address) and a byte order mark after the value: Caddy
  *   starts, but takes it for another host, and would not serve this one.
  * - port 80 with leading zeros (`:080`): Caddy starts, but serves plain http on it.
  * - a byte order mark alone: Caddy starts, with a site of that name. Only an empty
  *   value, or spaces, is how to set nothing.
+ *
+ * `elsewhere` is how the other settings spell origins: where they have the one that
+ * an error names, it names it so, as Caddy refuses another spelling.
  */
-export function parseMediaOrigin(value: string, domain: string): MediaOriginOutcome {
-  const outcome = parseTrimmed(value.trim(), domain);
+export function parseMediaOrigin(
+  value: string,
+  domain: string,
+  elsewhere: MediaOriginSpellings = new Map(),
+): MediaOriginOutcome {
+  const outcome = parseTrimmed(value.trim(), domain, elsewhere);
   if (isLocalDomain(domain) || !NOT_ON_A_LINE.test(value)) return outcome;
   const blank = value.trim() === "";
   if (!blank && outcome.error !== undefined) return outcome;
-  const instead = blank ? "leave it empty" : `write ${outcome.spelling}`;
+  const written = elsewhere.get(outcome.origin ?? "") ?? outcome.spelling;
+  const instead = blank ? "leave it empty" : `write ${written}`;
   return {
     error: `must be on one line, without a line break or a byte order mark: ${instead}`,
   };
@@ -164,14 +205,19 @@ export function parseMediaOrigin(value: string, domain: string): MediaOriginOutc
 const NEARLY_ORIGIN = /^(?:(?:https?:)?\/\/)?([^/?#@\\\s]*[^/?#@\\\s:])\/*$/i;
 
 /** {@link parseMediaOrigin}, of a value without the space around it. */
-function parseTrimmed(value: string, domain: string): MediaOriginOutcome {
+function parseTrimmed(
+  value: string,
+  domain: string,
+  elsewhere: MediaOriginSpellings,
+): MediaOriginOutcome {
   const given = /^https:\/\/([^/?#@\\\s]+)$/i.exec(value)?.[1];
   if (given === undefined) {
     const nearly = NEARLY_ORIGIN.exec(value)?.[1];
-    const meant =
+    const found =
       nearly !== undefined && /[.:]/.test(nearly)
-        ? parseTrimmed(`https://${nearly}`, domain).spelling
+        ? parseTrimmed(`https://${nearly}`, domain, elsewhere)
         : undefined;
+    const meant = elsewhere.get(found?.origin ?? "") ?? found?.spelling;
     const rule = "must be an https origin: https://host or https://host:port, with nothing after";
     return { error: meant === undefined ? `${rule} it` : `${rule} it: write ${meant}` };
   }
@@ -179,11 +225,13 @@ function parseTrimmed(value: string, domain: string): MediaOriginOutcome {
   const host = hostOf(authority);
   if (!isCanonicalAuthority(authority) || !/^(?:[a-z0-9_.-]+|\[[0-9a-f:.]+\])$/.test(host)) {
     const why = TRAILING_DOT.test(given) ? "must not end in a dot, and " : "";
-    return { error: `"${given}" ${why}is not a host name with an optional port` };
+    return { error: `${quoted(given)} ${why}is not a host name with an optional port` };
   }
   const own = canonicalAuthority(domain);
   if (!isCanonicalAuthority(own)) {
-    return { error: `cannot be compared with DOMAIN ("${domain}"), which is not a host name` };
+    return {
+      error: `cannot be compared with DOMAIN (${quoted(domain)}), which is not a host name`,
+    };
   }
   if (isLoopbackAddress(host)) {
     return {
@@ -195,8 +243,8 @@ function parseTrimmed(value: string, domain: string): MediaOriginOutcome {
   if (isLocalhostName(host) !== ownIsLocal) {
     return {
       error: ownIsLocal
-        ? `is not on this machine, but DOMAIN ("${domain}") is: set DOMAIN to the public host name`
-        : `is on this machine, but DOMAIN ("${domain}") is not`,
+        ? `is not on this machine, but DOMAIN (${quoted(domain)}) is: set DOMAIN to the public host name`
+        : `is on this machine, but DOMAIN (${quoted(domain)}) is not`,
     };
   }
   const same = ownIsLocal ? withoutHttpPort(authority) === withoutHttpPort(own) : authority === own;
@@ -204,26 +252,28 @@ function parseTrimmed(value: string, domain: string): MediaOriginOutcome {
     return { error: `must differ from the web client's own origin (https://${own}, from DOMAIN)` };
   }
   const origin = `https://${authority}`;
+  const written = elsewhere.get(origin) ?? origin;
   const hostGiven = given.replace(/:\d*$/, "");
   const hostSpelling = caddySpelling(hostGiven, host);
   if (!ownIsLocal && authority === `${host}:80`) {
     // Without the port, a host of its own is the same media host (`isMediaHost`).
+    const withoutPort = `https://${hostSpelling ?? host}`;
     const instead =
       host === hostOf(own)
         ? "use another port (a former value has no equivalent: on DOMAIN's own host, the port tells them apart)"
-        : `write https://${hostSpelling ?? host} (or use another port)`;
+        : `write ${elsewhere.get(`https://${host}`) ?? withoutPort} (or use another port)`;
     return {
-      error: `"${given}" has the port of plain http, where Caddy serves no https: ${instead}`,
+      error: `${quoted(given)} has the port of plain http, where Caddy serves no https: ${instead}`,
     };
   }
   // Caddy refuses it. As before, also where DOMAIN is this machine.
   if (TRAILING_DOT.test(given)) {
-    return { error: `"${given}" must not end in a dot: write ${origin}` };
+    return { error: `${quoted(given)} must not end in a dot: write ${written}` };
   }
   if (hostSpelling === undefined && !ownIsLocal) {
     const why = hostGiven.includes("%") ? "Caddy refuses this" : "Caddy would not serve this";
     return {
-      error: `"${given}" must be written as the host it names (${why} spelling): write ${origin}`,
+      error: `${quoted(given)} must be written as the host it names (${why} spelling): write ${written}`,
     };
   }
   return { origin, spelling: `https://${hostSpelling ?? host}${authority.slice(host.length)}` };
@@ -247,28 +297,24 @@ export function parseFormerMediaOrigins(
   current: string | undefined,
   domain: string,
 ): FormerMediaOriginsOutcome {
-  const given = value.split(" ").filter((part) => part !== "");
-  if (given.some((part) => /\s/.test(part))) {
-    const list = value.trim().split(/\s+/).join(" ");
-    const { error } = parseFormerMediaOrigins(list, current, domain);
-    const instead = list === "" ? "leave it empty" : `write ${list}`;
-    return { error: error ?? `must be separated by spaces, on one line: ${instead}` };
-  }
+  const elsewhere = mediaOriginSpellings(current, value, domain);
   const origins: string[] = [];
-  const spellings = new Map<string, string>();
-  const now = current === undefined ? undefined : parseMediaOrigin(current, domain);
-  if (now?.origin !== undefined) spellings.set(now.origin, now.spelling);
-  for (const part of given) {
-    const { origin, spelling, error } = parseMediaOrigin(part, domain);
-    if (error !== undefined) return { error: `"${part}" ${error}` };
-    const other = spellings.get(origin);
-    if (other !== undefined && other !== spelling && !isLocalDomain(domain)) {
+  const spellings: string[] = [];
+  for (const part of value.split(/\s+/).filter((part) => part !== "")) {
+    const { origin, spelling, error } = parseMediaOrigin(part, domain, elsewhere);
+    if (error !== undefined) return { error: `${quoted(part)} ${error}` };
+    const other = elsewhere.get(origin);
+    if (other !== spelling && !isLocalDomain(domain)) {
       return {
-        error: `"${part}" must be spelled like the same host elsewhere (Caddy refuses two spellings): write ${other}`,
+        error: `${quoted(part)} must be spelled like the same host elsewhere (Caddy refuses two spellings): write ${other}`,
       };
     }
-    spellings.set(origin, spelling);
+    spellings.push(spelling);
     origins.push(origin);
+  }
+  if (/[^\S ]/.test(value)) {
+    const instead = spellings.length === 0 ? "leave it empty" : `write ${spellings.join(" ")}`;
+    return { error: `must be separated by spaces, on one line: ${instead}` };
   }
   return { origins };
 }

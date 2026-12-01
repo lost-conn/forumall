@@ -16,7 +16,7 @@ import {
   groupOwnershipReport,
   warnOfUnsettledGroups,
 } from "../src/provider/group-ownership-report.ts";
-import { bootOutput } from "./helpers/server-process.ts";
+import { bootOutput, bootTestTimeout } from "./helpers/server-process.ts";
 
 const ALICE = "alice@p.test";
 const BOB = "bob@p.test";
@@ -123,37 +123,41 @@ describe("group ownership report", () => {
     ]);
   });
 
-  test("the server logs it on every boot, changes no group, and still starts", async () => {
-    // The rows three histories left under earlier code in which BOB, the sole
-    // `owner` member, was never given the group by ALICE. Each granting invite
-    // was revoked, so no row of it is left.
-    const histories: [id: string, stored: string, ...members: Row[]][] = [
-      // An invited owner made BOB, who had invited it, owner; this demoted ALICE.
-      ["grp_demoted", "member without role owner", [ALICE, "admin", CREATED], [BOB, "owner"]],
-      // The same, and BOB then kicked ALICE.
-      ["grp_kicked", "not a member", [BOB, "owner"]],
-      // No transfer: a guest owner was merged into ALICE, a plain member (its
-      // `owner` row was dropped); she left, and BOB redeemed CAROL's invite.
-      ["grp_merged", "not a member", [CAROL, "admin"], [BOB, "owner"]],
-    ];
-    const db = freshDb("boot");
-    for (const [id, , ...members] of histories) addGroup(db, id, ALICE, ...members);
-    const rows = () => {
-      const { groups, group_members } = contents(db);
-      return { groups, group_members };
-    };
-    const before = rows();
-    for (let boot = 0; boot < 2; boot++) {
-      const stderr = await serverOutput("boot.sqlite");
-      expect(stderr).toContain(`${summary(3)} (nothing was changed)`);
-      for (const [id, stored] of histories) {
-        expect(stderr).toContain(
-          `${id}: owner ${ALICE} (${stored}); other members with role owner: ${BOB}\n`,
-        );
+  test(
+    "the server logs it on every boot, changes no group, and still starts",
+    async () => {
+      // The rows three histories left under earlier code in which BOB, the sole
+      // `owner` member, was never given the group by ALICE. Each granting invite
+      // was revoked, so no row of it is left.
+      const histories: [id: string, stored: string, ...members: Row[]][] = [
+        // An invited owner made BOB, who had invited it, owner; this demoted ALICE.
+        ["grp_demoted", "member without role owner", [ALICE, "admin", CREATED], [BOB, "owner"]],
+        // The same, and BOB then kicked ALICE.
+        ["grp_kicked", "not a member", [BOB, "owner"]],
+        // No transfer: a guest owner was merged into ALICE, a plain member (its
+        // `owner` row was dropped); she left, and BOB redeemed CAROL's invite.
+        ["grp_merged", "not a member", [CAROL, "admin"], [BOB, "owner"]],
+      ];
+      const db = freshDb("boot");
+      for (const [id, , ...members] of histories) addGroup(db, id, ALICE, ...members);
+      const rows = () => {
+        const { groups, group_members } = contents(db);
+        return { groups, group_members };
+      };
+      const before = rows();
+      for (let boot = 0; boot < 2; boot++) {
+        const stderr = await serverOutput("boot.sqlite");
+        expect(stderr).toContain(`${summary(3)} (nothing was changed)`);
+        for (const [id, stored] of histories) {
+          expect(stderr).toContain(
+            `${id}: owner ${ALICE} (${stored}); other members with role owner: ${BOB}\n`,
+          );
+        }
+        expect(rows()).toEqual(before);
       }
-      expect(rows()).toEqual(before);
-    }
-  }, 120_000);
+    },
+    bootTestTimeout(2),
+  );
 
   test("a guest in the field who no longer holds role `owner`: the owner is unknown", () => {
     const db = freshDb("guest-lost");
@@ -164,50 +168,58 @@ describe("group ownership report", () => {
     ]);
   });
 
-  test("a boot with nothing to report logs nothing about it", async () => {
-    const db = freshDb("quiet");
-    addGroup(db, "g", ALICE, [ALICE, "owner"], [BOB, "admin"]);
-    const stderr = await serverOutput("quiet.sqlite");
-    expect(stderr).not.toContain("unsettled");
-    expect(stderr).not.toContain("nothing was changed");
-  }, 120_000);
+  test(
+    "a boot with nothing to report logs nothing about it",
+    async () => {
+      const db = freshDb("quiet");
+      addGroup(db, "g", ALICE, [ALICE, "owner"], [BOB, "admin"]);
+      const stderr = await serverOutput("quiet.sqlite");
+      expect(stderr).not.toContain("unsettled");
+      expect(stderr).not.toContain("nothing was changed");
+    },
+    bootTestTimeout(1),
+  );
 
-  test("the server demotes on boot, with its DOMAIN, the members who are due", async () => {
-    const db = freshDb("demotes");
-    const addGuest = db.sqlite.prepare(
-      "INSERT INTO users (handle, guest, guest_group_id, created_at) VALUES (?, 1, ?, ?)",
-    );
-    addGuest.run("guest_a", "g", CREATED);
-    addGuest.run("guest_b", "h", CREATED);
-    addGroup(
-      db,
-      "g",
-      ALICE,
-      [ALICE, "owner"],
-      [BOB, "owner"],
-      [GUEST, "owner", CREATED],
-      ["guest_b@evil.test", "owner"],
-    );
-    addGroup(db, "h", ALICE, [ALICE, "owner"], ["guest_b@evil.test", "guest", CREATED]);
-    db.sqlite.exec(
-      `UPDATE group_members SET owner_demotion = 'due' WHERE role = 'owner' AND user <> '${ALICE}'`,
-    );
-    const stderr = await serverOutput("demotes.sqlite");
-    expect(
-      db.sqlite.query("SELECT user, role FROM group_members WHERE group_id = 'g'").values(),
-    ).toEqual([
-      [ALICE, "owner"],
-      [BOB, "admin"],
-      [GUEST, "guest"],
-      ["guest_b@evil.test", "owner"],
-    ]);
-    // Who waits is named, and the group reported, as its owner can act on it.
-    expect(stderr).toContain("g: guest_b@evil.test (a member under its authority joined");
-    expect(stderr).toContain(
-      "g: owner alice@p.test (has role owner); other members with role owner: guest_b@evil.test\n",
-    );
-    expect(stderr).not.toContain(BOB);
-  }, 120_000);
+  test(
+    "the server demotes on boot, with its DOMAIN, the members who are due",
+    async () => {
+      const db = freshDb("demotes");
+      const addGuest = db.sqlite.prepare(
+        "INSERT INTO users (handle, guest, guest_group_id, created_at) VALUES (?, 1, ?, ?)",
+      );
+      addGuest.run("guest_a", "g", CREATED);
+      addGuest.run("guest_b", "h", CREATED);
+      addGroup(
+        db,
+        "g",
+        ALICE,
+        [ALICE, "owner"],
+        [BOB, "owner"],
+        [GUEST, "owner", CREATED],
+        ["guest_b@evil.test", "owner"],
+      );
+      addGroup(db, "h", ALICE, [ALICE, "owner"], ["guest_b@evil.test", "guest", CREATED]);
+      db.sqlite.exec(
+        `UPDATE group_members SET owner_demotion = 'due' WHERE role = 'owner' AND user <> '${ALICE}'`,
+      );
+      const stderr = await serverOutput("demotes.sqlite");
+      expect(
+        db.sqlite.query("SELECT user, role FROM group_members WHERE group_id = 'g'").values(),
+      ).toEqual([
+        [ALICE, "owner"],
+        [BOB, "admin"],
+        [GUEST, "guest"],
+        ["guest_b@evil.test", "owner"],
+      ]);
+      // Who waits is named, and the group reported, as its owner can act on it.
+      expect(stderr).toContain("g: guest_b@evil.test (a member under its authority joined");
+      expect(stderr).toContain(
+        "g: owner alice@p.test (has role owner); other members with role owner: guest_b@evil.test\n",
+      );
+      expect(stderr).not.toContain(BOB);
+    },
+    bootTestTimeout(1),
+  );
 
   test("names that are not valid UTF-8 still find the group's members", () => {
     const db = freshDb("utf8");
@@ -277,22 +289,26 @@ describe("stored values in the log", () => {
   });
 });
 
-test("a report that fails is logged, and the server still starts", async () => {
-  const db = freshDb("failing");
-  addGroup(db, "g", ALICE, [BOB, "owner"]);
-  // Reading the members now fails, with a message that quotes a stored text.
-  // A statement on them can still be prepared, as the server does on boot.
-  const path = `role\x1b\x9b${"x y ".repeat(2_000)}`;
-  db.sqlite.exec(`ALTER TABLE group_members RENAME TO hidden;
+test(
+  "a report that fails is logged, and the server still starts",
+  async () => {
+    const db = freshDb("failing");
+    addGroup(db, "g", ALICE, [BOB, "owner"]);
+    // Reading the members now fails, with a message that quotes a stored text.
+    // A statement on them can still be prepared, as the server does on boot.
+    const path = `role\x1b\x9b${"x y ".repeat(2_000)}`;
+    db.sqlite.exec(`ALTER TABLE group_members RENAME TO hidden;
     CREATE VIEW group_members AS
       SELECT * FROM hidden WHERE json_extract('{}', '${path}') IS NULL`);
-  const stderr = await serverOutput("failing.sqlite");
-  const line = stderr.split("\n").find((l) => l.includes("owner is unsettled failed"));
-  expect(line).toContain("; starting without it: bad JSON path: 'role\\u{1b}\\u{9b}x y x");
-  expect(line?.length).toBeLessThan(500);
-  expect(stderr).not.toContain("\x9b");
-  expect(stderr).not.toContain(summary(1));
-}, 120_000);
+    const stderr = await serverOutput("failing.sqlite");
+    const line = stderr.split("\n").find((l) => l.includes("owner is unsettled failed"));
+    expect(line).toContain("; starting without it: bad JSON path: 'role\\u{1b}\\u{9b}x y x");
+    expect(line?.length).toBeLessThan(500);
+    expect(stderr).not.toContain("\x9b");
+    expect(stderr).not.toContain(summary(1));
+  },
+  bootTestTimeout(1),
+);
 
 describe("what is logged of a failure", () => {
   const PREFIX =
