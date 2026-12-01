@@ -252,6 +252,11 @@ const CASES: Case[] = [
     change: (f) => subscribe(f.b, f.alice, f.receiver),
   },
   {
+    name: "the subscription is another user's though its key is still the user's",
+    entries: ["mention", "dm"],
+    change: (f) => run(f, "UPDATE push_subscriptions SET recipient = 'alice'"),
+  },
+  {
     name: "the device key is revoked",
     entries: ["mention", "dm"],
     change: (f) => ok(signedReq(f.b, f.bob, "DELETE", `/api/auth/device-keys/${f.bob.keyId}`)),
