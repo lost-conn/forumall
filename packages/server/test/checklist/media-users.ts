@@ -47,7 +47,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "A hosted attachment is stored with the provider's own record, thumbnail included. Forumall never fetches a remote author's attachment URL, so the §8 outbound rule has nothing to apply to. Hosted is any URL this provider handles, under DOMAIN, MEDIA_ORIGIN or a former one, however spelt. Migration 0049 decides once which uploads without a recorded target are local.",
+      "A hosted attachment is stored with the provider's own record, thumbnail included. Forumall never fetches a remote author's attachment URL, so the §8 outbound rule has nothing to apply to. Hosted is any URL this provider handles, under DOMAIN, MEDIA_ORIGIN or a former one, however spelt. Migrations 0049 and 0054 decide once which uploads without a recorded target are local; one that has a thumbnail, or is one, had its target recorded and is local. Deviation: an upload for this provider stored between 0048 and 0049 without a thumbnail, and not accounted for by 0049, is refused as remote although its target was recorded: its row is like an older one's, and only clocks could tell them apart. It can be uploaded again.",
   },
   {
     item: "Serve attachments with `Content-Disposition: attachment` (or `Content-Security-Policy: sandbox` where the host can send it) for types other than images (or for SVG), video and audio, and with `X-Content-Type-Options: nosniff` where the host can send it (§5.8)",
@@ -74,7 +74,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested). An upload whose `target` was omitted between migrations 0048 and 0049 is decided as one without a recorded target: only a ledger timestamp could tell them apart, and trusting it could remove a file in use elsewhere. A reaction's `image` is not refused for its upload's target: the spec asks that of the client only.",
+      "Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested). Deviation: an upload for this provider stored between migrations 0048 and 0049 without a thumbnail, and not accounted for by 0049, is refused as remote although its target was recorded: its row is like an older one's, and only clocks could tell them apart. It can be uploaded again. A reaction's `image` is not refused for its upload's target: the spec asks that of the client only.",
   },
   {
     item: "Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated` (§5.7)",
@@ -98,7 +98,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "A hosted avatar's `url` is the upload's stable `url` (Forumall mints no short-lived URLs). A new avatar is stored as the URL issued for its upload now; re-sending the stored one unchanged is always accepted.",
+      "A hosted avatar's `url` is the upload's stable `url` (Forumall mints no short-lived URLs). The uploads refused as remote include those of the deviation noted at the attachment checks (stored between migrations 0048 and 0049, without a thumbnail). A new avatar is stored as the URL issued for its upload now; re-sending the stored one unchanged is always accepted.",
   },
   {
     item: "Serve `GET /api/users/{userRef}/profile`, `…/presence` and `…/groups` to signed and anonymous viewers, evaluating visibility per §6.1 (subject always; `denyList`, then `allowList`, then the setting); answer a viewer not permitted with the uniform `200` responses (base profile, `offline`, empty groups), never `403`, and every non-hosted, unknown, disabled or invalid subject with the same `404`; list only hosted groups the viewer may read (§6.1–§6.5)",

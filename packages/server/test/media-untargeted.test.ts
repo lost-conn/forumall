@@ -1,7 +1,7 @@
 /**
  * Uploads without a recorded target (spec §5.8 *Target*), stored before uploads
- * had one: migration 0049 decides once which of them are local, and every later
- * check reads that decision. One treated as remote is a `400` in a message, in an
+ * had one: migrations 0049 and 0054 decide once which of them are local, and every
+ * later check reads that decision. One treated as remote is a `400` in a message, in an
  * edit that resends it and as an avatar (§6.3), under every URL of it.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Message, deriveDmId } from "@forumall/shared";
 
-import { openDb } from "../src/db/index.ts";
+import { type Db, openDb } from "../src/db/index.ts";
 import { migrate, migrations, runMigrations } from "../src/db/migrate.ts";
 import { MediaSweeper } from "../src/provider/media-sweeper.ts";
 import {
@@ -49,12 +49,16 @@ let messages: string;
 /** Uploads from before targets, as 0049 decided them: used here, and unaccounted for. */
 let local: string;
 let remote: string;
+/** Never removed by 0049 either, but certainly stored with their target recorded. */
+let withThumbnail: string;
+let thumbnail: string;
+/** An upload for another provider and its thumbnail. */
+let elsewhere: string[];
 
 beforeAll(async () => {
   tmp = mkdtempSync(join(tmpdir(), "forumall-untargeted-"));
   const db = openDb(join(tmp, "a.sqlite"));
-  const before0048 = migrations.findIndex((m) => m.id === "0048_media_target_thumbnail");
-  runMigrations(db, migrations.slice(0, before0048), { domain: DOMAIN });
+  runMigrations(db, upTo("0048_media_target_thumbnail"), { domain: DOMAIN });
   const old = () => {
     const id = mintMediaId();
     const row = { id, mime: "image/png", size: 1, hash: "h", owner: ALICE, created_at: 1 };
@@ -64,6 +68,10 @@ beforeAll(async () => {
   [local, remote] = [old(), old()];
   const attachments = JSON.stringify([{ id: local, url: url(local) }]);
   insertRow(db, "dm_messages", { ...ROWS.dm_messages, attachments });
+  // Stored by the version that brought targets and thumbnails.
+  runMigrations(db, upTo("0049_media_lifecycle"), { domain: DOMAIN });
+  [withThumbnail, thumbnail] = storedWithThumbnail(db, null);
+  elsewhere = storedWithThumbnail(db, "other.test");
   // Authorities uploads were issued under before this boot.
   for (const authority of [OLD_DOMAIN, FORMER]) migrate(db, { domain: DOMAIN, authority });
   db.sqlite.close();
@@ -82,6 +90,22 @@ afterAll(() => {
   b.server.stop(true);
   rmSync(tmp, { recursive: true, force: true });
 });
+
+/** The migrations before `id`. */
+function upTo(id: string) {
+  const index = migrations.findIndex((m) => m.id === id);
+  expect(index).toBeGreaterThan(0);
+  return migrations.slice(0, index);
+}
+
+/** An upload and its thumbnail, as they were stored between 0048 and 0049. */
+function storedWithThumbnail(db: Db, target: string | null): [string, string] {
+  const [id, thumb] = [mintMediaId(), mintMediaId()];
+  const fields = { mime: "image/png", size: 1, hash: "h", owner: ALICE, created_at: 1, target };
+  insertRow(db, "media", { ...fields, id: thumb });
+  insertRow(db, "media", { ...fields, id, thumbnail_id: thumb });
+  return [id, thumb];
+}
 
 function row(id: string) {
   const found = getMediaRow(b.db, id);
@@ -118,7 +142,7 @@ async function post(path: string): Promise<string> {
 
 const refused: [number, string] = [
   400,
-  expect.stringContaining("stored before uploads had a target"),
+  expect.stringContaining("stored before this provider tracked where uploads are used"),
 ];
 
 describe("the decision", () => {
@@ -126,6 +150,49 @@ describe("the decision", () => {
     expect(row(local)).toMatchObject({ target: null, retained: false });
     expect(row(remote)).toMatchObject({ target: null, retained: true });
     expect([isLocalUpload(row(local)), isLocalUpload(row(remote))]).toEqual([true, false]);
+  });
+
+  test("one that has a thumbnail, or is one, is local and still never removed", () => {
+    for (const id of [withThumbnail, thumbnail]) {
+      expect(row(id)).toMatchObject({ target: null, retained: true });
+      expect(isLocalUpload(row(id))).toBe(true);
+    }
+    for (const id of elsewhere) {
+      expect(row(id)).toMatchObject({ target: "other.test", retained: true });
+      expect(isLocalUpload(row(id))).toBe(false);
+    }
+  });
+
+  test("0054 on a database that ran 0049 and stored uploads since", () => {
+    const db = openDb(":memory:");
+    runMigrations(db, upTo("0049_media_lifecycle"), { domain: DOMAIN });
+    const pair = storedWithThumbnail(db, null);
+    const add = (fields: Record<string, string | number> = {}) => {
+      const id = mintMediaId();
+      const base = { mime: "image/png", size: 1, hash: "h", owner: ALICE, created_at: 1 };
+      insertRow(db, "media", { ...base, id, ...fields });
+      return id;
+    };
+    const unaccounted = add();
+    const targetedBefore = add({ target: "other.test" });
+    runMigrations(db, upTo("0054_media_treated_remote"), { domain: DOMAIN });
+    const since = [add(), ...storedWithThumbnail(db, null)];
+    const targeted = add({ target: "other.test" });
+    const only0054 = migrations.filter((m) => m.id === "0054_media_treated_remote");
+    expect(runMigrations(db, only0054, { domain: DOMAIN })).toHaveLength(1);
+
+    const state = (id: string) => {
+      const found = getMediaRow(db, id);
+      return found && { retained: found.retained, treatedRemote: found.treatedRemote };
+    };
+    for (const id of [...pair, targetedBefore]) {
+      expect(state(id)).toEqual({ retained: true, treatedRemote: false });
+    }
+    expect(state(unaccounted)).toEqual({ retained: true, treatedRemote: true });
+    for (const id of [...since, targeted]) {
+      expect(state(id)).toEqual({ retained: false, treatedRemote: false });
+    }
+    db.sqlite.close();
   });
 
   test("an upload stored since is local without a target, remote with one", () => {
@@ -147,6 +214,19 @@ describe("a message", () => {
       expect(await send(remote)).toEqual(refused);
     });
   }
+
+  test("carrying one that has a thumbnail, or is one, in a post and an edit", async () => {
+    for (const id of [withThumbnail, thumbnail]) {
+      const attachments = [attachment(id)];
+      expect((await answer("POST", messages, { content: text, attachments }))[0]).toBe(201);
+      const path = `${messages}/${await post(messages)}`;
+      expect((await answer("PATCH", path, { attachments }))[0]).toBe(200);
+    }
+    for (const id of elsewhere) {
+      const body = { content: text, attachments: [attachment(id)] };
+      expect((await answer("POST", messages, body))[0]).toBe(400);
+    }
+  });
 
   test("over WebSocket", async () => {
     const send = (id: string, frame: string) => {
@@ -268,6 +348,13 @@ describe("an avatar (§6.3)", () => {
     });
   }
 
+  test("that has a thumbnail, or is one, is stored", async () => {
+    for (const id of [withThumbnail, thumbnail]) {
+      expect((await set(url(id)))[0]).toBe(200);
+      expect(stored()).toBe(url(id, MEDIA));
+    }
+  });
+
   test("that the profile already has does not block saving the rest", async () => {
     b.db.sqlite.query("UPDATE users SET avatar = ? WHERE handle = 'alice'").run(url(remote));
     const body = { avatar: url(remote), bio: "hi" };
@@ -303,5 +390,8 @@ test("the decision persists when the last reference ends, and over another boot"
   });
   const removed = await sweeper.sweep();
   expect(removed).toContain(local);
-  expect(removed).not.toContain(remote);
+  for (const id of [remote, withThumbnail, thumbnail, ...elsewhere]) {
+    expect(removed).not.toContain(id);
+    expect(row(id).retained).toBe(true);
+  }
 });

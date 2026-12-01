@@ -258,6 +258,7 @@ export function insertMediaRow(db: Db, input: StoreMediaInput): MediaRow {
     target: input.target ?? null,
     thumbnailId: input.thumbnailId ?? null,
     retained: false,
+    treatedRemote: false,
     released: false,
     releasedAt: null,
     ownerUsed: false,
@@ -287,19 +288,22 @@ export function getMediaRow(db: Db, id: string): MediaRow | null {
 
 /**
  * Whether `row` is a **local** upload (§5.8 *Target*): its recorded target is
- * this provider, or it was stored before targets were recorded and migration
- * 0049 decided, once, to treat it as local. Only a local upload may appear in a
- * message this provider holds or become a user's avatar.
+ * this provider, or it has no recorded target and is, by the one-time decision
+ * of migrations 0049 and 0054, treated as local. Only a local upload may appear
+ * in a message this provider holds or become a user's avatar.
  *
- * Both have a NULL `target`; `retained` is what 0049 recorded for the uploads it
- * treats as remote, and no later upload has it. 0049 also set it on an upload
- * stored after 0048 (so with its target recorded) that it could not account
- * for. The ledger's time for 0048 could tell those apart, but only by trusting
- * the clock of two boots, and one judged wrongly could lose a file that another
- * provider uses. Such a file is kept, and is uploaded again to be posted.
+ * All of them have a NULL `target`; `treatedRemote` is the decision (0054), and
+ * no later upload has it. `retained` is not read: it also protects from removal
+ * uploads that are local.
+ *
+ * **Deviation:** an upload for this provider stored between 0048 and 0049, with
+ * no thumbnail and not accounted for by 0049, is treated as remote although its
+ * target was recorded and is this provider. Its row is like that of one stored
+ * before 0048; only comparing its time with the ledger's could tell them apart,
+ * which trusts the clocks of two boots. It must be uploaded again to be posted.
  */
 export function isLocalUpload(row: MediaRow): boolean {
-  return row.target === null && !row.retained;
+  return row.target === null && !row.treatedRemote;
 }
 
 /** What the refused `row`, not a local upload, is, and what its uploader can do. */
@@ -307,7 +311,7 @@ export function remoteUploadReason(row: MediaRow): string {
   const use =
     row.target !== null
       ? `for messages on ${row.target}`
-      : "stored before uploads had a target, so it may be in use on another provider";
+      : "stored before this provider tracked where uploads are used, so it may be in use on another";
   return `a remote upload (${use}); upload it again with this provider as its target`;
 }
 
