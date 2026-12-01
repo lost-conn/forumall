@@ -101,6 +101,8 @@ export interface BackfillDeps {
    * backfill outlives no view (a one-shot load).
    */
   signal?: AbortSignal;
+  /** Runs each change to the store; a view passes it to keep its place. */
+  applying?: (apply: () => void) => void;
 }
 
 /**
@@ -113,7 +115,7 @@ export async function backfillReactions(
   deps: BackfillDeps,
   messageIds: readonly string[],
 ): Promise<void> {
-  const { client, groupId, channelId, signal } = deps;
+  const { client, groupId, channelId, signal, applying = (apply) => apply() } = deps;
   const ids = [...new Set(messageIds)];
   if (ids.length === 0 || signal?.aborted) return;
   const live = new Map(ids.map((id) => [id, new Set<string>()]));
@@ -138,10 +140,11 @@ export async function backfillReactions(
       // were reported since, so the snapshot may be stale. Drop it.
       if (signal?.aborted) return;
       const liveSince = live.get(messageId) ?? new Set<string>();
-      for (const r of reactions) {
-        if (liveSince.has(pairOf(r.key, r.author))) continue;
-        addReactionAgg(channelId, r);
-      }
+      const fresh = reactions.filter((r) => !liveSince.has(pairOf(r.key, r.author)));
+      if (fresh.length === 0) return;
+      applying(() => {
+        for (const r of fresh) addReactionAgg(channelId, r);
+      });
     });
   } finally {
     channelLoads.delete(live);

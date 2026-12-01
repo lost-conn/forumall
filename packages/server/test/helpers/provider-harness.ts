@@ -17,15 +17,14 @@ import {
 
 import { type AppWithWebSocket, createApp } from "../../src/app.ts";
 import { type Argon2Params, type Config, loadConfig } from "../../src/config.ts";
-import { openDb } from "../../src/db/index.ts";
 import { migrate } from "../../src/db/migrate.ts";
 import { groupMembers } from "../../src/db/schema.ts";
+import { openTestDb } from "./test-db.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 export const DOMAIN = "providera.test";
 
 const FAST_TIMINGS = {
-  authTimeoutMs: 1000,
   challengeTtlMs: 10_000,
   pingIntervalMs: 5_000,
   idleTimeoutMs: 100_000,
@@ -33,7 +32,7 @@ const FAST_TIMINGS = {
 
 export interface Booted {
   app: AppWithWebSocket;
-  db: ReturnType<typeof openDb>;
+  db: ReturnType<typeof openTestDb>;
   config: Config;
   server: ReturnType<typeof Bun.serve>;
   url: string;
@@ -52,7 +51,7 @@ export function boot(dir: string, name: string, env: Record<string, string> = {}
     ...env,
   });
   const config: Config = Object.freeze({ ...base, argon2: FAST_ARGON2 });
-  const db = openDb(config.dbPath);
+  const db = openTestDb(config.dbPath);
   migrate(db, { authority: config.domain });
   const app = createApp(config, { testOnlySkipReplayWarmup: true, db, wsTimings: FAST_TIMINGS });
   const server = Bun.serve({

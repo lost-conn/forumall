@@ -97,7 +97,8 @@ export default defineConfig({
     // message row (reply/edit/delete/promote) and the reaction-picker trigger.
     // `btn-action` is the default (ink hover); the variants only swap the hover
     // tint. Shared by ChatView, DmsPage, and Reactions.
-    "btn-action-base": "rounded px-2 py-1 text-xs text-faint md:px-1.5 md:py-0.5",
+    "btn-action-base":
+      "rounded px-2 py-1 text-xs text-faint disabled:opacity-50 md:px-1.5 md:py-0.5",
     "btn-action": "btn-action-base hover:(bg-surface-2 text-ink)",
     "btn-action-accent": "btn-action-base hover:(bg-surface-2 text-accent)",
     "btn-action-secondary": "btn-action-base hover:(bg-surface-2 text-ember)",

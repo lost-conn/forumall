@@ -34,22 +34,21 @@ import {
 
 import { createApp } from "../src/app.ts";
 import { type Argon2Params, type Config, loadConfig } from "../src/config.ts";
-import { openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import type { WsTimings } from "../src/http/ws.ts";
 import { EgressBlockedError } from "../src/provider/federation/egress-guard.ts";
 import { RemoteUserKeysCache } from "../src/provider/federation/user-keys-cache.ts";
 import type { Hub } from "../src/provider/ws-hub.ts";
+import { ManualTimers, settle } from "./helpers/manual-timers.ts";
+import { openTestDb } from "./helpers/test-db.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 const DOMAIN = "b.test";
 const REMOTE = "a.test";
 const ACTOR = `alice@${REMOTE}`;
 const KEY_ID = "dk_alice";
-/** Heartbeat tick for these tests: every re-check runs on it. */
-const TICK_MS = 20;
-/** Long enough for several ticks: "the connection is still open". */
-const QUIET_MS = 150;
+/** Heartbeat tick, on the clock the tests move: every re-check runs on it. */
+const TICK_MS = 1_000;
 /** The keys document's lifetime unless a case says otherwise. */
 const TTL_MS = 60_000;
 /**
@@ -73,11 +72,13 @@ interface Harness {
   readonly cache: RemoteUserKeysCache;
   /** Fetches the fake has answered (any outcome). */
   fetches: number;
+  /** How many more readings of the cache clock are from just before its last tick. */
+  lateReads: number;
   script: Script;
   /** `cache_until` offset from the cache clock for the next `ok` answer, ms. */
   ttlMs: number;
-  /** Move the cache clock forward. */
-  advance(ms: number): void;
+  /** Move the provider's timers and the cache clock forward, together. */
+  advance(ms: number): Promise<void>;
   /** Hold every fetch until the returned release is called. */
   hold(): () => void;
   readonly hub: Hub;
@@ -116,19 +117,23 @@ function boot(
   });
   // Not frozen: one case changes the federation policy at runtime.
   const config: Config = { ...base, argon2: FAST_ARGON2, federationDeny: [] };
-  let clockOffset = 0;
-  const now = () => Date.now() + clockOffset;
+  const timers = new ManualTimers();
+  const bootedAt = Date.now();
+  const now = () => {
+    const late = h.lateReads > 0 ? 1 : 0;
+    h.lateReads -= late;
+    return bootedAt + timers.now() - late;
+  };
   let gate: Promise<void> | null = null;
 
   const h: Harness = {
     config,
     cache: undefined as unknown as RemoteUserKeysCache,
     fetches: 0,
+    lateReads: 0,
     script: "ok",
     ttlMs: opts.ttlMs ?? TTL_MS,
-    advance(ms) {
-      clockOffset += ms;
-    },
+    advance: (ms) => timers.advance(ms),
     hold() {
       let release!: () => void;
       gate = new Promise<void>((r) => {
@@ -175,14 +180,14 @@ function boot(
   });
   Object.assign(h, { cache });
 
-  const db = openDb(config.dbPath);
+  const db = openTestDb(config.dbPath);
   migrate(db);
   const app = createApp(config, {
     testOnlySkipReplayWarmup: true,
     db,
     userKeysCache: cache,
+    wsTimers: timers,
     wsTimings: {
-      authTimeoutMs: 1000,
       challengeTtlMs: 10_000,
       pingIntervalMs: TICK_MS,
       idleTimeoutMs: 100_000,
@@ -286,14 +291,19 @@ async function sendAliceAuthenticate(h: Harness): Promise<WsClient> {
   return client;
 }
 
-/** Assert the connection stays open across several re-check ticks. */
-async function expectStaysOpen(client: WsClient): Promise<void> {
-  await Bun.sleep(QUIET_MS);
+/** Assert the connection stays open across two re-check ticks. */
+async function expectStaysOpen(h: Harness, client: WsClient): Promise<void> {
+  await h.advance(2 * TICK_MS);
+  // Answered only by a server that has not closed the connection: a `close`
+  // frame would precede the `pong`.
+  client.ws.send(JSON.stringify({ id: "fence", type: "ping", data: {} }));
+  await client.ofType("pong");
   expect(client.closed).toBe(false);
 }
 
-/** Assert the server sent an `unauthorized` error and closed with `code`. */
-async function expectClosedWith(client: WsClient, code: number): Promise<void> {
+/** Assert that by the next tick the server sent `unauthorized` and closed with `code`. */
+async function expectClosedWith(h: Harness, client: WsClient, code: number): Promise<void> {
+  await h.advance(TICK_MS);
   const err = await client.ofType("error");
   expect((err.data as { code: string }).code).toBe("unauthorized");
   expect(await client.waitClosed()).toBe(code);
@@ -312,10 +322,10 @@ describe("remote WS key re-check — key gone → 4003 (§7.1)", () => {
       // tick's lookup is a completed fetch.
       const h = boot({ timings: forcedEveryTick, ttlMs: -1000 });
       const alice = await connectAlice(h);
-      await expectStaysOpen(alice);
+      await expectStaysOpen(h, alice);
 
       h.script = script;
-      await expectClosedWith(alice, 4003);
+      await expectClosedWith(h, alice, 4003);
     });
   }
 
@@ -323,8 +333,8 @@ describe("remote WS key re-check — key gone → 4003 (§7.1)", () => {
     const h = boot();
     const alice = await connectAlice(h);
     h.script = "without_key";
-    h.advance(INTO_REFRESH_WINDOW_MS); // every check now forces a re-fetch
-    await expectClosedWith(alice, 4003);
+    await h.advance(INTO_REFRESH_WINDOW_MS); // every check now forces a re-fetch
+    await expectClosedWith(h, alice, 4003);
   });
 });
 
@@ -335,12 +345,12 @@ describe("remote WS key re-check — key unconfirmed → 4001 at expiry (§7.1)"
       const alice = await connectAlice(h);
       h.script = script;
       const before = h.fetches;
-      h.advance(INTO_REFRESH_WINDOW_MS); // every check now forces a re-fetch
-      await expectStaysOpen(alice);
+      await h.advance(INTO_REFRESH_WINDOW_MS); // every check now forces a re-fetch
+      await expectStaysOpen(h, alice);
       expect(h.fetches).toBeGreaterThan(before); // it did try
 
-      h.advance(TTL_MS - INTO_REFRESH_WINDOW_MS);
-      await expectClosedWith(alice, 4001);
+      await h.advance(TTL_MS - INTO_REFRESH_WINDOW_MS);
+      await expectClosedWith(h, alice, 4001);
     });
   }
 
@@ -349,12 +359,12 @@ describe("remote WS key re-check — key unconfirmed → 4001 at expiry (§7.1)"
     const h = boot({ refetchIntervalMs: 3_600_000 });
     const alice = await connectAlice(h);
     const fetchesAtAuth = h.fetches;
-    h.advance(INTO_REFRESH_WINDOW_MS); // forced re-fetches are due, and suppressed
-    await expectStaysOpen(alice);
+    await h.advance(INTO_REFRESH_WINDOW_MS); // forced re-fetches are due, and suppressed
+    await expectStaysOpen(h, alice);
     expect(h.fetches).toBe(fetchesAtAuth);
 
-    h.advance(TTL_MS - INTO_REFRESH_WINDOW_MS);
-    await expectClosedWith(alice, 4001);
+    await h.advance(TTL_MS - INTO_REFRESH_WINDOW_MS);
+    await expectClosedWith(h, alice, 4001);
   });
 
   test("with no re-fetch tried at all, the connection closes with 4001 at expiry", async () => {
@@ -364,15 +374,15 @@ describe("remote WS key re-check — key unconfirmed → 4001 at expiry (§7.1)"
     });
     const alice = await connectAlice(h);
     const fetchesAtAuth = h.fetches;
-    await expectStaysOpen(alice);
+    await expectStaysOpen(h, alice);
 
-    h.advance(TTL_MS);
-    await expectClosedWith(alice, 4001);
+    await h.advance(TTL_MS);
+    await expectClosedWith(h, alice, 4001);
     expect(h.fetches).toBe(fetchesAtAuth);
   });
 
   test("the deadline timer closes at expiry without waiting for a heartbeat", async () => {
-    // Heartbeat far longer than the test; the entry lives 300 ms of real time.
+    // Heartbeat far longer than the test; the entry lives 300 ms.
     const h = boot({
       ttlMs: 300,
       timings: {
@@ -383,7 +393,7 @@ describe("remote WS key re-check — key unconfirmed → 4001 at expiry (§7.1)"
     });
     const alice = await connectAlice(h);
     expect(alice.closed).toBe(false);
-    await expectClosedWith(alice, 4001);
+    await expectClosedWith(h, alice, 4001);
   });
 
   test("an entry lapsing while a re-fetch is still in flight closes with 4001", async () => {
@@ -391,48 +401,62 @@ describe("remote WS key re-check — key unconfirmed → 4001 at expiry (§7.1)"
     const alice = await connectAlice(h);
     const release = h.hold(); // the next forced re-fetch never answers in time
     const before = h.fetches;
-    h.advance(INTO_REFRESH_WINDOW_MS);
-    await Bun.sleep(QUIET_MS);
+    await h.advance(INTO_REFRESH_WINDOW_MS);
     expect(h.fetches).toBe(before + 1); // started, still in flight
     expect(alice.closed).toBe(false);
 
-    h.advance(TTL_MS - INTO_REFRESH_WINDOW_MS);
-    await expectClosedWith(alice, 4001);
+    await h.advance(TTL_MS - INTO_REFRESH_WINDOW_MS);
+    await expectClosedWith(h, alice, 4001);
     release();
   });
 
   test("a handshake on a nearly expired cached entry re-fetches before it lapses", async () => {
     // No heartbeat during the test: only the watch's own timer can refresh.
     const h = boot({ timings: { pingIntervalMs: 100_000, remoteKeyRevalidateMs: 3_600_000 } });
-    // Another request cached alice's keys 58 s ago; 2 s of the entry remain (the
-    // watch's refresh wakes at ~1 s, leaving ~1 s for the fetch even on a slow runner).
+    // Another request cached alice's keys 58 s ago; 2 s of the entry remain, so
+    // the watch's refresh wakes 1 s from now.
     await h.cache.lookupActorKey(ACTOR, KEY_ID);
-    h.advance(TTL_MS - 2_000);
+    await h.advance(TTL_MS - 2_000);
     const alice = await connectAlice(h);
     const fetchesAtAuth = h.fetches;
 
-    // A full second past the handshake entry's real-time expiry: were the refresh
-    // timer broken, the 4001 at 2 s would have long arrived by now.
-    await Bun.sleep(3_000);
+    await h.advance(999);
+    expect(h.fetches).toBe(fetchesAtAuth);
+    await h.advance(1);
     expect(h.fetches).toBeGreaterThan(fetchesAtAuth);
-    expect(alice.closed).toBe(false);
-    h.advance(1_000);
-    await expectStaysOpen(alice);
+    // Past the handshake entry's expiry: were the refresh timer broken, the
+    // 4001 at 2 s would have been sent.
+    await h.advance(2_000);
+    await expectStaysOpen(h, alice);
+  });
+
+  test("the refresh point is not missed when the clock ticks past it during the wake", async () => {
+    // A timer may wake a little before the refresh point on the cache's clock,
+    // which can then pass it at any reading within the wake.
+    for (let reads = 1; reads <= 8; reads++) {
+      const h = boot({ timings: { pingIntervalMs: 100_000, remoteKeyRevalidateMs: 3_600_000 } });
+      await connectAlice(h);
+      const fetchesAtAuth = h.fetches;
+      await h.advance(TTL_MS / 2 - 1);
+      expect(h.fetches).toBe(fetchesAtAuth);
+      h.lateReads = reads;
+      await h.advance(1 + 10);
+      expect(`${reads}: ${h.fetches}`).toBe(`${reads}: ${fetchesAtAuth + 1}`);
+    }
   });
 
   test("a successful re-fetch before expiry keeps the connection past it", async () => {
     const h = boot();
     const alice = await connectAlice(h);
     const fetchesAtAuth = h.fetches;
-    h.advance(INTO_REFRESH_WINDOW_MS);
-    await Bun.sleep(QUIET_MS);
+    await h.advance(INTO_REFRESH_WINDOW_MS);
     expect(h.fetches).toBeGreaterThan(fetchesAtAuth); // refreshed ahead of expiry
 
     // Past the handshake's entry: the re-fetch has extended it, and so on.
-    h.advance(INTO_REFRESH_WINDOW_MS);
-    await expectStaysOpen(alice);
-    h.advance(INTO_REFRESH_WINDOW_MS);
-    await expectStaysOpen(alice);
+    await h.advance(INTO_REFRESH_WINDOW_MS);
+    await expectStaysOpen(h, alice);
+    await h.advance(INTO_REFRESH_WINDOW_MS);
+    await expectStaysOpen(h, alice);
   });
 });
 
@@ -450,7 +474,7 @@ describe("remote WS key re-check — fetches made for another reason count (§7.
     // keys; the response no longer publishes this connection's key.
     h.script = "without_key";
     expect((await h.cache.lookupActorKey(ACTOR, "dk_alice_2")).kind).toBe("no_key");
-    await expectClosedWith(alice, 4003);
+    await expectClosedWith(h, alice, 4003);
     expect(h.fetches).toBe(fetchesAtAuth + 1);
   });
 
@@ -459,21 +483,21 @@ describe("remote WS key re-check — fetches made for another reason count (§7.
     const alice = await connectAlice(h);
     h.script = "not_found";
     await h.cache.lookupActorKey(ACTOR, KEY_ID, { forceRefresh: true });
-    await expectClosedWith(alice, 4003);
+    await expectClosedWith(h, alice, 4003);
   });
 
   test("another request's refresh of the entry keeps the connection past the original expiry", async () => {
     const h = boot({ timings: passive });
     const alice = await connectAlice(h);
-    h.advance(TTL_MS - 10_000);
+    await h.advance(TTL_MS - 10_000);
     // Someone else's fetch refreshes the entry (another 60 s).
     expect((await h.cache.lookupActorKey(ACTOR, KEY_ID, { forceRefresh: true })).kind).toBe(
       "found",
     );
-    h.advance(20_000); // past the handshake's entry, inside the refreshed one
-    await expectStaysOpen(alice);
-    h.advance(TTL_MS);
-    await expectClosedWith(alice, 4001);
+    await h.advance(20_000); // past the handshake's entry, inside the refreshed one
+    await expectStaysOpen(h, alice);
+    await h.advance(TTL_MS);
+    await expectClosedWith(h, alice, 4001);
   });
 });
 
@@ -482,18 +506,18 @@ describe("remote WS key re-check — no cache entry (§7.1)", () => {
     const h = boot({ ttlMs: -1000, timings: { remoteKeyRevalidateMs: 0 } });
     const alice = await connectAlice(h);
     const fetchesAtAuth = h.fetches;
-    await expectStaysOpen(alice);
+    await expectStaysOpen(h, alice);
     expect(h.fetches).toBeGreaterThan(fetchesAtAuth);
 
     h.script = "server_error";
-    await expectClosedWith(alice, 4001);
+    await expectClosedWith(h, alice, 4001);
   });
 
   test("a refused re-fetch closes with 4001 too", async () => {
     const h = boot({ ttlMs: -1000, timings: { remoteKeyRevalidateMs: 0 } });
     const alice = await connectAlice(h);
     h.script = "refused";
-    await expectClosedWith(alice, 4001);
+    await expectClosedWith(h, alice, 4001);
   });
 });
 
@@ -504,11 +528,11 @@ describe("remote WS key re-check — federation policy (§7.1)", () => {
       timings: { remoteKeyRevalidateMs: 3_600_000, remoteKeyRefreshLeadMs: 0 },
     });
     const alice = await connectAlice(h);
-    await expectStaysOpen(alice);
+    await expectStaysOpen(h, alice);
     const fetchesAtAuth = h.fetches;
 
     (h.config.federationDeny as string[]).push(REMOTE);
-    await expectClosedWith(alice, 4001);
+    await expectClosedWith(h, alice, 4001);
     expect(h.fetches).toBe(fetchesAtAuth);
   });
 });
@@ -590,12 +614,12 @@ describe("remote WS handshake overtaken by a disconnect", () => {
     const h = boot();
     const release = h.hold();
     const alice = await sendAliceAuthenticate(h);
-    await Bun.sleep(50); // the handshake is now waiting on the key fetch
+    while (h.fetches === 0) await settle(); // until the handshake waits on the key fetch
     alice.close();
     await alice.waitClosed();
 
     release();
-    await Bun.sleep(QUIET_MS);
+    await settle();
     expect(h.hub.liveConnectionCount(ACTOR)).toBe(0);
   });
 });

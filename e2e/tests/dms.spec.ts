@@ -557,6 +557,38 @@ test("a refused edit rolls back in the open editor and shows why; a refused dele
   await b.page.context().close();
 });
 
+test("a pending DM offers no action that names the message until its send is answered", async ({
+  page,
+  browser,
+  appServer,
+}) => {
+  await registerUser(page, appServer.baseUrl, uniqueHandle());
+  const b = await newUser(browser, appServer.baseUrl);
+  await startDm(page, b.actor);
+  let answer = (): void => {};
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/federation/dms/*/messages", async (route) => {
+    if (route.request().method() === "POST") await answered;
+    await route.continue();
+  });
+  const text = `pending-${Date.now().toString(36)}`;
+  await sendDm(page, text);
+
+  const row = dmRow(page, text);
+  await expect(row).toHaveAttribute("data-message-id", /^optimistic:/);
+  const reply = row.getByTestId("dm-reply-button");
+  const actions = ["react-button", "dm-edit-message", "dm-delete-message"];
+  for (const id of actions) await expect(row.getByTestId(id)).toBeDisabled();
+  await expect(reply).toHaveCount(0);
+  answer();
+  for (const id of actions) await expect(row.getByTestId(id)).toBeEnabled();
+  await expect(reply).toBeEnabled();
+
+  await b.page.context().close();
+});
+
 test("attachment: A attaches an image to a DM → it renders for both", async ({
   page,
   browser,

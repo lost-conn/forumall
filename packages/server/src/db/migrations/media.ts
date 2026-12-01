@@ -82,10 +82,11 @@ function usedBy0049(
  * managed only if a message or profile here uses it now and nothing else in
  * the database (any text column of any table, the other columns and the other
  * attachments of the row that uses it included) so much as mentions it, however
- * spelt (`media-mentions.ts`): only the avatar, the icon or the one attachment that is the use goes when the use
- * ends. Its thumbnail follows it. A message's use must be of its author's own upload, and
- * a profile's must be under `domain`; any other is a mention, so without a
- * trusted domain every upload a profile uses is kept for good.
+ * spelt (`media-mentions.ts`): only the avatar, the icon or the one attachment
+ * that is the use goes when the use ends. Its thumbnail follows it. A message's
+ * use must be of its author's own upload, and a profile's must be under
+ * `domain`; any other is a mention, so without a trusted domain every upload a
+ * profile uses is kept for good.
  */
 function retainUnaccounted0049(sqlite: Database, domain: string | undefined): void {
   const media = sqlite
