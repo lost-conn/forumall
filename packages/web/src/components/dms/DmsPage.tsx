@@ -92,7 +92,8 @@ function useSentStore(): () => DmSentStore | null {
  */
 async function loadConversations(me: string, sentStore: DmSentStore): Promise<void> {
   const client = sessionClient();
-  if (!client) return;
+  // `me` is who the view was for: a send answered after a logout still asks.
+  if (!client || session.actor !== me) return;
   // Server side: conversations reconstructed from the caller's inbox.
   const server = await fetchDmConversations(client).catch(() => []);
   // Another account's by now: this list is not theirs.

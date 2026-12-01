@@ -192,11 +192,10 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
  * would deliver the message a second time.
  */
 export async function retrySendDm(args: SendDmArgs & { clientMessageId: string }): Promise<string> {
-  const signIn = args.signIn ?? holdSignIn();
   // Before the drop: a retry that will not be sent leaves the echo it is of.
-  signIn.assertActive();
+  (args.signIn ?? holdSignIn()).assertActive();
   dropDmOptimistic(args.dmId, args.clientMessageId);
-  return sendDm({ ...args, signIn });
+  return sendDm(args);
 }
 
 /** What a retry of a failed echo re-sends ({@link resendOf}). */
