@@ -2,57 +2,70 @@
  * Submitting the DM composer (`dm-compose.ts`): one send per submit, and what is
  * written or attached while it is prepared is kept, whatever becomes of it.
  */
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Attachment } from "@forumall/shared";
-import { type DmSubmission, createDmCompose } from "../src/components/dms/dm-compose.ts";
+import { DM_STILL_PREPARING_NOTICE, createDmCompose } from "../src/components/dms/dm-compose.ts";
+import type { DmSubmission } from "../src/components/dms/dm-compose.ts";
 import { resolveDeliveryClient } from "../src/components/dms/dm-delivery.ts";
 import { DmUnconfirmedError } from "../src/components/dms/dm-errors.ts";
-import { useComposerUpload } from "../src/components/shared/composer.ts";
+import {
+  DM_INTERRUPTED_NOTICE,
+  type DmOutbox,
+  createDmOutbox,
+} from "../src/components/dms/dm-outbox.ts";
+import { type UploadSlot, useComposerUpload } from "../src/components/shared/composer.ts";
 import { keyStore } from "../src/lib/key-store.ts";
 import { OfscpClient } from "../src/lib/ofscp-client.ts";
-import type { DmMessage } from "../src/stores/dms.ts";
+import type { PendingUpload } from "../src/lib/pending-uploads.ts";
 import { clearSession, setSessionAuth } from "../src/stores/session.ts";
 import { drain } from "./helpers/dm-held.ts";
+import { stubTabStorage } from "./helpers/tab-storage.ts";
 
-const file = (id: string) => ({ id }) as unknown as Attachment;
-const reply = (id: string) => ({ id }) as unknown as DmMessage;
+const ALICE = "alice@h.test";
+const file = (id: string, target = "b.test"): PendingUpload => ({
+  file: new File(["x"], id),
+  attachment: { id } as unknown as Attachment,
+  target,
+});
+const ids = (files: readonly PendingUpload[]) =>
+  files.map((f) => (f.attachment as unknown as { id: string }).id);
+const reply = (id: string) => ({ id, author: "bob@b.test" });
 
-let open: { dmId: string; counterparty: string };
-let text: string;
-let target: DmMessage | null;
-let attached: Attachment[];
-let error: string | null;
+const signIn = (actor = ALICE, client = new OfscpClient({ baseUrl: "https://h.test" })) =>
+  setSessionAuth({
+    client,
+    stored: { actor, host: "h.test", keyId: "k", handle: "me", deviceName: "t" },
+  });
+
+const BOB = { me: ALICE, dmId: "dm_b", counterparty: "bob@b.test", target: "b.test" };
+const CAROL = { me: ALICE, dmId: "dm_c", counterparty: "carol@c.test", target: "c.test" };
+
+let outbox: DmOutbox;
+/** The open thread; `undefined` once it is closed, when reading it throws as a disposed prop does. */
+let open: typeof BOB | undefined;
 let sends: { message: DmSubmission; attachments: Attachment[] }[];
 let lookups: { resolve(): void; reject(e: Error): void }[];
 let outcome: () => Promise<unknown>;
+let reupload: (target: string) => Promise<Attachment>;
 let done: number;
 
+const shown = () => {
+  if (!open) throw new Error("Stale read from <Show>.");
+  return open;
+};
+const draft = (of = BOB) => outbox.draft(of);
+const write = (text: string, of = BOB) => outbox.update(of, { text });
 const create = () =>
   createDmCompose<string>({
-    conversation: () => open,
-    text: () => text,
-    setText: (t) => {
-      text = t;
+    outbox,
+    conversation: shown,
+    uploader: () => {
+      shown();
+      return (_file, target) => reupload(target);
     },
-    replyTarget: () => target,
-    clearReply: () => {
-      target = null;
+    stopTyping: () => {
+      shown();
     },
-    takeAttachments() {
-      const taken = attached;
-      attached = [];
-      return {
-        count: taken.length,
-        ready: async () => taken,
-        putBack: () => {
-          attached = [...taken, ...attached];
-        },
-      };
-    },
-    setError: (e) => {
-      error = e;
-    },
-    stopTyping() {},
     resolveClient: () =>
       new Promise((resolve, reject) => lookups.push({ resolve: () => resolve("client"), reject })),
     send(message, _client, attachments) {
@@ -62,21 +75,33 @@ const create = () =>
     onSent: () => {
       done += 1;
     },
+    reuploadTimeoutMs: 20,
   });
 
 let compose: ReturnType<typeof create>;
+let tab: ReturnType<typeof stubTabStorage>;
 beforeEach(() => {
-  open = { dmId: "dm_b", counterparty: "bob@b.test" };
-  text = "first ";
-  target = null;
-  attached = [];
-  error = null;
+  tab = stubTabStorage();
+  signIn();
+  outbox = createDmOutbox();
+  open = BOB;
+  write("first ");
   sends = [];
   lookups = [];
   done = 0;
   outcome = () => Promise.resolve();
+  reupload = async (target) => file("again", target).attachment;
   compose = create();
 });
+afterEach(() => {
+  tab.restore();
+  clearSession();
+});
+/** The page is loaded again: only the tab's storage is left of it. */
+const reload = () => {
+  outbox = createDmOutbox();
+  compose = create();
+};
 const found = () => {
   lookups.at(-1)?.resolve();
   return drain();
@@ -93,27 +118,34 @@ test("a second Enter while the key is looked up sends nothing more", async () =>
   await found();
   expect(texts()).toEqual(["first"]);
   expect(lookups.length).toBe(1);
-  expect([text, done]).toEqual(["", 1]);
+  expect([draft().text, draft().error, done]).toEqual(["", null, 1]);
 });
 
-test("text submitted meanwhile waits in the composer, for its own submit", async () => {
+test("text submitted meanwhile waits in the composer, told why, for its own submit", async () => {
   compose.submit();
-  text = "second";
+  write("second");
+  compose.submit();
+  expect(draft()).toMatchObject({ text: "second", error: DM_STILL_PREPARING_NOTICE });
+  await found();
+  expect([texts(), draft().text, draft().error]).toEqual([["first"], "second", null]);
   compose.submit();
   await found();
-  expect([texts(), text]).toEqual([["first"], "second"]);
-  compose.submit();
-  await found();
-  expect([texts(), text]).toEqual([["first", "second"], ""]);
+  expect([texts(), draft().text]).toEqual([["first", "second"], ""]);
 });
 
 test("nothing to send: nothing is prepared", () => {
-  text = "  ";
+  write("  ");
   compose.submit();
-  open = { dmId: "dm_b", counterparty: "" };
-  text = "x";
+  open = { ...BOB, counterparty: "" };
+  write("x");
   compose.submit();
-  expect([lookups.length, text]).toEqual([0, "x"]);
+  expect([lookups.length, draft().text]).toEqual([0, "x"]);
+});
+
+test("a submit clears the error, and an error is the conversation's own", async () => {
+  outbox.update(BOB, { error: "old" });
+  compose.submit();
+  expect(draft().error).toBeNull();
 });
 
 describe("what is written meanwhile survives", () => {
@@ -124,85 +156,184 @@ describe("what is written meanwhile survives", () => {
   ])("a send that is %s", async (_name, result, notice) => {
     outcome = result;
     compose.submit();
-    text = " second draft";
-    attached = [file("later")];
+    outbox.update(BOB, { text: " second draft", uploads: [file("later")] });
     await found();
-    expect(text).toBe(" second draft");
-    expect(attached).toEqual([file("later")]);
-    if (notice === null) expect(error).toBeNull();
-    else expect(error).toContain(notice);
+    expect(draft().text).toBe(" second draft");
+    expect(ids(draft().uploads)).toEqual(["later"]);
+    if (notice === null) expect(draft().error).toBeNull();
+    else expect(draft().error).toContain(notice);
   });
 
   test("a lookup that fails: the message goes back in front of it, unsent", async () => {
-    attached = [file("one")];
+    outbox.update(BOB, { uploads: [file("one")] });
     compose.submit();
-    text = "second";
-    attached = [file("two")];
+    outbox.update(BOB, { text: "second", uploads: [file("two")] });
     await failed();
-    expect(text).toBe("first \nsecond");
-    expect(attached).toEqual([file("one"), file("two")]);
-    expect([error, sends.length]).toEqual(["no key", 0]);
+    expect(draft()).toMatchObject({ text: "first \nsecond", error: "no key" });
+    expect(ids(draft().uploads)).toEqual(["one", "two"]);
+    expect(sends.length).toBe(0);
     compose.submit();
     await found();
-    expect(sends[0]?.attachments).toEqual([file("one"), file("two")]);
+    expect(sends[0]?.attachments).toEqual([file("one").attachment, file("two").attachment]);
   });
 
   test.each([
     ["first", "", "first"],
     ["", "later", "later"],
   ])("a failed %p with %p written since is %p", async (first, later, result) => {
-    text = first;
-    attached = [file("one")];
+    outbox.update(BOB, { text: first, uploads: [file("one")] });
     compose.submit();
-    text = later;
+    write(later);
     await failed();
-    expect(text).toBe(result);
+    expect(draft().text).toBe(result);
+  });
+
+  test("a send that throws at once: back in the draft", async () => {
+    outcome = () => {
+      throw new Error("broken");
+    };
+    compose.submit();
+    await found();
+    expect(draft()).toMatchObject({ text: "first ", error: "broken" });
+    expect(outbox.preparing(BOB)).toBe(false);
   });
 });
 
-test("an attachment alone is sent, and only once", async () => {
-  text = "";
-  attached = [file("one")];
+test("an upload that failed meanwhile is still said to have", async () => {
   compose.submit();
-  compose.submit();
+  outbox.update(BOB, { error: "Upload failed." });
   await found();
-  expect(sends.map((s) => s.attachments)).toEqual([[file("one")]]);
+  expect(draft().error).toBe("Upload failed.");
 });
 
-test("the reply context is the submit's; one picked meanwhile is kept", async () => {
-  target = reply("m1");
+test("an attachment alone is sent, and only once", async () => {
+  outbox.update(BOB, { text: "", uploads: [file("one")] });
+  compose.submit();
   compose.submit();
   await found();
-  expect(sends[0]?.message.replyTo).toEqual(reply("m1"));
-  expect(target).toBeNull();
-  text = "again";
-  target = reply("m1");
-  compose.submit();
-  target = reply("m2");
-  await found();
-  expect(target).toEqual(reply("m2"));
+  expect(sends.map((s) => s.attachments)).toEqual([[file("one").attachment]]);
+});
+
+describe("the reply context", () => {
+  test("is the submit's; one picked meanwhile is kept", async () => {
+    outbox.update(BOB, { replyTo: reply("m1") });
+    compose.submit();
+    expect(draft().replyTo).toBeNull();
+    outbox.update(BOB, { replyTo: reply("m2") });
+    await found();
+    expect(sends[0]?.message.replyTo).toEqual(reply("m1"));
+    expect(draft().replyTo).toEqual(reply("m2"));
+  });
+  test.each([
+    [null, "m1"],
+    ["m2", "m2"],
+  ])("goes back with the text unless another was picked (%p)", async (later, result) => {
+    outbox.update(BOB, { replyTo: reply("m1") });
+    compose.submit();
+    if (later) outbox.update(BOB, { replyTo: reply(later) });
+    await failed();
+    expect(draft().replyTo).toEqual(reply(result));
+  });
+});
+
+describe("attachments made for another provider", () => {
+  test("are uploaded again for the message's; those for it are not", async () => {
+    outbox.update(BOB, { uploads: [file("other", "c.test"), file("own")] });
+    compose.submit();
+    await found();
+    expect(sends[0]?.attachments).toEqual([file("again").attachment, file("own").attachment]);
+  });
+
+  test("a re-upload that never ends is bounded: nothing sent, all of it back", async () => {
+    reupload = () => new Promise(() => {});
+    outbox.update(BOB, { uploads: [file("other", "c.test")] });
+    compose.submit();
+    await found();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(sends.length).toBe(0);
+    expect(draft()).toMatchObject({ text: "first ", error: expect.stringContaining("in time") });
+    expect(ids(draft().uploads)).toEqual(["other"]);
+    expect(outbox.preparing(BOB)).toBe(false);
+  });
+
+  test("what was uploaded again is kept when the lookup fails", async () => {
+    outbox.update(BOB, { uploads: [file("other", "c.test")] });
+    compose.submit();
+    await drain();
+    await failed();
+    expect(ids(draft().uploads)).toEqual(["again"]);
+  });
+
+  test("without its file, after a reload, it must be attached again", async () => {
+    outbox.update(BOB, { uploads: [file("other", "c.test")] });
+    reload();
+    compose.submit();
+    await found();
+    expect(sends.length).toBe(0);
+    expect(draft()).toMatchObject({
+      text: "first ",
+      error: expect.stringContaining("attached again"),
+    });
+  });
+});
+
+describe("the thread is closed meanwhile", () => {
+  beforeEach(() => {
+    outbox.update(BOB, { uploads: [file("one")], replyTo: reply("m1") });
+    compose.submit();
+    open = undefined;
+  });
+  test("the message is sent", async () => {
+    await found();
+    expect(sends[0]).toMatchObject({
+      message: { ...BOB, text: "first", replyTo: reply("m1") },
+      attachments: [{ id: "one" }],
+    });
+    expect([done, draft().text, outbox.preparing(BOB)]).toEqual([1, "", false]);
+  });
+  test.each([
+    ["refused", () => Promise.reject(new Error("refused")), "refused"],
+    ["unconfirmed", () => Promise.reject(new DmUnconfirmedError("x")), "Couldn't confirm"],
+  ])("a send %s is said there when it is opened again", async (_name, result, notice) => {
+    outcome = result;
+    await found();
+    expect(draft().error).toContain(notice);
+  });
+  test("what could not be prepared is there when it is opened again", async () => {
+    await failed();
+    open = BOB;
+    compose = create();
+    expect(draft()).toMatchObject({ text: "first ", error: "no key", replyTo: reply("m1") });
+    expect(ids(draft().uploads)).toEqual(["one"]);
+    compose.submit();
+    await found();
+    expect(texts()).toEqual(["first"]);
+  });
+  test("opened again meanwhile, its composer does not send past it", async () => {
+    open = BOB;
+    compose = create();
+    write("second");
+    compose.submit();
+    expect(draft()).toMatchObject({ text: "second", error: DM_STILL_PREPARING_NOTICE });
+    await found();
+    expect(texts()).toEqual(["first"]);
+  });
 });
 
 describe("another conversation is opened meanwhile", () => {
-  const carol = { dmId: "dm_c", counterparty: "carol@c.test" };
-
   test("the message goes to the one it was written in; the other is left alone", async () => {
-    target = reply("m1");
     compose.submit();
-    open = carol;
-    compose.reopen("dm_c");
-    text = "to carol";
-    target = reply("m1");
+    open = CAROL;
+    outbox.update(CAROL, { text: "to carol", replyTo: reply("m1") });
     await found();
     expect(sends[0]?.message).toMatchObject({ dmId: "dm_b", counterparty: "bob@b.test" });
-    expect([text, target]).toEqual(["to carol", reply("m1")]);
-    expect(error).toBeNull();
+    expect(draft(CAROL)).toMatchObject({ text: "to carol", replyTo: reply("m1"), error: null });
   });
 
   test("it can be sent from at once", async () => {
     compose.submit();
-    open = carol;
-    text = "to carol";
+    open = CAROL;
+    write("to carol", CAROL);
     compose.submit();
     for (const l of lookups) l.resolve();
     await drain();
@@ -212,36 +343,102 @@ describe("another conversation is opened meanwhile", () => {
     ]);
   });
 
-  test("a failed lookup's message is held until its conversation is open again", async () => {
-    attached = [file("one")];
+  test("a failed lookup's message goes back into its own draft", async () => {
     compose.submit();
-    open = carol;
-    text = "to carol";
+    open = CAROL;
+    write("to carol", CAROL);
     await failed();
-    compose.reopen("dm_c");
-    expect([text, error, attached]).toEqual(["to carol", null, []]);
-    text = "";
-    open = { dmId: "dm_b", counterparty: "bob@b.test" };
-    compose.reopen("dm_b");
-    expect([text, error, attached]).toEqual(["first ", "no key", [file("one")]]);
-    text = "";
-    compose.reopen("dm_b");
-    expect(text).toBe("");
+    expect(draft(CAROL)).toMatchObject({ text: "to carol", error: null, uploads: [] });
+    expect(draft()).toMatchObject({ text: "first ", error: "no key" });
+  });
+
+  test("a draft stays in the conversation it was written in", () => {
+    expect(draft(CAROL).text).toBe("");
+    expect(draft({ ...BOB, me: "mallory@h.test" }).text).toBe("");
   });
 
   test("a refused send is not reported there", async () => {
     outcome = () => Promise.reject(new Error("refused"));
     compose.submit();
-    open = carol;
+    open = CAROL;
     await found();
-    expect(error).toBeNull();
+    expect(draft(CAROL).error).toBeNull();
+  });
+});
+
+describe("the user logs out meanwhile", () => {
+  test.each([
+    ["nobody", () => clearSession()],
+    ["another account", () => signIn("dave@h.test")],
+  ])("%s is signed in: not sent, and the draft is the writer's", async (_name, leave) => {
+    outbox.update(BOB, { uploads: [file("one")] });
+    compose.submit();
+    leave();
+    await found();
+    expect(sends.length).toBe(0);
+    expect(draft()).toMatchObject({ text: "first ", error: expect.stringContaining("signed out") });
+    expect(ids(draft().uploads)).toEqual(["one"]);
+    expect(draft({ ...BOB, me: "dave@h.test" })).toMatchObject({ text: "", uploads: [] });
+  });
+});
+
+describe("the page is reloaded", () => {
+  test("during preparation: all of it is back in the draft, with a reason", async () => {
+    outbox.update(BOB, { uploads: [file("one")], replyTo: reply("m1") });
+    compose.submit();
+    write("second");
+    reload();
+    expect(draft()).toEqual({
+      text: "first \nsecond",
+      uploads: [{ attachment: file("one").attachment, target: "b.test" }],
+      replyTo: reply("m1"),
+      error: DM_INTERRUPTED_NOTICE,
+    });
+    compose.submit();
+    await found();
+    expect(sends[0]).toMatchObject({ attachments: [{ id: "one" }] });
+  });
+  test("with nothing written since: the same", () => {
+    compose.submit();
+    reload();
+    expect(draft()).toMatchObject({ text: "first ", error: DM_INTERRUPTED_NOTICE });
+  });
+  test("after it failed: the draft is still there", async () => {
+    compose.submit();
+    await failed();
+    reload();
+    expect(draft()).toMatchObject({ text: "first ", error: "no key" });
+  });
+  test("after it was sent: nothing is left of it", async () => {
+    compose.submit();
+    await found();
+    reload();
+    expect(draft()).toMatchObject({ text: "", error: null });
+    expect(tab.keys()).toEqual([]);
+  });
+  test.each(["not json", "1", "{}", '{"taken":{},"draft":{"uploads":3}}'])(
+    "a stored draft of %p is no draft",
+    (stored) => {
+      for (const key of tab.keys()) sessionStorage.setItem(key, stored);
+      reload();
+      expect(draft()).toMatchObject({ text: "", uploads: [], replyTo: null });
+    },
+  );
+  test("a full storage keeps the draft for the page, and no older one after it", () => {
+    tab.full = true;
+    write("longer");
+    expect(createDmOutbox().draft(BOB).text).toBe("longer");
+    expect(tab.keys()).toEqual([]);
+    tab.full = false;
+    write("");
+    expect(createDmOutbox().draft(BOB).text).toBe("");
   });
 });
 
 describe("the composer's attachments", () => {
   let uploads: { target: string; finish(): void }[];
-  const signIn = () => {
-    const client = new OfscpClient({
+  const client = () =>
+    new OfscpClient({
       baseUrl: "https://h.test",
       fetch: ((_url: string, init: RequestInit) =>
         new Promise((resolve) => {
@@ -254,53 +451,37 @@ describe("the composer's attachments", () => {
           });
         })) as unknown as typeof fetch,
     });
-    setSessionAuth({
-      client,
-      stored: { actor: "me@h.test", host: "h.test", keyId: "k", handle: "me", deviceName: "t" },
-    });
-  };
-  const pick = (u: ReturnType<typeof useComposerUpload>) =>
-    u.onPickFile(new File(["x"], "x.txt", { type: "text/plain" }));
+  const slotOf = (of: typeof BOB): UploadSlot => ({
+    uploads: () => draft(of).uploads,
+    update: (change) => outbox.update(of, { uploads: change(draft(of).uploads) }),
+    error: () => draft(of).error,
+    setError: (error) => outbox.update(of, { error }),
+  });
   beforeEach(() => {
     uploads = [];
-    signIn();
+    signIn(ALICE, client());
   });
 
-  test("a file uploaded while a message is made ready belongs to the next one", async () => {
-    let to = "b.test";
-    const upload = useComposerUpload(() => to);
-    const first = pick(upload);
+  test("a file uploaded across a switch is the conversation's it was picked in", async () => {
+    const upload = useComposerUpload(
+      () => shown().target,
+      () => slotOf(shown()),
+    );
+    const picked = upload.onPickFile(new File(["x"], "x.txt", { type: "text/plain" }));
     await drain();
-    uploads[0]?.finish();
-    await first;
-    to = "c.test";
-    const taken = upload.takeAttachments();
-    to = "b.test";
-    const ready = taken.ready();
-    const second = pick(upload);
-    await drain();
-    // Retargeted to the provider that was current at the submit.
-    expect(uploads.map((u) => u.target)).toEqual(["b.test", "c.test", "b.test"]);
-    uploads[2]?.finish();
-    await second;
+    open = CAROL;
     expect(upload.uploading()).toBe(true);
-    uploads[1]?.finish();
-    expect((await ready).length).toBe(1);
+    uploads[0]?.finish();
+    await picked;
+    expect(uploads.map((u) => u.target)).toEqual(["b.test"]);
     expect(upload.uploading()).toBe(false);
-    const { count, putBack } = upload.takeAttachments();
-    expect(count).toBe(1);
-    putBack();
-    taken.putBack();
-    expect(upload.takeAttachments().count).toBe(2);
+    expect(draft(CAROL).uploads).toEqual([]);
+    expect(draft().uploads).toMatchObject([{ target: "b.test" }]);
   });
 });
 
 test("reading the signing key is bounded", async () => {
   const { getKey } = keyStore;
-  setSessionAuth({
-    client: new OfscpClient({ baseUrl: "https://h.test" }),
-    stored: { actor: "me@h.test", host: "h.test", keyId: "k", handle: "me", deviceName: "t" },
-  });
   keyStore.getKey = () => new Promise(() => {});
   try {
     const result = resolveDeliveryClient("bob@b.test", 20).catch((e: unknown) => e);

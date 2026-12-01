@@ -41,6 +41,7 @@
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { type LocalVersion, localVersionOf } from "../../lib/merge-message.ts";
 import { type DmVersion, dmVersionOf, settleDmMessage } from "../../stores/dms.ts";
+import { mayBeReplacedLate, noteLateEdit } from "./dm-late-edits.ts";
 
 /** The fields `editDm` / `deleteDm` read off the current message. */
 export interface DmMessageLike extends DmVersion {
@@ -68,7 +69,7 @@ export interface DmMutation {
   readonly turn: Promise<void>;
   /**
    * Whether an earlier edit of unknown outcome, with another text than `text`,
-   * could still land over this one. Meaningful once the request was answered.
+   * could still land over this one (`dm-late-edits.ts`). Meaningful once the request was answered.
    */
   mayBeReplaced(text: string): boolean;
   /**
@@ -84,8 +85,6 @@ interface Chain {
   settled: DmVersion;
   /** Mutations begun and not yet settled. */
   unsettled: number;
-  /** Texts of the edits whose outcome is unknown. */
-  unconfirmedTexts: (string | undefined)[];
   /** Resolves when the newest mutation settles: the next one's turn. */
   tail: Promise<void>;
 }
@@ -113,16 +112,19 @@ export function beginDmMutation(args: {
 }): DmMutation {
   const { dmId, sentStore } = args;
   const { id, author, createdAt, clientMessageId } = args.message;
+  const message = { author, dmId, id };
   const key = chainKey(dmId, id);
   let chain = chains.get(key);
   if (chain === undefined) {
     // Detached now: `message` may be the thread's stored object, which the
     // optimistic apply merges into in place.
-    const { localVersion, content } = args.message;
+    const { localVersion, content, deletedAt } = args.message;
+    if (localVersion !== undefined && deletedAt === undefined) {
+      noteLateEdit(message, content.text);
+    }
     chain = {
       settled: dmVersionOf(args.message),
       unsettled: 0,
-      unconfirmedTexts: localVersion !== undefined ? [content.text] : [],
       tail: Promise.resolve(),
     };
     chains.set(key, chain);
@@ -139,7 +141,7 @@ export function beginDmMutation(args: {
   return {
     basedOn: localVersionOf(own.settled),
     turn,
-    mayBeReplaced: (text) => own.unconfirmedTexts.some((earlier) => earlier !== text),
+    mayBeReplaced: (text) => mayBeReplacedLate(message, text),
     settle(outcome) {
       if (settled) throw new Error("a DM mutation settles once");
       settled = true;
@@ -147,7 +149,7 @@ export function beginDmMutation(args: {
         own.settled = dmVersionOf(outcome.version);
       } else if (outcome.kind === "unconfirmed") {
         const version = dmVersionOf(outcome.version);
-        if (version.deletedAt === undefined) own.unconfirmedTexts.push(version.content.text);
+        if (version.deletedAt === undefined) noteLateEdit(message, version.content.text);
         // A kept edit is ordered by the version it was sent over; a tombstone
         // is terminal and needs no order.
         own.settled =

@@ -106,7 +106,8 @@ async function runDmMutation(steps: {
  * (an older history page) still cannot undo it (`lib/merge-message.ts`).
  *
  * A confirmed edit resolves to `mayBeReplaced` when an earlier one of unknown outcome could
- * still land over it, which the UI says.
+ * still land over it, which the UI says of every edit until the provider would refuse
+ * the earlier request (`dm-late-edits.ts`).
  *
  * The request goes to the provider that HOLDS the message ({@link holderTarget}):
  * for a message the caller SENT that is the recipient's provider (the same

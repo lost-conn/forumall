@@ -36,7 +36,11 @@ export async function resolveDeliveryClient(
   if (isLocalActor(counterparty, home)) return null; // same provider → home client
   const targetHost = domainOf(counterparty);
   if (!targetHost) throw new Error(`${counterparty} names no provider.`);
-  const privateKey = await inTime(keyStore.getKey(keyId), timeoutMs);
+  const privateKey = await inTime(
+    keyStore.getKey(keyId),
+    timeoutMs,
+    "Could not read this device's signing key in time. Try again.",
+  );
   if (!privateKey) {
     throw new Error("This device's signing key is missing. Sign in again and retry.");
   }
@@ -46,14 +50,11 @@ export async function resolveDeliveryClient(
 /** How long reading the device's signing key may take. */
 export const DM_KEY_LOOKUP_TIMEOUT_MS = 10_000;
 
-/** `lookup`, or a rejection once `timeoutMs` has passed. */
-function inTime<T>(lookup: Promise<T>, timeoutMs: number): Promise<T> {
+/** `work`, or a rejection saying `late` once `timeoutMs` has passed. */
+export function inTime<T>(work: Promise<T>, timeoutMs: number, late: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new Error("Could not read this device's signing key in time. Try again.")),
-      timeoutMs,
-    );
+    timer = setTimeout(() => reject(new Error(late)), timeoutMs);
   });
-  return Promise.race([lookup, limit]).finally(() => clearTimeout(timer));
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
 }

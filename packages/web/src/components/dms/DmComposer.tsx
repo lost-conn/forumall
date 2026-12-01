@@ -3,20 +3,21 @@
  * the recipient's provider, §5.8), reply context and typing signals. A send is
  * delivered to the recipient's provider through {@link sendDm}.
  */
-import { type Accessor, type Component, Show, createEffect, createSignal, on } from "solid-js";
+import { type Component, Show, createEffect, createMemo, on, untrack } from "solid-js";
 import { COMPOSED_MIME } from "../../lib/content/body.ts";
 import { dmReplyReference } from "../../lib/dm-reference.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
-import type { DmMessage } from "../../stores/dms.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
 import { session, sessionClient, sessionWs } from "../../stores/session.ts";
 import { Icon } from "../Icon.tsx";
 import { AttachmentChips } from "../shared/AttachmentChips.tsx";
 import { ReplyContextPill } from "../shared/ReplyContextPill.tsx";
-import { useComposerTyping, useComposerUpload } from "../shared/composer.ts";
+import { type UploadSlot, useComposerTyping, useComposerUpload } from "../shared/composer.ts";
 import { createDmCompose } from "./dm-compose.ts";
 import { resolveDeliveryClient } from "./dm-delivery.ts";
+import { DM_RESTORED_SEND_NOTICE } from "./dm-errors.ts";
+import { type DmDraft, type DmDraftKey, dmOutbox } from "./dm-outbox.ts";
 import { sendDm } from "./dm-send.ts";
 import {
   DM_TYPING_IDLE_MS,
@@ -24,71 +25,96 @@ import {
   dmTypingStart,
   dmTypingStop,
 } from "./dm-typing.ts";
+import { restoreUnsentDms } from "./dm-unsent.ts";
 
 export const DmComposer: Component<{
   dmId: string;
   counterparty: string;
   sentStore: () => DmSentStore | null;
-  replyTarget: Accessor<DmMessage | null>;
-  onClearReply: () => void;
   onSent: () => void;
 }> = (props) => {
-  const [text, setText] = createSignal("");
+  // The draft is the account's in this conversation (`dm-outbox.ts`), not the
+  // composer's, which outlives neither a closed thread nor a logout.
+  const key = createMemo(
+    (): DmDraftKey | null => (session.actor ? { me: session.actor, dmId: props.dmId } : null),
+    null,
+    { equals: (a, b) => a?.me === b?.me && a?.dmId === b?.dmId },
+  );
+  const draft = (): DmDraft | null => {
+    const k = key();
+    return k && dmOutbox.draft(k);
+  };
+  const slot = (): UploadSlot => {
+    const k = key();
+    const update = (change: Partial<DmDraft>): void => {
+      if (k) dmOutbox.update(k, change);
+    };
+    const uploads = () => (k ? dmOutbox.draft(k).uploads : []);
+    return {
+      uploads,
+      update: (change) => update({ uploads: change(uploads()) }),
+      error: () => (k ? dmOutbox.draft(k).error : null),
+      setError: (error) => update({ error }),
+    };
+  };
   // §5.8: a DM is held by the recipient's provider, so attachments are uploaded
   // (to the home provider) with that provider as their target.
+  const target = (): string | null => domainOf(props.counterparty) || null;
   const {
     pendingAttachments,
-    takeAttachments,
+    uploader,
     uploading,
     error: sendError,
-    setError: setSendError,
     onPickFile,
     removeAttachment,
     setFileInput,
     openFilePicker,
-  } = useComposerUpload(() => domainOf(props.counterparty) || null);
+  } = useComposerUpload(target, slot);
 
+  // The conversation last typed in. Removing the focused input blurs it, which
+  // stops the typing when the thread is closed and its props are unreadable.
+  let typingIn: string | null = null;
   const { notifyTyping, stopTyping } = useComposerTyping({
     start: () => {
       const ws = sessionWs();
-      if (ws) dmTypingStart(ws, props.dmId);
+      typingIn = props.dmId;
+      if (ws) dmTypingStart(ws, typingIn);
     },
     stop: () => {
       const ws = sessionWs();
-      if (ws) dmTypingStop(ws, props.dmId);
+      if (ws && typingIn !== null) dmTypingStop(ws, typingIn);
+      typingIn = null;
     },
     throttleMs: DM_TYPING_THROTTLE_MS,
     idleMs: DM_TYPING_IDLE_MS,
   });
 
-  const onType = (value: string): void => {
-    setText(value);
+  const onType = (text: string): void => {
+    const k = key();
+    if (k) dmOutbox.update(k, { text });
     notifyTyping();
   };
 
-  const compose = createDmCompose({
-    conversation: () => ({ dmId: props.dmId, counterparty: props.counterparty }),
-    text,
-    setText,
-    replyTarget: () => props.replyTarget(),
-    clearReply: () => props.onClearReply(),
-    takeAttachments,
-    setError: setSendError,
+  const { submit: doSend } = createDmCompose({
+    outbox: dmOutbox,
+    conversation() {
+      const k = key();
+      return k && { ...k, counterparty: props.counterparty, target: target() };
+    },
+    uploader,
     stopTyping,
-    async resolveClient(counterparty) {
+    async resolveClient({ counterparty }) {
       // Read at the submit, before any wait: who sends, with which client and store.
       const client = sessionClient();
       const sentStore = props.sentStore();
-      const me = session.actor;
-      if (!client || !sentStore || !me) {
+      if (!client || !sentStore) {
         throw new Error("You are signed out. Sign in and try again.");
       }
       const deliveryClient = await resolveDeliveryClient(counterparty);
-      return { client, sentStore, me, deliveryClient };
+      return { client, sentStore, deliveryClient };
     },
-    async send({ dmId, counterparty, text, replyTo }, sender, attachments) {
-      const { client, sentStore, me, deliveryClient } = sender;
-      if (session.actor !== me) throw new Error("You signed out before the message was sent.");
+    send({ dmId, me, counterparty, text, replyTo }, sender, attachments) {
+      const { client, sentStore, deliveryClient } = sender;
       return sendDm({
         client,
         ...(deliveryClient ? { deliveryClient } : {}),
@@ -102,28 +128,32 @@ export const DmComposer: Component<{
         sentStore,
       });
     },
-    onSent: () => props.onSent(),
+    // Read now: after a wait the thread may be closed, and its props unreadable.
+    onSent: untrack(() => props.onSent),
   });
-  const doSend = compose.submit;
-  // The composer outlives a switch of conversation.
+
+  // What a logout or reload took off the thread before the provider had it.
   createEffect(
-    on(
-      () => props.dmId,
-      (dmId) => {
-        setSendError(null);
-        compose.reopen(dmId);
-      },
-    ),
+    on(key, (k) => {
+      const sentStore = props.sentStore();
+      if (!k || !sentStore) return;
+      if (restoreUnsentDms(k.me, k.dmId, sentStore)) {
+        dmOutbox.update(k, { error: DM_RESTORED_SEND_NOTICE });
+      }
+    }),
   );
 
   return (
     <div class="border-t border-border px-6 py-3" data-testid="dm-composer">
       {/* Reply context pill */}
-      <Show when={props.replyTarget()}>
+      <Show when={draft()?.replyTo}>
         {(t) => (
           <ReplyContextPill
             name={displayNameFor(t().author)}
-            onCancel={() => props.onClearReply()}
+            onCancel={() => {
+              const k = key();
+              if (k) dmOutbox.update(k, { replyTo: null });
+            }}
             testidPrefix="dm-"
           />
         )}
@@ -161,7 +191,7 @@ export const DmComposer: Component<{
           rows={1}
           data-testid="dm-composer-input"
           placeholder={`Message ${props.counterparty ? displayNameFor(props.counterparty) : "…"}…`}
-          value={text()}
+          value={draft()?.text ?? ""}
           onInput={(e) => onType(e.currentTarget.value)}
           onBlur={stopTyping}
           onKeyDown={(e) => {

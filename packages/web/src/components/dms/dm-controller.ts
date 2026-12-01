@@ -338,7 +338,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       // Fold the reactions the server embeds onto each inbox message.
       for (const r of (m as { reactions?: Reaction[] }).reactions ?? []) {
         // A page has no order among the caller's own unsettled toggles.
-        if (r.author === me && hasUnsettledDmReaction(dmId, m.id, r.key)) continue;
+        if (r.author === me && hasUnsettledDmReaction(me, dmId, m.id, r.key)) continue;
         addDmReactionAgg(dmId, r);
       }
     }
@@ -445,7 +445,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     if (
       author === me &&
       key &&
-      noteDmReactionEvent(dmId, data.messageId, key, data.state === "added")
+      noteDmReactionEvent(me, dmId, data.messageId, key, data.state === "added")
     ) {
       return;
     }

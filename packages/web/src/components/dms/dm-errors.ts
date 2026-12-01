@@ -49,6 +49,10 @@ export const DM_UNCONFIRMED_NOTICE =
 export const DM_UNCONFIRMED_SEND_NOTICE =
   "Couldn't confirm this send. It may have gone through, so check with the recipient before writing it again.";
 
+/** The notice for sends shown again after a logout or reload (`dm-unsent.ts`). */
+export const DM_RESTORED_SEND_NOTICE =
+  "A message you sent here was never confirmed. It may have gone through; retrying it cannot deliver it twice.";
+
 /** What a row says of a tombstone whose delete was not confirmed (`unconfirmedDelete`). */
 export const DM_UNCONFIRMED_DELETE_STATUS =
   "The delete is not confirmed: the recipient may still see this message.";

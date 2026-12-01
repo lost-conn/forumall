@@ -6,7 +6,7 @@
  * provider confirms it, or on the confirmed first edit when the second is
  * rejected.
  */
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
 import type { OfscpClient } from "../src/lib/ofscp-client.ts";
@@ -27,6 +27,7 @@ import {
   stored,
   until,
 } from "./helpers/dm-held.ts";
+import { stubTabStorage } from "./helpers/tab-storage.ts";
 
 describe("two rapid edits of one DM", () => {
   let sentStore: DmSentStore;
@@ -36,7 +37,10 @@ describe("two rapid edits of one DM", () => {
   let first: Promise<unknown>;
   let second: Promise<unknown>;
 
+  let tab: ReturnType<typeof stubTabStorage>;
+  afterEach(() => tab.restore());
   beforeEach(() => {
+    tab = stubTabStorage();
     clearDms();
     sentStore = new DmSentStore(ME, memBackend());
     ({ client, requests } = heldClient());

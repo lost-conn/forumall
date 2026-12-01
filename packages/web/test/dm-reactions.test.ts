@@ -54,7 +54,7 @@ describe("order", () => {
     requests[1]?.answer(204);
     expect(await remove).toBeUndefined();
     expect(shows()).toBe(false);
-    expect(hasUnsettledDmReaction(DM, "m1", "heart")).toBe(false);
+    expect(hasUnsettledDmReaction(ME, DM, "m1", "heart")).toBe(false);
   });
 
   test("it is taken at the call, however late the delivery client resolves", async () => {
@@ -139,7 +139,7 @@ describe("the provider's own dm.reaction", () => {
   test("before the failure: the toggle is confirmed", async () => {
     const add = toggle();
     await until(() => requests.length === 1);
-    expect(noteDmReactionEvent(DM, "m1", "heart", true)).toBe(true);
+    expect(noteDmReactionEvent(ME, DM, "m1", "heart", true)).toBe(true);
     requests[0]?.answer(500);
     expect(await add).toBeUndefined();
     expect(shows()).toBe(true);
@@ -148,7 +148,7 @@ describe("the provider's own dm.reaction", () => {
   test("a contrary one, then the failure: shown as the provider has it", async () => {
     const add = toggle();
     await until(() => requests.length === 1);
-    noteDmReactionEvent(DM, "m1", "heart", false);
+    noteDmReactionEvent(ME, DM, "m1", "heart", false);
     expect(shows()).toBe(true);
     requests[0]?.answer(500);
     expect(await add).toBeInstanceOf(DmUnconfirmedError);
@@ -159,7 +159,7 @@ describe("the provider's own dm.reaction", () => {
     const add = toggle();
     toggle();
     await until(() => requests.length === 1);
-    noteDmReactionEvent(DM, "m1", "heart", false);
+    noteDmReactionEvent(ME, DM, "m1", "heart", false);
     requests[0]?.answer(200, {});
     await add;
     await until(() => requests.length === 2);
@@ -177,7 +177,7 @@ describe("the provider's own dm.reaction", () => {
     toggle();
     const third = toggle();
     await until(() => requests.length === 1);
-    noteDmReactionEvent(DM, "m1", "heart", true);
+    noteDmReactionEvent(ME, DM, "m1", "heart", true);
     requests[0]?.answer(200, {});
     await until(() => requests.length === 2);
     requests[1]?.answer(204);
@@ -188,7 +188,7 @@ describe("the provider's own dm.reaction", () => {
   });
 
   test("with nothing unsettled it is the caller's to apply", () => {
-    expect(noteDmReactionEvent(DM, "m1", "heart", true)).toBe(false);
+    expect(noteDmReactionEvent(ME, DM, "m1", "heart", true)).toBe(false);
   });
 
   test("the open conversation routes them, and only the user's own", async () => {
@@ -249,4 +249,20 @@ describe("the provider's own dm.reaction", () => {
     expect(await remove).toBeInstanceOf(DmUnconfirmedError);
     expect(shows()).toBe(true);
   });
+});
+
+test("another account's hung toggle of it holds up and decides nothing", async () => {
+  const bob = "bob@h.example";
+  const alices = toggle();
+  await until(() => requests.length === 1);
+  clearDms();
+  expect(hasUnsettledDmReaction(bob, DM, "m1", "heart")).toBe(false);
+  expect(noteDmReactionEvent(bob, DM, "m1", "heart", true)).toBe(false);
+  const bobs = toggle({ me: bob, has: false });
+  await until(() => requests.length === 2);
+  requests[0]?.answer(200, {});
+  await alices;
+  requests[1]?.answer(403, { errorCode: "forbidden" });
+  await bobs;
+  expect(dmReactionsFor(DM, "m1").some((g) => g.authors.includes(bob))).toBe(false);
 });

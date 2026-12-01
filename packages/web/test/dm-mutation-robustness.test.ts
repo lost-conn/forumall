@@ -5,7 +5,7 @@
  * called, every mutation settles whatever throws, and a hung request times out
  * as an unknown outcome instead of holding the message's later mutations.
  */
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { DmUnconfirmedError } from "../src/components/dms/dm-errors.ts";
 import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
@@ -25,6 +25,7 @@ import {
   stored,
   until,
 } from "./helpers/dm-held.ts";
+import { stubTabStorage } from "./helpers/tab-storage.ts";
 
 /** A sent-store backend whose next write throws, once armed (a full `localStorage`). */
 function quotaBackend() {
@@ -52,7 +53,10 @@ let quota: ReturnType<typeof quotaBackend>;
 let client: OfscpClient;
 let requests: Held[];
 
+let tab: ReturnType<typeof stubTabStorage>;
+afterEach(() => tab.restore());
 beforeEach(() => {
+  tab = stubTabStorage();
   clearDms();
   quota = quotaBackend();
   sentStore = new DmSentStore(ME, quota.backend);

@@ -4,7 +4,7 @@
  * sent again (after a reload too), and a later edit says when an earlier one may
  * still replace it.
  */
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { openConversation } from "../src/components/dms/dm-controller.ts";
 import {
   DM_UNCONFIRMED_NOTICE,
@@ -12,6 +12,7 @@ import {
   DmUnconfirmedError,
   dmChangeNotice,
 } from "../src/components/dms/dm-errors.ts";
+import { LATE_EDIT_MS } from "../src/components/dms/dm-late-edits.ts";
 import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
 import { sendDm } from "../src/components/dms/dm-send.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
@@ -41,6 +42,7 @@ import {
   stored,
   until,
 } from "./helpers/dm-held.ts";
+import { stubTabStorage } from "./helpers/tab-storage.ts";
 
 const proxy503 = () =>
   new Response("upstream reset", { status: 503, headers: { "retry-after": "1" } });
@@ -66,7 +68,13 @@ function scripted(...answers: Response[]) {
 
 let backend: ReturnType<typeof memBackend>;
 let sentStore: DmSentStore;
+let tab: ReturnType<typeof stubTabStorage>;
+afterEach(() => {
+  tab.restore();
+  setSystemTime();
+});
 beforeEach(() => {
+  tab = stubTabStorage();
   clearDms();
   backend = memBackend();
   sentStore = new DmSentStore(ME, backend);
@@ -317,4 +325,43 @@ describe("a confirmed edit after one of unknown outcome", () => {
     expect(await first).toBeInstanceOf(DmUnconfirmedError);
     expect(await second).toEqual({ mayBeReplaced: true });
   });
+
+  test("every edit is told, until the provider would refuse the lost one", async () => {
+    const start = Date.now();
+    await lost();
+    const told = { mayBeReplaced: true as const };
+    expect(await edit(scripted(ok("C")).client, "C")).toEqual(told);
+    expect(await edit(scripted(ok("D")).client, "D")).toEqual(told);
+    await reload(sentStore);
+    setSystemTime(start + LATE_EDIT_MS - 1000);
+    expect(await edit(scripted(ok("E")).client, "E")).toEqual(told);
+    setSystemTime(start + LATE_EDIT_MS + 60_000);
+    expect(await edit(scripted(ok("F")).client, "F")).toBeUndefined();
+  });
+  test("another message's edits are not", async () => {
+    await lost();
+    const m2 = { id: "m2", author: ME, content: { text: "two" }, createdAt: CREATED };
+    upsertDmMessage(DM, { ...m2, mine: true });
+    const { client } = scripted(Response.json({ ...stored("C", E1), id: "m2" }, { headers: {} }));
+    expect(await editDm({ ...args(client), message: m2, text: "C" })).toBeUndefined();
+  });
+  test("an unconfirmed edit the retained copy holds counts", async () => {
+    sentStore.append(DM, {
+      id: "m1",
+      author: ME,
+      content: { text: "B" },
+      createdAt: CREATED,
+      localVersion: {},
+    });
+    await reload(sentStore);
+    expect(await edit(scripted(ok("C")).client, "C")).toEqual({ mayBeReplaced: true });
+  });
+});
+
+test("a server copy of the same version clears the unconfirmed-delete marker", () => {
+  const copy = { id: "m1", author: ME, content: { text: "" }, createdAt: CREATED, deletedAt: E1 };
+  upsertDmMessage(DM, { ...copy, unconfirmedDelete: true });
+  expect(shown().unconfirmedDelete).toBe(true);
+  upsertDmMessage(DM, copy);
+  expect(shown().unconfirmedDelete).toBeUndefined();
 });

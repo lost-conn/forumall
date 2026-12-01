@@ -2,7 +2,7 @@
  * The caller's reactions on DM messages (REST, §7.4 / §8.3): optimistic toggles,
  * each addressed to the provider that HOLDS the message (`dm-target.ts`).
  *
- * Toggles of one (message, key) are serialized, in the order the user made them,
+ * Toggles of one (account, message, key) are serialized, in the order the user made them,
  * so a slow add cannot land after the remove that follows it. Until the last of
  * them settles the row shows the user's latest choice; then it shows what the
  * provider is known to have: the last confirmed toggle, or the state a
@@ -56,14 +56,19 @@ interface Toggles {
 
 const toggles = new Map<string, Toggles>();
 
-/** The {@link toggles} key of a (message, reaction key). */
-function togglesKey(dmId: string, messageId: string, key: string): string {
-  return `${dmId}\u0000${messageId}\u0000${key}`;
+/** The {@link toggles} key of an account's (message, reaction key). */
+function togglesKey(me: string, dmId: string, messageId: string, key: string): string {
+  return `${me}\u0000${dmId}\u0000${messageId}\u0000${key}`;
 }
 
 /** Whether a toggle of the caller's reaction is made and not yet settled. */
-export function hasUnsettledDmReaction(dmId: string, messageId: string, key: string): boolean {
-  return toggles.has(togglesKey(dmId, messageId, key));
+export function hasUnsettledDmReaction(
+  me: string,
+  dmId: string,
+  messageId: string,
+  key: string,
+): boolean {
+  return toggles.has(togglesKey(me, dmId, messageId, key));
 }
 
 /**
@@ -73,12 +78,13 @@ export function hasUnsettledDmReaction(dmId: string, messageId: string, key: str
  * is the caller's to apply) when there are none.
  */
 export function noteDmReactionEvent(
+  me: string,
   dmId: string,
   messageId: string,
   key: string,
   added: boolean,
 ): boolean {
-  const own = toggles.get(togglesKey(dmId, messageId, key));
+  const own = toggles.get(togglesKey(me, dmId, messageId, key));
   if (own === undefined) return false;
   own.known = added;
   own.event = added;
@@ -106,7 +112,7 @@ export async function toggleDmReaction(args: DmReactionArgs): Promise<void> {
     if (reacted) addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
     else removeDmReactionAgg(dmId, messageId, key, me);
   };
-  const id = togglesKey(dmId, messageId, key);
+  const id = togglesKey(me, dmId, messageId, key);
   const own: Toggles = toggles.get(id) ?? {
     known: has,
     unsettled: 0,
