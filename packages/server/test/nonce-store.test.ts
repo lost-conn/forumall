@@ -82,4 +82,40 @@ describe("nonceKeyId — actor/provider namespace disambiguation (#21)", () => {
     t = 2_000;
     expect(s.remember("k", "c", 1_000)).toBe(true);
   });
+
+  test("isFull: true exactly while remember would refuse", () => {
+    let t = 0;
+    const s = new InMemoryNonceStore({ maxEntries: 2, now: () => t });
+    expect(s.isFull()).toBe(false);
+    s.remember("k", "late", 2_000);
+    expect(s.isFull()).toBe(false);
+    s.remember("k", "early", 1_000);
+    expect(s.isFull()).toBe(true);
+    t = 999;
+    expect(s.isFull()).toBe(true);
+    // One entry expired, the other is kept.
+    t = 1_000;
+    expect(s.isFull()).toBe(false);
+    expect(s.has("k", "late")).toBe(true);
+    expect(s.remember("k", "next", 5_000)).toBe(true);
+    expect(s.isFull()).toBe(true);
+    t = 2_000;
+    expect(s.isFull()).toBe(false);
+  });
+
+  test("asking a full store again and again does not walk its entries", () => {
+    let t = 0;
+    const s = new InMemoryNonceStore({ maxEntries: 300_000, now: () => t });
+    s.remember("k", "early", 1_000);
+    for (let i = 1; i < 300_000; i++) s.remember("k", String(i), 5_000);
+    // Full again after an entry expired: the time to look again has moved on too.
+    t = 1_000;
+    expect(s.remember("k", "late", 5_000)).toBe(true);
+    const start = performance.now();
+    let full = 0;
+    for (let i = 0; i < 20_000; i++) if (s.isFull()) full += 1;
+    expect(full).toBe(20_000);
+    // Walking 300,000 entries 20,000 times takes the best part of a minute.
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
 });

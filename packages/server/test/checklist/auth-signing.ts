@@ -68,11 +68,11 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/ws-handshake.test.ts",
       "packages/server/test/provider-signed-routes.test.ts",
       "packages/server/test/replay-store-http.test.ts",
+      "packages/server/test/replay-store-capacity.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap (unit U26): a full store is noticed only when the nonce is recorded, after step 7 (`packages/server/src/http/signature.ts`), so there is no capacity check between the warm-up check and the key or discovery fetch; a forged request to a full store gets `401`, which `replay-store-http.test.ts` asserts, where the spec's answer is `503`. The check at the recording is met and tested (`503` + `Retry-After`, nothing recorded), and so is the `401` for a nonce recorded meanwhile (concurrent copies), though not against a full store.",
+    status: "covered",
     context:
-      "No quota is applied (a MAY), so no `429` is sent, and the store is not divided into parts (a MAY), so the clauses on a full part do not apply. `provider-signed-routes.test.ts` sends both identity headers (a valid user signature plus `X-OFSCP-Provider`, and a provider signature plus `X-OFSCP-Actor`, naming a denied provider in either slot) to public, anonymous-reader, user-only, either-signer and provider-signed routes: `401` at step 1 each time, with no fetch and no nonce recorded.",
+      "`replay-store-capacity.test.ts` sends every signer kind to a full store (`503` + `Retry-After`, no key or discovery fetch, nothing recorded) and everything answered before it (steps 1–5, the deny `403`, the `401` for a signer kind the route does not take, the warm-up `503`); `replay-store-http.test.ts` has the check at the recording. No quota is applied (a MAY), so no `429` is sent, and the store is not divided into parts (a MAY), so the clauses on a full part do not apply. `provider-signed-routes.test.ts` sends both identity headers (a valid user signature plus `X-OFSCP-Provider`, and a provider signature plus `X-OFSCP-Actor`, naming a denied provider in either slot) to public, anonymous-reader, user-only, either-signer and provider-signed routes: `401` at step 1 each time, with no fetch and no nonce recorded.",
   },
   {
     item: "Apply the outbound-request rules (https only, public addresses only, no redirects) to every request to a host named by someone else (§8)",
@@ -128,13 +128,14 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [
       "packages/server/test/ws-handshake.test.ts",
+      "packages/server/test/ws-full-replay-store.test.ts",
       "packages/server/test/ws-remote-key.test.ts",
       "packages/server/test/federation-realtime.test.ts",
       "packages/shared/test/ws-auth.test.ts",
       "packages/shared/test/conformance.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap (unit U26): a handshake's challenge nonce is recorded in the replay store, and when the store is full the record fails and the handshake is refused with `unauthorized` and `4001` (`packages/server/src/http/ws/authenticate.ts`), where the spec skips the record. Untested: a handshake with a full store. Behaviour gap (ofscp#57, unit U45): a denied provider's actor gets `forbidden`, not `federation_denied` (asserted as `forbidden` by `ws-remote-key.test.ts` and `federation-realtime.test.ts`); the `403` and the close `4001` are met.",
+    note: "Behaviour gap (ofscp#57, unit U45): a denied provider's actor gets `forbidden`, not `federation_denied` (asserted as `forbidden` by `ws-remote-key.test.ts` and `federation-realtime.test.ts`); the `403` and the close `4001` are met.",
     context:
       "There is no replay-store quota, and the store is not divided into parts (both a MAY).",
   },
