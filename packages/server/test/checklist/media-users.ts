@@ -84,7 +84,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/media-target.test.ts",
     ],
     status: "partial",
-    note: "The SHOULD on remote uploads: an upload without a recorded target is never refused as an avatar, even one the spec treats as remote (§5.8, ofscp#52), because `isLocalUpload` reads its NULL `media.target` as local (`packages/server/src/http/users.ts:277`). Untested (unit U7).",
+    note: "The SHOULD on remote uploads: an upload without a recorded target is never refused as an avatar, even one the spec treats as remote (§5.8, ofscp#52), because `isLocalUpload` reads its NULL `media.target` as local (`packages/server/src/http/users.ts:272`). Untested (unit U7).",
     context:
       "A hosted avatar's `url` is the upload's stable `url` (Forumall mints no short-lived URLs).",
   },

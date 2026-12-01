@@ -325,8 +325,8 @@ async function verifyAndSetActor(c: Context, vctx: VerifyContext): Promise<void>
     }
 
     // --- §4.5 step 5: recompute SHA-256 of the raw body → 400 ---------------
-    // Read the body once as bytes; Hono caches it, so a downstream c.req.json()
-    // (or .text()/.arrayBuffer()) still works after this.
+    // Read the body once as bytes; Hono caches it, so the route reads the same
+    // bytes again (JSON routes through `json-body.ts`).
     const bodyBytes = new Uint8Array(await c.req.arrayBuffer());
     if (contentDigest(bodyBytes) !== digest) {
       throw AppError.badRequest({
