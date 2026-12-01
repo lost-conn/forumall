@@ -525,6 +525,9 @@ describe("the boot step", () => {
     const before = contents(db);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     const log = spyOn(console, "log").mockImplementation(() => {});
+    // A spy another test file left on the console still holds that file's calls.
+    warn.mockClear();
+    log.mockClear();
     try {
       respellStoredDomain(db.sqlite, DOMAIN);
       expect(warn.mock.calls.flat()).toEqual([
