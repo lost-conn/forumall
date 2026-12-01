@@ -17,6 +17,7 @@
  * them. DOMAIN stays the provider's authority: signatures (a signed `GET` of an
  * upload included), actors, upload targets and problem types all use it.
  */
+import { domainToUnicode } from "node:url";
 import { canonicalAuthority, isCanonicalAuthority } from "@forumall/shared";
 
 import type { Config } from "./config.ts";
@@ -65,10 +66,54 @@ function withoutHttpPort(a: string): string {
   return a.replace(/:80$/, "");
 }
 
-/** The `MEDIA_ORIGIN` to use, or what is wrong with the one given. */
+/**
+ * `host` in lower case as Caddy writes it: one character at a time, so a final
+ * sigma is like any other. A character whose lower case is two (U+0130) is kept.
+ */
+function lowerCase(host: string): string {
+  return Array.from(host, (char) => {
+    const lower = char.toLowerCase();
+    return [...lower].length === 1 ? lower : char;
+  }).join("");
+}
+
+/** An IPv4-mapped IPv6 address, as a canonical authority spells it. */
+const IPV4_MAPPED = /^\[::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}\]$/;
+
+/**
+ * How Caddy spells the host `given`, which is `host` to this server, or
+ * `undefined` where it takes it for another host or none (checked with Caddy
+ * 2.10.2). Caddy decodes and maps nothing: a name has to be the canonical one
+ * already, but for the case of its letters, and each label may be in Unicode.
+ * Caddy does canonicalize IPv6 addresses, except IPv4-mapped ones.
+ */
+function caddySpelling(given: string, host: string): string | undefined {
+  const spelling = lowerCase(given);
+  if (host.startsWith("[")) return spelling === host || !IPV4_MAPPED.test(host) ? host : undefined;
+  const canonical = host.split(".");
+  const labels = spelling.split(".");
+  const agrees = labels.every((label, i) => {
+    const ascii = canonical[i] ?? "";
+    return label === ascii || label === domainToUnicode(ascii);
+  });
+  return agrees && labels.length === canonical.length ? spelling : undefined;
+}
+
+/** What `trim` takes for space around a value, and Caddy does not. */
+const NOT_ON_A_LINE = /[\n\ufeff]/;
+
+/**
+ * Whether the value of `MEDIA_ORIGIN` sets nothing. A line break is not blank:
+ * the bundled Caddyfile's site line would end there.
+ */
+export function isBlankMediaOrigin(value: string): boolean {
+  return value.trim() === "" && !NOT_ON_A_LINE.test(value);
+}
+
+/** The `MEDIA_ORIGIN` to use and how its host was spelled, or what is wrong with it. */
 export type MediaOriginOutcome =
-  | { readonly origin: string; readonly error?: undefined }
-  | { readonly error: string; readonly origin?: undefined };
+  | { readonly origin: string; readonly spelling: string; readonly error?: undefined }
+  | { readonly error: string; readonly origin?: undefined; readonly spelling?: undefined };
 
 /**
  * Validate `value` as the media origin of the provider at `domain`, and write it
@@ -76,8 +121,14 @@ export type MediaOriginOutcome =
  * port). It must be an origin and nothing more, must not be the web client's,
  * and is on this machine exactly when `domain` is: there the scheme stays
  * `https` (§5.8: an attachment `url` MUST be), as it does for DOMAIN.
+ *
+ * Caddy is given the same value as a site address, and must take it for the same
+ * origin: one it refuses keeps it from starting, with every site it serves.
  */
 export function parseMediaOrigin(value: string, domain: string): MediaOriginOutcome {
+  if (NOT_ON_A_LINE.test(value)) {
+    return { error: "must be on one line, without a line break or a byte order mark" };
+  }
   const given = /^https:\/\/([^/?#@\\\s]+)$/i.exec(value.trim())?.[1];
   if (given === undefined) {
     return {
@@ -116,7 +167,15 @@ export function parseMediaOrigin(value: string, domain: string): MediaOriginOutc
   if (same) {
     return { error: `must differ from the web client's own origin (https://${own}, from DOMAIN)` };
   }
-  return { origin: `https://${authority}` };
+  const spelling = caddySpelling(given.replace(/:\d*$/, ""), host);
+  if (spelling === undefined) {
+    return { error: `"${given}" must be written as the host it names: ${host}` };
+  }
+  // Caddy refuses https on its plain http port.
+  if (authority === `${host}:80`) {
+    return { error: `"${given}" has the port of plain http: leave it out, or use another` };
+  }
+  return { origin: `https://${authority}`, spelling };
 }
 
 /** The `FORMER_MEDIA_ORIGINS` to use, or what is wrong with the list given. */
@@ -128,13 +187,27 @@ export type FormerMediaOriginsOutcome =
  * Validate `value`, a list of media origins separated by spaces, each like
  * `MEDIA_ORIGIN` ({@link parseMediaOrigin}). Spaces only: the bundled Caddyfile
  * takes the same value as site addresses, where a line break would end them.
+ * An origin may be listed twice, or be `current` (`MEDIA_ORIGIN`) too, but only
+ * spelled the same way: Caddy refuses an IDN host given in two spellings.
  */
-export function parseFormerMediaOrigins(value: string, domain: string): FormerMediaOriginsOutcome {
+export function parseFormerMediaOrigins(
+  value: string,
+  current: string | undefined,
+  domain: string,
+): FormerMediaOriginsOutcome {
   const origins: string[] = [];
+  const spellings = new Map<string, string>();
+  const now = current === undefined ? undefined : parseMediaOrigin(current, domain);
+  if (now?.origin !== undefined) spellings.set(now.origin, now.spelling);
   for (const given of value.split(" ").filter((part) => part !== "")) {
     if (/\s/.test(given)) return { error: "must be separated by spaces, on one line" };
-    const { origin, error } = parseMediaOrigin(given, domain);
+    const { origin, spelling, error } = parseMediaOrigin(given, domain);
     if (error !== undefined) return { error: `"${given}" ${error}` };
+    const other = spellings.get(origin);
+    if (other !== undefined && other !== spelling) {
+      return { error: `"${given}" must be spelled like the same host elsewhere ("${other}")` };
+    }
+    spellings.set(origin, spelling);
     origins.push(origin);
   }
   return { origins };

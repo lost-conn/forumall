@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { canonicalAuthority } from "@forumall/shared";
 import { z } from "zod";
 
-import { parseFormerMediaOrigins, parseMediaOrigin } from "./media-origin.ts";
+import { isBlankMediaOrigin, parseFormerMediaOrigins, parseMediaOrigin } from "./media-origin.ts";
 
 /** Coerce a possibly-undefined env string into a positive int port. */
 const PortSchema = z.coerce.number().int().min(1).max(65535);
@@ -50,7 +50,10 @@ const RawEnvFields = z.object({
    * uploads and nothing else, told apart by `Host` (§5.8; `media-origin.ts`).
    * Unset or blank → uploads are served under DOMAIN.
    */
-  MEDIA_ORIGIN: blankAsUnset(z.string().optional()),
+  MEDIA_ORIGIN: z
+    .string()
+    .transform((value) => (isBlankMediaOrigin(value) ? undefined : value))
+    .optional(),
   /**
    * Former values of MEDIA_ORIGIN, separated by spaces: they keep serving
    * uploads, and nothing else. See `media-origin.ts`.
@@ -348,7 +351,11 @@ function resolveDomain(raw: { DOMAIN?: string | undefined; PORT: number }): {
 
 /** {@link RawEnvFields} plus the checks that span more than one variable. */
 const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
-  const former = parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, resolveDomain(raw).domain);
+  const former = parseFormerMediaOrigins(
+    raw.FORMER_MEDIA_ORIGINS,
+    raw.MEDIA_ORIGIN,
+    resolveDomain(raw).domain,
+  );
   if (former.error !== undefined) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -581,7 +588,8 @@ export function loadConfig(env: Env = process.env): Config {
     domainIsDefault,
     ...(mediaOrigin !== undefined ? { mediaOrigin } : {}),
     formerMediaOrigins: Object.freeze([
-      ...(parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, domain).origins ?? []),
+      ...(parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, raw.MEDIA_ORIGIN, domain).origins ??
+        []),
     ]),
     dataDir,
     mediaDir,

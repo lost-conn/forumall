@@ -173,7 +173,11 @@ MEDIA_ORIGIN=https://media.forum.example.com
   With a port other than 443 in `MEDIA_ORIGIN`, publish it on the `caddy` service too.
 - The media host answers `GET /api/media/{id}` and nothing else. `DOMAIN` remains
   the provider's identity; nothing changes for other providers or for clients.
-- It must be `https://host[:port]`, not `DOMAIN` itself. A name outside `DOMAIN`'s
+- It must be `https://host[:port]`, not `DOMAIN` itself and not on port 80 (leave
+  that port out, locally too). Write the
+  host as it is: no percent-encoding, and an international name in Unicode or as
+  `xn--`, spelled the same way in both settings. The server refuses to start with a
+  value that the bundled Caddy would refuse or take for another host. A name outside `DOMAIN`'s
   own domain is safest. For local testing, with `DOMAIN` on `localhost`, use
   `https://media.localhost:<PORT>`.
 - If you host the web client separately (`SERVE_STATIC=false`), do not use the
