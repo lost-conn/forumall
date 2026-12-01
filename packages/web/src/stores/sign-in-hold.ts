@@ -4,7 +4,7 @@
  * later (after a key read, an upload, an answer) is decided by this hold and
  * never by re-reading `session`, which may be somebody else's by then.
  */
-import { session, sessionClient, sessionSignal } from "./session.ts";
+import { session, sessionClient, signedOutSignal } from "./session.ts";
 
 /** An operation's sign-in ended before the operation sent anything. */
 export class SignedOutError extends Error {
@@ -15,27 +15,40 @@ export class SignedOutError extends Error {
 }
 
 export interface SignInHold {
-  /** Aborted when the sign-in ends; `undefined` when nobody was signed in. */
+  /**
+   * Aborted when the sign-in ends: at a logout (in any tab that shares it) or
+   * another sign-in in this tab. Another tab's login does not end it.
+   * `undefined` when nobody was signed in.
+   */
   readonly signal: AbortSignal | undefined;
   /** Throw {@link SignedOutError} if the sign-in ended: call it before sending. */
   assertActive(): void;
   /**
-   * Whether the in-memory stores are still this sign-in's. They are emptied at
-   * logout; what is answered after that must not be written into the next
-   * sign-in's, the same account's included.
+   * Whether the in-memory stores are the account's: its own sign-in's, or a
+   * later one's of the same account, which hydrated them from what the account
+   * keeps locally. Check it before writing what an answer says of a message.
    */
   ownsStores(): boolean;
+  /**
+   * Whether the in-memory stores are still this very sign-in's. Check it before
+   * reverting an optimistic change that is nowhere but in them: a logout emptied
+   * them, so the same account's next sign-in has nothing to revert.
+   */
+  isCurrent(): boolean;
 }
 
 /** Hold the current sign-in. Synchronous: call it before anything is awaited. */
 export function holdSignIn(): SignInHold {
   const client = sessionClient();
-  const look = session.actor !== null ? sessionSignal() : null;
+  const { actor } = session;
+  const look = actor !== null ? signedOutSignal() : null;
+  const isCurrent = (): boolean => sessionClient() === client;
   return {
     signal: look?.(),
     assertActive() {
-      if (look?.().aborted || sessionClient() !== client) throw new SignedOutError();
+      if (look?.().aborted || !isCurrent()) throw new SignedOutError();
     },
-    ownsStores: () => sessionClient() === client,
+    ownsStores: () => session.actor === actor,
+    isCurrent,
   };
 }

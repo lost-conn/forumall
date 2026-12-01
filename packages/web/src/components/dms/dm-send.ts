@@ -83,7 +83,8 @@ export interface SendDmArgs {
  *
  * The send is `args.signIn`'s: once that has ended nothing is sent (a
  * `SignedOutError`, before any write), and an answer that comes after it only
- * reaches the sender's own sent store, not the stores of whoever is next.
+ * reaches the sender's own sent store, and the in-memory stores if the same
+ * account is signed in again, not those of another one.
  */
 export async function sendDm(args: SendDmArgs): Promise<string> {
   const { client, deliveryClient, dmId, me, counterparty, text, mime, sentStore } = args;

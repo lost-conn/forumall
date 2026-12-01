@@ -39,14 +39,17 @@ import type {
   WsDmTyping,
   WsEnvelope,
 } from "@forumall/shared";
+import { untrack } from "solid-js";
 import { fetchDmMessages } from "../../lib/dm-api.ts";
 import type { DmSentStore, SentDmMessage } from "../../lib/dm-store.ts";
+import { localVersionOf } from "../../lib/merge-message.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../../lib/ofscp-ws.ts";
 import {
   addDmReactionAgg,
   applyDmEdit,
   dmThread,
+  hasUnsettledDmCopy,
   removeDmReactionAgg,
   setDmOlderCursor,
   setDmTyping,
@@ -61,6 +64,7 @@ import {
   timelineHeadFor,
 } from "../../stores/timeline-heads.ts";
 import { closedError, closedReason } from "../shared/open-session.ts";
+import { hasUnsettledDmMutation } from "./dm-mutation-chain.ts";
 import { retainServerCopy } from "./dm-sent-copies.ts";
 
 /** History page size for the inbox backfill + each "load older" page. */
@@ -216,6 +220,11 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
    * §8.3) — restore them so a reload reflects the edit / tombstone. Idempotent:
    * re-running after the window grows only adds the newly-covered messages (the
    * store de-dupes by id).
+   *
+   * A copy whose mutation is unsettled (the same account's previous sign-in made
+   * it, and its answer is still awaited) is hydrated as unsettled, so that server
+   * copies are kept aside for its settle (`dm-mutation-chain.ts`). One the thread
+   * already has as unsettled is the thread's to keep.
    */
   const hydrateSent = (): void => {
     const all = sentStore.list(dmId);
@@ -225,6 +234,8 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     });
     sentHasMore = window.length < all.length;
     for (const sent of window) {
+      const unsettled = untrack(() => hasUnsettledDmMutation(dmId, sent.id));
+      if (unsettled && untrack(() => hasUnsettledDmCopy(dmId, sent.id))) continue;
       if (sent.deletedAt) {
         upsertDmMessage(dmId, {
           id: sent.id,
@@ -233,7 +244,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
           createdAt: sent.createdAt,
           mine: true,
         });
-        tombstoneDmMessage(dmId, sent.id, sent.deletedAt);
+        tombstoneDmMessage(dmId, sent.id, sent.deletedAt, { local: unsettled });
         continue;
       }
       upsertDmMessage(dmId, {
@@ -246,7 +257,11 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
         ...(sent.reference ? { reference: sent.reference } : {}),
         createdAt: sent.createdAt,
         ...(sent.editedAt ? { editedAt: sent.editedAt } : {}),
-        ...(sent.localVersion ? { localVersion: sent.localVersion } : {}),
+        ...(unsettled
+          ? { localVersion: { ...localVersionOf(sent), unsettled: true as const } }
+          : sent.localVersion
+            ? { localVersion: sent.localVersion }
+            : {}),
         ...(sent.clientMessageId !== undefined ? { clientMessageId: sent.clientMessageId } : {}),
         mine: true,
       });

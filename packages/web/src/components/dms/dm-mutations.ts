@@ -87,7 +87,7 @@ export async function toggleDmReaction(args: DmReactionArgs & { has: boolean }):
     try {
       await apiRemoveDmReaction(target, dmId, messageId, key, opts);
     } catch (err) {
-      if (signIn.ownsStores()) {
+      if (signIn.isCurrent()) {
         addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
       }
       throw err;
@@ -99,7 +99,7 @@ export async function toggleDmReaction(args: DmReactionArgs & { has: boolean }):
   try {
     await apiAddDmReaction(target, dmId, messageId, key, opts);
   } catch (err) {
-    if (signIn.ownsStores()) removeDmReactionAgg(dmId, messageId, key, me);
+    if (signIn.isCurrent()) removeDmReactionAgg(dmId, messageId, key, me);
     throw err;
   }
 }

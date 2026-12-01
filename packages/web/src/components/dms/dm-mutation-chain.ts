@@ -32,8 +32,10 @@
  *   edit's own copy, or any newer one, still does.
  * - A chain is one account's: another account of the same page, the message's
  *   other participant say, neither waits for it nor settles to its versions. A
- *   mutation settling after its sign-in ended installs nothing in the thread,
- *   which is the next sign-in's by then, only in its own account's sent store.
+ *   mutation settling while another account is signed in installs nothing in
+ *   the thread, only in its own account's sent store. The same account signed in
+ *   again has hydrated its thread from that store, as unsettled
+ *   (`dm-controller.ts`): it settles there like in the first sign-in's thread.
  */
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { type LocalVersion, localVersionOf } from "../../lib/merge-message.ts";

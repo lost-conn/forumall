@@ -113,9 +113,9 @@ describe("holdSignIn", () => {
     endSessionWork();
     expect(() => hold.assertActive()).toThrow(SignedOutError);
     expect(hold.signal?.aborted).toBe(true);
-    expect(hold.ownsStores()).toBe(true);
+    expect([hold.ownsStores(), hold.isCurrent()]).toEqual([true, true]);
     clearSession();
-    expect(hold.ownsStores()).toBe(false);
+    expect([hold.ownsStores(), hold.isCurrent()]).toEqual([false, false]);
   });
 
   test("a later sign-in, the same account's included, does not revive it", () => {
@@ -123,8 +123,12 @@ describe("holdSignIn", () => {
     logout();
     signIn(ALICE);
     expect(() => hold.assertActive()).toThrow(SignedOutError);
+    expect(hold.isCurrent()).toBe(false);
+    // The stores are the same account's again.
+    expect(hold.ownsStores()).toBe(true);
+    logout();
+    signIn(BOB);
     expect(hold.ownsStores()).toBe(false);
-    expect(holdSignIn().ownsStores()).toBe(true);
   });
 
   test("taken with nobody signed in, it is nobody's once somebody is", () => {

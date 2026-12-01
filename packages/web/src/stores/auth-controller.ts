@@ -47,6 +47,7 @@ import {
   clearSession,
   endSessionWork,
   sessionClient,
+  sessionWs,
   setConnectionState,
   setIsAdmin,
   setIsGuest,
@@ -181,6 +182,8 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   let revoked = false;
   // First: revoking waits for the provider, and nothing may act for the user meanwhile.
   endSessionWork();
+  // Nor may a command queued for the next connection (a channel post) go out.
+  sessionWs()?.close();
   // Not awaited: an unreachable push service must not hold up the logout.
   void stopPush();
   if (client && stored) {
