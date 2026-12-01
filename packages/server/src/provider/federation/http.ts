@@ -28,6 +28,7 @@ import {
   HEADER,
   OFSCP_TIMESTAMP_SKEW_SECONDS,
   type ProviderSignInput,
+  assertPathAsWritten,
   contentDigest,
   parseRetryAfterMs,
   signProvider,
@@ -142,6 +143,9 @@ function targetParts(url: string): {
   query: string;
 } {
   const u = new URL(url);
+  // The signed path, the sent path and the path the caller wrote are one, or
+  // nothing is sent.
+  assertPathAsWritten(u, url.replace(/^https?:\/\/[^/\\?#]*/i, ""));
   // `u.host` includes a non-default port; `u.hostname` omits it. The canonical
   // authority (built by signProvider) strips :443, so passing host is correct.
   const path = u.pathname === "" ? "/" : u.pathname;
@@ -153,7 +157,10 @@ function targetParts(url: string): {
 export interface SignedProviderFetchInit {
   /** HTTP method, e.g. `POST`. */
   readonly method: string;
-  /** Absolute target URL, `https://{domain}{path}?{query}`. */
+  /**
+   * Absolute target URL, `https://{domain}{path}?{query}`. Its path must be one
+   * URL parsing leaves unchanged (else `UnsafePathError`): build it with `apiPath`.
+   */
   readonly url: string;
   /** Optional request body (string or bytes). Empty when omitted. */
   readonly body?: string | Uint8Array;

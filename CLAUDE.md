@@ -29,6 +29,7 @@ Bun · Hono · bun:sqlite + Drizzle · Zod · `@noble/ed25519`/`@noble/hashes` �
 
 ## `packages/shared` — protocol SSOT (byte-exact; do not casually change)
 - `signing.ts` — §4.4.2 canonical string + Ed25519 `sign`/`verify`, `contentDigest`, `generateNonce`, `rfc3339Timestamp`, `signProvider`/`verifyProviderHeaders` (§8.1), `generateKeyPair`, `signDetached`/`verifyDetached`. Gated byte-for-byte against `../ofscp/tests/signing-vector.json`.
+- `api-path.ts` — **every request path with a variable part is built with the `apiPath` template tag** (raw values in, one encoded segment each; `.`/`..` refused before any request), on the server and in the web client. `signedProviderFetch` and `OfscpClient` also refuse a path that URL parsing would change (`assertPathAsWritten`), so the signed path is the sent path.
 - `ws-auth.ts` — §7.1 WS-authenticate canonical string + `signWsAuthenticate`/`verifyWsAuthenticate`.
 - `dm.ts` — `deriveDmId(a, b)` (§7.4, byte-exact).
 - `schemas/` — Zod schemas mirroring every `../ofscp/schemas/v0.1` object + WS envelope/events. Object schemas use `.passthrough()` (forward-compat §2.3); the WS envelope accepts any `type` (never reject unknown). Inferred TS types exported alongside.

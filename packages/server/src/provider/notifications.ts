@@ -286,7 +286,8 @@ async function deliverOne(
       config,
       {
         method: "POST",
-        url: row.target,
+        // The registrant named a whole URL; its parsed form is what is signed and sent.
+        url: new URL(row.target).href,
         body,
         headers: { "content-type": "application/json" },
         // Fire-and-forget background delivery: ride out a target's §4.5 warm-up.

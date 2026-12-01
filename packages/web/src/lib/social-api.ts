@@ -7,6 +7,7 @@
  * accepts. Functions return parsed bodies and throw `OfscpHttpError` on non-2xx,
  * so the screens + stores stay terse and the server stays authoritative.
  */
+import { apiPath } from "@forumall/shared";
 import type {
   Contact,
   ContactsResponse,
@@ -18,18 +19,13 @@ import type {
 } from "@forumall/shared";
 import type { OfscpClient } from "./ofscp-client.ts";
 
-/** Encode an actor `handle@domain` for a `{userRef}` path segment (the `@`). */
-export function encodeUserRef(actor: string): string {
-  return encodeURIComponent(actor);
-}
-
 // ---------------------------------------------------------------------------
 // Presence (§6.4 / §7.5 REST surface)
 // ---------------------------------------------------------------------------
 
 /** Read a subject's presence, filtered for the caller exactly as the WS fan-out. */
 export async function fetchPresence(client: OfscpClient, ref: string): Promise<Presence> {
-  const res = await client.get<Presence>(`/api/users/${encodeUserRef(ref)}/presence`);
+  const res = await client.get<Presence>(apiPath`/api/users/${ref}/presence`);
   return res.data;
 }
 
@@ -92,9 +88,7 @@ export async function fetchProfile(
   client: OfscpClient,
   ref: string,
 ): Promise<UserPublicProfileResponse> {
-  const res = await client.get<UserPublicProfileResponse>(
-    `/api/users/${encodeUserRef(ref)}/profile`,
-  );
+  const res = await client.get<UserPublicProfileResponse>(apiPath`/api/users/${ref}/profile`);
   return res.data;
 }
 
@@ -116,7 +110,7 @@ export async function requestContact(client: OfscpClient, user: string): Promise
 
 /** Accept an incoming pending request from `user`. */
 export async function acceptContact(client: OfscpClient, user: string): Promise<Contact> {
-  const res = await client.post<Contact>(`/api/me/contacts/${encodeUserRef(user)}/accept`, {});
+  const res = await client.post<Contact>(apiPath`/api/me/contacts/${user}/accept`, {});
   return res.data;
 }
 
@@ -125,7 +119,7 @@ export async function acceptContact(client: OfscpClient, user: string): Promise<
  * declines an incoming one, or removes an established contact (§6.7, `DELETE`).
  */
 export async function removeContact(client: OfscpClient, user: string): Promise<void> {
-  await client.delete(`/api/me/contacts/${encodeUserRef(user)}`);
+  await client.delete(apiPath`/api/me/contacts/${user}`);
 }
 
 /** A cross-provider contact action mirrored to the counterparty's provider (§6.7). */

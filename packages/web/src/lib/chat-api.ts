@@ -8,7 +8,7 @@
  * session's signing {@link OfscpClient} so requests carry the §4.4 signature.
  */
 import type { Attachment, Message, Reaction } from "@forumall/shared";
-import { canonicalAuthority } from "@forumall/shared";
+import { apiPath, canonicalAuthority } from "@forumall/shared";
 import { type OfscpClient, type RequestOptions, ofscpRequestMeta } from "./ofscp-client.ts";
 import { baseUrlForHost } from "./provider.ts";
 
@@ -54,7 +54,7 @@ export async function fetchHistory(
   params.set("direction", opts.direction ?? "backward");
   const qs = params.toString();
   const res = await client.get<{ items: Message[]; page: { nextCursor?: string | null } }>(
-    `/api/groups/${groupId}/channels/${channelId}/messages${qs ? `?${qs}` : ""}`,
+    `${apiPath`/api/groups/${groupId}/channels/${channelId}/messages`}${qs ? `?${qs}` : ""}`,
     signalOption(opts.signal),
   );
   return { messages: res.data.items ?? [], nextCursor: res.data.page?.nextCursor ?? null };
@@ -80,7 +80,7 @@ export async function fetchReplies(
   params.set("direction", opts.direction ?? "forward");
   const qs = params.toString();
   const res = await client.get<{ items: Message[]; page: { nextCursor?: string | null } }>(
-    `/api/groups/${groupId}/channels/${channelId}/messages/${messageId}/replies${qs ? `?${qs}` : ""}`,
+    `${apiPath`/api/groups/${groupId}/channels/${channelId}/messages/${messageId}/replies`}${qs ? `?${qs}` : ""}`,
     signalOption(opts.signal),
   );
   return { messages: res.data.items ?? [], nextCursor: res.data.page?.nextCursor ?? null };
@@ -98,7 +98,7 @@ export async function fetchReactions(
   signal?: AbortSignal,
 ): Promise<Reaction[]> {
   const res = await client.get<{ items: Reaction[] }>(
-    `/api/groups/${groupId}/channels/${channelId}/messages/${messageId}/reactions`,
+    apiPath`/api/groups/${groupId}/channels/${channelId}/messages/${messageId}/reactions`,
     signalOption(signal),
   );
   return res.data.items ?? [];
