@@ -182,6 +182,16 @@ describe("settle", () => {
     expect([ownerOf(remote.db), rolesOf(remote.db)]).toEqual([REMOTE, { [REMOTE]: "owner" }]);
   });
 
+  test("another spelling names the member stored in the canonical one", () => {
+    const spelled = "carol@PROVIDERA.test";
+    const b = setup("spelling", ALICE, [
+      [spelled, "member"],
+      [CAROL, "member"],
+    ]);
+    settle(b, spelled);
+    expect(rolesOf(b.db)).toEqual({ [spelled]: "member", [CAROL]: "owner" });
+  });
+
   test("the new owner's rights are the usual ones", async () => {
     const b = freshApp("rights");
     const owner = await registerUserWithKey(b.app, "alice");
@@ -269,7 +279,7 @@ describe("settle", () => {
 
   test("refuses whoever cannot be the owner, and changes nothing", () => {
     const former = at("guest_a", "former.test");
-    const odd = "Bob@Providera.TEST";
+    const odd = "carol@Providera.TEST";
     const b = setup("refusals", ALICE, [
       [BOB, "owner"],
       [GUEST, "owner", CREATED],
@@ -282,6 +292,7 @@ describe("settle", () => {
     // Even where the demotion's judgement would be that it is a remote namesake.
     expectRefused(b, () => settle(b, former), /has the handle of a guest account/);
     expectRefused(b, () => settle(b, at("gone")), /not an account that anyone can use/);
+    expectRefused(b, () => settle(b, odd), `${odd} is not an account that anyone can use`);
     expectRefused(b, () => settle(b, DAN), `${DAN} is not a member of g`);
     // The field's user, who is no member; someone unknown; a bare handle.
     expectRefused(b, () => settle(b, ALICE), `${ALICE} is not a member of g`);
@@ -476,6 +487,8 @@ describe("in real time", () => {
     await ws.subscribe(aliceWs, channelId);
     await ws.subscribe(bobWs, channelId);
 
+    // Without the check at delivery, which would end bob's access too, but later.
+    b.hub.setDeliveryGate(() => null);
     runOn(b, { command: "settle", groupId, user: dan.actor });
 
     const group = groupObjectUri(DOMAIN, groupId);

@@ -181,6 +181,7 @@ describe("the socket", () => {
     expect((await send(second, '{"command":"list"}')).status).toBe(200);
     // Stopping the replaced one leaves the new one alone.
     await first.stop();
+    expect(await probeSocket(path)).toBe("live");
     expect((await send(second, '{"command":"list"}')).status).toBe(200);
   });
 });
@@ -281,7 +282,10 @@ describe("the command line", () => {
         const port = await Promise.race([listening.promise, exited]);
         exited.catch(() => {});
         // The socket is opened right after the port.
-        while ((await probeSocket(controlSocketPath(join(dataDir, "operator")))) !== "live") {
+        const path = controlSocketPath(join(dataDir, "operator"));
+        const deadline = Date.now() + BOOT_LIMIT_MS / 2;
+        while ((await probeSocket(path)) !== "live") {
+          if (Date.now() > deadline) throw new Error("the server has not opened its socket");
           await Bun.sleep(10);
         }
         const client = await WsClient.open(`ws://127.0.0.1:${port}/api/ws`);
@@ -317,7 +321,7 @@ describe("the command line", () => {
         proc.kill("SIGTERM");
         expect(await proc.exited).toBe(0);
         expect(await log).toContain(settled.map((l) => `[server] operator: ${l}\n`).join(""));
-        expect(existsSync(controlSocketPath(join(dataDir, "operator")))).toBe(false);
+        expect(existsSync(path)).toBe(false);
       } finally {
         proc.kill("SIGKILL");
         await proc.exited;

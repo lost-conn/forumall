@@ -8,7 +8,7 @@
  * (the hub is in memory). So the CLI (`cli.ts`) only sends its command here, and a
  * command that no server takes is not run at all.
  */
-import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 
@@ -109,7 +109,11 @@ export async function openControlSocket(
   const opened: ControlSocket = {
     path,
     stop: async () => {
-      if (listening.get(path) === opened) listening.delete(path);
+      // Not once another has taken its place: the file is that one's.
+      if (listening.get(path) !== opened) return;
+      listening.delete(path);
+      // Bun removes it only since 1.4.
+      rmSync(path, { force: true });
       await server.stop(true);
     },
   };

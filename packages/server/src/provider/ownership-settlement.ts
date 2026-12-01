@@ -164,8 +164,9 @@ export function settleOwnership(
   return db.sqlite.transaction((): Settlement => {
     const group = requireDisputed(db, authority.host, groupId);
     const actor = canonicalActor(owner) ?? owner;
+    const find = (name: string) => group.members.find(({ user }) => user === name);
     // The name as given, too: a stored one that is not canonical is told apart.
-    const named = group.members.find(({ user }) => user === actor || user === owner);
+    const named = find(actor) ?? find(owner);
     if (named === undefined) {
       throw new OperatorRefusal(
         `${loggable(owner)} is not a member of ${loggable(groupId)}; the owner must be one`,
