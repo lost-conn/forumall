@@ -41,6 +41,7 @@ import { isProviderAllowed } from "../provider/federation/policy.ts";
 import { addFollow, listFollows, removeFollow } from "../provider/follows.ts";
 import { assertCanonicalUriAuthority } from "./canonical-fields.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -113,9 +114,7 @@ export function createMeFollowsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = FollowCreateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({

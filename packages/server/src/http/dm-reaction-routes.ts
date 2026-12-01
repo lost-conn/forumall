@@ -5,6 +5,7 @@
  */
 import { ReactionSchema, canonicalAuthority } from "@forumall/shared";
 import type { Context, Hono } from "hono";
+import type { DmMessageRow } from "../db/schema.ts";
 import { addDmReaction, hasDmReaction, removeDmReaction } from "../provider/dm-reactions.ts";
 import { getDmMessageRow } from "../provider/dms.ts";
 import { fanOutDmReaction } from "./dm-events.ts";
@@ -17,7 +18,8 @@ import {
   resolveLocalDmOwner,
 } from "./dm-request.ts";
 import { AppError } from "./errors.ts";
-import { reactionExtras, readReactionPutBody } from "./reaction-body.ts";
+import { readOptionalBody } from "./json-body.ts";
+import { parseReactionPutBody, reactionExtras } from "./reaction-body.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -44,6 +46,13 @@ import type { AppBindings } from "./types.ts";
  *  | c | else the caller has an inbox row naming a REMOTE  | forward to that peer (§8.1)   |
  *  |   | counterparty                                     |                               |
  *  | d | else                                             | 404 — not stored here         |
+ *
+ * A `PUT`'s optional body is judged last (§7.1 "Order of checks", §7.4): a
+ * non-participant, an unknown `dmId`, a missing message and (for an add) a
+ * tombstone are `404` whatever the body, and only then is a bad body `400`. Case
+ * (c) deviates: the message's `404`s are the peer's alone, and an invalid body is
+ * never forwarded, so its `400` comes before them. It ends with the forward itself,
+ * which §7.4 does not have (unit U23).
  *
  * Unlike the edit/delete table there is NO authorship condition: §7.1 lets
  * EITHER participant react, whoever wrote the message.
@@ -93,13 +102,15 @@ async function handleDmReaction(
   const messageId = requireParam(c, "messageId");
   const key = requireParam(c, "key");
   assertValidReactionKey(key);
-  // A PUT's optional body (§7.1, `reaction-put-request.json`) is checked here
-  // for a clean 400 before any routing, then stored or forwarded with it.
-  const extras = state === "added" ? reactionExtras(await readReactionPutBody(c)) : {};
+  // Read now, judged only once the message is found (§7.1 step 5; in case (c),
+  // once this provider's own `404`s are past). A DELETE
+  // defines no body, so one it carries is ignored.
+  const bytes = state === "added" ? await readOptionalBody(c) : undefined;
   const authority = canonicalAuthority(config.domain);
 
   // Store (or remove) on a local copy and fan out; the reply is the §7.1 one.
-  const applyHere = (messageAuthor: string, counterparty: string): Response => {
+  const applyHere = (target: DmMessageRow, counterparty: string): Response => {
+    const messageAuthor = target.author;
     if (state === "removed") {
       removeDmReaction(db, dmId, messageId, actor.actor, key);
       fanOutDmReaction(hub, {
@@ -114,6 +125,8 @@ async function handleDmReaction(
       });
       return c.body(null, 204);
     }
+    if (target.deletedAt !== null) throw AppError.notFound({ detail: "no such message" });
+    const extras = reactionExtras(parseReactionPutBody(bytes));
     const existed = hasDmReaction(db, dmId, messageId, actor.actor, key);
     const reaction = addDmReaction(db, { dmId, messageId, author: actor.actor, key, ...extras });
     fanOutDmReaction(hub, {
@@ -137,12 +150,12 @@ async function handleDmReaction(
   const me = actor.localHandle;
   const own = me !== undefined ? getDmMessageRow(db, me, dmId, messageId) : null;
   const ownCounterparty = me !== undefined && own ? counterpartyOf(db, me, dmId, authority) : null;
-  if (own && ownCounterparty !== null) return applyHere(own.author, ownCounterparty);
+  if (own && ownCounterparty !== null) return applyHere(own, ownCounterparty);
 
   // (b) The target lives in a LOCAL counterparty's inbox — the caller SENT it.
   const owner = resolveLocalDmOwner(db, config, actor.actor, dmId);
   const row = owner !== null ? getDmMessageRow(db, owner, dmId, messageId) : null;
-  if (owner !== null && row) return applyHere(row.author, `${owner}@${authority}`);
+  if (owner !== null && row) return applyHere(row, `${owner}@${authority}`);
 
   // (c) The counterparty is REMOTE → the message lives on their provider.
   const counterparty = me !== undefined ? counterpartyOf(db, me, dmId, authority) : null;
@@ -155,7 +168,7 @@ async function handleDmReaction(
       key,
       counterpartyDomain: cpDomain,
       actor: actor.actor,
-      ...extras,
+      extras: reactionExtras(parseReactionPutBody(bytes)),
     });
     return relayPeerResponse(c, res);
   }

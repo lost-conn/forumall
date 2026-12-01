@@ -1,5 +1,5 @@
 /**
- * Invite creation checks and token handling (spec §5.6): the `role` and
+ * Invite creation checks and token handling (spec §5.6): the body, `role` and
  * `channelId` `400`s, the subset-rule `403`, the bearer `token` only in the
  * `201`, its entropy, storage as a SHA-256 digest (and migration 0043, which
  * converts stored plaintext tokens), and `Referrer-Policy: no-referrer` on the
@@ -26,6 +26,7 @@ import {
   createGroup,
   registerUserWithKey,
   seedMember,
+  signedRawRequest,
   signedRequest,
   useMembershipApp,
 } from "./helpers/membership-app.ts";
@@ -48,6 +49,27 @@ async function createChannel(app: App, signer: Signer, groupId: string): Promise
 function hexSha256(token: string): string {
   return Buffer.from(sha256(new TextEncoder().encode(token))).toString("hex");
 }
+
+describe("Invite creation body (§5.6)", () => {
+  test("is required: none, a zero-length or a non-JSON one → 400; `{}` → 201", async () => {
+    const { app, db } = freshApp("body-400");
+    const alice = await registerUserWithKey(app, "alice");
+    const group = await createGroup(app, alice, { name: "G" });
+    const path = `/api/groups/${group.id}/invites`;
+
+    for (const body of [undefined, "", " ", "\r\n", "{", "abc"]) {
+      const res = await signedRawRequest(app, alice, "POST", path, body);
+      const { errorCode } = (await res.json()) as { errorCode?: string };
+      expect({ body, status: res.status, errorCode }).toEqual({
+        body,
+        status: 400,
+        errorCode: "bad_request",
+      });
+    }
+    expect(db.drizzle.select().from(invites).all()).toEqual([]);
+    expect((await signedRawRequest(app, alice, "POST", path, "{}")).status).toBe(201);
+  });
+});
 
 describe("Invite creation field checks (§5.6)", () => {
   test("`role` must be a known role other than `owner`, else 400", async () => {

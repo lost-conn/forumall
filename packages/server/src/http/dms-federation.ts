@@ -40,8 +40,13 @@ import {
   resolveLocalDmOwner,
 } from "./dm-request.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
+import {
+  parseJsonBytesOrUndefined,
+  readJsonBodyOrUndefined,
+  readOptionalBody,
+} from "./json-body.ts";
 import { bodyIssue, checkCreateFields } from "./message-fields.ts";
-import { reactionExtras, readReactionPutBody } from "./reaction-body.ts";
+import { parseReactionPutBody, reactionExtras } from "./reaction-body.ts";
 import { requireActorOrProviderSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -71,7 +76,7 @@ export function createFederationDmsRouter() {
     // --- What the duplicate lookup needs (§7.1 step 1, §7.4) ---------------
     // A body that is not JSON (→ undefined) or not an object is a 400 here, as
     // is a bad `clientMessageId` or `to`. Nothing else in it is checked yet.
-    const raw: unknown = await c.req.json().catch(() => undefined);
+    const raw: unknown = await readJsonBodyOrUndefined(c);
     const key = parseRequestBody(DmCreateKeySchema, raw);
 
     // --- Recipient resolution + §8.3 {dmId} verification -------------------
@@ -230,10 +235,8 @@ export function createFederationDmsRouter() {
     // The body is the `MessageUpdate` (plus `actor` when provider-signed). It
     // is checked only after the message is found (404) and the actor is its
     // author within the edit window (403), in `applyDmEdit`.
-    const body: unknown = await c.req.json().catch(() => undefined);
-    const bodyActor =
-      typeof body === "object" && body !== null ? (body as { actor?: unknown }).actor : undefined;
-    const actingActor = federationActingActor(c, bodyActor);
+    const body: unknown = await readJsonBodyOrUndefined(c);
+    const actingActor = federationActingActor(c, actorField(body));
 
     const { owner, ownerActor } = resolveFederationDmOwner(db, config, actingActor, dmId);
     const row = getDmMessageRow(db, owner, dmId, messageId);
@@ -257,8 +260,8 @@ export function createFederationDmsRouter() {
     const dmId = requireParam(c, "dmId");
     const messageId = requireParam(c, "messageId");
 
-    const raw = (await c.req.json().catch(() => ({}))) as { actor?: unknown };
-    const actingActor = federationActingActor(c, raw.actor);
+    const body: unknown = await readJsonBodyOrUndefined(c);
+    const actingActor = federationActingActor(c, actorField(body));
 
     const { owner, ownerActor } = resolveFederationDmOwner(db, config, actingActor, dmId);
     const row = getDmMessageRow(db, owner, dmId, messageId);
@@ -311,6 +314,11 @@ function federationActingActor(c: Context<AppBindings>, bodyActor: unknown): str
   return actingActor;
 }
 
+/** The `actor` of a parsed JSON body; `undefined` for a body that is no object or has none. */
+function actorField(body: unknown): unknown {
+  return typeof body === "object" && body !== null && "actor" in body ? body.actor : undefined;
+}
+
 /**
  * Resolve the LOCAL inbox owner for a federation DM edit/delete/reaction: the
  * local user `u` such that `deriveDmId(actingActor, u@authority) === dmId`,
@@ -351,19 +359,17 @@ async function handleFederationDmReaction(
   assertValidReactionKey(key);
 
   // A PUT takes the optional reaction body (§7.1/§8.3,
-  // `reaction-put-request.json`): absent or empty is fine, anything else is
-  // checked (400 on a mismatch). A DELETE may legitimately arrive with no body
-  // at all, hence the catch. Either may carry the provider-signed `actor`.
-  const body: { actor?: unknown; unicode?: string; image?: string } =
-    state === "added"
-      ? await readReactionPutBody(c)
-      : ((await c.req.json().catch(() => ({}))) as { actor?: unknown });
+  // `reaction-put-request.json`), judged only once the message is found (§7.1
+  // step 5). A DELETE defines no body. Either may carry the provider-signed
+  // `actor`, which is needed first: only that is read from the body here.
+  const bytes = await readOptionalBody(c);
+  const body = bytes === undefined ? undefined : parseJsonBytesOrUndefined(bytes);
   // User-signed → the reacting actor IS the signer and `body.actor` is ignored;
   // provider-signed → the named actor's domain must equal the signing
   // provider's domain, binding the body actor to the peer that signed the
   // request (a peer may only act on behalf of its own users), and a
   // missing/blank actor is a 400. See {@link federationActingActor}.
-  const reactingActor = federationActingActor(c, body.actor);
+  const reactingActor = federationActingActor(c, actorField(body));
 
   // The local inbox owner, or the unknown-dmId 404 for a non-participant.
   const { owner, ownerActor: recipientActor } = resolveFederationDmOwner(
@@ -378,12 +384,14 @@ async function handleFederationDmReaction(
   if (!row) throw AppError.notFound({ detail: "no such message" });
 
   if (state === "added") {
+    if (row.deletedAt !== null) throw AppError.notFound({ detail: "no such message" });
+    const extras = reactionExtras(parseReactionPutBody(bytes));
     const reaction = addDmReaction(db, {
       dmId,
       messageId,
       author: reactingActor,
       key,
-      ...reactionExtras(body),
+      ...extras,
     });
     fanOutDmReaction(hub, {
       dmId,

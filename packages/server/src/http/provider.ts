@@ -17,6 +17,7 @@ import { getBranding, setBranding } from "../provider/branding.ts";
 import { type GroupCreationPolicy, getGroupCreationPolicy } from "../provider/group-policy.ts";
 import { requireAdmin } from "./admin-guard.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -51,9 +52,7 @@ export function createProviderRouter(): Hono<AppBindings> {
   /** PUT /api/provider — admin-only branding update (partial). */
   router.put("/", signed, requireAdmin(), async (c) => {
     const { config, db } = c.var;
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be JSON" });
-    });
+    const raw = await readJsonBody(c);
     if (typeof raw !== "object" || raw === null) {
       throw AppError.badRequest({ detail: "request body must be a JSON object" });
     }
