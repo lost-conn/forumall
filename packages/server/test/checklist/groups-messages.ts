@@ -37,7 +37,8 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/membership-listing.test.ts",
       "packages/server/test/conformance.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "A merge that makes an existing member the group's owner (§4.8.1, ofscp#52) must emit `member.updated` for that member; the member keeps their old role and nothing is emitted (`mergeGroupMembers`, `packages/server/src/provider/merge.ts`). Untested (unit U34).",
     context:
       "A nickname's 64-character limit counts code points (JSON Schema's string length), so 64 emoji fit. `member.updated` goes to the group's channel subscribers and the member's own connections, local or remote over direct-WS (`federation-realtime-access.test.ts`), one frame per connection; a non-member subscriber gets it only when `GET …/members` would list the member to it (the same `memberListVisibleTo` predicate; membership hiding is not implemented, so that is any reader of a public/discoverable group; the hub's filter in `ws-hub-audience.test.ts`, its wiring in `member-updated.test.ts`); join, leave, kick and an unchanged nickname emit none.",
   },
@@ -49,7 +50,8 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/membership.test.ts",
       "packages/server/test/groups.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "After a merge of a guest owner into an existing member (§4.8.1, ofscp#52) no member is listed with role `owner`: `groups.owner` becomes the target, but `mergeGroupMembers` (`packages/server/src/provider/merge.ts`) keeps the target's old role. Untested, as is `joinedAt` across such a merge (unit U34).",
     context:
       "The listing pages by the total order (`joinedAt`, `user`); `membership-listing.test.ts` pages through it while members join, leave and change role between pages. A forged cursor reads as the first page (`provider/cursor.ts` validates the decoded position).",
   },
