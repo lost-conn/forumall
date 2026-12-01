@@ -3,9 +3,10 @@
  * (§11.3, §7.6): for every spelling a follow can be stored under, and every
  * spelling a request can name it by, a channel the owner has lost access to and
  * one since deleted give the same status, body and follow list. Also once
- * migration 0047 has run AFTER the loss of access, and after a DOMAIN change.
+ * migration 0047 has run AFTER the loss of access, and after a DOMAIN change. The
+ * clock stands still, so every byte is compared: a new follow's `createdAt` too.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -71,6 +72,7 @@ let hidden: Place;
 let deleted: Place;
 
 beforeAll(async () => {
+  setSystemTime(new Date());
   tmp = mkdtempSync(join(tmpdir(), "forumall-follows-hidden-"));
   b = boot(tmp, "hidden");
   const alice = await registerUserWithKey(b, "alice");
@@ -89,6 +91,7 @@ beforeAll(async () => {
   expect((await signedReq(b, alice, "DELETE", path(deleted))).status).toBe(204);
 });
 afterAll(() => {
+  setSystemTime();
   b.server.stop(true);
   rmSync(tmp, { recursive: true, force: true });
 });

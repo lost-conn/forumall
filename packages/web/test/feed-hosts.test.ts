@@ -9,7 +9,7 @@ import { type Follow, generateKeyPair } from "@forumall/shared";
 
 import { type FeedHandle, startFeed } from "../src/components/feed/feed-controller.ts";
 import { feedSources } from "../src/components/feed/feed-sources.ts";
-import { localChannelId } from "../src/lib/feed-api.ts";
+import { hostForRef, localChannelId } from "../src/lib/feed-api.ts";
 import { keyStore } from "../src/lib/key-store.ts";
 import type { OfscpClient } from "../src/lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
@@ -20,6 +20,7 @@ import {
   feed,
   feedItemGroupPath,
   mergedTimeline,
+  setFollows,
 } from "../src/stores/feed.ts";
 import { timelineHeadFor } from "../src/stores/timeline-heads.ts";
 
@@ -354,6 +355,15 @@ describe("a channel still opening", () => {
     expect(mergedTimeline().map((m) => m.groupId)).toEqual(["grp_2"]);
   });
 
+  test("is started over when the group of its one ref changes", async () => {
+    const h = await start();
+    await until(() => release.length === 1);
+    list = [{ ...remote("hang.test"), groupId: "https://hang.test/api/groups/grp_2" }];
+    await h.refresh();
+    await until(() => release.length === 2);
+    expect(reads).toEqual([`hang.test/${G}`, "hang.test/grp_2"]);
+  });
+
   test("is ended by unfollowing it", async () => {
     const h = await start();
     await until(() => release.length === 1);
@@ -395,13 +405,39 @@ describe("a channel still opening", () => {
   });
 });
 
+test("closed at any step of opening, a feed writes to no feed started after it", async () => {
+  const another = { key: CH, channelId: CH, ref: "another", host: HOME };
+  let steps = 0;
+  // Named = open: the name is read after the source is written.
+  for (let opened = false; !opened; steps++) {
+    expect(steps).toBeLessThan(500);
+    clearChat();
+    clearFeed();
+    release = [];
+    modes = { [HOME]: "hanging" };
+    list = [home];
+    const h = await start();
+    await until(() => release.length === 1);
+    release[0]?.();
+    for (let i = 0; i < steps; i++) await Promise.resolve();
+    opened = activeFollows()[0]?.name !== undefined;
+    h.close();
+    clearFeed();
+    setFollows([another]);
+    await Bun.sleep(1);
+    expect(activeFollows()[0]?.ref).toBe("another");
+  }
+  expect(steps).toBeGreaterThan(5);
+});
+
 describe("feedSources keys", () => {
-  const keys = (...refs: string[]) => [
+  const keysAt = (host: string, ...refs: string[]) => [
     ...feedSources(
       refs.map((channel) => ({ ...home, channel })),
-      HOME,
+      host,
     ).keys(),
   ];
+  const keys = (...refs: string[]) => keysAt(HOME, ...refs);
 
   test("spellings of one authority are one host; another port is another host", () => {
     expect(keys(uri("r.test"), uri("R.test.:443"), uri("r.test:8443"))).toEqual([
@@ -417,5 +453,24 @@ describe("feedSources keys", () => {
     ]);
     expect(localChannelId(uri(`${HOME}:443`), HOME)).toBe(CH);
     expect(localChannelId(uri(`${HOME}:80`), HOME)).toBeNull();
+  });
+
+  test("a home host that is not in canonical form is still the home provider", () => {
+    const given = `${HOME.toUpperCase()}:443`;
+    expect(keysAt(given, CH, uri(HOME), uri(given), uri("r.test"))).toEqual([
+      CH,
+      remoteKey("r.test"),
+    ]);
+    expect(hostForRef(uri(HOME), given)).toBe(given);
+    expect(localChannelId(uri(HOME), given)).toBe(CH);
+  });
+
+  test("a ref that names no local id is no channel, so none has a remote channel's key", () => {
+    const slashed = `https://${HOME}/api/groups/${G}/channels/evil.test%2F${CH}`;
+    const legacy = [slashed, `evil.test/${CH}`, `https://${HOME}/x`, `${uri("r.test")}%20`];
+    expect(keys(...legacy)).toEqual([]);
+    expect(keys(...legacy, uri("evil.test"), CH)).toEqual([remoteKey("evil.test"), CH]);
+    const evil = feedSources([{ ...home, channel: slashed }, remote("evil.test")], HOME);
+    expect(evil.get(remoteKey("evil.test"))?.map((f) => f.ref)).toEqual([uri("evil.test")]);
   });
 });

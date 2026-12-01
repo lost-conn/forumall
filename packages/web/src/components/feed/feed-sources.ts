@@ -7,9 +7,10 @@
  * refs on its host: beside its follow, one stored under an older spelling that
  * names a group the channel is not in. Such refs are ONE feed channel with each
  * ref as a possible source: one that cannot be read must not stand in for, or
- * prune, one that can.
+ * prune, one that can. A ref that names no local id on its host (§2.2), such as one
+ * an old row can hold, is no channel and has no feed channel.
  */
-import type { Follow } from "@forumall/shared";
+import { type Follow, LocalIdSchema } from "@forumall/shared";
 import { channelIdFromRef, followGroupId, hostForRef } from "../../lib/feed-api.ts";
 import type { FollowedChannel } from "../../stores/feed.ts";
 
@@ -27,7 +28,10 @@ export function feedSources(
     ...follows.filter((f) => f.groupId === undefined),
   ];
   const sources = new Map<string, FollowedChannel[]>(
-    follows.map((f) => [feedKey(hostForRef(f.channel, homeHost), feedChannelId(f), homeHost), []]),
+    follows.flatMap((f): [string, FollowedChannel[]][] => {
+      const id = feedChannelId(f);
+      return id === null ? [] : [[feedKey(hostForRef(f.channel, homeHost), id, homeHost), []]];
+    }),
   );
   for (const follow of derivedFirst) {
     // Owning group, as the channel's own provider names it: the pointer's
@@ -35,6 +39,7 @@ export function feedSources(
     // the group a channel URI names (`…/groups/{g}/channels/{c}`).
     const groupId = followGroupId(follow);
     const channelId = feedChannelId(follow);
+    if (channelId === null) continue;
     const host = hostForRef(follow.channel, homeHost);
     const key = feedKey(host, channelId, homeHost);
     sources.get(key)?.push({
@@ -51,7 +56,7 @@ export function feedSources(
 /**
  * The `key` of a feed channel: the bare id for a home channel, which the chat
  * views store it under too, and `{host}/{id}` for a remote one. A remote key
- * therefore never equals a home channel's local id: those have no `/` (§2.2).
+ * therefore never equals a home one: no `id` here holds a `/` ({@link feedChannelId}).
  */
 function feedKey(host: string, channelId: string, homeHost: string): string {
   return host === homeHost ? channelId : `${host}/${channelId}`;
@@ -60,7 +65,9 @@ function feedKey(host: string, channelId: string, homeHost: string): string {
 /**
  * The bare channel id (the source provider's WS `channelId`):
  * works for a bare local id, a local channel URI and a remote channel URI.
+ * `null` unless it is a `LocalId`: ids are percent-decoded, so a URI's can hold
+ * anything, a `/` included.
  */
-function feedChannelId(follow: Follow): string {
-  return channelIdFromRef(follow.channel) ?? follow.channel;
+function feedChannelId(follow: Follow): string | null {
+  return LocalIdSchema.safeParse(channelIdFromRef(follow.channel)).data ?? null;
 }
