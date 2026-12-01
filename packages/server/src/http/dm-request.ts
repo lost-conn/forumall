@@ -12,7 +12,7 @@ import { type DmViewer, getDmConversationRow } from "../provider/dms.ts";
 import { AppError } from "./errors.ts";
 import type { AppBindings, AuthenticatedActor } from "./types.ts";
 
-/** Max length of a reaction key (matches the channel reaction key bound). */
+/** Max length of a DM reaction key. The channel reaction routes set no bound. */
 const MAX_REACTION_KEY_LENGTH = 64;
 
 /** Read a path param guaranteed present by the mounted route. */

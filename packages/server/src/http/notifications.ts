@@ -20,6 +20,7 @@ import { isProviderAllowed } from "../provider/federation/policy.ts";
 import { deleteEndpoint, listEndpoints, registerEndpoint } from "../provider/notifications.ts";
 import { assertCanonicalUriAuthority } from "./canonical-fields.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -40,9 +41,7 @@ export function createNotificationsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = NotificationsWebhookRegistrationSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
