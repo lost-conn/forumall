@@ -28,7 +28,7 @@
  * State is private + per-account and is NEVER federated.
  */
 import { type Notification, NotificationSchema, rfc3339Timestamp } from "@forumall/shared";
-import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { type SQL, and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "../db/index.ts";
@@ -452,6 +452,16 @@ export function listNotifications(
 // ---------------------------------------------------------------------------
 
 /**
+ * The entry's id is one of `ids`, however many there are: the list is one SQL
+ * variable (a JSON array), where `inArray` takes one per id and SQLite allows
+ * only so many. So a mark has no maximum number of ids but the body limit (a
+ * maximum is a MAY, §10.1), and is one statement: all of it or nothing.
+ */
+function idIn(ids: readonly string[]): SQL {
+  return sql`${notifications.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+}
+
+/**
  * Mark notifications SEEN for `recipient`: stamp `seenAt = now` on rows that are
  * not yet seen. `ids` scopes to those specific rows (intersected with the
  * recipient — a caller can only touch their own); omitted/empty marks ALL of the
@@ -459,7 +469,6 @@ export function listNotifications(
  */
 export function markSeen(db: Db, recipient: string, ids?: readonly string[]): number {
   const now = Date.now();
-  const idFilter = ids && ids.length > 0 ? inArray(notifications.id, [...ids]) : undefined;
   const res = db.drizzle
     .update(notifications)
     .set({ seenAt: now })
@@ -467,7 +476,7 @@ export function markSeen(db: Db, recipient: string, ids?: readonly string[]): nu
       and(
         eq(notifications.recipient, recipient),
         isNull(notifications.seenAt),
-        ...(idFilter ? [idFilter] : []),
+        ids && ids.length > 0 ? idIn(ids) : undefined,
       ),
     )
     .run();
@@ -482,7 +491,6 @@ export function markSeen(db: Db, recipient: string, ids?: readonly string[]): nu
  */
 export function markRead(db: Db, recipient: string, ids?: readonly string[]): number {
   const now = Date.now();
-  const idFilter = ids && ids.length > 0 ? inArray(notifications.id, [...ids]) : undefined;
   const res = db.drizzle
     .update(notifications)
     .set({ readAt: now, seenAt: sql`COALESCE(${notifications.seenAt}, ${now})` })
@@ -490,7 +498,7 @@ export function markRead(db: Db, recipient: string, ids?: readonly string[]): nu
       and(
         eq(notifications.recipient, recipient),
         isNull(notifications.readAt),
-        ...(idFilter ? [idFilter] : []),
+        ids && ids.length > 0 ? idIn(ids) : undefined,
       ),
     )
     .run();
