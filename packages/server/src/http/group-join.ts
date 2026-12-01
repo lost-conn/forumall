@@ -5,7 +5,7 @@
  * exactly as a group join, whatever its `{channelId}` names (it is never looked
  * up). The routes resolve the group first (`404`); this runs the join itself:
  *
- *  1. The body is optional: an absent or zero-length body is fine; any other
+ *  1. The body is optional: an absent (zero-length, §2.5) body is fine; any other
  *     body must be JSON on every join, else `400` — before any answer the join
  *     policy gives (an `invite` group sent `abc` gets `400`, not `403`).
  *  2. An existing member gets their `Member` (`200`, idempotent).
@@ -27,7 +27,7 @@ import { addMember, getMemberRow, requestToJoin, rowToMember } from "../provider
 import { effectiveJoinPolicy } from "../provider/tiers.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
 import { joinPolicyRole } from "./guest-binding.ts";
-import { parseJsonText } from "./optional-body.ts";
+import { parseJsonText, readOptionalBody } from "./optional-body.ts";
 import type { AppBindings } from "./types.ts";
 
 /** How a join body is named in its `400` details. */
@@ -39,8 +39,8 @@ export async function joinGroup(c: Context<AppBindings>, group: GroupRow): Promi
   const actor = c.var.actor;
   if (!actor) throw AppError.unauthorized(); // unreachable: the routes require a signature
 
-  const text = await c.req.text();
-  const raw = text.length === 0 ? undefined : parseJsonText(text, JOIN_BODY);
+  const text = await readOptionalBody(c);
+  const raw = text === undefined ? undefined : parseJsonText(text, JOIN_BODY);
 
   const existing = getMemberRow(db, group.id, actor.actor);
   if (existing) return c.json(rowToMember(existing), 200);

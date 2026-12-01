@@ -72,6 +72,9 @@ export function createMeNotificationSettingsRouter() {
     } catch {
       throw AppError.badRequest({ detail: "request body must be valid JSON" });
     }
+    if (typeof raw !== "object" || raw === null) {
+      throw AppError.badRequest({ detail: "request body must be a JSON object" });
+    }
     const body = raw as { scopeType?: unknown; scopeId?: unknown; mode?: unknown };
 
     const scopeType = typeof body.scopeType === "string" ? asScopeType(body.scopeType) : null;

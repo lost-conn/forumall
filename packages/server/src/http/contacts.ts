@@ -45,12 +45,18 @@ import {
 import { getUserRow } from "../provider/guests.ts";
 import { assertCanonicalActorField } from "./canonical-fields.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
+import { parseJsonText } from "./optional-body.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
 /** Read a path param guaranteed present by the mounted route. */
 function requireParam(c: Context<AppBindings>, name: string): string {
   return c.req.param(name) ?? "";
+}
+
+/** Read a required JSON body; one that is not JSON, zero-length included, is `400`. */
+async function readJsonBody(c: Context<AppBindings>): Promise<unknown> {
+  return parseJsonText(await c.req.text(), "request body");
 }
 
 /**
@@ -87,7 +93,7 @@ export function createMeContactsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const body = parseRequestBody(ContactCreateRequestSchema, await c.req.json());
+    const body = parseRequestBody(ContactCreateRequestSchema, await readJsonBody(c));
     const other = body.user;
     assertCanonicalActorField(other, "user");
     if (other === actor.actor) {
@@ -182,7 +188,7 @@ export function createFederationContactsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const body = parseRequestBody(ContactEventSchema, await c.req.json());
+    const body = parseRequestBody(ContactEventSchema, await readJsonBody(c));
     assertCanonicalActorField(body.from, "from");
     assertCanonicalActorField(body.to, "to");
 

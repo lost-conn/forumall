@@ -3,10 +3,10 @@
  * `reaction-put-request.json`, lost-conn/ofscp#30), on every route that takes
  * it: the group route, the DM route (§7.4) and the federation DM route (§8.3).
  *
- * The body may be absent or empty (not checked), and `{}` is valid. `unicode`
+ * The body may be absent or zero-length (not checked, §2.5), and `{}` is valid. `unicode`
  * and `image` (an `https` URL) are each optional and independent of each other
  * and of `key`; both are stored and served on the `Reaction`. Anything that
- * does not match — malformed JSON, a non-object, a non-string `unicode`, a
+ * does not match — malformed JSON, only whitespace, a non-object, a non-string `unicode`, a
  * non-`https` `image` — is `400 bad_request`, and nothing is stored.
  *
  * Argon2id cost is reduced (TEST-ONLY, in the harnesses) so register stays fast.
@@ -59,7 +59,6 @@ type Body = { json: unknown } | { raw: string } | { none: true };
 const ACCEPTED: { name: string; body: Body; unicode?: string; image?: string }[] = [
   { name: "absent", body: { none: true } },
   { name: "empty", body: { raw: "" } },
-  { name: "whitespace", body: { raw: "  \n" } },
   { name: "{}", body: { json: {} } },
   { name: "unicode only", body: { json: { unicode: "❤️" } }, unicode: "❤️" },
   { name: "image only", body: { json: { image: IMAGE } }, image: IMAGE },
@@ -81,6 +80,7 @@ const REJECTED: { name: string; body: Body }[] = [
   { name: "string", body: { json: "heart" } },
   { name: "null", body: { json: null } },
   { name: "malformed JSON", body: { raw: "{not json" } },
+  { name: "whitespace", body: { raw: "  \n" } },
 ];
 
 function put(b: Booted, signer: Signer, path: string, body: Body): Promise<Response> {

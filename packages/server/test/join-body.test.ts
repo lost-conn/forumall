@@ -1,22 +1,23 @@
 /**
  * The optional `POST /api/groups/{groupId}/join` body (spec §5.7,
- * `join-create-request.json`). An absent or zero-length body is fine. Any
+ * `join-create-request.json`). An absent (zero-length) body is fine. Any
  * other body must be JSON on every join — open, invite, existing member,
  * request — and a non-JSON body is `400` before any answer the join policy
  * gives. The schema (`message` an optional string; `null` refused) is checked
  * only for a non-member joining a `request`-policy group, including a repeat
  * while a request is pending; elsewhere the JSON body is ignored. A guest's
- * §4.8 refusal comes after the non-JSON `400` and before the schema check.
+ * §4.8 refusal comes after the non-JSON `400` and before the schema check, and
+ * a missing group is `404` first of all.
  * Shared setup is `helpers/membership-app.ts`.
  */
 import { describe, expect, test } from "bun:test";
-import { type Channel, type JoinRequest, type Member, sign } from "@forumall/shared";
+import type { Channel, JoinRequest, Member } from "@forumall/shared";
 import { eq } from "drizzle-orm";
 
 import { joinRequests, users } from "../src/db/schema.ts";
+import { getMemberRow } from "../src/provider/membership.ts";
 import {
   type App,
-  DOMAIN,
   type Signer,
   createGroup,
   createInviteToken,
@@ -24,6 +25,7 @@ import {
   provisionGuest,
   registerUserWithKey,
   seedMember,
+  signedRawRequest,
   signedRequest,
   useMembershipApp,
 } from "./helpers/membership-app.ts";
@@ -39,29 +41,28 @@ function joinRaw(app: App, signer: Signer, groupId: string, body: string, channe
     channelId === undefined
       ? `/api/groups/${groupId}/join`
       : `/api/groups/${groupId}/channels/${channelId}/join`;
-  const { headers } = sign({
-    actor: signer.actor,
-    keyId: signer.keyId,
-    privateKey: signer.privateKey,
-    authority: DOMAIN,
-    method: "POST",
-    path,
-    query: "",
-    body,
-  });
-  return app.request(path, {
-    method: "POST",
-    headers: { ...headers, "content-type": "application/json" },
-    body,
-  });
+  return signedRawRequest(app, signer, "POST", path, body);
 }
 
-async function setup(name: string, joinPolicy: "open" | "invite" | "request") {
+async function setup(
+  name: string,
+  joinPolicy: "open" | "invite" | "request",
+  tier: "public" | "group" = "public",
+) {
   const { app, db } = freshApp(name);
   const owner = await registerUserWithKey(app, "owner");
   const joiner = await registerUserWithKey(app, "joiner");
-  const group = await createGroup(app, owner, { name: "G", tier: "public", joinPolicy });
+  const group = await createGroup(app, owner, { name: "G", tier, joinPolicy });
   return { app, db, owner, joiner, group };
+}
+
+const NULL_MESSAGE = JSON.stringify({ message: null });
+
+async function createChannel(app: App, owner: Signer, groupId: string): Promise<string> {
+  const path = `/api/groups/${groupId}/channels`;
+  const res = await signedRequest(app, owner, "POST", path, { name: "general", type: "text" });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as Channel).id;
 }
 
 async function expectBadRequest(res: Response): Promise<void> {
@@ -85,14 +86,27 @@ describe("join body: a non-JSON body is 400 on every join (§5.7)", () => {
     await expectBadRequest(res);
   });
 
+  // §5.7: whether or not the caller can read the group.
+  for (const policy of ["open", "invite", "request"] as const) {
+    test(`a group the caller cannot read, \`${policy}\`: non-JSON → 400, on the alias too`, async () => {
+      const name = `nonjson-unreadable-${policy}`;
+      const { app, db, owner, joiner, group } = await setup(name, policy, "group");
+      const channelId = await createChannel(app, owner, group.id);
+      await expectForbidden(await signedRequest(app, joiner, "GET", `/api/groups/${group.id}`));
+
+      for (const channel of [undefined, channelId, "chn_missing"]) {
+        for (const body of ["abc", " \n"]) {
+          await expectBadRequest(await joinRaw(app, joiner, group.id, body, channel));
+        }
+      }
+      expect(getMemberRow(db, group.id, joiner.actor)).toBeNull();
+      expect(db.drizzle.select().from(joinRequests).all()).toEqual([]);
+    });
+  }
+
   test("the channel join alias answers the same: `abc` → 400, `message: null` → 400", async () => {
     const { app, owner, joiner, group } = await setup("alias", "request");
-    const created = await signedRequest(app, owner, "POST", `/api/groups/${group.id}/channels`, {
-      name: "general",
-      type: "text",
-    });
-    expect(created.status).toBe(201);
-    const channelId = ((await created.json()) as { id: string }).id;
+    const channelId = await createChannel(app, owner, group.id);
 
     await expectBadRequest(await joinRaw(app, joiner, group.id, "abc", channelId));
     await expectBadRequest(
@@ -175,13 +189,7 @@ async function departedGuest(name: string, joinPolicy: "open" | "invite" | "requ
   const group = async (groupName: string) => {
     const fields = { name: groupName, tier: "public", joinPolicy };
     const { id } = await createGroup(app, owner, fields);
-    const path = `/api/groups/${id}/channels`;
-    const created = await signedRequest(app, owner, "POST", path, {
-      name: "general",
-      type: "text",
-    });
-    expect(created.status).toBe(201);
-    return { id, channelId: ((await created.json()) as Channel).id };
+    return { id, channelId: await createChannel(app, owner, id) };
   };
   const own = await group("Own");
   const other = await group("Other");
@@ -197,8 +205,6 @@ async function departedGuest(name: string, joinPolicy: "open" | "invite" | "requ
       .run();
   return { app, db, guest, own, other, expire };
 }
-
-const NULL_MESSAGE = JSON.stringify({ message: null });
 
 for (const alias of [false, true]) {
   const route = alias ? "channel-join alias" : "/join";
@@ -217,6 +223,15 @@ for (const alias of [false, true]) {
         expect(b.db.drizzle.select().from(joinRequests).all()).toEqual([]);
       });
     }
+
+    test("a missing group → 404, before the non-JSON 400 and the guest's 403", async () => {
+      const b = await departedGuest(`guest-missing-${alias}`, "open");
+      const channelId = alias ? b.own.channelId : undefined;
+      const join = (body: string) => joinRaw(b.app, b.guest, "grp_missing", body, channelId);
+      for (const body of ["", "{}", NULL_MESSAGE, "abc", " "]) {
+        expect({ body, status: (await join(body)).status }).toEqual({ body, status: 404 });
+      }
+    });
 
     // §5.7: a refused guest's 403 comes before the schema check.
     test("request: a refused guest's `message: null` → 403, not the schema's 400", async () => {

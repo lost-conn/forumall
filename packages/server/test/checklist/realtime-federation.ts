@@ -18,6 +18,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/dms-read.test.ts",
       "packages/server/test/dms-federation.test.ts",
       "packages/server/test/dm-pointer-hygiene.test.ts",
+      "packages/server/test/dm-send-order.test.ts",
       "packages/server/test/message-create.test.ts",
       "packages/server/test/canonical-authority.test.ts",
       "packages/server/test/remote-handle-impersonation.test.ts",

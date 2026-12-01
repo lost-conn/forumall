@@ -34,6 +34,7 @@ import { createChannelMessage } from "./message-create.ts";
 import { deleteChannelMessage } from "./message-delete.ts";
 import { editChannelMessage } from "./message-edit.ts";
 import type { MutationError } from "./message-mutations.ts";
+import { readOptionalBody } from "./optional-body.ts";
 import { pageQuery } from "./page-query.ts";
 import { parseReactionPutBody, reactionExtras } from "./reaction-body.ts";
 import {
@@ -230,7 +231,7 @@ export function createMessagesRouter() {
     const { db, hub } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
-    const text = await c.req.text();
+    const text = await readOptionalBody(c);
     const outcome = addChannelReaction(db, hub, reactionTarget(c, actor.actor), () =>
       reactionExtras(parseReactionPutBody(text)),
     );
