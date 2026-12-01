@@ -221,6 +221,8 @@ export const media = sqliteTable(
     thumbnailId: text("thumbnail_id").references((): AnySQLiteColumn => media.id),
     /** Never removed: from before references were kept (§5.8). Added in 0049. */
     retained: integer("retained", { mode: "boolean" }).notNull(),
+    /** Has no recorded target and is treated as remote (§5.8); decided once. Added in 0054. */
+    treatedRemote: integer("treated_remote", { mode: "boolean" }).notNull(),
     /** Its last reference has ended and none has replaced it; kept by triggers. Added in 0049. */
     released: integer("released", { mode: "boolean" }).notNull(),
     /** Its own owner has referenced it, which ends its pending time. Added in 0049. */
