@@ -65,9 +65,9 @@ export interface CanonicalParts {
    */
   path: string;
   /**
-   * Raw query string. Accepts either the raw `name=value&...` string (exactly
-   * as sent, before percent-decoding, with or without a leading `?`) or an
-   * array of raw `name=value` pieces. Sorted ascending by byte order.
+   * Raw query: either the `name=value&...` string after the `?` that starts it
+   * (exactly as sent, before percent-decoding; {@link queryOf}) or an array of raw
+   * `name=value` pieces. A `?` at its start is part of the first name.
    */
   query?: string | string[];
   /** Exact `X-OFSCP-Timestamp` value (RFC 3339 UTC). */
@@ -188,21 +188,24 @@ export function canonicalPath(path: string): string {
 }
 
 /**
+ * The query of a request-target or of a `URL.search`, as signing and verifying
+ * take it: what follows the first `?`, or nothing. A further `?` is part of it, so
+ * this is the one place that takes a `?` off.
+ */
+export function queryOf(target: string): string {
+  const q = target.indexOf("?");
+  return q === -1 ? "" : target.slice(q + 1);
+}
+
+/**
  * Normalize the query line: raw `name=value` pairs exactly as sent (before
- * percent-decoding), sorted ascending by byte order, joined with `&`, leading
- * `?` omitted. No query → empty string (the line still exists).
+ * percent-decoding), sorted ascending by byte order, joined with `&`. The query
+ * has no leading `?` ({@link queryOf}): one here starts a name, as in `/t??a=1`,
+ * and is kept. No query → empty string (the line still exists).
  */
 export function canonicalQuery(query: string | string[] | undefined): string {
   if (query === undefined) return "";
-  let pieces: string[];
-  if (Array.isArray(query)) {
-    pieces = query.filter((p) => p.length > 0);
-  } else {
-    let raw = query;
-    if (raw.startsWith("?")) raw = raw.slice(1);
-    if (raw === "") return "";
-    pieces = raw.split("&").filter((p) => p.length > 0);
-  }
+  const pieces = (Array.isArray(query) ? query : query.split("&")).filter((p) => p.length > 0);
   // Ascending byte order. JS string `<` compares UTF-16 code units; for the
   // ASCII subset that query strings occupy this equals byte order. Compare on
   // a per-byte basis to be exact for any UTF-8 content.

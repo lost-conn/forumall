@@ -13,7 +13,9 @@ import {
   contentDigest,
   generateKeyPair,
   publicKeyFromPrivate,
+  queryOf,
   verify,
+  verifyHeaders,
 } from "@forumall/shared";
 
 import { OfscpClient, OfscpHttpError, isDefinitiveRejection } from "../src/lib/ofscp-client.ts";
@@ -55,7 +57,7 @@ describe("OfscpClient signed request (§4.4/§4.5 round-trip)", () => {
       authority: url.host,
       method: "POST",
       path: url.pathname,
-      query: url.search,
+      query: queryOf(url.search),
       timestamp: headers[HEADER.TIMESTAMP] as string,
       nonce: headers[HEADER.NONCE] as string,
       contentDigest: headers[HEADER.CONTENT_DIGEST] as string,
@@ -82,7 +84,7 @@ describe("OfscpClient signed request (§4.4/§4.5 round-trip)", () => {
       authority: url.host,
       method: "GET",
       path: url.pathname,
-      query: url.search,
+      query: queryOf(url.search),
       timestamp: headers[HEADER.TIMESTAMP] as string,
       nonce: headers[HEADER.NONCE] as string,
       contentDigest: headers[HEADER.CONTENT_DIGEST] as string,
@@ -96,13 +98,45 @@ describe("OfscpClient signed request (§4.4/§4.5 round-trip)", () => {
       authority: url.host,
       method: "GET",
       path: url.pathname,
-      query: "?limit=21&before=cur_x",
+      query: "limit=21&before=cur_x",
       timestamp: headers[HEADER.TIMESTAMP] as string,
       nonce: headers[HEADER.NONCE] as string,
       contentDigest: headers[HEADER.CONTENT_DIGEST] as string,
       signature: headers[HEADER.SIGNATURE] as string,
     });
     expect(bad).toBe(false);
+  });
+
+  test("a binary POST with a query string signs over the raw query", async () => {
+    const { privateKey } = generateKeyPair();
+    const sent: { url: URL; headers: Headers }[] = [];
+    const client = new OfscpClient({
+      baseUrl: BASE,
+      actor: "alice@providera.com",
+      keyId: "key_test_1",
+      privateKey,
+      fetch: Object.assign(
+        async (...[url, init]: Parameters<typeof fetch>) => {
+          sent.push({ url: new URL(String(url)), headers: new Headers(init?.headers) });
+          return Response.json({});
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    await client.postBinary("/api/media?limit=20&before=x", new Uint8Array([1]), "text/plain");
+
+    const [{ url, headers } = expect.unreachable("nothing was sent")] = sent;
+    const over = (query: string) =>
+      verifyHeaders({
+        publicKey: publicKeyFromPrivate(privateKey),
+        authority: url.host,
+        method: "POST",
+        path: url.pathname,
+        query,
+        headers,
+      });
+    expect(over("limit=20&before=x")).toBe(true);
+    expect(over("limit=21&before=x")).toBe(false);
   });
 
   test("a non-default port is carried into the signing authority", () => {

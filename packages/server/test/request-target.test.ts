@@ -2,7 +2,8 @@
  * Request-targets the URL parser respells before any request is seen, so that the
  * path verified is not the one sent (§4.4.2, a known gap: `src/http/request-url.ts`).
  * Each is written to a raw socket, and is verified over the very path and query it
- * is routed by, and no other, so none is a way around a signature.
+ * is routed by, and no other, so none is a way around a signature. No query here
+ * repeats a name: the order of its pairs is not signed (§4.4.2 item 4).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -26,6 +27,9 @@ const MAIN = `\r\nHost: ${DOMAIN}`;
 /** One good `Host`, and the kinds of it that give no usable URL. */
 const HOSTS = [MAIN, "", "\r\nHost: a:99999", "\r\nHost: a b"];
 
+/** Why a request whose URL has a fragment is refused, whichever it was. */
+const REFUSED = "the request has a `#` in its target or its Host";
+
 let tmp: string;
 let p: Booted;
 let alice: Signer;
@@ -35,7 +39,7 @@ beforeAll(async () => {
   p = boot(tmp, "target", { SERVE_STATIC: "false" });
   // Whatever nothing else serves says, once it is verified, what it was routed by.
   p.app.get("*", requireSignature(), (c) =>
-    c.json({ routed: c.req.path, queries: c.req.queries() }),
+    c.json({ routed: c.req.path, queries: c.req.queries(), a: c.req.query("a") }),
   );
   alice = await registerUserWithKey(p, "alice");
 });
@@ -69,11 +73,30 @@ function decoded(path: string): string {
 async function expectOneReading(target: string, path: string, query = "", host = MAIN) {
   const res = await signed(target, path, query, host);
   expect({ target, host, status: res.status }).toEqual({ target, host, status: 200 });
+  expect({ target, ...bodyOf(res) }).toEqual({ target, ...readAs(path, query) });
+}
+
+/** What a handler reads of a request with that path and query. */
+function readAs(path: string, query: string) {
   const queries: Record<string, string[]> = {};
-  for (const [name, value] of new URLSearchParams(query)) {
-    queries[name] = [...(queries[name] ?? []), value];
+  for (const [name, value] of new URL(`http://x/?${query}`).searchParams) {
+    // Hono gives no parameter without a name.
+    if (name !== "") queries[name] = [...(queries[name] ?? []), value];
   }
-  expect({ target, ...bodyOf(res) }).toEqual({ target, routed: decoded(path), queries });
+  return { routed: decoded(path), queries, a: queries.a?.[0] };
+}
+
+/** The pairs of a query, sorted: what §4.4.2 item 4 signs of it. */
+const pairs = (query: string) => query.split("&").filter(Boolean).sort().join("&");
+
+/** `target`, whose query is `query`, is verified over none near it. */
+async function expectNoOtherQuery(target: string, path: string, query: string) {
+  const others = [query.slice(1), `?${query}`, query.slice(query.indexOf("&") + 1)];
+  for (const other of new Set(others)) {
+    if (pairs(other) === pairs(query)) continue;
+    const { status } = await signed(target, path, other);
+    expect({ target, other, status }).toEqual({ target, other, status: 401 });
+  }
 }
 
 /** Targets the URL parser respells, as sent and as they are served. */
@@ -100,7 +123,7 @@ const RESPELLED: [sent: string, path: string, query?: string][] = [
   ["/t\\", "/t/"],
   ['/t"<>`{}^', "/t%22%3C%3E%60%7B%7D%5E"],
   ["/t?a='\"<>", "/t", "a=%27%22%3C%3E"],
-  // Those in absolute form have their own host, so Bun reads none of `HOSTS`.
+  // In absolute form: Bun 1.3 reads none of `HOSTS` for these, and Bun 1.4 does.
   ["http://x.test/t/../u", "/u"],
   ["http://x.test/t\\u", "/t/u"],
   ["HTTP://x.test/t/./u", "/t/u"],
@@ -161,14 +184,16 @@ describe("a target the URL parser respells", () => {
 
   // Bun 1.3 and 1.4 make different URLs of these.
   const READ_EITHER_WAY: [target: string, host: string][] = [
-    ...["http://x.test\\t", "http://x.test#/t", "http:///t/u", "http://:1/t"].map(
-      (target): [string, string] => [target, MAIN],
-    ),
+    ...[
+      ...["http://x.test\\t", "http:///t/u", "http://:1/t"],
+      ...["http://x.test#/t", "http://x.test#@y/t", "http://x.test#f"],
+    ].map((target): [string, string] => [target, MAIN]),
     ...["a/b", "a/../b", "a?b", "a#b", "a\\b", "a@b", "a@b/c", "/b", "?b", "/../b"].map(
       (host): [string, string] => ["/t", `\r\nHost: ${host}`],
     ),
   ];
   for (const [target, host] of READ_EITHER_WAY) {
+    const hash = `${target}${host}`.includes("#");
     test(`is verified over what it is routed by: ${target}${host}`, async () => {
       const verified: string[] = [];
       const refused = new Set<number>();
@@ -182,30 +207,82 @@ describe("a target the URL parser respells", () => {
         expect(bodyOf(res).routed).toBe(path);
       }
       expect(verified.length).toBeLessThanOrEqual(1);
-      expect([...refused].every((status) => status === 400 || status === 401)).toBe(true);
+      if (!hash) {
+        expect([...refused].every((status) => status === 400 || status === 401)).toBe(true);
+        return;
+      }
+      // Bun 1.3 has such a `#` in the URL, so this is refused whatever is signed, and
+      // says no more than is known; Bun 1.4 leaves it out, and serves the one path.
+      expect([...refused]).toEqual([verified.length === 1 ? 401 : 400]);
+      if (verified.length === 0) {
+        const { detail } = bodyOf(await raw(p, `GET ${target} HTTP/1.0${host}`));
+        expect(detail).toBe(REFUSED);
+      }
     });
   }
 
-  test("is one with any byte in its path or query", async () => {
-    for (let byte = 0x21; byte <= 0xff; byte++) {
-      const char = String.fromCharCode(byte);
-      if (char === "#") continue;
-      // Bun reads the target as UTF-8, and a byte that is none as U+FFFD.
-      const read = byte < 0x80 ? char : "�";
-      for (const target of [`/t${char}u`, `/t?a=${char}`]) {
-        const { pathname, search } = new URL(`http://x${target.replace(char, () => read)}`);
-        const query = search.slice(1);
-        const res = await signed(target, pathname, query);
-        expect({ target, status: res.status }).toEqual({ target, status: 200 });
-        expect({ target, routed: bodyOf(res).routed }).toEqual({
-          target,
-          routed: decoded(pathname),
-        });
-        const { status } = await signed(target, `${pathname}x`, query);
-        expect({ target, status }).toEqual({ target, status: 401 });
-      }
+  const BYTES = Array.from({ length: 0xff - 0x20 }, (_, i) => String.fromCharCode(0x21 + i));
+  /** Bun reads the target as UTF-8, and a byte that is none as U+FFFD. */
+  const read = (char: string) => (char < "\x80" ? char : "\ufffd");
+
+  test("is one with any byte in its path", async () => {
+    for (const char of BYTES.filter((byte) => byte !== "#")) {
+      const { pathname, search } = new URL(`http://x/t${read(char)}u`);
+      const target = `/t${char}u`;
+      await expectOneReading(target, pathname, search.slice(1));
+      const { status } = await signed(target, `${pathname}x`, search.slice(1));
+      expect({ target, status }).toEqual({ target, status: 401 });
     }
   }, 60_000);
+
+  const PLACES: [place: string, at: (char: string) => string][] = [
+    ["alone", (c) => c],
+    ["first", (c) => `${c}a=1&b=2`],
+    ["first, twice", (c) => `${c}${c}a=1&b=2`],
+    ["within a name", (c) => `a${c}c=1&b=2`],
+    ["first in a value", (c) => `a=${c}1&b=2`],
+    ["last in a value", (c) => `a=1${c}&b=2`],
+    ["first in a later name", (c) => `b=2&${c}a=1`],
+    ["last", (c) => `b=2&a=1${c}`],
+  ];
+  for (const [place, at] of PLACES) {
+    test(`is one with any byte in its query: ${place}`, async () => {
+      for (const char of BYTES.filter((byte) => byte !== "#")) {
+        const target = `/t?${at(char)}`;
+        const query = new URL(`http://x/t?${at(read(char))}`).search.slice(1);
+        await expectOneReading(target, "/t", query);
+        await expectNoOtherQuery(target, "/t", query);
+      }
+    }, 60_000);
+  }
+});
+
+describe("a query that has more than its one leading `?`", () => {
+  const QUERIES = [
+    ...["", "?", "??", "???", "=", "&", "&&", "&?", "?&", "?=", "=?", "??=", "?&?=1"],
+    ...["?a=1", "?a=1&b=2", "??a=1&b=2", "a=1&?b=2", "a=?", "a=1?b=2", "&a=1&b=2", "&?a=1"],
+  ];
+  for (const query of QUERIES) {
+    test(`is verified, and read, with all but that one: ?${query}`, async () => {
+      for (const host of HOSTS) await expectOneReading(`/t?${query}`, "/t", query, host);
+      await expectOneReading(`http://x.test?${query}`, "/", query);
+      await expectNoOtherQuery(`/t?${query}`, "/t", query);
+    });
+  }
+
+  test("never loses its first parameter to another's signature", async () => {
+    const path = `/api/groups/${(await makeGroupChannel(p, alice)).groupId}/members`;
+    for (const [sent, over, status] of [
+      ["limit=1", "limit=1", 200],
+      ["?limit=1", "?limit=1", 200],
+      ["?limit=1", "limit=1", 401],
+      ["limit=1", "?limit=1", 401],
+      ["?limit=1&cursor=x", "limit=1&cursor=x", 401],
+    ] as const) {
+      const res = await signed(`${path}?${sent}`, path, over);
+      expect({ sent, over, status: res.status }).toEqual({ sent, over, status });
+    }
+  });
 });
 
 describe("any other target", () => {
@@ -235,7 +312,7 @@ describe("a target with a fragment", () => {
       for (const host of HOSTS) {
         const res = await signed(target, path, query, host);
         expect({ host, status: res.status }).toEqual({ host, status: 400 });
-        expect(bodyOf(res)).toMatchObject({ errorCode: "bad_request" });
+        expect(bodyOf(res)).toMatchObject({ errorCode: "bad_request", detail: REFUSED });
       }
     });
   }

@@ -59,6 +59,7 @@ import {
   contentDigest,
   isCanonicalActor,
   isCanonicalAuthority,
+  queryOf,
   verify,
 } from "@forumall/shared";
 import type { Context, MiddlewareHandler } from "hono";
@@ -115,8 +116,7 @@ function rawTarget(c: Context): { path: string; query: string } {
   const slash = afterScheme.indexOf("/");
   const target = slash === -1 ? "/" : afterScheme.slice(slash);
   const q = target.indexOf("?");
-  if (q === -1) return { path: target, query: "" };
-  return { path: target.slice(0, q), query: target.slice(q + 1) };
+  return { path: q === -1 ? target : target.slice(0, q), query: queryOf(target) };
 }
 
 /**
