@@ -8,6 +8,11 @@
 # There is no other state (the provider signing key lives inside the DB). Back up
 # those two and you can restore the provider anywhere.
 #
+# The server removes uploads nothing uses any more, so a file can vanish while it
+# is being copied. Media is therefore copied before the database snapshot, and
+# completed and checked against it afterwards: the archive has the whole file
+# of every upload in its database, and no other.
+#
 # The DB runs in WAL mode, so it is unsafe to just `cp` the file while the server
 # is running (you'd miss data sitting in the -wal file, or capture a torn page).
 # This script instead asks SQLite for a *consistent hot copy* via `VACUUM INTO`,
@@ -61,21 +66,87 @@ hot_copy() {
   fi
 }
 
+# The uploads in the (already private) database copy $1: "id size" per line.
+uploads() {
+  if command -v sqlite3 >/dev/null 2>&1; then
+    sqlite3 "$1" "SELECT id || ' ' || size FROM media;"
+  else
+    bun --eval "
+      const { Database } = require('bun:sqlite');
+      const db = new Database(process.argv[1], { readonly: true });
+      for (const { id, size } of db.query('SELECT id, size FROM media').iterate())
+        console.log(id + ' ' + size);
+    " "$1"
+  fi
+}
+
+# Copy the media dir. A file removed meanwhile is fine; any other error is not.
+copy_media() {
+  local errors
+  if ! errors="$(LC_ALL=C cp -a "$MEDIA_DIR/." "$STAGE/media/" 2>&1)" &&
+    grep -v 'No such file or directory$' <<<"$errors" >&2; then
+    echo "backup: copying media failed" >&2
+    exit 1
+  fi
+}
+
+# Whether file $1 exists and has $2 bytes.
+has_size() {
+  [[ -f "$1" ]] && (($(wc -c <"$1") == $2))
+}
+
+# Make the staged media exactly the files of the uploads in the staged database:
+# fetch those stored since the first copy, fetch again those it caught while they
+# were being written (an upload in the database is written completely), and drop
+# those removed before the snapshot.
+complete_media() {
+  local id size file lost=0 wrong=0
+  local -A wanted=()
+  while read -r id size; do
+    wanted[$id]=1
+    has_size "$STAGE/media/$id" "$size" && continue
+    if ! cp -a "$MEDIA_DIR/$id" "$STAGE/media/$id" 2>/dev/null; then
+      if [[ -e "$MEDIA_DIR/$id" ]]; then
+        echo "backup: could not copy media file '$id'" >&2
+        exit 1
+      fi
+      rm -f "$STAGE/media/$id"
+      lost=$((lost + 1))
+    elif ! has_size "$STAGE/media/$id" "$size"; then
+      wrong=$((wrong + 1))
+      echo "backup: media file '$id' does not have the $size bytes its upload had" >&2
+    fi
+  done <"$STAGE/uploads"
+  for file in "$STAGE"/media/*; do
+    id="${file##*/}"
+    [[ -e "$file" && -z "${wanted[$id]:-}" ]] && rm -rf "$file"
+  done
+  if ((lost > 0)); then
+    echo "backup: warning: $lost upload(s) have no file (missing or removed during the backup)" >&2
+  fi
+  if ((wrong > 0)); then
+    echo "backup: warning: $wrong upload(s) are archived with a file of the wrong size" >&2
+  fi
+}
+
 mkdir -p "$OUT_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
+mkdir -p "$STAGE/media"
+if [[ -d "$MEDIA_DIR" ]]; then
+  echo "backup: copying media…"
+  copy_media
+else
+  echo "backup: no media dir at '$MEDIA_DIR' (none uploaded yet) — skipping"
+fi
+
 echo "backup: snapshotting database (consistent hot copy via VACUUM INTO)…"
 hot_copy "$DB_PATH" "$STAGE/forumall.sqlite"
 
-if [[ -d "$MEDIA_DIR" ]]; then
-  echo "backup: copying media…"
-  cp -a "$MEDIA_DIR" "$STAGE/media"
-else
-  echo "backup: no media dir at '$MEDIA_DIR' (none uploaded yet) — skipping"
-  mkdir -p "$STAGE/media"
-fi
+uploads "$STAGE/forumall.sqlite" >"$STAGE/uploads"
+complete_media
 
 ARCHIVE="$OUT_DIR/forumall-backup-$STAMP.tar.gz"
 tar -czf "$ARCHIVE" -C "$STAGE" forumall.sqlite media

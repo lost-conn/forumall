@@ -22,6 +22,10 @@
  *    the provider that mints a short-lived URL sets `expiresAt` (§5.8
  *    *Revocation*). The URL is never fetched.
  *
+ * A URL in any spelling of one this provider serves is hosted (`media-url.ts`).
+ * A foreign attachment nested too deeply for the database to read is refused:
+ * it would hide the references beside it.
+ *
  * This provider mints no short-lived URLs, so no stored attachment carries
  * `expiresAt`.
  */
@@ -29,13 +33,8 @@ import { type Attachment, canonicalAuthority } from "@forumall/shared";
 
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
-import {
-  getMediaRow,
-  hostedAttachment,
-  hostedMediaRowForUrl,
-  isLocalUpload,
-  mediaUrl,
-} from "./media.ts";
+import { hostedUrl, isStorableJson } from "./media-url.ts";
+import { getMediaRow, hostedAttachment, isLocalUpload, mediaUrl } from "./media.ts";
 
 /** The checked attachments to store, or why the message is a 400. */
 export type AttachmentCheckOutcome =
@@ -81,7 +80,9 @@ export function checkMessageAttachments(
   const checked: Attachment[] = [];
   for (const [i, attachment] of attachments.entries()) {
     const where = `attachments[${i}]`;
-    const row = getMediaRow(db, attachment.id) ?? hostedMediaRowForUrl(db, config, attachment.url);
+    const row =
+      getMediaRow(db, attachment.id) ??
+      getMediaRow(db, hostedUrl(db, attachment.url)?.id ?? attachment.id);
     const claimsHosted = row !== null || isHostedUrl(config, attachment.url);
     if (claimsHosted) {
       if (row === null || row.id !== attachment.id) {
@@ -117,7 +118,11 @@ export function checkMessageAttachments(
     if (thumbnail !== undefined && "thumbnail" in thumbnail) {
       return { error: `${where}: a thumbnail must not itself carry a thumbnail` };
     }
-    checked.push(withoutExpiresAt(attachment));
+    const foreign = withoutExpiresAt(attachment);
+    if (!isStorableJson(db, JSON.stringify([foreign]))) {
+      return { error: `${where}: nested too deeply` };
+    }
+    checked.push(foreign);
   }
   return { attachments: checked };
 }
