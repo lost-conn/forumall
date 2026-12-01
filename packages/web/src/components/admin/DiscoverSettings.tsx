@@ -13,6 +13,7 @@
  * `session.isAdmin` by the parent `SettingsShell`; the server enforces it (403)
  * regardless.
  */
+import { apiPath } from "@forumall/shared";
 import { type Component, For, Show, createResource, createSignal } from "solid-js";
 import { sessionClient } from "../../stores/session.ts";
 
@@ -46,7 +47,7 @@ export const DiscoverSettings: Component = () => {
     setBusyId(groupId);
     setError(null);
     try {
-      await client.put(`/api/admin/discover/${encodeURIComponent(groupId)}`);
+      await client.put(apiPath`/api/admin/discover/${groupId}`);
       await refetch();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not feature that group.");
@@ -61,7 +62,7 @@ export const DiscoverSettings: Component = () => {
     setBusyId(groupId);
     setError(null);
     try {
-      await client.delete(`/api/admin/discover/${encodeURIComponent(groupId)}`);
+      await client.delete(apiPath`/api/admin/discover/${groupId}`);
       await refetch();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not remove that group.");

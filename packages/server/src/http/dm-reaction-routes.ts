@@ -9,7 +9,11 @@ import type { DmMessageRow } from "../db/schema.ts";
 import { addDmReaction, hasDmReaction, removeDmReaction } from "../provider/dm-reactions.ts";
 import { getDmMessageRow } from "../provider/dms.ts";
 import { fanOutDmReaction } from "./dm-events.ts";
-import { forwardDmReaction, relayPeerResponse } from "./dm-forwarding.ts";
+import {
+  assertForwardableMessageId,
+  forwardDmReaction,
+  relayPeerResponse,
+} from "./dm-forwarding.ts";
 import {
   assertValidReactionKey,
   counterpartyOf,
@@ -161,6 +165,7 @@ async function handleDmReaction(
   const counterparty = me !== undefined ? counterpartyOf(db, me, dmId, authority) : null;
   const cpDomain = counterparty !== null ? domainOf(counterparty) : "";
   if (cpDomain !== "" && cpDomain !== authority) {
+    assertForwardableMessageId(messageId);
     const res = await forwardDmReaction(db, config, federationFetch, {
       method: state === "added" ? "PUT" : "DELETE",
       dmId,

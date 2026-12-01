@@ -7,6 +7,7 @@
  * key is effectively a logout (its credential dies), so that row routes through
  * the logout flow to also wipe local state.
  */
+import { apiPath } from "@forumall/shared";
 import { type Component, For, type Resource, Show, createResource, createSignal } from "solid-js";
 import { OfscpHttpError } from "../lib/ofscp-client.ts";
 import { doLogout } from "../stores/auth-controller.ts";
@@ -54,7 +55,7 @@ export const DeviceKeys: Component = () => {
       }
       const client = sessionClient();
       if (!client) throw new Error("not authenticated");
-      await client.delete(`/api/auth/device-keys/${keyId}`);
+      await client.delete(apiPath`/api/auth/device-keys/${keyId}`);
       await refetch();
     } catch (err) {
       if (err instanceof OfscpHttpError) {

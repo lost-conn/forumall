@@ -40,6 +40,7 @@ import {
   m0025GroupMembersDisplayNameOverride,
   m0027GroupsAvatar,
   m0043InvitesTokenDigest,
+  m0050GuestRolesReset,
 } from "./migrations/groups.ts";
 import {
   m0001AppMeta,
@@ -146,6 +147,7 @@ export const migrations: readonly Migration[] = [
   m0045MessageReferences,
   m0048MediaTargetThumbnail,
   m0049MediaLifecycle,
+  m0050GuestRolesReset,
 ];
 
 const LEDGER_DDL = `

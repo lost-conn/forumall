@@ -229,6 +229,45 @@ logs `applied migrations: …`) and continues. Take a backup first if you want a
 safety net; a backup from an older version restores cleanly onto a newer image
 because migrations run on the restored DB.
 
+### Groups whose owner is unsettled
+
+A group has one owner: the user in its `owner` field, who is a member with role
+`owner`. Older versions could leave data that does not match: ownership transfers
+did not update the field, and invites could grant role `owner`. Merging a guest
+owner into an account that is already a member also drops the role. The stored
+data cannot show which of these happened, so Forumall changes nothing. On **every
+boot** it warns about such groups (at most 20 by name) until they match:
+
+```
+[server]   ⚠ 2 group(s) have ownership data that does not match (nothing was changed).
+[server]     See "Groups whose owner is unsettled" in README.md.
+[server]     grp_abc: owner alice@forum.example.com (member without role owner); other members with role owner: bob@forum.example.com
+[server]     grp_def: owner carol@forum.example.com (has role owner); other members with role owner: dan@forum.example.com
+```
+
+In the names, every character but visible ASCII is escaped (`\u{hex}`), and long
+names are cut. If the check itself fails, the server logs that and starts anyway.
+
+**The stored owner `has role owner`, others do too.** The stored owner is the
+owner: only they can transfer or delete the group. There is nothing to settle, but
+the group stays in the report while the others keep the role.
+
+**Any other group stays unsettled until the operator settles it.** Nobody can
+transfer it, but the **stored owner can still delete it**, even one who transferred
+it long ago. A command for settling a group is planned (unit U36); there is none
+yet. A settlement follows these rules:
+
+- Only evidence of a transfer tells who the owner is, such as an old backup that
+  shows the owner before and after it. Holding role `owner`, even alone, is not
+  evidence; nor is a join date, or that no invite exists. Without evidence the
+  ownership is disputed: no rule picks an owner, and whom to name is the operator's
+  decision.
+- The owner named must be a **member** of the group with a **full account**, not a
+  guest.
+- Settling sets **both** the group's `owner` field and that member's role.
+- If no member has a full account, the operator may add one and name it, or remove
+  the group.
+
 ---
 
 ## Federation prerequisites

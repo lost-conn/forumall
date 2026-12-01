@@ -3,12 +3,14 @@
  * reactions, edits and deletes to the counterparty's home provider, and
  * relaying its answer.
  */
+import { LocalIdSchema, apiPath } from "@forumall/shared";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import type { FederationFetch } from "../provider/federation/http.ts";
 import { INLINE_RETRY, signedProviderFetch } from "../provider/federation/http.ts";
+import { AppError } from "./errors.ts";
 
 /**
  * Relay a peer's answer to a forwarded DM operation back to the caller: status,
@@ -23,6 +25,23 @@ export async function relayPeerResponse(c: Context, res: Response): Promise<Resp
     if (v !== null) headers[name] = v;
   }
   return c.body(await res.text(), res.status as ContentfulStatusCode, headers);
+}
+
+/**
+ * The caller names the message, and an id that is not a local id (§2.2) is one no
+ * provider can have issued: the missing message's `404` (§7.4), with no request
+ * to the peer.
+ */
+export function assertForwardableMessageId(messageId: string): void {
+  if (!LocalIdSchema.safeParse(messageId).success) {
+    throw AppError.notFound({ detail: "no such message" });
+  }
+}
+
+/** The path of a DM message on the peer, or {@link assertForwardableMessageId}'s `404`. */
+function peerMessagePath({ dmId, messageId }: { dmId: string; messageId: string }): string {
+  assertForwardableMessageId(messageId);
+  return apiPath`/api/federation/dms/${dmId}/messages/${messageId}`;
 }
 
 /**
@@ -52,7 +71,7 @@ export async function forwardDmReaction(
     extras: { unicode?: string; image?: string };
   },
 ): Promise<Response> {
-  const path = `/api/federation/dms/${args.dmId}/messages/${args.messageId}/reactions/${encodeURIComponent(args.key)}`;
+  const path = `${peerMessagePath(args)}${apiPath`/reactions/${args.key}`}`;
   const url = `https://${args.counterpartyDomain}${path}`;
   // `actor` last: the authenticated actor, never one the client put in its body.
   const body = JSON.stringify({ ...args.extras, actor: args.actor });
@@ -94,7 +113,7 @@ export async function forwardDmEdit(
     update: object;
   },
 ): Promise<Response> {
-  const path = `/api/federation/dms/${args.dmId}/messages/${args.messageId}`;
+  const path = peerMessagePath(args);
   const url = `https://${args.counterpartyDomain}${path}`;
   // `actor` last: the authenticated actor, never one the client put in its body.
   const body = JSON.stringify({ ...args.update, actor: args.actor });
@@ -129,7 +148,7 @@ export async function forwardDmDelete(
     actor: string;
   },
 ): Promise<Response> {
-  const path = `/api/federation/dms/${args.dmId}/messages/${args.messageId}`;
+  const path = peerMessagePath(args);
   const url = `https://${args.counterpartyDomain}${path}`;
   const body = JSON.stringify({ actor: args.actor });
   return signedProviderFetch(

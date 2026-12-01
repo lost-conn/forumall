@@ -20,6 +20,7 @@ import {
   type DmConversation,
   type Message,
   type Reaction,
+  apiPath,
   withReadableReference,
 } from "@forumall/shared";
 import { newClientMessageId } from "./chat-api.ts";
@@ -54,7 +55,7 @@ export async function fetchDmMessages(
   params.set("direction", opts.direction ?? "forward");
   const qs = params.toString();
   const res = await client.get<{ items: Message[]; page: { nextCursor?: string | null } }>(
-    `/api/dms/${dmId}/messages${qs ? `?${qs}` : ""}`,
+    `${apiPath`/api/dms/${dmId}/messages`}${qs ? `?${qs}` : ""}`,
     opts.signal ? { signal: opts.signal } : {},
   );
   return {
@@ -115,7 +116,7 @@ export async function sendDmMessage(
 ): Promise<SendDmResult> {
   const clientMessageId = opts.clientMessageId ?? newClientMessageId();
   const res = await client.post<Message>(
-    `/api/federation/dms/${dmId}/messages`,
+    apiPath`/api/federation/dms/${dmId}/messages`,
     {
       clientMessageId,
       ...(opts.to ? { to: opts.to } : {}),
@@ -159,7 +160,7 @@ export async function fetchDmReplies(
   params.set("direction", opts.direction ?? "forward");
   const qs = params.toString();
   const res = await client.get<{ items: Message[]; page: { nextCursor?: string | null } }>(
-    `/api/dms/${dmId}/messages/${messageId}/replies${qs ? `?${qs}` : ""}`,
+    `${apiPath`/api/dms/${dmId}/messages/${messageId}/replies`}${qs ? `?${qs}` : ""}`,
   );
   return { messages: res.data.items ?? [], nextCursor: res.data.page?.nextCursor ?? null };
 }
@@ -175,10 +176,7 @@ export async function addDmReaction(
   messageId: string,
   key: string,
 ): Promise<void> {
-  await client.put<unknown>(
-    `/api/dms/${dmId}/messages/${messageId}/reactions/${encodeURIComponent(key)}`,
-    {},
-  );
+  await client.put<unknown>(apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`, {});
 }
 
 /** Remove the caller's reaction `key` from a DM message (`DELETE …`; 204). */
@@ -188,9 +186,7 @@ export async function removeDmReaction(
   messageId: string,
   key: string,
 ): Promise<void> {
-  await client.delete<unknown>(
-    `/api/dms/${dmId}/messages/${messageId}/reactions/${encodeURIComponent(key)}`,
-  );
+  await client.delete<unknown>(apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`);
 }
 
 /**
@@ -208,7 +204,7 @@ export async function editDmMessage(
 ): Promise<Message> {
   // An edit replaces the fields it carries wholesale → safe to resend after a 503.
   const res = await client.patch<Message>(
-    `/api/dms/${dmId}/messages/${messageId}`,
+    apiPath`/api/dms/${dmId}/messages/${messageId}`,
     { content, mentions },
     { ...opts, idempotent: true },
   );
@@ -222,7 +218,7 @@ export async function deleteDmMessage(
   messageId: string,
   opts: Pick<RequestOptions, "timeoutMs"> = {},
 ): Promise<void> {
-  await client.delete<unknown>(`/api/dms/${dmId}/messages/${messageId}`, opts);
+  await client.delete<unknown>(apiPath`/api/dms/${dmId}/messages/${messageId}`, opts);
 }
 
 // Re-export the reaction type so callers can fold the embedded history aggregate.
@@ -243,7 +239,7 @@ export async function putDmConversation(
   counterparty: string,
   lastMessage?: Message,
 ): Promise<void> {
-  await client.put(`/api/me/dms/${dmId}`, {
+  await client.put(apiPath`/api/me/dms/${dmId}`, {
     with: counterparty,
     ...(lastMessage ? { lastMessage: withReadableReference(lastMessage) } : {}),
   });
