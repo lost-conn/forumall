@@ -1,5 +1,5 @@
 /**
- * Guest binding (spec §4.8): a guest account is created on the group's provider
+ * Guest rules (spec §4.8). Binding: a guest account is created on the group's provider
  * and **bound to the group it joined** (`users.guest_group_id`). The binding
  * outlives the membership: a guest that left or was removed may rejoin that
  * group, always as `guest`, and never becomes a member of any other group,
@@ -15,16 +15,33 @@
  * normal answers (e.g. a `/redeem` of its own group's invite → `200` with its
  * current role).
  *
+ * Role: a guest's role is always `guest`, so a role change may give it no other
+ * ({@link refuseGuestRoleChange}). A guest that owned a group before that rule
+ * stays its owner until it transfers the ownership, and then becomes `guest`.
+ *
  * Only a LOCAL actor can be one of our guests: guest accounts are provider-local
  * and never federated (§4.8), so a remote actor (no `localHandle`) is never
  * treated as a guest here.
  */
+import { canonicalAuthority } from "@forumall/shared";
+
 import type { Db } from "../db/index.ts";
 import { getUserRow, isExpiredGuest } from "../provider/guests.ts";
+import { localHandleOfUserRef } from "../provider/user-refs.ts";
 import { AppError } from "./errors.ts";
 import type { AuthenticatedActor } from "./types.ts";
 
 type LocalIdentity = Pick<AuthenticatedActor, "localHandle">;
+
+/**
+ * The local identity of a stored actor (`handle@domain`, e.g. a membership's or
+ * join request's `user`): empty when it is not a user of this provider
+ * (`domain`), so a remote actor whose handle equals a local guest's is no guest.
+ */
+export function localIdentityOf(db: Db, domain: string, user: string): LocalIdentity {
+  const handle = localHandleOfUserRef(db, canonicalAuthority(domain), user);
+  return handle === null ? {} : { localHandle: handle };
+}
 
 /** The account row of `actor` when it is one of this provider's guests (§4.8). */
 function guestRow(db: Db, actor: LocalIdentity) {
@@ -55,6 +72,22 @@ export function admitJoiner(db: Db, actor: LocalIdentity, groupId: string): { gu
 /** The role a join under the group's `joinPolicy` grants `actor` (§5.7); see {@link admitJoiner}. */
 export function joinPolicyRole(db: Db, actor: LocalIdentity, groupId: string): "guest" | "member" {
   return admitJoiner(db, actor, groupId).guest ? "guest" : "member";
+}
+
+/** Whether `actor` is one of this provider's guest accounts (§4.8). */
+export function isGuest(db: Db, actor: LocalIdentity): boolean {
+  return guestRow(db, actor) !== null;
+}
+
+/**
+ * Throw `403` when a role change would give `member`, a guest account, any role
+ * but `guest` (§4.8, §5.7): an ownership transfer and a role the group does not
+ * define included.
+ */
+export function refuseGuestRoleChange(db: Db, member: LocalIdentity, role: string): void {
+  if (role !== "guest" && isGuest(db, member)) {
+    throw AppError.forbidden({ detail: "a guest account's role is always `guest` (§4.8)" });
+  }
 }
 
 /** Throw `403` when `actor` is a guest: it may not own a group of its own (§4.8). */

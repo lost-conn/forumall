@@ -2,9 +2,11 @@
  * Migrations for groups, members, channels, join requests, invites, channel permissions and roles. The run order is the
  * `migrations` list in `../migrate.ts`; never edit or rename a shipped one.
  */
+import type { Database } from "bun:sqlite";
 import { sha256 } from "@noble/hashes/sha2";
 
-import type { Migration } from "../migration-types.ts";
+import { canonicalAuthority } from "@forumall/shared";
+import { type Migration, MigrationDeferred } from "../migration-types.ts";
 
 export const m0005GroupsAndMembers: Migration = {
   id: "0005_groups_and_members",
@@ -222,3 +224,90 @@ export const m0043InvitesTokenDigest: Migration = {
     sqlite.exec("CREATE INDEX idx_invites_group_id ON invites (group_id);");
   },
 };
+
+export const m0050GuestRolesReset: Migration = {
+  // A guest account's role is always `guest` (§4.8): reset the memberships in
+  // which one holds another role, given before role changes were refused (§5.7).
+  //  - A guest OWNER is kept: its ownership ends only by a transfer.
+  //  - A guest is a LOCAL account with `users.guest = 1`. A claimed or merged one
+  //    is a full account (its memberships carry that account's actor) and keeps
+  //    its role; so does a remote actor whose handle equals a local guest's.
+  // Telling a remote namesake apart needs the authority this provider had when it
+  // created the guest ({@link guestHomes}). DOMAIN alone does not do: it may be
+  // mistyped, and members under the wrong name (users who joined meanwhile, or
+  // remote namesakes) prove nothing. So when there is a row to judge it DEFERS
+  //  - if no domain is configured, or any provable home is not that domain;
+  //  - if a guest to judge has no provable home and either no other guest proves
+  //    the domain or the row is under another authority.
+  // Nothing depends on it: role changes already refuse. Idempotent.
+  id: "0050_guest_roles_reset",
+  independent: true,
+  up: (sqlite, { domain, log = console.log }) => {
+    const toReset = sqlite
+      .query<{ groupId: string; user: string; handle: string }, []>(
+        `SELECT m.group_id AS groupId, m.user, u.handle FROM group_members m
+           JOIN users u ON u.handle = substr(m.user, 1, instr(m.user, '@') - 1)
+          WHERE u.guest = 1 AND m.role NOT IN ('owner', 'guest')`,
+      )
+      .all();
+    if (toReset.length === 0) return;
+    if (domain === undefined) {
+      throw new MigrationDeferred(
+        "DOMAIN is not configured, so guest accounts cannot be told from remote members. Set DOMAIN to this provider's public hostname; guests keep their stored roles meanwhile",
+      );
+    }
+    const homes = guestHomes(sqlite);
+    const otherHome = [...homes.values()].find((home) => home !== domain);
+    if (otherHome !== undefined) {
+      throw new MigrationDeferred(
+        `a guest account was created under "${otherHome}", not "${domain}"; guests keep their stored roles until DOMAIN is corrected`,
+      );
+    }
+    const isLocal = ({ user }: { user: string }) => authorityOf(user) === domain;
+    const unproven = toReset.find((m) => !homes.has(m.handle) && (homes.size === 0 || !isLocal(m)));
+    if (unproven !== undefined) {
+      throw new MigrationDeferred(
+        `the data does not show whether ${unproven.user} is this provider's guest or a remote member; guests keep their stored roles meanwhile`,
+      );
+    }
+    const reset = sqlite.prepare(
+      "UPDATE group_members SET role = 'guest' WHERE group_id = ? AND user = ?",
+    );
+    const local = toReset.filter(isLocal);
+    for (const m of local) reset.run(m.groupId, m.user);
+    if (local.length > 0) log(`[migrate] reset the role of ${local.length} guest membership(s)`);
+  },
+};
+
+function authorityOf(actor: string): string | null {
+  return canonicalAuthority(actor.slice(actor.indexOf("@") + 1));
+}
+
+/**
+ * The authority this provider had when it created each guest, by handle. A
+ * guest's account and its membership of the group it is bound to are written in
+ * one request, so a membership of that group which began within a second of the
+ * account names the actor it was created as. (A remote namesake cannot join so
+ * early except on purpose.) A guest with no such membership left, or with two
+ * under different authorities, is absent.
+ */
+function guestHomes(sqlite: Database): Map<string, string> {
+  const rows = sqlite
+    .query<{ handle: string; user: string }, []>(
+      `SELECT u.handle, m.user FROM users u
+         JOIN group_members m ON m.group_id = u.guest_group_id
+          AND substr(m.user, 1, instr(m.user, '@') - 1) = u.handle
+        WHERE u.guest = 1 AND m.joined_at BETWEEN u.created_at AND u.created_at + 1000`,
+    )
+    .all();
+  const authorities = new Map<string, Set<string | null>>();
+  for (const { handle, user } of rows) {
+    const seen = authorities.get(handle) ?? new Set();
+    authorities.set(handle, seen.add(authorityOf(user)));
+  }
+  const homes = new Map<string, string>();
+  for (const [handle, [home, ...others]] of authorities) {
+    if (home != null && others.length === 0) homes.set(handle, home);
+  }
+  return homes;
+}
