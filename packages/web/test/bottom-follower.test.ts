@@ -214,6 +214,15 @@ describe("BottomFollower", () => {
     expect(follower.following).toBe(false);
   });
 
+  test("the box shrinking after its growth was seen is not leaving the bottom", () => {
+    const { follower, box } = setup();
+    box.resize({ box: 200 });
+    follower.observe();
+    box.resize({ box: -100 });
+    follower.observe();
+    expect(follower.following).toBe(true);
+  });
+
   test("growth of the box is counted once: a later move up is the reader's", () => {
     const { follower, box } = setup();
     box.resize({ box: 200 });

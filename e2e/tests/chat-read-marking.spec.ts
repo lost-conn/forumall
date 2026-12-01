@@ -45,8 +45,8 @@ async function scrollOff(page: Page): Promise<void> {
   });
 }
 
-/** A reads a full "general", scrolled; "other" is full of messages unread by A. */
-async function unreadInOther(a: Page, browser: Browser, baseUrl: string, sort: string) {
+/** A reads a full "general", scrolled; "other" holds messages unread by A. */
+async function unreadInOther(a: Page, browser: Browser, baseUrl: string, sort: string, unread = 6) {
   const groupId = await openOwnChannel(a, baseUrl);
   await createChannel(a, { name: "other", tier: "public" });
   const b = await joinChannel(browser, baseUrl, groupId);
@@ -55,10 +55,10 @@ async function unreadInOther(a: Page, browser: Browser, baseUrl: string, sort: s
   for (let i = 0; i < 6; i++) await compose(a, `fill-${i}-${tag}${TALL}`);
   await expect(rowWith(a, `-${tag}`)).toHaveCount(6, { timeout: 10_000 });
   await openChat(b, "other");
-  for (let i = 0; i < 6; i++) await compose(b, `unread-${i}-${tag}${TALL}`);
-  await expect(rowWith(b, `-${tag}`)).toHaveCount(6, { timeout: 10_000 });
+  for (let i = 0; i < unread; i++) await compose(b, `unread-${i}-${tag}${TALL}`);
+  await expect(rowWith(b, `-${tag}`)).toHaveCount(unread, { timeout: 10_000 });
   await expect(b.getByTestId("message-pending")).toHaveCount(0, { timeout: 10_000 });
-  const newest = await rowWith(b, `unread-5-${tag}`).getAttribute("data-message-id");
+  const newest = await rowWith(b, `unread-${unread - 1}-${tag}`).getAttribute("data-message-id");
 
   await a.getByTestId("sort-select").selectOption(sort);
   await scrollOff(a);
@@ -94,14 +94,26 @@ for (const sort of ["recent", "oldest", "top"]) {
   });
 }
 
-for (const sort of ["oldest", "top"]) {
-  test(`picking ${sort} stops reading; opening the channel again reads it`, async ({
+// Scrolled to the end when the sort is picked, or too short to scroll at all.
+for (const { sort, unread } of [
+  { sort: "oldest", unread: 6 },
+  { sort: "oldest", unread: 1 },
+  { sort: "top", unread: 6 },
+  { sort: "top", unread: 1 },
+]) {
+  test(`picking ${sort} stops reading; opening the channel again reads it (${unread} there)`, async ({
     page,
     browser,
     appServer,
   }) => {
     const marked = markedIds(page);
-    const { b, tag, newest } = await unreadInOther(page, browser, appServer.baseUrl, "recent");
+    const { b, tag, newest } = await unreadInOther(
+      page,
+      browser,
+      appServer.baseUrl,
+      "recent",
+      unread,
+    );
     await openChat(page, "other");
     await expect.poll(() => marked, { timeout: 10_000 }).toContain(newest);
 
