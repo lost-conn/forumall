@@ -1,7 +1,7 @@
 # OFSCP §12 conformance audit
 
 Audit of Forumall `main` at `1b336ef` against the §12 Compliance Checklist of
-OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, ofscp#48, `3f8f0cb`, ofscp#49, `0cc8314`, ofscp#50, `4fed36e`, ofscp#52 and #53, `c86c75d`, and ofscp#54, `d7bfa1c`, and #55, `975268f`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
+OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, ofscp#48, `3f8f0cb`, ofscp#49, `0cc8314`, ofscp#50, `4fed36e`, ofscp#52 and #53, `c86c75d`, ofscp#54, `d7bfa1c`, and #55, `975268f`, and ofscp#57, `7bd2ef6`, and #58, `7dc5aad`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
 was split into its sub-requirements and checked for (a) the behaviour in the
 code and (b) a test that asserts it. The per-item coverage map itself (which
 test files cover which item) lives in `packages/server/test/checklist/` and is
@@ -54,7 +54,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 15 | Partial `subscribe`, subscription cap | covered | — | — |
 | 16 | Keys endpoint `200` + `keys: []` (§4.6) | behaviour | An invalid handle (`a%40b`, `a%20b`) → `500` (`UserKeysResponseSchema.parse` throws, `http/user-keys.ts`); unknown vs keyless answers not compared; `actor` for a non-canonical handle is spec question 2. | U4 |
 | 17 | Re-fetch on unknown `key_id`, `503` when unfetchable | covered | — | — |
-| 18 | Identity mismatch rejected; `403` denied, `401` forbidden fetch | covered | — | — |
+| 18 | Identity mismatch rejected; `403` denied, `401` forbidden fetch | covered | — Superseded by ofscp#57: see L19 in its section. | — |
 | 19 | Group and channel CRUD with permissions (§5.5) | behaviour | `GET` channel the caller can't read → `403` (must be `404`); `PATCH`/`DELETE` channel never check read access. Channel list of an unreadable group: spec question 4. Superseded by ofscp#54: see L19 in its section. | U3 |
 | 20 | Membership (§5.7) | behaviour | Nickname limit (now counted in code points), clearing and `404`, the subset rule against the target's current role, `member.updated` to the member's own connections (local and remote), once per connection however many of the group's channels it subscribes to, its reaching a non-member subscriber only when `GET …/members` would list the member to it (ofscp#46; shared `memberListVisibleTo`, wired into the fan-out: `member-updated.test.ts`), and its absence on join/leave/kick and on a nickname left unchanged are tested. Superseded by ofscp#52: see L20 in its section. | U12 |
 | 21 | Message create, every type, both transports | tests only | WS create: unreadable channel → `not_found`, `post:<type>` / `replyOnly` / `replyOnlyTo` refusals, `memo` and replies over WS; REST create in a missing group. | U9 |
@@ -63,11 +63,11 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 24 | Message edit and tombstone delete (§7.1) | behaviour | Edit/delete never check read access first: an author who lost access can still edit; a non-reader gets `403`, not `404`. "Edits never notify" untested. | U3 (behaviour), U9 (tests) |
 | 25 | Bodies, article fields, `mentions` (§5.3, §10.1) | behaviour | Notifications parse the text and ignore `mentions` (known gap). No server test of `text/markdown` per message type. | U9 |
 | 26 | `POST /api/media`: `target`, metadata, `thumbnail` (§5.8) | covered | Met (U6): `target` recorded canonical (`400` for a bad authority), `thumbnail` part stored as its own upload, `mime` guarded per spec answer 5 (declared part type; an inline type only when a structural check of the bytes confirms it, else `application/octet-stream`). | — |
-| 27 | Capability URLs (§5.8) | tests only | Entropy, unlisted, CORS on the media GET untested. | U5 |
+| 27 | Capability URLs (§5.8) | tests only | Entropy, unlisted, CORS on the media GET untested. Superseded by ofscp#58: see L46 in its section. | U5 |
 | 28 | Attachment checks in a stored message (§5.8) | partial | Met (U6): a hosted attachment must be a local upload and is stored with the provider's own thumbnail record; a remote author's non-`https` `thumbnail.url` is rejected (tested across two providers). Superseded by ofscp#52: see L44 in its section. | — |
 | 29 | `Content-Disposition` / CSP `sandbox` / `nosniff` | behaviour | `GET /api/media/{id}` sends none of them. | U5 |
 | 30 | Remote uploads stable; short-lived URLs only for local; 24 h pending | met | Stable `url`, no `expiresAt` (U6); remote uploads are never removed and a pending local one is kept 24 h (U7). `media-lifecycle.test.ts`. Superseded by ofscp#52: see L46 in its section. | U7 |
-| 31 | `/api/me/groups` + `groups.updated` (§5.7) | met | Done (U8): `http/my-groups.ts`, `provider/group-list.ts`; `my-groups.test.ts`, `my-groups-federation.test.ts`. | U8 |
+| 31 | `/api/me/groups` + `groups.updated` (§5.7) | met | Done (U8): `http/my-groups.ts`, `provider/group-list.ts`; `my-groups.test.ts`, `my-groups-federation.test.ts`. Superseded by ofscp#57: see L50 in its section. | U8 |
 | 32 | `PATCH /api/me/profile` avatar rules (§6.3) | partial | Met (U6): a remote-upload avatar is `400`; the response is a schema-valid `UserProfile` with an advanced `updatedAt` (tested). Superseded by ofscp#52: see L48 in its section. | — |
 | 33 | Users' profile/presence/groups visibility (§6.1–§6.5) | behaviour | Routes require a signature, so anonymous viewers get `401`; `…/groups` lists every membership with no tier filter; `requireParam` decodes twice, so `%25` → `500`; uniform `404` bodies untested. | U4 |
 | 34 | `PUT /api/me/presence`, `PUT /api/me/privacy` | behaviour | Related: privacy lists accept a user URI and convert it (`UserRefSchema`); the ofscp schema takes canonical actors only (known gap). | U4 |
@@ -92,7 +92,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 |---|---|---|---|---|
 | 52 | `membership` on `GET` group, never publicly cacheable | met | Done (U8): `no-store` on every answer; `group-membership-field.test.ts`. | U8 |
 | 53 | Attachment caching; stop serving unreferenced uploads | met | Done: private caching with an `ETag` (U5); an upload nothing references any more is removed (U7). `media-lifecycle.test.ts`, `media-references.test.ts`. Superseded by ofscp#52: see L71 in its section. | U5 (headers), U7 (lifecycle) |
-| 54 | Attachments from another origin than the web client's | behaviour | Same origin by design (one process, one port). Design decision for Joe. | — |
+| 54 | Attachments from another origin than the web client's | behaviour | Same origin by design (one process, one port). Design decision for Joe. Superseded by ofscp#58: see L76 in its section. | — |
 | 55 | Longer or no edit window for `article` | behaviour | One 900 s window for every type (known gap). | U9 |
 
 ## Provider MAY
@@ -131,7 +131,7 @@ ofscp#52: see L79 in its section.
 | 87 | DM `to`, pointer after cross-provider send, sent history from counterparty | partial | Sent history never read from the counterparty's provider; `to` and the pointer untested. | U15 |
 | 88 | Don't auto-load remote content | behaviour | Attachments of authors on other providers load automatically. | U15 |
 | 89 | Set `mentions` | behaviour | Never set. | U13 |
-| 90 | Membership pointer after remote join/leave | partial | Pointers are listed, and removed after leaving, on the provider's own `404`, when the complete member list no longer names the user, or by the user's "Remove from list"; by decision never on a `403`, which may be a federation denial (U8, `my-groups.test.ts` and `group-departures.test.ts` in `packages/web`, `remote-groups.spec.ts`). No remote-group join, so none is recorded. | U15 |
+| 90 | Membership pointer after remote join/leave | partial | Pointers are listed, and removed after leaving, on the provider's own `404`, when the complete member list no longer names the user, or by the user's "Remove from list"; by decision never on a `403`, which may be a federation denial (U8, `my-groups.test.ts` and `group-departures.test.ts` in `packages/web`, `remote-groups.spec.ts`). No remote-group join, so none is recorded. Superseded by ofscp#57: see L124 in its section. | U15 |
 | 91 | Refresh a failing attachment `url` | behaviour | Not handled. | U15 |
 
 ## ofscp#34 (`300f6fa`): `reference.provider`
@@ -275,11 +275,11 @@ items shift later lines. L9, L11 and L13 were audited above under the same numbe
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
 | 9 (P MUST) | Full replay store → `503` before any key fetch and again when recording; a quota (`429`) counts only verified entries | behaviour | Checked only when recording, after step 7 (`http/signature.ts`), so a forged request to a full store gets `401` (asserted by `replay-store-http.test.ts`). The check at the recording is met and tested. No quota (a MAY). Superseded by ofscp#55: see L9 in its section. | U26 |
-| 11 (P MUST) | Federation policy, push endpoint hosts included | behaviour (U23 part) | Push part met: refused at subscribe (`canonical-authority.test.ts`), never contacted when denied later (`push-delivery-egress.test.ts`). Left: the provider-signed DM forwarding routes. | U23 |
+| 11 (P MUST) | Federation policy, push endpoint hosts included | behaviour (U23 part) | Push part met: refused at subscribe (`canonical-authority.test.ts`), never contacted when denied later (`push-delivery-egress.test.ts`). Left: the provider-signed DM forwarding routes. Superseded by ofscp#57: see L12 in its section. | U23 |
 | 13 (P MUST) | WS handshake never fails for a full store or a quota | behaviour | A full store refuses the handshake (`unauthorized`, `4001`; `http/ws/authenticate.ts`). Untested. Superseded by ofscp#55: see L13 in its section. | U26 |
 | 63 (P MUST) | Web Push not offered → `404` on the three `/api/push` routes | met | Fixed in U26a: `ENABLE_WEB_PUSH=false` answers `404` before anything is read or verified (`push-not-offered.test.ts`). | U26a |
 | 64 (P MUST) | Guest rules only for the provider's own accounts | tests only | Met: guests are looked up by local handle only (`http/guest-binding.ts`). Asserted only for the binding backfill (`guest-rejoin.test.ts`); no test of a remote guest's joins, group creation, or claimed or merged actor. | U24 |
-| 80 (P MAY) | Push subscriptions: denied host, converted endpoint, takeover `409`, device key, bound, revoke, claim and merge | met | Fixed in U26a (`push-subscriptions.test.ts`); existing subscriptions, which recorded no key, are deleted by migration 0052. No bound (a MAY). | U26a |
+| 80 (P MAY) | Push subscriptions: denied host, converted endpoint, takeover `409`, device key, bound, revoke, claim and merge | met | Fixed in U26a (`push-subscriptions.test.ts`); existing subscriptions, which recorded no key, are deleted by migration 0052. No bound (a MAY). Superseded by ofscp#57: see L85 in its section. | U26a |
 | 81 (P MAY) | Push sends: re-check before every attempt, payload built after it | met | Fixed in U26a: every condition checked before the host is resolved and right before the request; the payload is built in between, and again if the message or the keys change meanwhile, five times at most, after which nothing is sent (`push-recheck.test.ts`). | U26a |
 | 82 (P MAY) | Push payloads: full actor for a remote author, 120 code points, HTML preview (SHOULD) | met | Fixed in U26a (`push-body.test.ts`, `push-preview.test.ts`, `html-text.test.ts`); the 120-code-point limit in forumall#66. | U29 (forumall#66), U26a |
 | 117 (C SHOULD) | Re-subscribe at start, and before revoking the old key | partial | Start part met: `stores/push-controller.ts` re-subscribes at start, login and reconnect (`push-controller.test.ts`, `push-controller-tabs.test.ts`, `push-controller-late.test.ts`, `push-controller-signed-out.test.ts`, `e2e/tests/push.spec.ts`). Left: the order when rotating, once the client rotates keys. | U33 |
@@ -350,25 +350,63 @@ on shift by two. Audited against Forumall `main` at `6f82ff3` (with forumall#72,
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
 | 9 (P MUST) | Full replay store, or a full part of it → `503` | covered | Fixed in U26: checked after the warm-up and before any key lookup (`http/signature.ts`, `NonceStore.isFull`; `replay-store-capacity.test.ts`) and again when recording (`replay-store-http.test.ts`). The store is not divided into parts and has no quota (both a MAY). | U26 |
-| 13 (P MUST) | WS handshake never fails for a full store or part, or a quota | covered | Fixed in U26: a full store only skips the record (`ws-full-replay-store.test.ts`). No parts and no quota (both a MAY). | U26 |
+| 13 (P MUST) | WS handshake never fails for a full store or part, or a quota | covered | Fixed in U26: a full store only skips the record (`ws-full-replay-store.test.ts`). No parts and no quota (both a MAY). Superseded by ofscp#57: see L14 in its section. | U26 |
 | 19 (P MUST) | Group deletion by the user in the `owner` field, and by nobody while disputed | behaviour | The field follows a transfer (forumall#73): the new owner can delete, the former one gets `403` (`guest-role-rules.test.ts`). No dispute check (`http/groups.ts:144`): the field's user deletes a disputed group. Untested. | U39 |
-| 20 (P MUST) | Membership: `member.updated` for a demoted owner; leave, kick and role change under the owner rules | behaviour | Besides the merge (L20 at `c86c75d`): nobody is demoted, and leave, kick and role change look at role `owner` only, not at the `owner` field. Untested. A transfer is met, with `member.updated` for its two members (`ownership-transfer.test.ts`). | U34, U39 |
+| 20 (P MUST) | Membership: `member.updated` for a demoted owner; leave, kick and role change under the owner rules | behaviour | Besides the merge (L20 at `c86c75d`): nobody is demoted, and leave, kick and role change look at role `owner` only, not at the `owner` field. Untested. A transfer is met, with `member.updated` for its two members (`ownership-transfer.test.ts`). Superseded by ofscp#58: see L21 in its section. | U34, U39 |
 | 21 (P MUST) | The owner is listed with role `owner` when they hold it | tests only | Met: the listing gives the stored role (the wrong merge is L81's gap now, no longer the listing's). Untested: `joinedAt` across a merge, and an `owner`-field member with another role. | U34, U39 |
-| 22 (P MUST) | A body on a request that defines none is ignored, never `400` for its content | behaviour | No such route judges one, but for a provider-signed `DELETE` on the two federation DM routes, which takes its `actor` from the body and answers `400` without it (`http/dms-federation.ts`, `json-body.test.ts`; U23). Tested by U38 on every write route that defines no body, digest and `413` included, with a check that no route the router holds is left out, one for every method included (`undefined-body.test.ts`, `undefined-get-body.test.ts`). `GET` and `HEAD`: Bun discards their body, so a declared length over the limit is `413` (fixed in U38), but step 5 sees an empty body: one signed with the digest of the body it carries gets `400`, and one signed with the empty digest is served (tested over a socket in every signature mode; a ruling on `GET` and `HEAD` is not in the spec yet). That handlers ignore a body is tested in process, where it reaches them. Optional bodies: as L22 at `4fed36e`. | U23, U38 |
+| 22 (P MUST) | A body on a request that defines none is ignored, never `400` for its content | behaviour | No such route judges one, but for a provider-signed `DELETE` on the two federation DM routes, which takes its `actor` from the body and answers `400` without it (`http/dms-federation.ts`, `json-body.test.ts`; U23). Tested by U38 on every write route that defines no body, digest and `413` included, with a check that no route the router holds is left out, one for every method included (`undefined-body.test.ts`, `undefined-get-body.test.ts`). `GET` and `HEAD`: Bun discards their body, so a declared length over the limit is `413` (fixed in U38), but step 5 sees an empty body: one signed with the digest of the body it carries gets `400`, and one signed with the empty digest is served (tested over a socket in every signature mode). That handlers ignore a body is tested in process, where it reaches them. Optional bodies: as L22 at `4fed36e`. Superseded by ofscp#58: see L23 in its section. | U23, U38 |
 | 27 (P MUST) | Redeem of a stored invite whose role is `owner` → `403`, no use consumed | covered | Met and tested by forumall#73, with a member's `200` and a rejoining guest's role `guest` (`invite-redemption.test.ts`). | — |
 | 29 (P MUST) | A guest's role stays `guest`; what the provider does under L30 is not a role change | covered | As L27 at `3f8f0cb` (U24). Migration 0050 leaves a guest with role `owner`, who falls under L30 instead (§4.8). | — |
-| 30 (P MUST) | The user in the `owner` field is the only owner; other holders demoted; the field follows a transfer | behaviour | Nobody is demoted or announced; boot only reports such groups (`provider/group-ownership-report.ts`). Untested: the refused deletion by a holder of role `owner` not in the field. Asserted: an admin's refused transfer and deletion, such a holder's refused transfer, the owner's successful transfer with roles and field (`ownership-transfer.test.ts`), a transfer to themselves, and deletion by the new owner, refused to the former (`guest-role-rules.test.ts`). An owner is never identified: the data cannot tell it. | U39 |
-| 31 (P MUST) | Disputed ownership: transfer and deletion `403`, leave `409`, kick and role change `403`, merge `409` after the `401`, claim allowed; the operator settles it | behaviour | Met: the transfer's `403` (`ownership-transfer.test.ts`; untested when nobody holds role `owner`), and the boot report changes nobody (`group-ownership-report.test.ts`). The refusals that rest on role `owner` hold, untested here; those of the `owner` field's user, the deletion and the merge are missing. The operator has no command to settle it. | U39, U36 |
+| 30 (P MUST) | The user in the `owner` field is the only owner; other holders demoted; the field follows a transfer | behaviour | Nobody is demoted or announced; boot only reports such groups (`provider/group-ownership-report.ts`). Untested: the refused deletion by a holder of role `owner` not in the field. Asserted: an admin's refused transfer and deletion, such a holder's refused transfer, the owner's successful transfer with roles and field (`ownership-transfer.test.ts`), a transfer to themselves, and deletion by the new owner, refused to the former (`guest-role-rules.test.ts`). An owner is never identified: the data cannot tell it. Superseded by ofscp#57: see L31 in its section. | U39 |
+| 31 (P MUST) | Disputed ownership: transfer and deletion `403`, leave `409`, kick and role change `403`, merge `409` after the `401`, claim allowed; the operator settles it | behaviour | Met: the transfer's `403` (`ownership-transfer.test.ts`; untested when nobody holds role `owner`), and the boot report changes nobody (`group-ownership-report.test.ts`). The refusals that rest on role `owner` hold, untested here; those of the `owner` field's user, the deletion and the merge are missing. The operator has no command to settle it. Superseded by ofscp#57: see L32 in its section. | U39, U36 |
 | 81 (P MAY) | Guest upgrade: a guest holder of `owner` not in the field is demoted first; a disputed one's merge → `409` | behaviour | Besides L79 at `c86c75d`: neither is done (`provider/merge.ts`, `provider/claim.ts`), so a claim, or a merge into a target who is not a member, carries the role over. The target's `401` is checked before any change. Untested. | U34, U39 |
 | 82 (P MAY) | Notification feed: a maximum number of `ids`, at least 100 | covered | Fixed in U37: no maximum (a MAY), and any number of ids the JSON body limit allows is marked by one statement (`notifications-mark.test.ts`, 100 ids and about 349,000). Otherwise L80 at `4fed36e` (met). | U37 |
 
 L19 was `covered` in the map before ofscp#54, L22 since U32 and L82 until
 ofscp#55; they were then `partial`, and L82 is `covered` again since U37, as L9
-and L13 are since U26. L30 and L31 are `partial`; L27 and L29 are
+is since U26 (L13 was too, until ofscp#57). L30 and L31 are `partial`; L27 and L29 are
 `covered`. New units: U36 (the
 operator's settlement; L31), U37 (L82), U38 (L22's tests) and U39 (group
 ownership; L19–L21, L30, L31 and L81). U23 takes L22's
 provider-signed `DELETE`s.
+
+## ofscp#57 (`7bd2ef6`) and ofscp#58 (`7dc5aad`): `federation_denied`, guest owners, names, attachment signing, `GET` bodies
+
+ofscp#57 reworded seven items (L12, L14, L19, L31, L32, L50 and L85) and added
+L101: the code of a federation-policy refusal, a guest as the owner that can be
+told, what a pointer `PUT` keeps and a cap refuses, and when a client must keep a
+pointer. It also changed what L124 refers to. ofscp#58 reworded three (L23, L46
+and L76) and added five (L11, L52, L98, L110 and L118): control characters in
+names, attachment `GET`s that are never signed, the attachment origin, and bodies
+on `GET` and `HEAD`. It also changed what L21 refers to (a nickname's trimming).
+The `L` numbers are in the spec at `7dc5aad`, with both. Audited against Forumall
+`main` at `3d8aaac`.
+
+| L | Item (short) | Status | Gap | Unit |
+|---|---|---|---|---|
+| 11 (P MUST) | As a client: no body on a `GET` or `HEAD`, no signature on an attachment `GET` | tests only | Met: `federationGet` (key, discovery and known-providers fetches) and the push egress probe send neither, and the provider fetches no attachment. Untested. | U44 |
+| 12 (P MUST) | Every federation-policy refusal, and no other, carries `federation_denied` | behaviour | The code is in the registry (`http/errors.ts`) but no refusal carries it: all are `forbidden` (signed requests, `authenticate`, group and conversation pointers, follows, notification targets, push endpoints; a forwarded DM mutation relays a bodiless `403`). Seven test files assert `forbidden`. Also the gap of L11 at `0cc8314` (U23). | U45, U23 |
+| 14 (P MUST) | WS handshake: `403` `federation_denied` | behaviour | `forbidden`. The gap of L13 at `0cc8314` is fixed (U26). | U45 |
+| 19 (P MUST) | Denied signer: `403` `federation_denied` | behaviour | `forbidden`; the rest is met and tested. | U45 |
+| 21 (P MUST) | Nickname trimming by Unicode `White_Space` | behaviour | `trim()` removes U+FEFF and keeps U+0085 (`http/membership.ts`). Untested. Otherwise L20 at ofscp#54. | U44, U34, U39 |
+| 23 (P MUST) | A `GET` or `HEAD` body may be treated as empty | behaviour | Met for `GET` and `HEAD` (Bun discards the body; the digest is compared with the empty one). Tested with a body over a socket in every signature mode (`undefined-get-body.test.ts`; U38). Left: L22's provider-signed `DELETE`s (ofscp#54). | U23 |
+| 31 (P MUST) | The owner that can be told is not a guest without role `owner` | behaviour | The new clause holds: no owner is ever identified. Otherwise L30 at ofscp#54. | U39 |
+| 32 (P MUST) | That guest case is a dispute; the refusals do not bind the operator's acts | behaviour | The guest case is disputed like any other; untested. Otherwise L31 at ofscp#54. | U39, U36 |
+| 46 (P MUST) | A host other than the own authority ignores `X-OFSCP-*` headers | behaviour | `GET /api/media/{id}` runs §4.5 and the policy on every host: on the media host a signature for that host is `401` and a denied provider's is `403`, both asserted (`media-origin.test.ts`). | U44 |
+| 50 (P MUST) | A pointer `PUT` without `role` keeps the hint; what a cap refuses | tests only | Met (`my-groups.test.ts`); no cap (a MAY). Untested: an empty `role` in the `PUT` (`400`, nothing recorded). Its federation `403` is L12's. | U44 |
+| 52 (P MUST) | Control characters in names → `400` | behaviour | No check anywhere: profile, guest creation, claim, `displayNameOverride`. The rest (stored names served unchanged, remote names left alone) holds. Untested. | U44 |
+| 76 (P SHOULD) | Attachment origin other than that of the served or configured web client | covered | Met when `MEDIA_ORIGIN` is set (U25); the item changed in wording only, for Forumall. | — |
+| 85 (P MAY) | Push subscriptions: denied host → `403` `federation_denied` | behaviour | `forbidden`. Otherwise L80 at `0cc8314` (met). | U45 |
+| 98 (C MUST) | No body on a `GET` or `HEAD` | tests only | Met (`lib/ofscp-client.ts`). Untested: only the signed digest is asserted. | U44 |
+| 101 (C MUST) | Keep the pointer on a `403` or `404` not known to be a removal | tests only | Met: only a `404` `not_found` is a removal. Untested: `403` `federation_denied`, without a code and with another code. | U44 |
+| 110 (C MUST) | Never sign an attachment `GET` or its redirect target | tests only | Met: attachments are loaded by elements and links only. Untested. | U44 |
+| 118 (C SHOULD) | Control characters shown as nothing or a replacement; names isolated | behaviour | Neither is done. | U44 |
+| 124 (C SHOULD) | A `403` `forbidden` from a provider known to send `federation_denied` is a removal | behaviour | The client does not record which providers have sent it, so it keeps the pointer (the rest: U15). | U44 |
+
+L19, L46, L50 and L85 were `covered` in the map before; they are now `partial`.
+L11, L52, L98, L110 and L118 are `missing`, L101 is `partial`. New units: U44
+(names, attachment signing, client rules) and U45 (`federation_denied`). U38
+took L23's tests (done), and U39 takes the guest case of L32.
 
 ## Units of work
 
@@ -411,8 +449,10 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U35 | Rest of ofscp#52's upload rules: stable `url`s in every image field (tests); a reaction image's upload target is the provider holding the message (client and server); the one-time decision on uploads without a recorded target, with the `400` for one treated as remote, in a message, an edit that resends it, or as an avatar. Follows U7. | 44, 46, 48 (at `c86c75d`) |
 | U36 | A command with which the operator settles a disputed ownership by naming a full-account member: sets the `owner` field and that member's role, and demotes the others with `member.updated` (README, "Groups whose owner is unsettled"). | 31 (at ofscp#54) |
 | U37 | A notification mark with more `ids` than SQLite has variables: a maximum of at least 100 (`400`, nothing changed) or batches; tests (ofscp#55). Done, with neither: the ids are one SQL variable. | 82 (at ofscp#55) |
-| U38 | Tests that a body is ignored on every request that defines none (ofscp#54). Done. Left: the digest of a `GET` or `HEAD` body, which Bun discards. | 22 (at ofscp#54) |
-| U39 | Group ownership (ofscp#54): deletion `403` while disputed; other holders of `owner` demoted once, with `member.updated`, when adopting it and before a claim or merge; the other refusals while disputed, merge `409` after the `401` included; tests. | 19–21, 30, 31, 81 (at ofscp#54) |
+| U38 | Tests that a body is ignored on every request that defines none (ofscp#54), one on a `GET` or `HEAD` to the real server included (ofscp#58). Done. | 22 (at ofscp#54); 23 (at ofscp#58) |
+| U39 | Group ownership (ofscp#54): deletion `403` while disputed; other holders of `owner` demoted once, with `member.updated`, when adopting it and before a claim or merge; the other refusals while disputed, merge `409` after the `401` included; tests, the guest case of ofscp#57 included. | 19–21, 30, 31, 81 (at ofscp#54); 32 (at ofscp#58) |
+| U44 | The rest of ofscp#57 and #58: control characters in names (`400`) and a nickname's trimming by `White_Space`; `X-OFSCP-*` headers ignored on a host that is not the provider's own authority; the client shows control characters as nothing or a replacement, isolates names, and takes a `403` `forbidden` as a removal from a provider known to send `federation_denied`; tests, also of no body on a `GET` or `HEAD` and no signature on an attachment `GET` (client, and provider as a client), of the kept pointers and of an empty `role` in a pointer `PUT`. | 11, 21, 46, 50, 52, 98, 101, 110, 118, 124 (at ofscp#58) |
+| U45 | The code `federation_denied` (ofscp#57) on every refusal by the federation policy, REST and WebSocket, and on no other, with its problem page (ofscp#57's map added the code to the registry, so the page exists; `forbidden`'s text there still mentions federation policy); tests. | 12, 14, 19, 85 (at ofscp#58) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7
