@@ -52,12 +52,12 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 | Level | Items | Covered | Partial | Missing |
 |---|---|---|---|---|
-| Provider MUST | 66 | 47 | 17 | 2 |
+| Provider MUST | 66 | 46 | 18 | 2 |
 | Provider SHOULD | 4 | 4 | 0 | 0 |
 | Provider MAY (optional) | 13 | 7 | 6 | 0 |
 | Client MUST | 17 | 10 | 5 | 2 |
 | Client SHOULD | 10 | 3 | 4 | 3 |
-| **Total** | 110 | 71 | 32 | 7 |
+| **Total** | 110 | 70 | 33 | 7 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -203,8 +203,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `packages/server/test/media-target.test.ts`, `packages/server/test/media-target-federation.test.ts`, `packages/server/test/media.test.ts`, `packages/server/test/media-lifecycle.test.ts`, `packages/server/test/media-references.test.ts`, `packages/server/test/media-migration.test.ts`, `packages/server/test/media-boot.test.ts`, `packages/server/test/media-url.test.ts`
     - Note: Left for unit U35. Uploads without a recorded target: migration 0049 decides once which existing ones are local (a message or profile uses it and nothing else mentions it) and keeps the others for good (`media.retained`), but a message, or an edit that resends it, carrying one treated as remote is not `400` (`isLocalUpload` reads its NULL `media.target` as local), and one whose `target` was omitted between migrations 0048 and 0049 is kept as if unrecorded. Stable `url`s: that a group avatar, the provider icon or a reaction `image` keeps one holds because no short-lived URL is minted, and is untested; a user's avatar is tested (`media.test.ts`, `media-target.test.ts`). Nothing makes a reaction image's upload name the provider holding the message as its target.
     - Context: Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested).
-46. **covered**: Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated`; keep a pointer's stored `role` hint on a `PUT` without `role`; if pointers are capped, refuse only a `PUT` that would record a new one, with `409` `conflict` after the `400` and federation checks, never an update, a group it hosts or a guest merge (§5.7)
+46. **partial**: Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated`; keep a pointer's stored `role` hint on a `PUT` without `role`; if pointers are capped, refuse only a `PUT` that would record a new one, with `409` `conflict` after the `400` and federation checks, never an update, a group it hosts or a guest merge (§5.7)
     - Tests: `packages/server/test/my-groups-federation.test.ts`, `packages/server/test/my-groups.test.ts`, `packages/shared/test/edits-media-groups.test.ts`
+    - Note: Test gap (ofscp#57, unit U44): no test sends an empty `role` to the `PUT` (`400`, nothing recorded). Behaviour is met.
     - Context: A `PUT` without `role` keeps the stored hint (`my-groups.test.ts`). Pointers are not capped (a MAY), so the clauses on a cap do not apply. The code of the federation `403` is the federation-policy item's.
 47. **partial**: Answer `PATCH /api/me/profile` with the updated `UserProfile`, clear the avatar on `"avatar": null`, reject a non-`https` `avatar` (SHOULD also reject one it does not host, one whose `mime` is not `image/*`, and a remote upload), and keep a hosted avatar's `url` stable, never short-lived (§6.3)
     - Tests: `packages/server/test/media.test.ts`, `packages/server/test/privacy.test.ts`, `packages/server/test/media-target.test.ts`
@@ -320,7 +321,7 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 1. **covered**: Support Ed25519 request signing over the §4.4.2 canonical string (fresh per-request nonce, body digest) for all authenticated requests
     - Tests: `packages/web/test/ofscp-client.test.ts`, `packages/web/test/ofscp-client-retry.test.ts`, `packages/shared/test/signing.test.ts`, `packages/shared/test/conformance.test.ts`
 2. **missing**: Never send a body on a `GET` or `HEAD` (§2.5)
-    - Note: No test asserts it (ofscp#58, unit U44). Behaviour is met: `OfscpClient` takes no body for a `GET` and never passes one to `fetch` for a `GET` or `HEAD` (`packages/web/src/lib/ofscp-client.ts`), and its other `GET`s (`lib/provider.ts`, `stores/branding.ts`) have none. `ofscp-client.test.ts` asserts only that a `GET`'s signed digest is the empty body's.
+    - Note: No test asserts it (ofscp#58, unit U44). Behaviour is met: `OfscpClient.get` takes no body, and `OfscpClient` never passes one to `fetch` for a `GET` or `HEAD` (`packages/web/src/lib/ofscp-client.ts`), and its other `GET`s (`lib/provider.ts`, `stores/branding.ts`) have none. `ofscp-client.test.ts` asserts only that a `GET`'s signed digest is the empty body's.
 3. **covered**: Complete the WebSocket signed-challenge handshake before sending other commands (§7.1)
     - Tests: `packages/web/test/ofscp-ws-outbox.test.ts`, `packages/web/test/chat-controller.test.ts`, `packages/web/test/ofscp-ws.test.ts`, `packages/shared/test/ws-auth.test.ts`, `packages/shared/test/conformance.test.ts`
     - Context: Every command goes through `OfscpWsClient.send`, which writes nothing but `authenticate` before `authenticated`: commands wait in an ordered outbox flushed after the resubscribe, typing and fresh presence subscribes are dropped instead, and a terminal close reports what is still queued as undelivered.

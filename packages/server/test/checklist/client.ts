@@ -23,7 +23,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-must",
     covers: [],
     status: "missing",
-    note: "No test asserts it (ofscp#58, unit U44). Behaviour is met: `OfscpClient` takes no body for a `GET` and never passes one to `fetch` for a `GET` or `HEAD` (`packages/web/src/lib/ofscp-client.ts`), and its other `GET`s (`lib/provider.ts`, `stores/branding.ts`) have none. `ofscp-client.test.ts` asserts only that a `GET`'s signed digest is the empty body's.",
+    note: "No test asserts it (ofscp#58, unit U44). Behaviour is met: `OfscpClient.get` takes no body, and `OfscpClient` never passes one to `fetch` for a `GET` or `HEAD` (`packages/web/src/lib/ofscp-client.ts`), and its other `GET`s (`lib/provider.ts`, `stores/branding.ts`) have none. `ofscp-client.test.ts` asserts only that a `GET`'s signed digest is the empty body's.",
   },
   {
     item: "Complete the WebSocket signed-challenge handshake before sending other commands (§7.1)",

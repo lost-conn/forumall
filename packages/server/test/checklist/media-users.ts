@@ -83,7 +83,8 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/my-groups.test.ts",
       "packages/shared/test/edits-media-groups.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap (ofscp#57, unit U44): no test sends an empty `role` to the `PUT` (`400`, nothing recorded). Behaviour is met.",
     context:
       "A `PUT` without `role` keeps the stored hint (`my-groups.test.ts`). Pointers are not capped (a MAY), so the clauses on a cap do not apply. The code of the federation `403` is the federation-policy item's.",
   },
