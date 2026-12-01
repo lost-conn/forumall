@@ -6,18 +6,19 @@
  * (nothing changed) is delivered. Plus: the payload is built from the message,
  * and encrypted to the keys, as they are at the attempt.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deriveDmId } from "@forumall/shared";
 
 import type { Config } from "../src/config.ts";
+import * as webPush from "../src/lib/web-push.ts";
 import { storeDmMessage } from "../src/provider/dms.ts";
 import { createMessage } from "../src/provider/messages.ts";
 import { setPref } from "../src/provider/notification-prefs.ts";
 import { type PushDeps, guardedPushFetch, sendPushToRecipient } from "../src/provider/push-send.ts";
-import type { PushSource } from "../src/provider/push-source.ts";
+import type { PreviewMemo, PushSource } from "../src/provider/push-source.ts";
 import { listSubscriptions } from "../src/provider/push.ts";
 import { at } from "./helpers/at.ts";
 import {
@@ -31,6 +32,7 @@ import {
   signedReq,
 } from "./helpers/provider-harness.ts";
 import { type PushReceiver, createPushReceiver } from "./helpers/push-receiver.ts";
+import { settledPushes } from "./helpers/settled-pushes.ts";
 
 const HOST = "push.example.net";
 const ENDPOINT = `https://${HOST}/bob`;
@@ -119,7 +121,12 @@ function sourceOf(f: Fixture, entry: Entry): PushSource {
 }
 
 /** Attempt the push, running `duringDns` while its host is resolved. */
-async function attempt(f: Fixture, entry: Entry, duringDns: () => unknown = () => {}) {
+async function attempt(
+  f: Fixture,
+  entry: Entry,
+  duringDns: () => unknown = () => {},
+  memo: PreviewMemo = {},
+) {
   const bodies: Uint8Array<ArrayBuffer>[] = [];
   let lookups = 0;
   const transport = guardedPushFetch({
@@ -129,6 +136,7 @@ async function attempt(f: Fixture, entry: Entry, duringDns: () => unknown = () =
       return ["93.184.216.34"];
     },
     async fetch(request) {
+      expect(request.headers.get("content-encoding")).toBe("aes128gcm");
       bodies.push(new Uint8Array(await request.arrayBuffer()));
       return new Response(null, { status: 201 });
     },
@@ -137,7 +145,7 @@ async function attempt(f: Fixture, entry: Entry, duringDns: () => unknown = () =
     f.deps,
     f.bob.actor,
     sourceOf(f, entry),
-    {},
+    memo,
     transport,
   );
   return { accepted, bodies, lookups };
@@ -306,12 +314,6 @@ describe("a push is sent only while everything it needs still holds (§10.3)", (
     }
   }
 
-  test("a payload encrypted to keys replaced meanwhile is not sent", async () => {
-    const f = await pushable();
-    const result = await attempt(f, "dm", () => subscribe(f.b, f.bob, createPushReceiver()));
-    expect(result).toMatchObject({ accepted: 0, bodies: [], lookups: 1 });
-  });
-
   test("a setting of a group or channel does not affect a DM", async () => {
     const f = await pushable();
     setPref(f.b.db, "bob", "group", f.groupId, "none");
@@ -349,25 +351,121 @@ describe("a push is sent only while everything it needs still holds (§10.3)", (
 });
 
 describe("the payload is built at the attempt (§10.3)", () => {
-  test("it previews the text as edited since, for a channel message and a DM", async () => {
-    const f = await pushable();
-    const edit = { content: { mime: "text/plain", text: "edited" } };
-    await ok(
-      signedReq(
-        f.b,
-        f.alice,
-        "PATCH",
-        `/api/groups/${f.groupId}/channels/${f.channelId}/messages/${f.messageId}`,
-        edit,
-      ),
+  const EDITED = { mime: "text/plain", text: "edited" };
+  const pathOf = (f: Fixture, entry: "message" | "dm") =>
+    entry === "dm"
+      ? `/api/dms/${f.dmId}/messages/${f.dmMessageId}`
+      : `/api/groups/${f.groupId}/channels/${f.channelId}/messages/${f.messageId}`;
+  const edit = (f: Fixture, entry: "message" | "dm") =>
+    ok(signedReq(f.b, f.alice, "PATCH", pathOf(f, entry), { content: EDITED }));
+  const storeText = (f: Fixture, entry: "message" | "dm", text: string) =>
+    run(
+      f,
+      `UPDATE ${entry === "dm" ? "dm_messages" : "messages"} SET content = ? WHERE id = ?`,
+      JSON.stringify({ ...EDITED, text }),
+      entry === "dm" ? f.dmMessageId : f.messageId,
     );
-    await ok(
-      signedReq(f.b, f.alice, "PATCH", `/api/dms/${f.dmId}/messages/${f.dmMessageId}`, edit),
-    );
-    for (const entry of ["message", "dm"] as const) {
+
+  /** Run `change` at the end of encrypting each payload, with how many came before. */
+  async function whileEncrypting<T>(
+    change: (done: number) => unknown,
+    during: () => Promise<T>,
+  ): Promise<T> {
+    let done = 0;
+    const real = webPush.buildPushRequest;
+    const spy = spyOn(webPush, "buildPushRequest").mockImplementation(async (...args) => {
+      const request = await real(...args);
+      await change(done);
+      done += 1;
+      return request;
+    });
+    try {
+      return await during();
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  for (const entry of ["message", "dm"] as const) {
+    test(`${entry}: it previews the text as edited since`, async () => {
+      const f = await pushable();
+      await edit(f, entry);
       const { bodies } = await attempt(f, entry);
       expect(await f.receiver.decrypt(at(bodies, 0))).toMatchObject({ body: "edited" });
-    }
+    });
+
+    test(`${entry}: edited while the host is resolved, only the new text is sent`, async () => {
+      const f = await pushable();
+      // Another recipient's push of this message has already made its preview.
+      const memo: PreviewMemo = {};
+      await attempt(f, entry, () => {}, memo);
+      expect(memo.last?.preview).toBe("hello");
+      const { accepted, bodies } = await attempt(f, entry, () => edit(f, entry), memo);
+      expect(accepted).toBe(1);
+      expect(bodies).toHaveLength(1);
+      expect(await f.receiver.decrypt(at(bodies, 0))).toMatchObject({ body: "edited" });
+    });
+
+    test(`${entry}: edited while the payload is encrypted, only the new text is sent`, async () => {
+      const f = await pushable();
+      const { bodies } = await whileEncrypting(
+        (done) => done < 2 && storeText(f, entry, `edit ${done + 1}`),
+        () => attempt(f, entry),
+      );
+      expect(bodies).toHaveLength(1);
+      expect(await f.receiver.decrypt(at(bodies, 0))).toMatchObject({ body: "edit 2" });
+    });
+
+    test(`${entry}: deleted while the payload is encrypted, nothing is sent`, async () => {
+      const f = await pushable();
+      const result = await whileEncrypting(
+        () => ok(signedReq(f.b, f.alice, "DELETE", pathOf(f, entry))),
+        () => attempt(f, entry),
+      );
+      expect(result).toMatchObject({ accepted: 0, bodies: [] });
+    });
+
+    test(`${entry}: withdrawn once it was edited while the payload was encrypted`, async () => {
+      const f = await pushable();
+      const result = await whileEncrypting(
+        (done) =>
+          done === 0
+            ? storeText(f, entry, "edited")
+            : ok(signedReq(f.b, f.alice, "DELETE", pathOf(f, entry))),
+        () => attempt(f, entry),
+      );
+      expect(result).toMatchObject({ accepted: 0, bodies: [] });
+    });
+  }
+
+  for (const [when, attemptWith] of [
+    ["the host is resolved", (f: Fixture, renew: () => unknown) => attempt(f, "dm", renew)],
+    [
+      "the payload is encrypted",
+      (f: Fixture, renew: () => unknown) =>
+        whileEncrypting(
+          (done) => done === 0 && renew(),
+          () => attempt(f, "dm"),
+        ),
+    ],
+  ] as const) {
+    test(`keys renewed while ${when}: it is encrypted to the new ones`, async () => {
+      const f = await pushable();
+      const renewed = createPushReceiver();
+      const { bodies } = await attemptWith(f, () => subscribe(f.b, f.bob, renewed));
+      expect(bodies).toHaveLength(1);
+      expect(await renewed.decrypt(at(bodies, 0))).toMatchObject({ body: "hello" });
+    });
+  }
+
+  test("a message the user has read is still pushed", async () => {
+    const f = await pushable();
+    await ok(
+      signedReq(f.b, f.bob, "PATCH", "/api/me/read-markers", {
+        markers: [{ scopeId: f.channelId, lastReadMessageId: f.messageId }],
+      }),
+    );
+    expect(await attempt(f, "message")).toMatchObject({ accepted: 1 });
   });
 
   test("it is encrypted to the keys of the latest subscribe", async () => {
@@ -396,14 +494,15 @@ describe("the live-connection check is the provider's real hub", () => {
       globalThis.fetch = Object.assign(recording, { preconnect: real.preconnect });
       try {
         sequence += 1;
-        await ok(
-          signedReq(f.b, f.alice, "POST", `/api/federation/dms/${f.dmId}/messages`, {
-            clientMessageId: `live-${sequence}`,
-            content: { mime: "text/plain", text: "hi" },
-          }),
+        const pushes = await settledPushes(() =>
+          ok(
+            signedReq(f.b, f.alice, "POST", `/api/federation/dms/${f.dmId}/messages`, {
+              clientMessageId: `live-${sequence}`,
+              content: { mime: "text/plain", text: "hi" },
+            }),
+          ),
         );
-        const deadline = Date.now() + (urls.length === 0 ? 300 : 0);
-        while (urls.length === 0 && Date.now() < deadline) await Bun.sleep(5);
+        expect(pushes).toHaveLength(1);
       } finally {
         globalThis.fetch = real;
       }
@@ -412,10 +511,10 @@ describe("the live-connection check is the provider's real hub", () => {
     run(f, "UPDATE push_subscriptions SET endpoint = 'https://93.184.216.34/bob'");
     const ws = await connectAuthenticated(f.b, f.bob);
     expect(await pushedWhile()).toBe(0);
-    const closed = Date.now() + 3000;
+    // The server has seen the close once its hub drops the connection.
+    const hub = f.b.app.__hub;
     ws.close();
-    let pushed = 0;
-    while (pushed === 0 && Date.now() < closed) pushed = await pushedWhile();
-    expect(pushed).toBe(1);
+    while (hub.liveConnectionCount(f.bob.actor) > 0) await Bun.sleep(1);
+    expect(await pushedWhile()).toBe(1);
   });
 });

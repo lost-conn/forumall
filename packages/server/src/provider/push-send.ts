@@ -8,8 +8,9 @@
  *  - **Local recipients only**: a remote actor (domain ≠ `config.domain`) is a
  *    no-op (we don't hold their subscriptions; their home provider pushes).
  *  - **Gating happens here, at each attempt** ({@link checkAttempt}), not in the
- *    callers: the payload is built right after a passing check, and the check is
- *    made again once the host is resolved, right before the request is sent.
+ *    callers: once before the host is looked up, and again once it is resolved.
+ *    The payload is built and encrypted only after that, from the message and the
+ *    keys as they are then, and made anew if either changed while it was.
  *  - **410/404 → cleanup**: a push service reporting the endpoint gone deletes
  *    the dead subscription; `ok` stamps `lastDeliveredAt`.
  *
@@ -31,6 +32,7 @@ import {
   readPushSource,
 } from "./push-source.ts";
 import {
+  type StoredVapidKey,
   deleteSubscriptionByEndpoint,
   getUsableSubscription,
   getVapidKey,
@@ -38,16 +40,20 @@ import {
   markDelivered,
 } from "./push.ts";
 
-/** The minimal fetch surface, injectable so tests can simulate 410/ok. */
+/** An encrypted push, ready to POST to its endpoint. */
+export interface EncryptedPush {
+  readonly headers: Record<string, string>;
+  readonly body: Uint8Array<ArrayBuffer>;
+}
+
+/**
+ * Sends one push to `url`. `prepare` is called right before the request is sent
+ * (after any name lookup) and answers the push as it is then, or `null` if it
+ * may no longer be sent. Injectable so tests can simulate 410/ok.
+ */
 export type PushFetch = (
   url: string,
-  init: {
-    method: "POST";
-    headers: Record<string, string>;
-    body: Uint8Array<ArrayBuffer>;
-    /** Whether the push may still be sent; asked again right before sending it. */
-    stillAllowed: () => boolean;
-  },
+  prepare: () => Promise<EncryptedPush | null>,
 ) => Promise<{ status: number }>;
 
 /** A push given up on because it became disallowed while it was being prepared. */
@@ -72,21 +78,18 @@ export interface GuardedPushFetchOptions {
  */
 export function guardedPushFetch(opts: GuardedPushFetchOptions = {}): PushFetch {
   const underlying = opts.fetch ?? fetch;
-  return async (url, init) => {
-    const request = new Request(url, {
-      method: init.method,
-      headers: init.headers,
-      body: init.body,
-    });
-    const res = await guardedFetch(request, {
+  return async (url, prepare) => {
+    const res = await guardedFetch(new Request(url, { method: "POST" }), {
       ...(opts.resolve ? { resolve: opts.resolve } : {}),
-      fetch: (req, guardInit) => {
+      fetch: async (_unprepared, guardInit) => {
         // The guard has resolved the host, which takes as long as DNS does.
-        if (!init.stillAllowed()) throw new PushWithdrawnError();
+        const push = await prepare();
+        if (push === null) throw new PushWithdrawnError();
+        const { headers, body } = push;
         // `proxy` is a Bun fetch extension; typed locally so this stays valid TS.
         const withProxy: RequestInit & { proxy?: string } = { ...guardInit };
         if (opts.proxy) withProxy.proxy = opts.proxy;
-        return underlying(req, withProxy);
+        return underlying(new Request(url, { method: "POST", headers, body }), withProxy);
       },
     });
     await res.body?.cancel();
@@ -108,6 +111,12 @@ export interface PushDeps {
   readonly hub: { liveConnectionCount(actor: string): number };
 }
 
+/** What a passing check says to send: how to build the payload, and whom to encrypt it to. */
+interface AllowedPush {
+  readonly sub: PushSubscriptionRow;
+  readonly build: (memo: PreviewMemo) => PushPayload;
+}
+
 /**
  * The §10.3 re-check of one send attempt to subscription `id` of the local user
  * `handle` (`actor`): the subscription as it is now and how to build the
@@ -119,7 +128,7 @@ function checkAttempt(
   handle: string,
   id: string,
   source: PushSource,
-): { sub: PushSubscriptionRow; build: (memo: PreviewMemo) => PushPayload } | null {
+): AllowedPush | null {
   if (hub.liveConnectionCount(actor) > 0) return null;
   const sub = getUsableSubscription(db, handle, id);
   if (sub === null) return null;
@@ -132,9 +141,32 @@ function checkAttempt(
   return build === null ? null : { sub, build };
 }
 
-/** Whether `a` and `b` are the same subscription with the same encryption keys. */
-function sameTarget(a: PushSubscriptionRow, b: PushSubscriptionRow): boolean {
-  return a.endpoint === b.endpoint && a.p256dh === b.p256dh && a.auth === b.auth;
+/**
+ * The push `check` allows now, encrypted, or `null` if it allows none. Encrypting
+ * is asynchronous: a push out of date by its end (the message was edited, the
+ * browser's keys were renewed) is made anew, and one no longer allowed is dropped.
+ */
+async function preparePush(
+  check: () => AllowedPush | null,
+  memo: PreviewMemo,
+  vapid: StoredVapidKey,
+  subject: string,
+): Promise<EncryptedPush | null> {
+  const current = () => {
+    const allowed = check();
+    if (allowed === null) return null;
+    const { endpoint, p256dh, auth } = allowed.sub;
+    return { to: { endpoint, p256dh, auth }, payload: JSON.stringify(allowed.build(memo)) };
+  };
+  let push = current();
+  while (push !== null) {
+    const payload = new TextEncoder().encode(push.payload);
+    const { headers, body } = await buildPushRequest(push.to, payload, vapid, subject);
+    const now = current();
+    if (Bun.deepEquals(now, push)) return { headers, body };
+    push = now;
+  }
+  return null;
 }
 
 /**
@@ -163,6 +195,9 @@ export async function sendPushToRecipient(
     if (canonicalAuthority(parts.domain) !== canonicalAuthority(config.domain)) return 0;
 
     const { handle } = parts;
+    // Checked by `checkAttempt` too, and here first so that a connected recipient
+    // (many are, of a large channel's `all` members) costs no query.
+    if (deps.hub.liveConnectionCount(recipientActor) > 0) return 0;
     const subs = listSubscriptions(db, handle);
     if (subs.length === 0) return 0;
 
@@ -176,32 +211,18 @@ export async function sendPushToRecipient(
       subs.map(async ({ id, endpoint }) => {
         try {
           const check = () => checkAttempt(deps, recipientActor, handle, id, source);
-          const allowed = check();
-          if (allowed === null) return;
-          const { sub } = allowed;
-          const payload = new TextEncoder().encode(JSON.stringify(allowed.build(memo)));
-          const req = await buildPushRequest(
-            { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth },
-            payload,
-            vapid,
-            subject,
+          // Before the host is looked up: a denied one is not even that.
+          if (check() === null) return;
+          const { status } = await doFetch(endpoint, () =>
+            preparePush(check, memo, vapid, subject),
           );
-          const { status } = await doFetch(req.url, {
-            method: "POST",
-            headers: req.headers,
-            body: req.body,
-            stillAllowed() {
-              const now = check();
-              return now !== null && sameTarget(now.sub, sub);
-            },
-          });
           if (status === 404 || status === 410) {
-            deleteSubscriptionByEndpoint(db, sub.endpoint);
+            deleteSubscriptionByEndpoint(db, endpoint);
           } else if (status >= 200 && status < 300) {
-            markDelivered(db, sub.id);
+            markDelivered(db, id);
             accepted += 1;
           } else {
-            console.error(`web push to ${sub.endpoint} failed: status ${status}`);
+            console.error(`web push to ${endpoint} failed: status ${status}`);
           }
         } catch (err) {
           if (err instanceof PushWithdrawnError) return;

@@ -2,9 +2,11 @@
  * What a Web Push is about: a notification-feed entry (§10.1) or a DM (§7.4).
  *
  * A source names a message; it carries none of it. {@link readPushSource} reads
- * the message at the moment of a send attempt, and answers `null` when the push
- * must not be sent (§10.3 "Re-check before sending"), so neither a withdrawn
- * message nor an earlier version of an edited one can reach a push service.
+ * the message each time it is called, and answers `null` when the push must not be
+ * sent (§10.3 "Re-check before sending"). The sender calls it once the push host
+ * is resolved and again right before the request, so a push service gets neither
+ * a message withdrawn by then nor an earlier version of an edited one. A message
+ * the user has read is still pushed: §10.3 asks only whether they are connected.
  */
 import { ContentSchema, type Notification, canonicalAuthority } from "@forumall/shared";
 

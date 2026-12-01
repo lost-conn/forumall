@@ -4,17 +4,8 @@
  * leaves to the provider).
  */
 import { PreviewBuilder, previewText } from "@forumall/shared";
-import { Tokenizer } from "htmlparser2";
 
-/** Removed with everything inside them, as by a client rendering HTML (§5.3). */
-const DROPPED_WITH_CONTENT: ReadonlySet<string> = new Set([
-  "script",
-  "style",
-  "iframe",
-  "object",
-  "template",
-  "noscript",
-]);
+import { readHtmlText } from "./html-text.ts";
 
 /** Phrasing elements: their tags do not separate the text on either side. */
 const INLINE: ReadonlySet<string> = new Set(
@@ -25,61 +16,20 @@ const INLINE: ReadonlySet<string> = new Set(
 );
 
 /**
- * The preview of the HTML document `html`: the text between its tags, character
- * references decoded, with no tag, attribute, comment or {@link DROPPED_WITH_CONTENT}
- * element. Only tokenized, never parsed into a tree: one linear pass, which
- * stops once the preview is cut, whatever the nesting or the attributes.
+ * The preview of the HTML document `html`: its text ({@link readHtmlText}), with
+ * a gap where a tag separates what is on either side. Read only until it is cut.
  */
 function htmlPreview(html: string): string {
   const preview = new PreviewBuilder();
-  /** The dropped element being skipped, and how many of that name are open. */
-  const skipping = { name: "", depth: 0 };
-
-  const add = (text: string): void => {
-    if (skipping.depth > 0) return;
-    preview.add(text);
-    if (preview.full) tokenizer.pause();
-  };
-  const tagName = (start: number, end: number): string => {
-    const name = html.slice(start, end).toLowerCase();
-    if (skipping.depth === 0 && !INLINE.has(name)) preview.separate();
-    return name;
-  };
-  const ignore = (): void => {};
-
-  const tokenizer = new Tokenizer(
-    { xmlMode: false, decodeEntities: true },
-    {
-      ontext: (start, end) => add(html.slice(start, end)),
-      ontextentity: (codePoint) => add(String.fromCodePoint(codePoint)),
-      onopentagname(start, end) {
-        const name = tagName(start, end);
-        if (skipping.depth > 0) {
-          if (skipping.name === name) skipping.depth += 1;
-        } else if (DROPPED_WITH_CONTENT.has(name)) {
-          skipping.name = name;
-          skipping.depth = 1;
-        }
-      },
-      onclosetag(start, end) {
-        const name = tagName(start, end);
-        if (skipping.depth > 0 && skipping.name === name) skipping.depth -= 1;
-      },
-      onattribdata: ignore,
-      onattribentity: ignore,
-      onattribend: ignore,
-      onattribname: ignore,
-      oncdata: ignore,
-      oncomment: ignore,
-      ondeclaration: ignore,
-      onend: ignore,
-      onopentagend: ignore,
-      onprocessinginstruction: ignore,
-      onselfclosingtag: ignore,
+  readHtmlText(html, {
+    text: (piece) => preview.add(piece),
+    tag(name) {
+      if (!INLINE.has(name)) preview.separate();
     },
-  );
-  tokenizer.write(html);
-  tokenizer.end();
+    get done() {
+      return preview.full;
+    },
+  });
   return preview.toString();
 }
 

@@ -38,10 +38,9 @@ describe("text/html is previewed without its markup", () => {
     });
   }
 
-  test("a nested dropped element ends with the outermost", () => {
-    const nested = "a<object>x<object>y</object>z</object>b";
-    expect(html(nested)).toBe("a b");
-    expect(html("a<template>x<object>y</template>b</object>c")).toBe("a b c");
+  test("a dropped element with elements in it ends the preview", () => {
+    expect(html("a<object>x<object>y</object>z</object>b")).toBe("a");
+    expect(html("a<template>x<object>y</template>b</object>c")).toBe("a");
   });
 
   test("a closing tag of something never opened changes nothing", () => {
@@ -83,6 +82,11 @@ describe("a hostile body of the largest size is previewed in linear time", () =>
     ["open comments", (n) => "<!--".repeat(n / 4)],
     ["bare ampersands", (n) => "<!-- -->&".repeat(n / 9)],
     ["script openers", (n) => "<script>".repeat(n / 8)],
+    ["hidden texts", (n) => "<iframe></iframe><noscript></noscript>".repeat(n / 38)],
+    ["attributes with values", (n) => `<p ${"a='' ".repeat(n / 5)}>`],
+    ["an unterminated value", (n) => "<p a='>".repeat(n / 7)],
+    ["comment marks in a script", (n) => `<script>${"<!--<script>".repeat(n / 12)}`],
+    ["one long text", (n) => "&".repeat(n)],
     ["less-thans in a script", (n) => `<script>${"</scrip".repeat(n / 7)}`],
   ];
   for (const [name, make] of hostile) {

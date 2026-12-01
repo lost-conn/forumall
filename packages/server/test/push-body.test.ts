@@ -33,6 +33,7 @@ import {
 } from "./helpers/provider-harness.ts";
 import { offlineDeps, storeDmSource } from "./helpers/push-fixture.ts";
 import { type PushReceiver, createPushReceiver } from "./helpers/push-receiver.ts";
+import { settledPushes } from "./helpers/settled-pushes.ts";
 
 const PUSH_ORIGIN = "https://93.184.216.34";
 
@@ -265,27 +266,23 @@ describe("the preview is made once per message", () => {
       const { urls } = await withRecordingGlobalFetch(
         () => new Response(null, { status: 201 }),
         async () => {
-          fireMessageNotifications(
-            b.db,
-            b.config,
-            { publishToActor() {}, liveConnectionCount: () => live },
-            {
-              text: "hello",
-              mentions: recipients.map((r) => r.actor),
-              author: alice.actor,
-              sourceMessageId: message.id,
-              channelId: ids.channelId,
-              groupId: ids.groupId,
-            },
+          const pushes = await settledPushes(() =>
+            fireMessageNotifications(
+              b.db,
+              b.config,
+              { publishToActor() {}, liveConnectionCount: () => live },
+              {
+                text: "hello",
+                mentions: recipients.map((r) => r.actor),
+                author: alice.actor,
+                sourceMessageId: message.id,
+                channelId: ids.channelId,
+                groupId: ids.groupId,
+              },
+            ),
           );
           // Bob's is the `all`-mode push of the same message, so four in all.
-          await Bun.sleep(live > 0 ? 100 : 0);
-          const deadline = Date.now() + 3000;
-          const delivered = () =>
-            [...recipients.map((r) => r.actor.split("@")[0] ?? ""), "bob"].every(
-              (handle) => (listSubscriptions(b.db, handle)[0]?.lastDeliveredAt ?? 0) > 0,
-            );
-          while (live === 0 && !delivered() && Date.now() < deadline) await Bun.sleep(5);
+          expect(pushes).toEqual(Array(4).fill(live > 0 ? 0 : 1));
         },
       );
       const made = read.mock.calls.length;
@@ -299,9 +296,15 @@ describe("the preview is made once per message", () => {
     const source = storeDmSource(b.db, b.config, "bob");
     const memo: PreviewMemo = {};
     const push = () =>
-      sendPushToRecipient(offlineDeps(b.db, b.config), bob.actor, source, memo, async () => ({
-        status: 201,
-      }));
+      sendPushToRecipient(
+        offlineDeps(b.db, b.config),
+        bob.actor,
+        source,
+        memo,
+        async (_, prepare) => ({
+          status: (await prepare()) === null ? 500 : 201,
+        }),
+      );
     await push();
     const first = memo.last;
     expect(first?.preview).toBe("hello");

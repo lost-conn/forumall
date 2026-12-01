@@ -131,11 +131,14 @@ export const m0031NotificationPreferences: Migration = {
 export const m0052PushSubscriptionsDeviceKey: Migration = {
   // The device key a push subscription belongs to (§10.3). An existing row
   // recorded none, and §10.3 requires a subscription with no recorded key to be
-  // deleted or never sent to: which of the user's keys registered it cannot be
-  // known, so revoking that key could not delete it. Every existing row is
-  // therefore deleted, and a client's next subscribe registers the browser
-  // again. With no row to keep, the table is made anew so the column is NOT
-  // NULL. Guarded so a re-run keeps the rows registered since.
+  // deleted or never sent to. Which key registered it cannot be known, not even
+  // for a user who has only ever had one key (key rows are never deleted): until
+  // 2026-08-12 (ddc9d4b) `subscribe` stored the bare handle of any verified
+  // signer, so a remote account with the same handle may have registered the row,
+  // signing with a key this provider never held. Every existing row is therefore
+  // deleted; a client registers its browser again when it next subscribes. With
+  // no row to keep, the table is made anew so the column is NOT NULL. Guarded so
+  // a re-run keeps the rows registered since.
   id: "0052_push_subscriptions_device_key",
   up: (sqlite) => {
     const cols = sqlite
