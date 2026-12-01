@@ -66,6 +66,7 @@ import { addMember, getMemberRow } from "../provider/membership.ts";
 import { canActor, getMembership, isKnownRole, roleHoldsAll } from "../provider/permissions.ts";
 import { AppError } from "./errors.ts";
 import { admitJoiner } from "./guest-binding.ts";
+import { readJsonBody } from "./json-body.ts";
 import { pageQuery } from "./page-query.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -122,9 +123,7 @@ export function createGroupInvitesRouter() {
     if (!actor) throw AppError.unauthorized(); // unreachable: middleware sets it
     const groupId = requireParam(c, "groupId");
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = InviteCreateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -288,9 +287,7 @@ export function createInvitesRouter() {
     const { db, config } = c.var;
     const token = requireParam(c, "token");
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = GuestCreateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({

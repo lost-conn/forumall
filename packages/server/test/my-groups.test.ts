@@ -223,6 +223,10 @@ describe("PUT /api/me/groups/{groupRef}", () => {
       '{"role":1}',
       '{"role":null}',
       "\uFEFF",
+      '\uFEFF{"role":"member"}',
+      // {"role":"<invalid UTF-8>"}: a lenient decoder would make it a string.
+      new Uint8Array([...new TextEncoder().encode('{"role":"'), 0xff, 0x22, 0x7d]),
+      new Uint8Array([0xff]),
     ]) {
       const res = await signedRawReq(b, alice, "PUT", refPath(REMOTE), body);
       expect([body, res.status]).toEqual([body, 400]);

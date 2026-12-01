@@ -70,7 +70,7 @@ export function signedRawTo(
   user: FedUser,
   method: string,
   target: string,
-  body?: string,
+  body?: string | Uint8Array<ArrayBuffer>,
 ): Promise<Response> {
   const q = target.indexOf("?");
   const { headers } = sign({

@@ -20,8 +20,8 @@ import {
   recordGroupPointer,
   removeGroupPointer,
 } from "../provider/group-list.ts";
-import { AppError, parseRequestBody } from "./errors.ts";
-import { parseJsonText } from "./optional-body.ts";
+import { AppError } from "./errors.ts";
+import { parseOptionalBody, readOptionalBody } from "./json-body.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -59,17 +59,8 @@ export function createMeGroupsRouter() {
     const ref = groupRefOf(c);
     if (!ref) throw AppError.badRequest({ detail: "{groupRef} must be a group object URI (§2.2)" });
     // Absent means zero-length; anything else, whitespace included, is JSON (§2.5).
-    // Bytes, not text: decoding drops a byte order mark, so a body of only one would
-    // look absent.
-    const { byteLength } = await c.req.arrayBuffer();
-    const role =
-      byteLength === 0
-        ? undefined
-        : parseRequestBody(
-            GroupPointerRequestSchema,
-            parseJsonText(await c.req.text(), POINTER_BODY),
-            POINTER_BODY,
-          ).role;
+    const body = await readOptionalBody(c);
+    const role = parseOptionalBody(body, GroupPointerRequestSchema, POINTER_BODY)?.role;
 
     // A group hosted here has no pointer: the membership is the entry.
     if (ref.authority === host) {

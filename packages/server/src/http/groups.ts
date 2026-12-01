@@ -34,6 +34,7 @@ import { createChannelsRouter } from "./channels.ts";
 import { AppError } from "./errors.ts";
 import { refuseGuestGroupCreation } from "./guest-binding.ts";
 import { createGroupInvitesRouter } from "./invites.ts";
+import { readJsonBody } from "./json-body.ts";
 import { createMembershipRouter } from "./membership.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -69,9 +70,7 @@ export function createGroupsRouter() {
       }
     }
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = GroupCreateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -118,9 +117,7 @@ export function createGroupsRouter() {
     if (!actor) throw AppError.unauthorized(); // unreachable
     const id = c.req.param("id");
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = GroupUpdateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({

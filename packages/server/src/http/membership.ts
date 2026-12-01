@@ -64,6 +64,7 @@ import type { Hub } from "../provider/ws-hub.ts";
 import { AppError } from "./errors.ts";
 import { joinGroup } from "./group-join.ts";
 import { joinPolicyRole } from "./guest-binding.ts";
+import { readJsonBody } from "./json-body.ts";
 import { pageQuery } from "./page-query.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -203,9 +204,7 @@ export function createMembershipRouter() {
     const groupId = requireParam(c, "groupId");
     const target = decodeUserRef(requireParam(c, "userRef"));
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const role = raw && typeof raw === "object" ? (raw as { role?: unknown }).role : undefined;
     if (typeof role !== "string" || role.length === 0) {
       throw AppError.badRequest({ detail: "`role` is required and must be a non-empty string" });
@@ -298,9 +297,7 @@ export function createMembershipRouter() {
     const groupId = requireParam(c, "groupId");
     const target = decodeUserRef(requireParam(c, "userRef"));
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     // `displayNameOverride`: a non-empty string sets it; null/absent/empty clears it.
     const value =
       raw && typeof raw === "object"
