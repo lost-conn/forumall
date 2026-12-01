@@ -36,7 +36,7 @@ import {
 import { controlSocketPath, probeSocket } from "../src/operator/socket-state.ts";
 import { DOMAIN, useMembershipApp } from "./helpers/membership-app.ts";
 import { addGroup, rows } from "./helpers/old-group-owners.ts";
-import { BOOT_LIMIT_MS, spawnServer } from "./helpers/server-process.ts";
+import { BOOT_LIMIT_MS, bootTestTimeout, spawnServer, within } from "./helpers/server-process.ts";
 import { openTestDb } from "./helpers/test-db.ts";
 import { WsClient, sendAuthenticate } from "./helpers/ws-harness.ts";
 
@@ -212,30 +212,38 @@ describe("the socket", () => {
     }
   });
 
-  test("replaces the one of a server that was killed, and its own (a hot reload)", async () => {
-    const directory = join(tmp, "stale");
-    mkdirSync(directory, { mode: 0o700 });
-    const path = controlSocketPath(directory);
-    // The second was killed before it could move its socket into place.
-    for (const left of [path, `${path}.new`]) {
-      const killed = Bun.spawn([
-        process.execPath,
-        "-e",
-        `Bun.serve({ unix: ${JSON.stringify(left)}, fetch: () => new Response("") }); process.kill(process.pid, "SIGKILL");`,
-      ]);
-      await killed.exited;
-      expect(existsSync(left)).toBe(true);
-    }
-    expect(await probeSocket(path)).toBe("silent");
-    const first = await open("stale", directory);
-    const second = await open("reloaded", directory);
-    expect((await send(second, '{"command":"list"}')).status).toBe(200);
-    // Stopping the replaced one leaves the new one alone.
-    await first.stop();
-    expect(await probeSocket(path)).toBe("live");
-    expect((await send(second, '{"command":"list"}')).status).toBe(200);
-    expect(existsSync(`${path}.new`)).toBe(false);
-  });
+  test(
+    "replaces the one of a server that was killed, and its own (a hot reload)",
+    async () => {
+      const directory = join(tmp, "stale");
+      mkdirSync(directory, { mode: 0o700 });
+      const path = controlSocketPath(directory);
+      // The second was killed before it could move its socket into place.
+      for (const left of [path, `${path}.new`]) {
+        const killed = Bun.spawn([
+          process.execPath,
+          "-e",
+          `Bun.serve({ unix: ${JSON.stringify(left)}, fetch: () => new Response("") }); process.kill(process.pid, "SIGKILL");`,
+        ]);
+        try {
+          await within(killed.exited, "the process that is killed did not end");
+        } finally {
+          killed.kill("SIGKILL");
+        }
+        expect(existsSync(left)).toBe(true);
+      }
+      expect(await probeSocket(path)).toBe("silent");
+      const first = await open("stale", directory);
+      const second = await open("reloaded", directory);
+      expect((await send(second, '{"command":"list"}')).status).toBe(200);
+      // Stopping the replaced one leaves the new one alone.
+      await first.stop();
+      expect(await probeSocket(path)).toBe("live");
+      expect((await send(second, '{"command":"list"}')).status).toBe(200);
+      expect(existsSync(`${path}.new`)).toBe(false);
+    },
+    bootTestTimeout(2),
+  );
 
   test.skipIf(asRoot)("is not opened with a lock file that cannot be written", async () => {
     const directory = join(tmp, "read-only-lock");
@@ -276,7 +284,12 @@ describe("the socket", () => {
     const proc = Bun.spawn([process.execPath, OTHER, directory], { ipc: () => ready.resolve() });
     const exited = proc.exited.then((code) => Promise.reject(new Error(`exited: ${code}`)));
     exited.catch(() => {});
-    await Promise.race([ready.promise, exited]);
+    try {
+      await within(Promise.race([ready.promise, exited]), "the other server did not start");
+    } catch (err) {
+      proc.kill("SIGKILL");
+      throw err;
+    }
     return proc;
   }
 
@@ -323,7 +336,7 @@ describe("the socket", () => {
       const socket = await open("ended", directory);
       expect((await send(socket, '{"command":"list"}')).status).toBe(200);
     },
-    BOOT_LIMIT_MS,
+    bootTestTimeout(1),
   );
 
   test("a stop removes its own socket only", async () => {
@@ -426,12 +439,17 @@ describe("the command line", () => {
       stdout: "pipe",
       stderr: "pipe",
     });
-    const [out, err, code] = await Promise.all([
+    const ended = Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
       proc.exited,
     ]);
-    return { out, err, code };
+    try {
+      const [out, err, code] = await within(ended, "the command line did not end");
+      return { out, err, code };
+    } finally {
+      proc.kill("SIGKILL");
+    }
   }
 
   test(
@@ -453,7 +471,7 @@ describe("the command line", () => {
       expect([help.err, help.code]).toEqual(["", 0]);
       expect(existsSync(env.DATA_DIR)).toBe(false);
     },
-    BOOT_LIMIT_MS,
+    bootTestTimeout(4),
   );
 
   test.skipIf(asRoot)(
@@ -485,7 +503,7 @@ describe("the command line", () => {
         chmodSync(directory, 0o700);
       }
     },
-    BOOT_LIMIT_MS,
+    bootTestTimeout(3),
   );
 
   test(
@@ -519,11 +537,6 @@ describe("the command line", () => {
           if (Date.now() > deadline) throw new Error("the server has not opened its socket");
           await Bun.sleep(10);
         }
-        const client = await WsClient.open(`ws://127.0.0.1:${port}/api/ws`);
-        const { nonce } = (await client.ofType("auth.challenge")).data as { nonce: string };
-        sendAuthenticate(client, { actor: DAN, keyId: key.keyId, privateKey }, nonce);
-        await client.ofType("authenticated");
-
         const listed = await cli(env, "groups", "list");
         expect([listed.err, listed.code]).toEqual(["", 0]);
         expect(listed.out).toContain(`  can be named the owner: ${BOB}, ${DAN}\n`);
@@ -533,6 +546,13 @@ describe("the command line", () => {
           err: `Nothing was changed: carol@${DOMAIN} is not a member of g; the owner must be one.\n`,
           code: 1,
         });
+
+        // Only now: a client that sends nothing is closed after a minute, and the command
+        // line may take long to start.
+        const client = await WsClient.open(`ws://127.0.0.1:${port}/api/ws`);
+        const { nonce } = (await client.ofType("auth.challenge")).data as { nonce: string };
+        sendAuthenticate(client, { actor: DAN, keyId: key.keyId, privateKey }, nonce);
+        await client.ofType("authenticated");
 
         const settled = [
           `g: the owner field names ${BOB} (as before)`,
@@ -559,6 +579,7 @@ describe("the command line", () => {
         db.sqlite.close();
       }
     },
-    2 * BOOT_LIMIT_MS,
+    // The server, and three times the command line.
+    bootTestTimeout(4),
   );
 });

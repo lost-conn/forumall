@@ -9,7 +9,13 @@ import { type Socket, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { bootOutput, bootTestTimeout } from "./helpers/server-process.ts";
+import {
+  BOOT_LIMIT_MS,
+  STOP_LIMIT_MS,
+  bootOutput,
+  bootTestTimeout,
+  spawnServer,
+} from "./helpers/server-process.ts";
 
 let tmp = "";
 beforeAll(() => {
@@ -38,22 +44,28 @@ async function outcome(source: string, limits: Limits = {}): Promise<string> {
   return output.replace(/pid \d+\n/, "");
 }
 
+/** The limits {@link unanswered} tries; the last leaves time after the slowest start. */
+const UNANSWERED_LIMITS_MS = [2_000, 4_000, 8_000, 16_000, 32_000, BOOT_LIMIT_MS + 10_000];
+const UNANSWERED = UNANSWERED_LIMITS_MS.reduce((sum, ms) => sum + ms, STOP_LIMIT_MS);
+
 /**
  * What {@link outcome} says when a process that has written `ran` never answers. The
- * limit includes starting the process, so one that was too short for that is doubled.
+ * limit includes starting the process, so one that was too short for that is raised.
  */
 async function unanswered(ran: string, source: string): Promise<string> {
-  let limitMs = 2_000;
-  let output = await outcome(source, { limitMs });
-  while (!output.includes(`${ran}\n`) && limitMs < 30_000) {
-    limitMs *= 2;
-    output = await outcome(source, { limitMs });
+  let output = "";
+  for (const limitMs of UNANSWERED_LIMITS_MS) {
+    const said = await outcome(source, { limitMs });
+    output = said.replace(`${limitMs} ms`, "the limit");
+    if (output.includes(`${ran}\n`)) break;
   }
-  return output.replace(`${limitMs} ms`, "the limit");
+  return output;
 }
 
 const PREFIX = "the server process did not boot: ";
 const ONE_BOOT = bootTestTimeout(1);
+/** Of a test whose {@link booter} boots another process. */
+const BOOTER_AND_BOOT = bootTestTimeout(2);
 
 test(
   "a process that answers",
@@ -98,28 +110,36 @@ test(
 /** Told to stop, it says so and runs on. */
 const DEAF = `process.on("SIGTERM", () => console.error("told to stop"));`;
 
-test("a process that never answers is killed, not told to stop", async () => {
-  const source = `${DEAF} Bun.serve({ port: 1, idleTimeout: 0, fetch: () => {
+test(
+  "a process that never answers is killed, not told to stop",
+  async () => {
+    const source = `${DEAF} Bun.serve({ port: 1, idleTimeout: 0, fetch: () => {
     console.error("asked");
     return new Promise(() => {});
   } });`;
-  expect(await unanswered("asked", source)).toBe(
-    `${PREFIX}no answer within the limit; stderr:\nasked\n`,
-  );
-}, 90_000);
+    expect(await unanswered("asked", source)).toBe(
+      `${PREFIX}no answer within the limit; stderr:\nasked\n`,
+    );
+  },
+  UNANSWERED,
+);
 
-test("a process that never listens", async () => {
-  const source = `setInterval(() => {}, 1_000); console.error("running");`;
-  expect(await unanswered("running", source)).toBe(
-    `${PREFIX}no answer within the limit; stderr:\nrunning\n`,
-  );
-}, 90_000);
+test(
+  "a process that never listens",
+  async () => {
+    const source = `setInterval(() => {}, 1_000); console.error("running");`;
+    expect(await unanswered("running", source)).toBe(
+      `${PREFIX}no answer within the limit; stderr:\nrunning\n`,
+    );
+  },
+  UNANSWERED,
+);
 
-/** What a process writes that itself boots `entry` (in a script: `helper`, `entry`). */
+/** A process that runs `source`, which can boot `entry` with the helper's functions. */
 function booter(entry: string, source: string) {
   const helper = JSON.stringify(join(import.meta.dir, "helpers/server-process.ts"));
   const path = script(
-    `import { bootOutput } from ${helper};\nconst entry = ${JSON.stringify(entry)};\n${source}`,
+    `import { bootOutput, spawnServer } from ${helper};\nconst entry = ${JSON.stringify(entry)};\n${source}`,
   );
   return Bun.spawn([process.execPath, path], { stdout: "pipe", stderr: "inherit" });
 }
@@ -134,7 +154,7 @@ test(
     const proc = booter(
       entry,
       `const ended = bootOutput({}, { entry, stopLimitMs: 500 });
-       console.log(await Promise.race([ended, Bun.sleep(40_000).then(() => "still waiting")]));
+       console.log(await Promise.race([ended, Bun.sleep(${BOOT_LIMIT_MS + STOP_LIMIT_MS}).then(() => "still waiting")]));
        process.exit();`,
     );
     const output = await new Response(proc.stdout).text();
@@ -142,7 +162,7 @@ test(
     const pid = Number(/pid (\d+)/.exec(output)?.[1]);
     expect(() => process.kill(pid, 0)).toThrow("ESRCH");
   },
-  ONE_BOOT,
+  BOOTER_AND_BOOT,
 );
 
 test(
@@ -160,7 +180,64 @@ test(
       await proc.exited;
     }
   },
+  BOOTER_AND_BOOT,
+);
+
+/** A server process whose output nobody reads. */
+const spawned = (source: string, limitMs?: number) =>
+  spawnServer({
+    env: process.env,
+    stdout: "ignore",
+    stderr: "ignore",
+    entry: script(source),
+    ...(limitMs !== undefined ? { limitMs } : {}),
+  });
+
+test(
+  "the port of a process that exits before it listens rejects, with its exit code",
+  async () => {
+    const { proc, port } = spawned("process.exit(3);");
+    const state = port.then(String, (err: Error) => err.message);
+    await proc.exited;
+    // At once, not at its limit.
+    const late = Bun.sleep(2_000).then(() => "pending");
+    expect(await Promise.race([state, late])).toBe("exited with 3 before it listened");
+  },
   ONE_BOOT,
+);
+
+test(
+  "the port of a process that does not listen rejects at its limit",
+  async () => {
+    const { proc, port } = spawned("setInterval(() => {}, 1_000);", 500);
+    try {
+      const state = port.then(String, (err: Error) => err.message);
+      const late = Bun.sleep(10_000).then(() => "pending");
+      expect(await Promise.race([state, late])).toBe("the process did not listen within 500 ms");
+    } finally {
+      proc.kill("SIGKILL");
+      await proc.exited;
+    }
+  },
+  ONE_BOOT,
+);
+
+test(
+  "a port that nobody asked for rejects unnoticed",
+  async () => {
+    // In a process of its own, which an unhandled rejection would end.
+    const proc = booter(
+      script("process.exit(3);"),
+      `const options = { env: process.env, stdout: "ignore", stderr: "ignore", entry };
+       const { proc } = spawnServer(options);
+       console.log(await proc.exited);
+       await Bun.sleep(100);
+       console.log("done");`,
+    );
+    const output = await new Response(proc.stdout).text();
+    expect([output, await proc.exited]).toEqual(["3\ndone\n", 0]);
+  },
+  BOOTER_AND_BOOT,
 );
 
 for (const [when, rest] of [
@@ -187,6 +264,7 @@ for (const [when, rest] of [
          ${rest}`,
       );
       const proc = booter(entry, "await bootOutput({}, { entry });");
+      proc.exited.then((code) => connected.reject(new Error(`the test run ended: ${code}`)));
       try {
         const { socket, pid } = await connected.promise;
         const closed = new Promise<string>((done) => socket.once("close", () => done("ended")));
@@ -202,6 +280,6 @@ for (const [when, rest] of [
         server.close();
       }
     },
-    ONE_BOOT,
+    BOOTER_AND_BOOT,
   );
 }

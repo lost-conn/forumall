@@ -220,6 +220,7 @@ test("a control character is refused, and no message has one", () => {
   for (const [given, shown, written] of [
     ["https://[2001:db8::1]\x01", "\\u{1}", "https://[2001:db8::1]"],
     ["https://[2001:db8::1]:8443\x1b", "\\u{1b}", "https://[2001:db8::1]:8443"],
+    ["https://[2001:db8::1]\x01\x1b", "\\u{1}\\u{1b}", "https://[2001:db8::1]"],
     ["https://media.test\x01", "\\u{1}", "https://media.test"],
     ["https://[2001:db8::1]\x01\n", "\\u{1}", "https://[2001:db8::1]"],
   ] as const) {
@@ -230,6 +231,14 @@ test("a control character is refused, and no message has one", () => {
       expect(why).toContain(shown);
       expect({ given, written: instead(why) }).toEqual({ given, written });
     }
+  }
+  // Nor has the message about port 80.
+  const port80 = both("https://[2001:db8::1]:80\x01");
+  expect(port80).toEqual(refusedFor("the port of plain http"));
+  for (const why of Object.values(port80)) {
+    expect(why).not.toMatch(raw);
+    expect(why).toContain("[2001:db8::1]:80\\u{1}");
+    expect(instead(why)).toBe("https://[2001:db8::1]");
   }
   for (const given of ["https://a\x1bb.test", "https://a\u202eb.test", "a.test\x1b/x"]) {
     const found = both(given);
