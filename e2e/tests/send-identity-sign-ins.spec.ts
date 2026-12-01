@@ -306,15 +306,19 @@ test("a conversation list answered after its account signed in again is still it
     answer = resolve;
   });
   let listings = 0;
+  let fetched = false;
   await page.route("**/api/me/dms", async (route) => {
     listings += 1;
     if (listings > 1) return route.abort();
     const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    fetched = true;
     await answered;
     await route.fulfill({ response });
   });
   await compose(page, "refreshes the list");
-  await expect.poll(() => listings).toBeGreaterThan(0);
+  // Logging out revokes the key the listing is signed with.
+  await expect.poll(() => fetched).toBe(true);
   await logOut(page);
   // Only the provider's list names the conversation from here on.
   await page.evaluate(() => {
