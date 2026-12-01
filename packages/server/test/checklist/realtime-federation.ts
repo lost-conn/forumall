@@ -193,8 +193,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/membership.test.ts",
       "packages/server/test/server.test.ts",
     ],
-    status: "partial",
-    note: "Test gap: a non-member's `403` is asserted only with a stored `joinPolicy` of `open` (`membership.test.ts`, `channel-join-alias.test.ts`), not `request` or `invite`, and a member's `200` in a `private`-tier group only on `/join` (`guest-binding.test.ts`), not on the channel-join alias. The `400` for a non-JSON body before the `403` is not asserted in a `private`-tier group. The code does all of it (`packages/server/src/http/group-join.ts`).",
+    status: "covered",
   },
   {
     item: "Expose `GET /api/tiers` endpoint",

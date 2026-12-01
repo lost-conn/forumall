@@ -24,7 +24,7 @@
  *    - bootstrap_tokens.handle  (deleted instead — ephemeral, handle-bound)
  *    - dm_messages.owner, dm_conversations.owner
  *    - privacy_settings.handle, presence.handle, read_markers.handle
- *    - follows.owner, contacts.owner
+ *    - follows.owner, group_pointers.owner, contacts.owner
  *    - notifications.recipient, notification_endpoints.owner,
  *      notification_preferences.owner, push_subscriptions.recipient
  *    - discover_features.added_by  (admin audit; a guest can never be admin, so
@@ -79,6 +79,7 @@ import {
 } from "../db/schema.ts";
 import { AppError } from "../http/errors.ts";
 import { conversationDerivesDmId, rekeyCachedMessageAuthor } from "./dms.ts";
+import { renameGroupPointers } from "./group-list.ts";
 import { GUEST_HANDLE_PREFIX, HandleSchema } from "./handle.ts";
 import { hashPassword } from "./password.ts";
 import { deleteReadMarker, moveReadMarker } from "./read-markers.ts";
@@ -208,6 +209,7 @@ export function claimGuestAccount(
       .set({ owner: newHandle })
       .where(eq(follows.owner, currentHandle))
       .run();
+    renameGroupPointers(db, currentHandle, newHandle);
     db.drizzle
       .update(contacts)
       .set({ owner: newHandle })

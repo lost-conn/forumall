@@ -43,7 +43,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/media-target-federation.test.ts",
     ],
     status: "partial",
-    note: "An upload stored before targets were recorded is not judged: migration 0048 leaves its `media.target` NULL, the value that also means local (`isLocalUpload`), so every such upload is accepted in a message, also one the spec treats as remote. No test posts one. No test sends an edit that carries a remote upload (the check is shared with create, where it is tested).",
+    note: "An upload stored before targets were recorded is not judged by the check: migration 0049 decides which of them are local (`media.retained`), but `isLocalUpload` reads only `media.target`, where NULL also means local, so every such upload is accepted in a message, also one treated as remote (unit U35). No test posts one. No test sends an edit that carries a remote upload (the check is shared with create, where it is tested).",
     context:
       "A hosted attachment is stored with the provider's own record, thumbnail included. Forumall never fetches a remote author's attachment URL, so the §8 outbound rule has nothing to apply to.",
   },
@@ -62,18 +62,26 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/media-target.test.ts",
       "packages/server/test/media-target-federation.test.ts",
       "packages/server/test/media.test.ts",
+      "packages/server/test/media-lifecycle.test.ts",
+      "packages/server/test/media-references.test.ts",
+      "packages/server/test/media-migration.test.ts",
+      "packages/server/test/media-boot.test.ts",
+      "packages/server/test/media-url.test.ts",
     ],
     status: "partial",
-    note: "Not implemented: an upload without a recorded target is never treated as remote. Migration 0048 leaves its `media.target` NULL, which reads as local, with no one-time decision on references and mentions, and no column records whether a NULL was an omitted `target` or an older upload. So a message, or an edit that resends it, carrying one is never `400` for that. Only the migration's NULL is tested. The removal clauses (never treat a remote upload as unreferenced; keep a pending local upload postable for at least 24 hours) hold vacuously and are untested: no upload is ever removed (unit U7). That a group avatar, the provider icon or a reaction `image` keeps a stable `url` holds because no short-lived URL is minted, and is untested; a user's avatar is tested (`media.test.ts`, `media-target.test.ts`).",
+    note: "Left for unit U35. Uploads without a recorded target: migration 0049 decides once which existing ones are local (a message or profile uses it and nothing else mentions it) and keeps the others for good (`media.retained`), but a message, or an edit that resends it, carrying one treated as remote is not `400` (`isLocalUpload` reads its NULL `media.target` as local), and one whose `target` was omitted between migrations 0048 and 0049 is kept as if unrecorded. Stable `url`s: that a group avatar, the provider icon or a reaction `image` keeps one holds because no short-lived URL is minted, and is untested; a user's avatar is tested (`media.test.ts`, `media-target.test.ts`). Nothing makes a reaction image's upload name the provider holding the message as its target.",
     context:
       "Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested).",
   },
   {
     item: "Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated` (§5.7)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "Not implemented: no `/api/me/groups` route, pointer storage or `groups.updated` emission in the server; only the shared schemas exist (`packages/shared/test/edits-media-groups.test.ts`).",
+    covers: [
+      "packages/server/test/my-groups-federation.test.ts",
+      "packages/server/test/my-groups.test.ts",
+      "packages/shared/test/edits-media-groups.test.ts",
+    ],
+    status: "covered",
   },
   {
     item: 'Answer `PATCH /api/me/profile` with the updated `UserProfile`, clear the avatar on `"avatar": null`, reject a non-`https` `avatar` (SHOULD also reject one it does not host, one whose `mime` is not `image/*`, and a remote upload), and keep a hosted avatar\'s `url` stable, never short-lived (§6.3)',
@@ -84,7 +92,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/media-target.test.ts",
     ],
     status: "partial",
-    note: "The SHOULD on remote uploads: an upload without a recorded target is never refused as an avatar, even one the spec treats as remote (§5.8, ofscp#52), because `isLocalUpload` reads its NULL `media.target` as local (`packages/server/src/http/users.ts:272`). Untested (unit U7).",
+    note: "The SHOULD on remote uploads: an upload without a recorded target is never refused as an avatar, even one the spec treats as remote (§5.8, ofscp#52), because `isLocalUpload` reads its NULL `media.target` as local (`packages/server/src/http/users.ts:272`). Untested (unit U35).",
     context:
       "A hosted avatar's `url` is the upload's stable `url` (Forumall mints no short-lived URLs).",
   },

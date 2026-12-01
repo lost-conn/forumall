@@ -191,7 +191,8 @@ export type NewReactionRow = typeof reactions.$inferInsert;
  * NULL for a **local** upload (target = this provider, also when omitted), so
  * a non-NULL target marks a **remote** upload. `thumbnailId` names the row of
  * the uploader's `thumbnail` part (a row of its own, with the same owner and
- * target), NULL when the upload has none.
+ * target), NULL when the upload has none. What uses an upload, and when it is
+ * removed, is `db/media-references.ts` and `provider/media-sweeper.ts`.
  */
 export const media = sqliteTable(
   "media",
@@ -218,6 +219,14 @@ export const media = sqliteTable(
     target: text("target"),
     /** The `thumbnail` part's own `media` row; NULL = none. Added in 0048. */
     thumbnailId: text("thumbnail_id").references((): AnySQLiteColumn => media.id),
+    /** Never removed: from before references were kept (§5.8). Added in 0049. */
+    retained: integer("retained", { mode: "boolean" }).notNull(),
+    /** Its last reference has ended and none has replaced it; kept by triggers. Added in 0049. */
+    released: integer("released", { mode: "boolean" }).notNull(),
+    /** Its own owner has referenced it, which ends its pending time. Added in 0049. */
+    ownerUsed: integer("owner_used", { mode: "boolean" }).notNull(),
+    /** When a sweep first saw it released (epoch millis); else null. Added in 0049. */
+    releasedAt: integer("released_at", { mode: "number" }),
     /** Creation time (epoch millis); rendered as RFC 3339 when needed. */
     createdAt: integer("created_at", { mode: "number" })
       .notNull()
@@ -225,6 +234,7 @@ export const media = sqliteTable(
   },
   (t) => ({
     ownerIdx: index("idx_media_owner").on(t.owner),
+    thumbnailIdx: index("idx_media_thumbnail").on(t.thumbnailId),
   }),
 );
 

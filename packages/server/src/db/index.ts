@@ -33,6 +33,8 @@ export function openDb(dbPath: string): Db {
   // Pragmas tuned for a single-process self-hosted provider.
   sqlite.exec("PRAGMA journal_mode = WAL;");
   sqlite.exec("PRAGMA foreign_keys = ON;");
+  // A row that `INSERT OR REPLACE` displaces fires its delete triggers too.
+  sqlite.exec("PRAGMA recursive_triggers = ON;");
   sqlite.exec("PRAGMA busy_timeout = 5000;");
 
   return {

@@ -10,16 +10,26 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "Include the caller's `membership` in `GET /api/groups/{groupId}` for a signed member, never marking that answer publicly cacheable (§5.5)",
     level: "provider-should",
-    covers: [],
-    status: "missing",
-    note: "`GET /api/groups/{groupId}` never includes `membership` and sets no `Cache-Control`; once it does, it must omit it for unsigned/non-members and send `private` or `no-store`.",
+    covers: [
+      "packages/server/test/group-membership-field.test.ts",
+      "packages/server/test/my-groups-federation.test.ts",
+    ],
+    status: "covered",
   },
   {
     item: "Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version, profile (a user's or group's avatar, or the provider's icon) or reaction (an `image` its author uploaded) it holds references it, nor any image field of its own that it counts (a **MAY**), a conversation pointer's `lastMessage` not counting: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)",
     level: "provider-should",
-    covers: ["packages/server/test/media-serving.test.ts"],
-    status: "partial",
-    note: "Caching is done (`Cache-Control: private, max-age=31536000, immutable`, never public). Nothing tracks references (messages, user and group avatars, the provider's icon, reaction images) or removes a local upload once unreferenced, and no short-lived URLs are minted, so an unreferenced upload stays fetchable for good (unit U7). Counting image fields of its own is a MAY; none are counted.",
+    covers: [
+      "packages/server/test/media-serving.test.ts",
+      "packages/server/test/media-lifecycle.test.ts",
+      "packages/server/test/media-references.test.ts",
+      "packages/server/test/media-migration.test.ts",
+      "packages/server/test/media-boot.test.ts",
+      "packages/server/test/media-url.test.ts",
+    ],
+    status: "covered",
+    context:
+      "An unreferenced local upload is removed (no short-lived URLs). Someone else's upload shown as an avatar or icon counts. Of the image fields of its own, which a provider MAY count, a group role's `icon` is counted; free text and `metadata` are not. Uploads from before references were kept that cannot be fully accounted for are kept for good (migration 0049).",
   },
   {
     item: "Serve attachments from an origin other than the web client's (§5.8)",

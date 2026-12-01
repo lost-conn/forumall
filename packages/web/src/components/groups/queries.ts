@@ -5,7 +5,8 @@
  * invalidation is consistent. Every fetcher resolves the live signing client
  * from the session store at call time (so it always uses the current identity).
  */
-import { useQueryClient } from "@tanstack/solid-query";
+import { type QueryClient, useQueryClient } from "@tanstack/solid-query";
+import { DepartureChecks } from "../../lib/departures.ts";
 import {
   fetchGroup,
   fetchMyGroups,
@@ -15,6 +16,9 @@ import {
   listJoinRequests,
   listMembers,
 } from "../../lib/groups-api.ts";
+import { type RemoteGroup, fetchRemoteGroups } from "../../lib/my-groups.ts";
+import { refetchAfterChange } from "../../lib/refetch.ts";
+import { groupListSession } from "../../stores/provider-client.ts";
 import { sessionClient } from "../../stores/session.ts";
 
 function client() {
@@ -25,6 +29,7 @@ function client() {
 
 export const groupsKeys = {
   myGroups: () => ["groups", "mine"] as const,
+  remoteGroups: () => ["groups", "remote"] as const,
   group: (id: string) => ["groups", "one", id] as const,
   channels: (id: string) => ["groups", id, "channels"] as const,
   members: (id: string) => ["groups", id, "members"] as const,
@@ -37,6 +42,43 @@ export const myGroupsQuery = () => ({
   queryKey: groupsKeys.myGroups(),
   queryFn: () => fetchMyGroups(client()),
 });
+
+const departures = new DepartureChecks();
+
+/** The read whose departure checks may still change what is shown. */
+let latestRead = 0;
+
+/**
+ * Read the remote groups, and check in the background the ones the user seems to
+ * have left: that can take long, and must hold up none of the others.
+ */
+async function loadRemoteGroups(qc: QueryClient): Promise<RemoteGroup[]> {
+  const session = groupListSession();
+  const read = ++latestRead;
+  const groups = await fetchRemoteGroups(session);
+  void departures.settle(session, groups).then((settle) => {
+    const queryKey = groupsKeys.remoteGroups();
+    const state = qc.getQueryState(queryKey);
+    // A newer read, made or due, has results of its own.
+    if (read !== latestRead || !state || state.isInvalidated) return;
+    qc.setQueryData<RemoteGroup[]>(queryKey, (shown) => shown && settle(shown), {
+      updatedAt: state.dataUpdatedAt,
+    });
+  });
+  return groups;
+}
+
+/** The user's spaces on other providers, read from each one (§5.7 My groups). */
+export const remoteGroupsQuery = () => ({
+  queryKey: groupsKeys.remoteGroups(),
+  queryFn: ({ client: qc }: { client: QueryClient }) => loadRemoteGroups(qc),
+});
+
+/** Refetch the user's group list, hosted and remote, after it changed. */
+export function refetchGroupLists(qc: QueryClient): void {
+  refetchAfterChange(qc, groupsKeys.myGroups());
+  refetchAfterChange(qc, groupsKeys.remoteGroups());
+}
 
 export const groupQuery = (id: () => string) => ({
   queryKey: groupsKeys.group(id()),

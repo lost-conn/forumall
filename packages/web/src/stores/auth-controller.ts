@@ -29,6 +29,7 @@ import { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { baseUrlForHost } from "../lib/provider.ts";
 import { clearDms, installDmConversationSync } from "./dms.ts";
 import { clearFeed } from "./feed.ts";
+import { installGroupListSync } from "./group-list.ts";
 import { clearNotificationPrefs, hydrateNotificationPrefs } from "./notification-prefs.ts";
 import {
   clearNotifications,
@@ -42,6 +43,7 @@ import { clearProfiles } from "./profiles.ts";
 import { clearReadMarkers, hydrateReadMarkers, installReadMarkerListener } from "./read-markers.ts";
 import {
   clearSession,
+  endSessionWork,
   sessionClient,
   setConnectionState,
   setIsAdmin,
@@ -109,6 +111,8 @@ async function adopt(result: AuthResult, store: KeyStore): Promise<void> {
   installNotifyFx(ws);
   // Wire `dm.conversation` (§7.4): conversations started on another device.
   installDmConversationSync(ws, () => session.actor);
+  // Wire `groups.updated` (§5.7): the group list changed on another device.
+  installGroupListSync(ws);
   // Fire-and-forget connect; the status dot reflects progress / retries.
   void ws.connect().catch(() => undefined);
 
@@ -167,6 +171,8 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   const client = sessionClient();
   const stored: StoredSession | null = storedSession();
   let revoked = false;
+  // First: revoking waits for the provider, and nothing may act for the user meanwhile.
+  endSessionWork();
   if (client && stored) {
     revoked = await authLogout(client, stored, { keyStore: store });
   }

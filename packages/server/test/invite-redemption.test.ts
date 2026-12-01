@@ -20,6 +20,7 @@ import {
   type MembershipApp,
   type Signer,
   createGroup,
+  provisionGuest as provisionGuestSigner,
   registerUserWithKey,
   seedMember,
   signedRequest,
@@ -249,5 +250,54 @@ describe("an invite whose custom role the group no longer defines (§5.6)", () =
     const res = await redeem(b.app, bob, invite.token);
     expect(res.status).toBe(200);
     expect(roleOf(b, group.id, bob.actor)).toBe("helper");
+  });
+});
+
+describe("a stored invite whose role is `owner` (from before creation refused it, §5.6, §5.7)", () => {
+  async function setup(name: string) {
+    const b = freshApp(name);
+    const alice = await registerUserWithKey(b.app, "alice");
+    const group = await createGroup(b.app, alice, { name: "G" });
+    const invite = await createInvite(b.app, alice, group.id, { grantsGuest: true });
+    b.db.drizzle.update(invites).set({ role: "owner" }).where(eq(invites.id, invite.id)).run();
+    return { ...b, alice, group, invite };
+  }
+
+  test("redeem → 403 for a non-member: no use consumed, no membership", async () => {
+    const b = await setup("owner-invite");
+    const bob = await registerUserWithKey(b.app, "bob");
+    const res = await redeem(b.app, bob, b.invite.token);
+    expect([res.status, ((await res.json()) as { errorCode: string }).errorCode]).toEqual([
+      403,
+      "forbidden",
+    ]);
+    expect(roleOf(b, b.group.id, bob.actor)).toBeUndefined();
+    expect(usesOf(b, b.invite.id)).toBe(0);
+  });
+
+  test("a member's redeem → 200 with the current role, unchanged", async () => {
+    const b = await setup("owner-invite-member");
+    const bob = await registerUserWithKey(b.app, "bob");
+    seedMember(b.db, b.group.id, bob.actor, "member");
+    for (const [signer, role] of [
+      [bob, "member"],
+      [b.alice, "owner"],
+    ] as const) {
+      const res = await redeem(b.app, signer, b.invite.token);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ groupId: b.group.id, role });
+      expect(roleOf(b, b.group.id, signer.actor)).toBe(role);
+    }
+    expect(usesOf(b, b.invite.id)).toBe(0);
+  });
+
+  test("/guest still joins as `guest`, and that guest rejoins as `guest`", async () => {
+    const b = await setup("owner-invite-guest");
+    const guest = await provisionGuestSigner(b.app, b.invite.token);
+    expect(roleOf(b, b.group.id, guest.actor)).toBe("guest");
+    const leave = `/api/groups/${b.group.id}/leave`;
+    expect((await signedRequest(b.app, guest, "POST", leave)).status).toBe(204);
+    expect((await redeem(b.app, guest, b.invite.token)).status).toBe(200);
+    expect(roleOf(b, b.group.id, guest.actor)).toBe("guest");
   });
 });
