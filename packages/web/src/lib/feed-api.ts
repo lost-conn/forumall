@@ -7,7 +7,7 @@
  * These wrappers are the thin REST layer:
  *
  *  - `GET /api/me/follows`         → the caller's follow pointers (§7.6),
- *  - `POST /api/me/follows`        → start following `{ channel, groupId }` (§7.6),
+ *  - `POST /api/me/follows`        → start following `{ channel }` (§7.6),
  *  - `DELETE /api/me/follows/{ref}`→ stop following (idempotent 204, §7.6),
  *  - `GET /api/discover`           → paged discoverable channel pointers (§11.2),
  *    which **404s** when the provider has the feature disabled — surfaced as a
@@ -17,7 +17,7 @@
  * Everything goes through the session's signing {@link OfscpClient} (follows are
  * signed; discover is a public read but still goes through the same client).
  */
-import { apiPath } from "@forumall/shared";
+import { apiPath, canonicalAuthority } from "@forumall/shared";
 import type { DiscoverItem, DiscoverResponse, Follow, FollowsResponse } from "@forumall/shared";
 import type { OfscpClient } from "./ofscp-client.ts";
 
@@ -30,16 +30,11 @@ export async function fetchFollows(client: OfscpClient): Promise<Follow[]> {
 /**
  * Start following a channel (§7.6). `channel` is a channel ref (a bare `chn_…`
  * id for a local channel, or a URI). Idempotent server-side: an already-followed
- * channel returns 200, a new follow 201 — both yield the `Follow` pointer.
+ * channel returns 200, a new follow 201 — both yield the `Follow` pointer. No
+ * `groupId` is sent: the provider ignores one and derives it from the channel.
  */
-export async function addFollow(
-  client: OfscpClient,
-  body: { channel: string; groupId?: string },
-): Promise<Follow> {
-  const res = await client.post<Follow>("/api/me/follows", {
-    channel: body.channel,
-    ...(body.groupId ? { groupId: body.groupId } : {}),
-  });
+export async function addFollow(client: OfscpClient, channel: string): Promise<Follow> {
+  const res = await client.post<Follow>("/api/me/follows", { channel });
   return res.data;
 }
 
@@ -102,7 +97,7 @@ export function localChannelId(ref: string, homeHost: string): string | null {
   if (ref.startsWith("https://") || ref.startsWith("http://")) {
     try {
       const url = new URL(ref);
-      if (canonHost(url.host) !== canonHost(homeHost)) return null; // remote
+      if (canonicalAuthority(url.host) !== canonicalAuthority(homeHost)) return null; // remote
       const m = url.pathname.match(/\/channels\/([^/]+)\/?$/);
       return m ? decodeURIComponent(m[1] as string) : null;
     } catch {
@@ -115,9 +110,9 @@ export function localChannelId(ref: string, homeHost: string): string | null {
 /**
  * The bare channel id for any channel ref: the trailing `chn_…` segment of a
  * channel URI (local OR remote), or the ref itself for a bare id. This is the id
- * the SOURCE provider's WS uses for `channelId` in its events and the key the
- * shared chat store is keyed by — so a remote channel subscribed by its bare id
- * folds its live events into the right timeline. Returns `null` for a URI that
+ * the SOURCE provider's WS uses for `channelId` in its events. It is unique
+ * within that provider only (§2.2), so it never identifies a channel without
+ * the host ({@link hostForRef}). Returns `null` for a URI that
  * isn't shaped like a channel URL.
  */
 export function channelIdFromRef(ref: string): string | null {
@@ -150,22 +145,45 @@ export function groupIdFromChannelRef(ref: string): string | null {
 }
 
 /**
- * The provider host a channel ref lives on: the URI host for an absolute ref, or
- * `homeHost` for a bare local id. Used to pick the WS source (the per-host
+ * The local id of a group ref (§2.2): the ref itself for a bare id, or the
+ * `{groupId}` of a group object URI (`https://{domain}/api/groups/{groupId}`);
+ * `null` for a URI not shaped like one.
+ */
+export function localGroupId(ref: string): string | null {
+  if (!(ref.startsWith("https://") || ref.startsWith("http://"))) return ref;
+  try {
+    const m = new URL(ref).pathname.match(/^\/api\/groups\/([^/]+)\/?$/);
+    return m ? decodeURIComponent(m[1] as string) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The followed channel's group, as the local id its own provider uses in paths
+ * (`…/groups/{groupId}/…`). The `Follow`'s `groupId` (§7.6) is a local id for a
+ * channel on the follow's provider and the group's object URI for a remote one;
+ * a follow without one falls back to the group a channel URI names.
+ */
+export function followGroupId(follow: Follow): string | null {
+  if (follow.groupId !== undefined) return localGroupId(follow.groupId);
+  return groupIdFromChannelRef(follow.channel);
+}
+
+/**
+ * The provider host a channel ref lives on: the canonical URI authority for an
+ * absolute ref, or `homeHost`, as given, for a bare local id and the home
+ * provider's own URIs. Used to pick the WS source (the per-host
  * registry supports remote sources for a future federation run).
  */
 export function hostForRef(ref: string, homeHost: string): string {
   if (ref.startsWith("https://") || ref.startsWith("http://")) {
     try {
-      return new URL(ref).host;
+      const host = canonicalAuthority(new URL(ref).host);
+      return host === canonicalAuthority(homeHost) ? homeHost : host;
     } catch {
       return homeHost;
     }
   }
   return homeHost;
-}
-
-/** Normalize a host for comparison (lowercase, strip a default `:443`/`:80`). */
-function canonHost(host: string): string {
-  return host.toLowerCase().replace(/:(443|80)$/, "");
 }

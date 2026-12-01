@@ -21,7 +21,7 @@ const T = "2026-06-05T00:00:00Z";
 beforeEach(() => {
   clearChat();
   clearFeed();
-  setFollows([{ channelId: CH, ref: CH, host: "h", groupId: "grp_1" }]);
+  setFollows([{ key: CH, channelId: CH, ref: CH, host: "h", groupId: "grp_1" }]);
 });
 
 describe("mergedTimeline ordering", () => {
@@ -66,7 +66,7 @@ describe("mergedTimeline ordering", () => {
 
   test("a pruned follow drops out of the timeline", () => {
     upsertMessage(CH, { id: "msg_a", author: "a@h", content: {}, createdAt: T, cursor: cur(1) });
-    setFollows([{ channelId: CH, ref: CH, host: "h", pruned: true }]);
+    setFollows([{ key: CH, channelId: CH, ref: CH, host: "h", pruned: true }]);
     expect(mergedTimeline()).toHaveLength(0);
   });
 });

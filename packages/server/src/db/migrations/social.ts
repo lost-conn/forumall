@@ -2,7 +2,9 @@
  * Migrations for contacts, privacy settings, presence and follows. The run order is the
  * `migrations` list in `../migrate.ts`; never edit or rename a shipped one.
  */
-import type { Migration } from "../migration-types.ts";
+import { canonicalAuthority } from "@forumall/shared";
+
+import { type Migration, MigrationDeferred } from "../migration-types.ts";
 
 export const m0015Contacts: Migration = {
   // Contacts (§6.7). A mutually-consented relationship backing the `contacts`
@@ -87,5 +89,104 @@ export const m0019Follows: Migration = {
       ) STRICT;
     `);
     sqlite.exec("CREATE INDEX IF NOT EXISTS idx_follows_owner ON follows (owner);");
+  },
+};
+
+export const m0046FollowsDropGroupId: Migration = {
+  // §7.6: a `Follow`'s `groupId` MUST be derived from the channel and a body
+  // `groupId` ignored. The column held the client-supplied value, so it goes;
+  // `provider/follows.ts` derives the group whenever a follow is rendered.
+  id: "0046_follows_drop_group_id",
+  up: (sqlite) => {
+    sqlite.exec("ALTER TABLE follows DROP COLUMN group_id;");
+  },
+};
+
+/**
+ * 0047: the spelling to store for a legacy follow `channel` URI under this
+ * provider's canonical `domain` (§2.2); `channel` itself when it must stay as
+ * it is. Kept here, not imported from `provider/follows.ts`, so the migration's
+ * behaviour never changes with the runtime code.
+ */
+function m0047StoredSpelling(domain: string, channel: string): string {
+  // A remote object URI is HTTPS (§2.2): an http:// pointer names no object.
+  const m = /^https:\/\/([^/?#]+)([^?#]*)/.exec(channel);
+  if (!m || /[@\\]/.test(m[1] ?? "")) return channel;
+  let url: URL;
+  try {
+    url = new URL(channel);
+  } catch {
+    return channel;
+  }
+  const authority = canonicalAuthority(url.host);
+  if (authority === domain) return channel;
+  // An object URI's authority is canonical, with no query or fragment after it.
+  return `https://${authority}${m[2] ?? ""}`;
+}
+
+export const m0047FollowsCanonicalChannelRefs: Migration = {
+  // §2.2 for follows stored before the ref rules were enforced: object URIs are
+  // HTTPS with a canonical authority and no query or fragment. Each remote https
+  // URI row's `channel` is rewritten to that spelling, the one the runtime
+  // stores (`provider/follows.ts` `followKey`).
+  // Every other row is LEFT as stored, never deleted: this provider's own URIs,
+  // a remote http:// URI, an unparsable one. Own URIs are matched at runtime by
+  // the channel they name (`storedKey`) instead: rewriting one to the bare id
+  // only if its channel exists would leave a trace of whether a channel hidden
+  // from the follow's owner still does (§11.3), and rewriting it unchecked could
+  // point it at another channel. So what this does to a row depends on the
+  // owner's stored spellings alone, never on the stored channels.
+  // Rows that become one follow are folded into the one already stored under
+  // that spelling, keeping the earliest `created_at`.
+  // Safety: telling local URIs from remote ones needs this provider's
+  // authority, so with no configured DOMAIN it DEFERS (independent: nothing
+  // later depends on it). A DOMAIN that is configured wrongly does no harm: an
+  // own URI taken for a remote one keeps naming the same channel, and a remote
+  // one taken for an own one is left. Either is still matched at runtime by the
+  // channel it names. Data-only and idempotent; logs what it rewrote, folded
+  // and left.
+  id: "0047_follows_canonical_channel_refs",
+  independent: true,
+  up: (sqlite, ctx) => {
+    // Bare local ids hold no ':'; every other stored ref was accepted as a URI.
+    const legacy = sqlite
+      .query<{ owner: string; channel: string; created_at: number }, []>(
+        "SELECT owner, channel, created_at FROM follows WHERE instr(channel, ':') > 0 ORDER BY created_at, rowid",
+      )
+      .all();
+    if (legacy.length === 0) return;
+    const domain = ctx.domain;
+    if (domain === undefined) {
+      throw new MigrationDeferred(
+        "DOMAIN is not configured, so followed channel URIs cannot be told local from remote. Set DOMAIN to this provider's public hostname (a localhost-only install can ignore this); such follows keep their stored spelling meanwhile",
+      );
+    }
+    const stored = sqlite.prepare<{ one: number }, [string, string]>(
+      "SELECT 1 AS one FROM follows WHERE owner = ? AND channel = ?",
+    );
+    const rename = sqlite.prepare("UPDATE follows SET channel = ? WHERE owner = ? AND channel = ?");
+    const keepEarliest = sqlite.prepare(
+      "UPDATE follows SET created_at = MIN(created_at, ?) WHERE owner = ? AND channel = ?",
+    );
+    const remove = sqlite.prepare("DELETE FROM follows WHERE owner = ? AND channel = ?");
+    let rewritten = 0;
+    let folded = 0;
+    let unchanged = 0;
+    for (const r of legacy) {
+      const spelling = m0047StoredSpelling(domain, r.channel);
+      if (spelling === r.channel) {
+        unchanged++;
+      } else if (stored.get(r.owner, spelling)) {
+        keepEarliest.run(r.created_at, r.owner, spelling);
+        remove.run(r.owner, r.channel);
+        folded++;
+      } else {
+        rename.run(spelling, r.owner, r.channel);
+        rewritten++;
+      }
+    }
+    (ctx.log ?? console.log)(
+      `0047: follows — ${rewritten} channel ref(s) rewritten, ${folded} folded into an existing follow, ${unchanged} left as stored`,
+    );
   },
 };

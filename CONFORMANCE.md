@@ -52,12 +52,12 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 | Level | Items | Covered | Partial | Missing |
 |---|---|---|---|---|
-| Provider MUST | 64 | 47 | 16 | 1 |
+| Provider MUST | 64 | 48 | 15 | 1 |
 | Provider SHOULD | 4 | 4 | 0 | 0 |
 | Provider MAY (optional) | 13 | 5 | 8 | 0 |
 | Client MUST | 14 | 10 | 4 | 0 |
 | Client SHOULD | 9 | 3 | 3 | 3 |
-| **Total** | 104 | 69 | 31 | 4 |
+| **Total** | 104 | 70 | 30 | 4 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -221,9 +221,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 52. **covered**: Accept direct-WS connections from remote actors — resolve remote keys via §4.6, enforce effective read access (§11.3) at subscribe-time, requiring membership only where read access does — and advertise `capabilities.federation.realtimeDelivery` (§8.5)
     - Tests: `packages/server/test/federation-realtime.test.ts`, `packages/server/test/ws-remote-key.test.ts`, `packages/server/test/server.test.ts`, `packages/server/test/federation-actor.test.ts`, `packages/server/test/federation-realtime-access.test.ts`
     - Context: A remote non-member is acked a public channel of a public group and gets its messages, and is refused a `view`-restricted one or any channel of a non-public group until it joins; a remote member is refused a `view` channel until a role grants it (a demotion revokes) and resumes with `since` (`federation-realtime-access.test.ts`). The `dmId` part of remote subscriptions is tracked under the direct-messages item.
-53. **partial**: Support the follow list (`GET`/`POST`/`DELETE /api/me/follows`) as pointers only — no server-side feed compilation or content replication — with each `groupId` derived from the channel as a ref, never taken from the request (§7.6)
-    - Tests: `packages/server/test/follows.test.ts`, `packages/server/test/conformance.test.ts`
-    - Note: Behaviour gap: `POST /api/me/follows` stores the request body's `groupId` (`packages/server/src/http/follows.ts:127`, passed to `addFollow` at `:157`, stored by `packages/server/src/provider/follows.ts:63`) instead of ignoring it and deriving the group from the channel (the local channel's `groupId`; for a remote channel URI, `https://{domain}/api/groups/{groupId}` on its authority). A follow posted without `groupId` gets none. `packages/server/test/follows.test.ts:161` sends `groupId` and asserts the echo (`:168`), so no test checks derivation or that a mismatched body `groupId` is ignored. Pointers-only storage is implemented and tested.
+53. **covered**: Support the follow list (`GET`/`POST`/`DELETE /api/me/follows`) as pointers only — no server-side feed compilation or content replication — with each `groupId` derived from the channel as a ref, never taken from the request (§7.6)
+    - Tests: `packages/server/test/follows.test.ts`, `packages/server/test/follows-legacy.test.ts`, `packages/server/test/follows-hidden.test.ts`, `packages/server/test/follows-migrations.test.ts`, `packages/server/test/conformance.test.ts`
 54. **covered**: Support WebSocket resume (`since` replay with per-message cursors, each replayed event carrying the message's current state, a since-deleted message replaying as a `message.created` with the tombstone followed by its `message.deleted`), accept a channel's event cursors as its REST history and reply-listing `cursor` and those listings' cursors as `since`, and likewise for a DM conversation's `dm.message` cursors, history and reply listing on the provider that issued them, and support the `ping`/`pong` heartbeat (§7.1, §7.2)
     - Tests: `packages/server/test/ws-resume.test.ts`, `packages/server/test/cursor-interchange.test.ts`, `packages/server/test/ws-envelope-rules.test.ts`, `packages/server/test/dm-subscriptions.test.ts`
     - Context: A since-deleted message replays as `message.created` with the tombstone then `message.deleted`, same cursor (`ws-resume.test.ts`). Channel event cursors page history and replies, and both listings' page cursors resume a subscription; likewise for a DM conversation's `dm.message` cursors and listings (`cursor-interchange.test.ts`). `ping`/`pong`: `ws-envelope-rules.test.ts`.
@@ -330,7 +329,7 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `e2e/tests/federation.spec.ts`, `packages/web/test/ofscp-ws.test.ts`
     - Note: Behaviour gap: only the home feed opens a per-host socket; the chat view always uses the home socket and the groups route is home-only, so a remote channel can be read live only in the feed, and cannot be opened or posted to.
 7. **covered**: Compose the home feed client-side by reading each followed channel live from its source (§7.6); do not rely on a server-compiled feed
-    - Tests: `packages/web/test/feed-store.test.ts`, `e2e/tests/feed.spec.ts`, `e2e/tests/federation.spec.ts`
+    - Tests: `packages/web/test/feed-store.test.ts`, `packages/web/test/feed-controller.test.ts`, `packages/web/test/feed-hosts.test.ts`, `e2e/tests/feed.spec.ts`, `e2e/tests/federation.spec.ts`
 8. **partial**: Support all message types or graceful fallback
     - Tests: `e2e/tests/chat.spec.ts`, `packages/shared/test/schemas.test.ts`
     - Note: The feed and DM renderers have no unknown-type test.
