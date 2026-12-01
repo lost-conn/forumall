@@ -27,6 +27,12 @@ import type { Db } from "../db/index.ts";
 const MAX_GROUPS = 20;
 const MAX_CANDIDATES = 5;
 
+/**
+ * How many characters of the log a stored value may take. A canonical actor fits
+ * whole: at most 32 of handle, 253 of host name, 6 of port and the `@`.
+ */
+const MAX_LOGGED = 320;
+
 interface Mismatch {
   id: string;
   owner: string;
@@ -42,6 +48,7 @@ interface Mismatch {
  * Compact log lines naming the groups whose ownership does not match: first how
  * many there are, then for each its id, its stored owner and what that user is
  * there, and the other members with role `owner`. Empty when all groups match.
+ * Stored values are escaped and cut (`loggable`).
  */
 export function groupOwnershipReport(db: Db): string[] {
   const groups = db.sqlite
@@ -64,9 +71,9 @@ export function groupOwnershipReport(db: Db): string[] {
       WHERE group_id = ? AND role = 'owner' AND user <> ? ORDER BY user LIMIT ?`,
   );
   const lines = groups.map(({ id, owner, ownerRole, others }) => {
-    const named = candidates.all(id, owner, MAX_CANDIDATES).map((m) => m.user);
+    const named = candidates.all(id, owner, MAX_CANDIDATES).map((m) => loggable(m.user));
     if (others > named.length) named.push(`and ${others - named.length} more`);
-    return `${id}: owner ${owner} (${standing(ownerRole)}); other members with role owner: ${named.join(", ") || "none"}`;
+    return `${loggable(id)}: owner ${loggable(owner)} (${standing(ownerRole)}); other members with role owner: ${named.join(", ") || "none"}`;
   });
   if (total > lines.length) lines.push(`and ${total - lines.length} more group(s)`);
   return [`${total} group(s) have ownership data that does not match`, ...lines];
@@ -75,4 +82,51 @@ export function groupOwnershipReport(db: Db): string[] {
 function standing(role: string | null): string {
   if (role === null) return "not a member";
   return role === "owner" ? "has role owner" : "member without role owner";
+}
+
+/**
+ * A stored value as the log may show it. Names from before actors were checked
+ * for their canonical spelling can hold anything, so every character but visible
+ * ASCII becomes `\u{hex}`: control and C1 characters, bidi marks, line separators,
+ * and spaces (with which a name could pass for the rest of its line). So does the
+ * backslash, to keep escapes unambiguous. What exceeds `MAX_LOGGED` is cut.
+ */
+function loggable(text: string): string {
+  let out = "";
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    const visible = code > 0x20 && code < 0x7f && char !== "\\";
+    const next = visible ? char : `\\u{${code.toString(16)}}`;
+    if (out.length + next.length > MAX_LOGGED) return `${out}... [cut: ${text.length} characters]`;
+    out += next;
+  }
+  return out;
+}
+
+/**
+ * Logs the report on boot, when there is one. It is a diagnostic and must never
+ * keep the server from starting: a report that fails is logged as such.
+ */
+export function warnOfUnsettledGroups(db: Db): void {
+  try {
+    const [summary, ...groups] = groupOwnershipReport(db);
+    if (summary === undefined) return;
+    console.warn(
+      [
+        `[server]   ⚠ ${summary} (nothing was changed).`,
+        '[server]     See "Groups whose owner is unsettled" in README.md.',
+        ...groups.map((line) => `[server]     ${line}`),
+      ].join("\n"),
+    );
+  } catch (err) {
+    console.warn(
+      `[server]   ⚠ the check for groups whose owner is unsettled failed; starting without it: ${failure(err)}`,
+    );
+  }
+}
+
+/** The error's message, word by word as `loggable`: it can quote the database. */
+function failure(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.slice(0, MAX_LOGGED).split(" ").map(loggable).join(" ");
 }

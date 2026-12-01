@@ -236,90 +236,28 @@ boot** it warns about such groups (at most 20 by name) until they match:
 [server]     grp_def: owner carol@forum.example.com (has role owner); other members with role owner: dan@forum.example.com
 ```
 
+In the names, every character but visible ASCII is escaped (`\u{hex}`), and long
+names are cut. If the check itself fails, the server logs that and starts anyway.
+
 **The stored owner `has role owner`, others do too.** The stored owner is the
 owner: only they can transfer or delete the group. There is nothing to settle, but
 the group stays in the report while the others keep the role.
 
-**Any other group stays unsettled until you act.** Nobody can transfer it, but the
-**stored owner can still delete it**, even one who transferred it long ago. You
-settle it by naming the owner:
+**Any other group stays unsettled until the operator settles it.** Nobody can
+transfer it, but the **stored owner can still delete it**, even one who transferred
+it long ago. A command for settling a group is planned (unit U36); there is none
+yet. A settlement follows these rules:
 
 - Only evidence of a transfer tells who the owner is, such as an old backup that
   shows the owner before and after it. Holding role `owner`, even alone, is not
   evidence; nor is a join date, or that no invite exists. Without evidence the
-  ownership is disputed: no rule picks an owner, and whom you name is your decision.
-- The owner you name must be a **member** of the group with a **full account**,
-  not a guest.
+  ownership is disputed: no rule picks an owner, and whom to name is the operator's
+  decision.
+- The owner named must be a **member** of the group with a **full account**, not a
+  guest.
 - Settling sets **both** the group's `owner` field and that member's role.
-- If no member has a full account, you may add one and name it, or remove the
-  group. To remove it, add and name an account of your own, then delete the group
-  as that account (`DELETE /api/groups/{id}`).
-
-Stop the server and take a [backup](#backup--restore). Save the statement you need
-from below to `statement.sql`, replace `GROUP_ID` and `USER@DOMAIN` (spelled as the
-list shows it), and run it. No `sqlite3` is needed; a `SELECT` prints its rows:
-
-```sh
-RUN='
-  const { Database } = require("bun:sqlite");
-  const { DB_PATH, DATA_DIR = "./data" } = process.env;
-  const db = new Database(DB_PATH || `${DATA_DIR}/forumall.sqlite`, { readwrite: true });
-  const sql = await Bun.stdin.text();
-  if (sql.startsWith("SELECT")) console.table(db.query(sql).all());
-  else db.exec(sql);
-  db.close();
-'
-docker compose run --rm --no-deps -T app bun -e "$RUN" < statement.sql   # Docker
-bun -e "$RUN" < statement.sql                                            # from source
-```
-
-List the members. `account` says what account this provider holds under the
-member's handle (`remote`: none). For a member from another domain, ignore it and
-ask their provider.
-
-```sql
-SELECT m.user, m.role, datetime(m.joined_at / 1000, 'unixepoch') AS joined,
-       CASE u.guest WHEN 1 THEN 'guest' WHEN 0 THEN 'full' ELSE 'remote' END AS account
-  FROM group_members m
-  LEFT JOIN users u ON u.handle = substr(m.user, 1, instr(m.user, '@') - 1)
- WHERE m.group_id = 'GROUP_ID'
- ORDER BY m.joined_at, m.user;
-```
-
-Only if no member has a full account, add one that this provider holds:
-
-```sql
-INSERT OR IGNORE INTO group_members (group_id, user, role, joined_at)
-SELECT g.id, 'USER@DOMAIN', 'member', unixepoch() * 1000
-  FROM groups g
-  JOIN users u ON u.guest = 0
-   AND u.handle = substr('USER@DOMAIN', 1, instr('USER@DOMAIN', '@') - 1)
- WHERE g.id = 'GROUP_ID';
-```
-
-Name the owner. This changes nothing unless they are a member, and not a guest:
-
-```sql
-BEGIN IMMEDIATE;
-UPDATE group_members SET role = 'owner'
- WHERE group_id = 'GROUP_ID' AND user = 'USER@DOMAIN'
-   AND NOT EXISTS (
-     SELECT 1 FROM users u WHERE u.guest = 1
-        AND u.handle = substr('USER@DOMAIN', 1, instr('USER@DOMAIN', '@') - 1));
-UPDATE groups SET owner = 'USER@DOMAIN', updated_at = unixepoch() * 1000
- WHERE id = 'GROUP_ID'
-   AND EXISTS (
-     SELECT 1 FROM group_members m
-      WHERE m.group_id = groups.id AND m.user = 'USER@DOMAIN' AND m.role = 'owner')
-   AND NOT EXISTS (
-     SELECT 1 FROM users u WHERE u.guest = 1
-        AND u.handle = substr('USER@DOMAIN', 1, instr('USER@DOMAIN', '@') - 1));
-COMMIT;
-```
-
-Start the server. The group is settled once the report no longer names it, or
-names the user you chose as `has role owner`. No other member was changed: anyone
-else with role `owner` keeps it, but cannot transfer or delete the group.
+- If no member has a full account, the operator may add one and name it, or remove
+  the group.
 
 ---
 

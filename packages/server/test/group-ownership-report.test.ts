@@ -1,11 +1,11 @@
 /**
  * Groups whose stored ownership does not match (§5.7; `groups.owner` and the
  * members with role `owner`): reported on every boot, and never changed, since
- * histories with different owners leave the same rows. Also the statements the
- * README gives the operator to settle one by hand.
+ * histories with different owners leave the same rows. The report never stops
+ * the boot, and a stored value can neither forge nor flood the log.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,8 +13,6 @@ import { type Db, openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { groupMembers } from "../src/db/schema.ts";
 import { groupOwnershipReport } from "../src/provider/group-ownership-report.ts";
-import { deleteGroup } from "../src/provider/groups.ts";
-import { at } from "./helpers/at.ts";
 
 const ALICE = "alice@p.test";
 const BOB = "bob@p.test";
@@ -165,7 +163,59 @@ describe("group ownership report", () => {
   });
 });
 
-/** Boots `src/index.ts` on the database until it is ready; what it wrote to stderr. */
+describe("stored values in the log", () => {
+  const CASES: [what: string, value: string, logged: string][] = [
+    ["line breaks and tabs", "a\n[server]\r\tb", "a\\u{a}[server]\\u{d}\\u{9}b"],
+    ["BEL, BS, ESC and DEL", "\x07\b\x1b[31m\x7f", "\\u{7}\\u{8}\\u{1b}[31m\\u{7f}"],
+    ["C1 characters", "\x80\x85\x9b\x9f", "\\u{80}\\u{85}\\u{9b}\\u{9f}"],
+    ["bidi marks", "؜‎‏", "\\u{61c}\\u{200e}\\u{200f}"],
+    ["bidi overrides", "‪‮", "\\u{202a}\\u{202e}"],
+    ["bidi isolates", "⁦⁩", "\\u{2066}\\u{2069}"],
+    ["line separators", "  ", "\\u{2028}\\u{2029}"],
+    ["spaces", "x (has role owner)", "x\\u{20}(has\\u{20}role\\u{20}owner)"],
+    ["backslashes", "\\u{a}", "\\u{5c}u{a}"],
+    ["astral characters", "\u{e0041}", "\\u{e0041}"],
+    ["nothing in visible ASCII", "!~a_-1@p.test:80", "!~a_-1@p.test:80"],
+  ];
+  for (const [i, [what, value, logged]] of CASES.entries()) {
+    test(`escapes ${what}, in the group id, the owner and the members`, () => {
+      const db = freshDb(`escaped-${i}`);
+      addGroup(db, `g${value}`, `o${value}`, [`m${value}`, "owner"]);
+      expect(report(db)).toEqual([
+        summary(1),
+        `g${logged}: owner o${logged} (not a member); other members with role owner: m${logged}`,
+      ]);
+    });
+  }
+
+  test("cuts a long value at 320 characters as written", () => {
+    const db = freshDb("cut");
+    const whole = "w".repeat(320);
+    addGroup(db, whole, "x".repeat(200_000), ["\n".repeat(200_000), "owner"]);
+    const cut = "... [cut: 200000 characters]";
+    expect(report(db)).toEqual([
+      summary(1),
+      `${whole}: owner ${"x".repeat(320)}${cut} (not a member); other members with role owner: ${"\\u{a}".repeat(64)}${cut}`,
+    ]);
+  });
+});
+
+test("a report that fails is logged, and the server still starts", async () => {
+  const db = freshDb("failing");
+  addGroup(db, "g", ALICE, [BOB, "owner"]);
+  // Reading the groups now fails, with a message that quotes the stored name.
+  const missing = `role\x1b\x9b${"x y ".repeat(2_000)}`;
+  db.sqlite.exec(`ALTER TABLE groups RENAME TO hidden;
+    CREATE VIEW groups AS SELECT hidden.* FROM hidden JOIN "${missing}"`);
+  const stderr = await bootOutput(join(tmp, "failing.sqlite"));
+  const line = stderr.split("\n").find((l) => l.includes("owner is unsettled failed"));
+  expect(line).toContain("; starting without it: no such table: main.role\\u{1b}\\u{9b}x y x");
+  expect(line?.length).toBeLessThan(500);
+  expect(stderr).not.toContain("\x9b");
+  expect(stderr).not.toContain(summary(1));
+}, 60_000);
+
+/** Boots `src/index.ts` on the database until it answers requests; what it wrote to stderr. */
 async function bootOutput(dbPath: string): Promise<string> {
   const probe = Bun.serve({ port: 0, fetch: () => new Response() });
   const port = String(probe.port);
@@ -179,104 +229,22 @@ async function bootOutput(dbPath: string): Promise<string> {
       DB_PATH: dbPath,
       MEDIA_DIR: join(tmp, "media"),
     },
-    stdout: "pipe",
+    stdout: "ignore",
     stderr: "pipe",
   });
   processes.push(proc);
   const stderr = new Response(proc.stderr).text();
-  const reader = proc.stdout.getReader();
-  const decoder = new TextDecoder();
-  let stdout = "";
-  while (!stdout.includes("ready at")) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    stdout += decoder.decode(value, { stream: true });
+  // Not "ready at" on stdout: that is written before the server listens.
+  let answered = false;
+  while (!answered && proc.exitCode === null) {
+    answered = await fetch(`http://localhost:${port}/api/health`).then(
+      (res) => res.ok,
+      () => false,
+    );
+    if (!answered) await Bun.sleep(20);
   }
-  expect(stdout).toContain("ready at");
+  expect(answered).toBe(true);
   proc.kill();
   await proc.exited;
   return stderr;
 }
-
-describe("README: settling a group's owner by hand", () => {
-  const readme = readFileSync(join(import.meta.dir, "../../../README.md"), "utf8");
-  const section = at(readme.split("### Groups whose owner is unsettled\n"), 1);
-  const sql = [...section.matchAll(/```sql\n(.*?)```/gs)].map((m) => at(m, 1));
-  const list = at(sql, 0);
-  const add = at(sql, 1);
-  const settle = at(sql, 2);
-  const filled = (statement: string, user: string) =>
-    statement.replaceAll("GROUP_ID", "g").replaceAll("USER@DOMAIN", user);
-
-  /** Alice's group `g`, with these members, and two that must stay as they are. */
-  function setup(name: string, ...members: Row[]): Db {
-    const db = freshDb(`readme-${name}`);
-    const addUser = db.sqlite.prepare(
-      "INSERT INTO users (handle, guest, created_at) VALUES (?, ?, 1)",
-    );
-    for (const handle of ["alice", "bob", "carol"]) addUser.run(handle, 0);
-    for (const handle of ["guest_a", "guest_b"]) addUser.run(handle, 1);
-    addGroup(db, "g", ALICE, ...members);
-    addGroup(db, "untouched", ALICE, [BOB, "admin"], [CAROL, "member"], [GUEST, "guest"]);
-    addGroup(db, "untouched-too", ALICE, [BOB, "owner"]);
-    return db;
-  }
-
-  function group(db: Db, id: string) {
-    const rows = db.drizzle.select().from(groupMembers).all();
-    const members = rows.filter((m) => m.groupId === id).map((m) => [m.user, m.role]);
-    const stored = db.sqlite
-      .query<{ owner: string }, [string]>("SELECT owner FROM groups WHERE id = ?")
-      .get(id);
-    return { owner: stored?.owner, roles: Object.fromEntries(members) };
-  }
-
-  test("lists the group's members and what account each has", () => {
-    const db = setup("list", [BOB, "owner"], [GUEST, "guest"], ["x@q.test", "member"]);
-    const rows = db.sqlite.query<{ user: string; account: string }, []>(filled(list, "")).all();
-    expect(Object.fromEntries(rows.map((r) => [r.user, r.account]))).toEqual({
-      [BOB]: "full",
-      [GUEST]: "guest",
-      "x@q.test": "remote",
-    });
-  });
-
-  for (const role of ["owner", "member"]) {
-    test(`naming a member with role \`${role}\` sets the field and the role, nothing else`, () => {
-      const db = setup(`settle-${role}`, [BOB, role, CREATED], [CAROL, "admin"]);
-      const others = () => ["untouched", "untouched-too"].map((id) => group(db, id));
-      const untouched = others();
-      db.sqlite.exec(filled(settle, BOB));
-      expect(group(db, "g")).toEqual({ owner: BOB, roles: { [BOB]: "owner", [CAROL]: "admin" } });
-      expect(others()).toEqual(untouched);
-      expect(groupOwnershipReport(db).join("\n")).not.toContain("g: ");
-    });
-  }
-
-  for (const role of ["guest", "owner"]) {
-    test(`a non-member, or a guest with role \`${role}\`, cannot be named`, () => {
-      const db = setup(`refused-${role}`, [GUEST, role], [BOB, "admin"]);
-      const before = contents(db);
-      for (const user of [GUEST, CAROL]) db.sqlite.exec(filled(settle, user));
-      expect(contents(db)).toEqual(before);
-    });
-  }
-
-  test("a full account can be added and named, and its owner may remove the group", () => {
-    const db = setup("add", [GUEST, "owner"]);
-    for (const user of ["guest_b@p.test", "nobody@p.test"]) db.sqlite.exec(filled(add, user));
-    expect(group(db, "g").roles).toEqual({ [GUEST]: "owner" });
-    db.sqlite.exec(filled(add, CAROL));
-    expect(group(db, "g").roles).toEqual({ [GUEST]: "owner", [CAROL]: "member" });
-    db.sqlite.exec(filled(settle, CAROL));
-    expect(group(db, "g")).toEqual({ owner: CAROL, roles: { [GUEST]: "owner", [CAROL]: "owner" } });
-    expect(deleteGroup(db, "g")).toBe(true);
-  });
-
-  test("adding a user who already is a member changes nothing", () => {
-    const db = setup("add-member", [BOB, "admin"]);
-    const before = contents(db);
-    db.sqlite.exec(filled(add, BOB));
-    expect(contents(db)).toEqual(before);
-  });
-});
