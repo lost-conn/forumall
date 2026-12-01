@@ -15,11 +15,11 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     note: "`GET /api/groups/{groupId}` never includes `membership` and sets no `Cache-Control`; once it does, it must omit it for unsigned/non-members and send `private` or `no-store`.",
   },
   {
-    item: "Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version or profile it holds references it: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)",
+    item: "Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version, profile (a user's or group's avatar, or the provider's icon) or reaction (an `image` its author uploaded) it holds references it, nor any image field of its own that it counts (a **MAY**), a conversation pointer's `lastMessage` not counting: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)",
     level: "provider-should",
     covers: ["packages/server/test/media-serving.test.ts"],
     status: "partial",
-    note: "Caching is done (`Cache-Control: private, max-age=31536000, immutable`, never public). Nothing tracks references or removes a local upload once unreferenced, and no short-lived URLs are minted.",
+    note: "Caching is done (`Cache-Control: private, max-age=31536000, immutable`, never public). Nothing tracks references (messages, user and group avatars, the provider's icon, reaction images) or removes a local upload once unreferenced, and no short-lived URLs are minted, so an unreferenced upload stays fetchable for good (unit U7). Counting image fields of its own is a MAY; none are counted.",
   },
   {
     item: "Serve attachments from an origin other than the web client's (§5.8)",
@@ -62,7 +62,8 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/guest-merge.test.ts",
       "packages/server/test/ws-access-revocation.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "A merge of a guest owner into a target who is already a member (ofscp#52) is wrong: `mergeGroupMembers` (`provider/merge.ts`) keeps the target's role, so the group's `owner` is the target but no member has role `owner`, and no `member.updated` is sent. A merge of a guest owner into a non-member target moves the membership with its role, and a claim renames it; no test covers either for an owner.",
     context:
       'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially.',
   },
