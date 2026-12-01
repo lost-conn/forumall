@@ -101,6 +101,13 @@ export const WsMessageDeleteSchema = wsCommand(
 );
 export type WsMessageDelete = z.infer<typeof WsMessageDeleteSchema>;
 
+/**
+ * A `key` that no conforming request-target can carry as a path segment (§4.4.2
+ * *Targets*): an add with one is refused, over WebSocket too (§7.1). A reaction
+ * already stored with one is still served, and removed with `reaction.remove`.
+ */
+const UNADDABLE_REACTION_KEYS: readonly string[] = [".", ".."];
+
 /** `reaction.add` command. */
 export const WsReactionAddSchema = wsCommand(
   "reaction.add",
@@ -109,7 +116,12 @@ export const WsReactionAddSchema = wsCommand(
       groupId: z.string().min(1),
       channelId: z.string().min(1),
       messageId: z.string().min(1),
-      key: z.string().min(1),
+      key: z
+        .string()
+        .min(1)
+        .refine((key) => !UNADDABLE_REACTION_KEYS.includes(key), {
+          message: "a reaction key cannot be `.` or `..`",
+        }),
       unicode: z.string().optional(),
       image: HttpsUriSchema.optional(),
     })

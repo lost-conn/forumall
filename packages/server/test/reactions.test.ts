@@ -31,6 +31,7 @@ import { type Argon2Params, type Config, loadConfig } from "../src/config.ts";
 import { openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { groupMembers } from "../src/db/schema.ts";
+import { addReaction } from "../src/provider/reactions.ts";
 import type { Hub } from "../src/provider/ws-hub.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
@@ -400,6 +401,58 @@ describe("WS reactions (§7.1)", () => {
 
     a.close();
     bConn.close();
+  });
+
+  test("reaction.add with key `.` or `..` → bad_request, held or not; one stored is served and removable", async () => {
+    const b = boot("rx-dot-keys");
+    const alice = await registerUserWithKey(b, "alice");
+    const { groupId, channelId, messageId } = await makeGroupChannelMessage(b, alice, "public");
+    // Stored before the refusal existed (or by another route): no add makes one now.
+    for (const key of [".", ".."]) {
+      addReaction(b.db, { messageId, channelId, groupId, author: alice.actor, key });
+    }
+
+    const a = await connectAuthenticated(b, alice);
+    await subscribe(a, channelId);
+    // Refused whoever holds it, and before the message is looked up (§7.1): the
+    // answer is the same for a message that does not exist.
+    for (const [i, [key, target]] of [
+      [".", messageId],
+      ["..", messageId],
+      [".", "msg_none"],
+      ["..", "msg_none"],
+    ].entries()) {
+      a.send({
+        id: `rx_dot_${i}`,
+        type: "reaction.add",
+        ts: rfc3339Timestamp(),
+        data: { groupId, channelId, messageId: target, key },
+      });
+      const answer = await a.next((f) => f.correlationId === `rx_dot_${i}`);
+      expect({ key, target, type: answer.type, data: answer.data }).toMatchObject({
+        key,
+        target,
+        type: "error",
+        data: { code: "bad_request", status: 400 },
+      });
+    }
+
+    // The stored ones are served unchanged, and `reaction.remove` still removes one.
+    const stored = await listReactionItems(b, alice, groupId, channelId, messageId);
+    expect(stored.map((r) => r.key).sort()).toEqual([".", ".."]);
+    a.send({
+      id: "rx_dot_rm",
+      type: "reaction.remove",
+      ts: rfc3339Timestamp(),
+      data: { groupId, channelId, messageId, key: ".." },
+    });
+    const removed = await a.next((f) => f.correlationId === "rx_dot_rm");
+    expect(removed.type).toBe("reaction.removed");
+    expect((removed.data as { key: string }).key).toBe("..");
+    const left = await listReactionItems(b, alice, groupId, channelId, messageId);
+    expect(left.map((r) => r.key)).toEqual(["."]);
+
+    a.close();
   });
 
   test("two different users adding the same key → two reactions (aggregate count=2)", async () => {
