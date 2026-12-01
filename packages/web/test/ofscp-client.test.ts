@@ -10,6 +10,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   HEADER,
+  UnsafePathError,
   contentDigest,
   generateKeyPair,
   publicKeyFromPrivate,
@@ -137,6 +138,39 @@ describe("OfscpClient signed request (§4.4/§4.5 round-trip)", () => {
       });
     expect(over("limit=20&before=x")).toBe(true);
     expect(over("limit=21&before=x")).toBe(false);
+  });
+
+  // So what a signature over one would be never matters here: a `?` that the client
+  // took off twice could not be seen in any request it sends.
+  test("a query that starts with a second `?` is refused, and nothing is sent", async () => {
+    const sent: string[] = [];
+    const client = new OfscpClient({
+      baseUrl: BASE,
+      actor: "alice@providera.com",
+      keyId: "key_test_1",
+      privateKey: generateKeyPair().privateKey,
+      fetch: Object.assign(
+        async (...[url]: Parameters<typeof fetch>) => {
+          sent.push(String(url));
+          return Response.json({});
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    const requests = (path: string) => [
+      client.get(path).catch((e: unknown) => e),
+      client.post(path, { a: 1 }).catch((e: unknown) => e),
+      client.postBinary(path, new Uint8Array([1]), "text/plain").catch((e: unknown) => e),
+    ];
+    for (const query of ["??a=1", "??a=1&b=2", "??"]) {
+      for (const outcome of await Promise.all(requests(`/api/media${query}`))) {
+        expect(outcome).toBeInstanceOf(UnsafePathError);
+      }
+    }
+    expect(sent).toEqual([]);
+
+    await Promise.all(requests("/api/media?a=1"));
+    expect(sent).toEqual(Array(3).fill(`${BASE}/api/media?a=1`));
   });
 
   test("a non-default port is carried into the signing authority", () => {
