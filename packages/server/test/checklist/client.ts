@@ -70,7 +70,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-must",
     covers: ["e2e/tests/federation.spec.ts", "packages/web/test/ofscp-ws.test.ts"],
     status: "partial",
-    note: "Behaviour gap: only the home feed opens a per-host socket; the chat view always uses the home socket and the groups route is home-only, so a remote channel cannot be opened, read live or posted to outside the feed.",
+    note: "Behaviour gap: only the home feed opens a per-host socket; the chat view always uses the home socket and the groups route is home-only, so a remote channel can be read live only in the feed, and cannot be opened or posted to.",
   },
   {
     item: "Compose the home feed client-side by reading each followed channel live from its source (§7.6); do not rely on a server-compiled feed",
@@ -110,14 +110,15 @@ export const CLIENT: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message, and reusing an upload only in messages on its target, uploading again for any other provider (§5.8)",
+    item: "Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message (for a reaction's `image`, the message reacted to), and reusing an upload only in messages and reactions on its target, uploading again for any other provider (§5.8)",
     level: "client-must",
     covers: [
       "packages/web/test/media-upload.test.ts",
       "e2e/tests/chat.spec.ts",
       "e2e/tests/dms.spec.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a composer's upload is untested for a remote channel and for a DM to a user on another provider; the chat view always uses the home socket, so a remote channel cannot be posted to (unit U15).",
     context:
       "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider.",
   },
@@ -224,5 +225,12 @@ export const CLIENT: readonly ChecklistEntry[] = [
     covers: [],
     status: "missing",
     note: "Not implemented: no `expiresAt` handling and no refetch of the message on an attachment load error.",
+  },
+  {
+    item: "Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)",
+    level: "client-should",
+    covers: [],
+    status: "missing",
+    note: "Not implemented (unit U33): `enablePush` (`packages/web/src/lib/push.ts`) runs only when the user enables push, so nothing re-subscribes at start. The client never rotates its device key.",
   },
 ];

@@ -295,7 +295,12 @@ export const DmConversationsResponseSchema = z
   .passthrough();
 export type DmConversationsResponse = z.infer<typeof DmConversationsResponseSchema>;
 
-/** POST .../dms/{dmId}/messages body (`dm-message-create-request`). */
+/**
+ * POST /api/federation/dms/{dmId}/messages body (`dm-message-create-request`): a
+ * new DM's `reference` is always a reply (§7.4 "Replies"). The receiving provider
+ * checks only `clientMessageId` and `to` before the duplicate lookup, and the
+ * rest for a new message only (§7.1, §7.4).
+ */
 export const DmMessageCreateRequestSchema = z
   .object({
     clientMessageId: z.string().min(1),
@@ -308,7 +313,7 @@ export const DmMessageCreateRequestSchema = z
     content: ContentSchema,
     attachments: z.array(AttachmentSchema).optional(),
     mentions: MentionsSchema.optional(),
-    reference: MessageReferenceSchema.optional(),
+    reference: MessageReferenceSchema.extend({ type: z.literal("reply") }).optional(),
   })
   .passthrough();
 export type DmMessageCreateRequest = z.infer<typeof DmMessageCreateRequestSchema>;

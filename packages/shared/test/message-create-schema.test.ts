@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { readMessageReference, withReadableReference } from "../src/message-reference.ts";
 import {
   DmConversationPointerRequestSchema,
+  DmMessageCreateRequestSchema,
   MessageCreateRequestSchema,
   MessageSchema,
   WsDmMessageSchema,
@@ -46,6 +47,38 @@ const envelope = (type: string, data: unknown) => ({
   type,
   ts: "2026-01-01T12:00:00Z",
   data,
+});
+
+describe("DmMessageCreateRequestSchema (§7.4)", () => {
+  // ofscp tests/dm-message-create-request.reference-not-reply.invalid.json (lost-conn/ofscp#48).
+  const referenceNotReply = {
+    clientMessageId: "cmsg_dm_002",
+    to: "bob@b.com",
+    content: { text: "see this", mime: "text/plain" },
+    reference: { type: "message", id: "msg_77" },
+  };
+
+  test("a reference is a reply; extra fields pass through", () => {
+    expect(DmMessageCreateRequestSchema.safeParse(referenceNotReply).success).toBe(false);
+    const reply = {
+      ...referenceNotReply,
+      future: true,
+      reference: { type: "reply", id: "msg_77", provider: "b.com", note: "n" },
+    };
+    expect<unknown>(DmMessageCreateRequestSchema.parse(reply)).toEqual(reply);
+    const { reference: _, ...plain } = referenceNotReply;
+    expect(DmMessageCreateRequestSchema.safeParse(plain).success).toBe(true);
+  });
+
+  test("a malformed reference is rejected", () => {
+    for (const reference of [{ type: "" }, { id: "msg/1" }, { provider: "B.COM" }]) {
+      const body = {
+        ...referenceNotReply,
+        reference: { ...referenceNotReply.reference, type: "reply", ...reference },
+      };
+      expect(DmMessageCreateRequestSchema.safeParse(body).success).toBe(false);
+    }
+  });
 });
 
 describe("MessageCreateRequestSchema (§7.1 MessageCreate)", () => {

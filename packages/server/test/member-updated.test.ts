@@ -4,8 +4,10 @@
  *    on a role change and on a nickname change made by someone else;
  *  - an ownership transfer emits it for both members, and a non-member
  *    subscriber of the public group's channel gets both (it may read the
- *    member list, §5.7; the subscriber filter itself is unit-tested in
- *    `ws-hub-audience.test.ts`);
+ *    member list, §5.7);
+ *  - the channel-subscriber audience is limited by the member-list rule itself,
+ *    not only by the hub's delivery gate (the hub's filter alone is unit-tested
+ *    in `ws-hub-audience.test.ts`);
  *  - one frame per connection: a connection subscribed to several of the
  *    group's channels, and also the affected member's own, gets it once;
  *  - nothing else emits it: a join, a leave and a kick send no `member.updated`
@@ -16,7 +18,9 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Member } from "@forumall/shared";
+import { eq } from "drizzle-orm";
 
+import { groups } from "../src/db/schema.ts";
 import {
   type Booted,
   type Signer,
@@ -153,6 +157,48 @@ describe("member.updated to the affected member's own connections (§5.7)", () =
       user: owner.actor,
       role: "admin",
     });
+  });
+});
+
+describe("member.updated reaches only subscribers who may read the member list (§5.7)", () => {
+  test("a non-member subscriber of a private group's channel gets none, even past the delivery gate", async () => {
+    const b = boot("mu-audience");
+    const owner = await registerUserWithKey(b, "owner");
+    const bob = await registerUserWithKey(b, "bob");
+    const reader = await registerUserWithKey(b, "reader");
+    const outsider = await registerUserWithKey(b, "outsider");
+    const { groupId, channelId } = await openGroupChannel(b, owner);
+    for (const m of [bob, reader]) {
+      expect((await signedReq(b, m, "POST", `/api/groups/${groupId}/join`)).status).toBe(201);
+    }
+    const readerWs = await connect(b, reader);
+    const outsiderWs = await connect(b, outsider);
+    for (const ws of [readerWs, outsiderWs]) await subscribe(ws, channelId);
+    const setTier = (tier: "public" | "private") =>
+      b.db.drizzle.update(groups).set({ tier }).where(eq(groups.id, groupId)).run();
+    const setNick = (displayNameOverride: string) =>
+      expect200(
+        signedReq(b, owner, "PATCH", `${memberPath(groupId, bob.actor)}/display-name`, {
+          displayNameOverride,
+        }),
+      );
+
+    // Whoever may read a channel may read its group's member list today, so the
+    // delivery gate would hide a missing audience filter. Take the gate off, and
+    // make the group private in the store (so no revocation runs; nor
+    // does a nickname change run one): what is left to keep the event from the
+    // outsider is the member-list rule.
+    b.hub.setDeliveryGate(null);
+    setTier("private");
+    await setNick("Bobby");
+    expect((await memberUpdated(readerWs)).member.displayNameOverride).toBe("Bobby");
+    expect(await outsiderWs.none((f) => f.type === "member.updated")).toBe(true);
+
+    // The outsider was subscribed all along: the same fan-out reaches it once it
+    // may read the member list again.
+    setTier("public");
+    await setNick("Robert");
+    expect((await memberUpdated(outsiderWs)).member.displayNameOverride).toBe("Robert");
   });
 });
 

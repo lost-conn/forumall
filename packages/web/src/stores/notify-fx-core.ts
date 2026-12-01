@@ -22,6 +22,7 @@
  *     arrives as BOTH `message.created` and `notification.created`) keyed on the
  *     shared source message id.
  */
+import { previewText } from "@forumall/shared";
 
 /** The per-scope sound policy. The seam for the future per-channel settings card. */
 export type NotifyPolicy = "all" | "mentions" | "none";
@@ -209,12 +210,6 @@ export interface NotifyContent {
 function handleOf(actor: string): string {
   const at = actor.lastIndexOf("@");
   return at > 0 ? actor.slice(0, at) : actor;
-}
-
-/** Strip whitespace + clamp for a notification body (mirrors the server's previewText). */
-export function previewText(text: string, max = 120): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
 /**

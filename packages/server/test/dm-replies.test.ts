@@ -3,6 +3,8 @@
  * and its parent are often held by different providers, and the parent is
  * (`reference.provider`, `reference.id`) (§7.2). The provider receiving a reply:
  *
+ *  - rejects a `reference.type` other than `"reply"` with `400`, for a new
+ *    message only: a retry of a stored one gets that message;
  *  - with `provider` absent or naming itself, checks that `reference.id` is a
  *    message of the same conversation it holds (either local inbox, a
  *    tombstone included) — `400` otherwise;
@@ -78,6 +80,13 @@ async function sent(
   const res = await sendDm(p, from, to, clientMessageId, reference);
   expect(res.status).toBe(201);
   return (await res.json()) as Message;
+}
+
+/** Replace a stored DM's `reference`, as a row stored before creates checked it. */
+function setReference(p: Provider, id: string, reference: Reference): void {
+  p.db.sqlite
+    .query("UPDATE dm_messages SET reference = ? WHERE id = ?")
+    .run(JSON.stringify(reference), id);
 }
 
 /** Status and `errorCode` of a refused request. */
@@ -230,6 +239,72 @@ describe("DM reply checks at the receiving provider (§7.4)", () => {
   });
 });
 
+/** The sender's home is the receiving provider `b`, or another one. */
+const CREATE_PATHS: [path: string, from: "a" | "b"][] = [
+  ["local send", "b"],
+  ["ingest from another provider", "a"],
+];
+
+/** An acceptable reply from alice (on `from`) to bob (on b), but for its type. */
+async function replyCase(from: "a" | "b") {
+  const fed = boot();
+  const { b } = fed;
+  const alice = await registerOn(fed[from], "alice");
+  const bob = await registerOn(b, "bob");
+  const parent = await sent(b, alice, bob, "parent");
+  const history = async () => {
+    const res = await signedTo(
+      b,
+      bob,
+      "GET",
+      `/api/dms/${deriveDmId(alice.actor, bob.actor)}/messages`,
+    );
+    return MessagesPageSchema.parse(await res.json()).items;
+  };
+  return { b, alice, bob, aliceHome: fed[from].domain, parent, history };
+}
+
+describe.each(CREATE_PATHS)("a DM reference whose type is not reply: %s (§7.4)", (_path, from) => {
+  test("a new send is a 400, nothing stored", async () => {
+    const { b, alice, bob, aliceHome, parent, history } = await replyCase(from);
+    for (const type of ["message", "forward", "Reply"]) {
+      for (const provider of [undefined, aliceHome]) {
+        const reference = { type, id: parent.id, ...(provider ? { provider } : {}) };
+        expect(await refusal(await sendDm(b, alice, bob, "new", reference))).toEqual(badRequest);
+      }
+    }
+    expect((await history()).map((m) => m.id)).toEqual([parent.id]);
+
+    // Only the type was wrong, and a refused send leaves its clientMessageId unused.
+    await sent(b, alice, bob, "new", { type: "reply", id: parent.id });
+  });
+
+  test("a retry of a legacy message gets that message, read with its reference as stored", async () => {
+    const { b, alice, bob, parent, history } = await replyCase(from);
+    const legacy = await sent(b, alice, bob, "legacy");
+    const reference = { type: "message", id: parent.id };
+    setReference(b, legacy.id, reference);
+
+    const retry = await sendDm(b, alice, bob, "legacy", reference);
+    expect(retry.status).toBe(200);
+    expect((await retry.json()) as Message).toMatchObject({ id: legacy.id, reference });
+
+    const items = await history();
+    expect(items.map((m) => m.id).sort()).toEqual([parent.id, legacy.id].sort());
+    expect(items.find((m) => m.id === legacy.id)?.reference).toEqual(reference);
+  });
+
+  test("a malformed reference refuses a new send, not a retry", async () => {
+    const { b, alice, bob, parent } = await replyCase(from);
+    const first = await sent(b, alice, bob, "dup", { type: "reply", id: parent.id });
+    const malformed = { type: "message", id: "msg/1" };
+    const retry = await sendDm(b, alice, bob, "dup", malformed);
+    expect(retry.status).toBe(200);
+    expect((await retry.json()) as Message).toEqual(first);
+    expect(await refusal(await sendDm(b, alice, bob, "new", malformed))).toEqual(badRequest);
+  });
+});
+
 describe("DM reply listing with its provider parameter (§7.4)", () => {
   test("lists the replies held here to (provider, messageId), not every reply with that id", async () => {
     const { a, b } = boot();
@@ -278,8 +353,10 @@ describe("DM reply listing with its provider parameter (§7.4)", () => {
     for (const provider of [b.domain, a.domain]) {
       const link = { id: parent.id, provider };
       const reply = await sent(b, alice, bob, `r-${provider}`, { type: "reply", ...link });
-      // Not a reply, though it refers to the same message.
-      await sent(b, alice, bob, `f-${provider}`, { type: "forward", ...link });
+      // Not a reply, though it refers to the same message (a legacy row: such a
+      // send is refused now).
+      const other = await sent(b, alice, bob, `f-${provider}`);
+      setReference(b, other.id, { type: "forward", ...link });
       expect(
         await replyIds(await listReplies(b, bob, dmId, parent.id, `?provider=${provider}`)),
       ).toEqual([reply.id]);
