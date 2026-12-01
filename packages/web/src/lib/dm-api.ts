@@ -98,6 +98,8 @@ export interface SendDmMessageOptions {
    * fresh id is minted only when the caller has none.
    */
   clientMessageId?: string;
+  /** See {@link RequestOptions.retrySignal}. */
+  retrySignal?: AbortSignal;
 }
 
 /**
@@ -127,7 +129,7 @@ export async function sendDmMessage(
     },
     // `clientMessageId` is the idempotency key (a duplicate returns the existing
     // message, §7.1), so a re-signed retry after a 503 cannot double-send.
-    { idempotent: true },
+    { idempotent: true, ...(opts.retrySignal ? { retrySignal: opts.retrySignal } : {}) },
   );
   return { message: res.data, clientMessageId };
 }
@@ -175,8 +177,13 @@ export async function addDmReaction(
   dmId: string,
   messageId: string,
   key: string,
+  opts: Pick<RequestOptions, "retrySignal"> = {},
 ): Promise<void> {
-  await client.put<unknown>(apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`, {});
+  await client.put<unknown>(
+    apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`,
+    {},
+    opts,
+  );
 }
 
 /** Remove the caller's reaction `key` from a DM message (`DELETE …`; 204). */
@@ -185,8 +192,12 @@ export async function removeDmReaction(
   dmId: string,
   messageId: string,
   key: string,
+  opts: Pick<RequestOptions, "retrySignal"> = {},
 ): Promise<void> {
-  await client.delete<unknown>(apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`);
+  await client.delete<unknown>(
+    apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`,
+    opts,
+  );
 }
 
 /**
@@ -200,7 +211,7 @@ export async function editDmMessage(
   messageId: string,
   content: { mime: string; text: string },
   mentions: string[],
-  opts: Pick<RequestOptions, "timeoutMs"> = {},
+  opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<Message> {
   // An edit replaces the fields it carries wholesale → safe to resend after a 503.
   const res = await client.patch<Message>(
@@ -216,7 +227,7 @@ export async function deleteDmMessage(
   client: OfscpClient,
   dmId: string,
   messageId: string,
-  opts: Pick<RequestOptions, "timeoutMs"> = {},
+  opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<void> {
   await client.delete<unknown>(apiPath`/api/dms/${dmId}/messages/${messageId}`, opts);
 }

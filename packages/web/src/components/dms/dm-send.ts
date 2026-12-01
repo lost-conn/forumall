@@ -23,6 +23,7 @@ import {
   upsertConversation,
   upsertDmMessage,
 } from "../../stores/dms.ts";
+import { type SignInHold, holdSignIn } from "../../stores/sign-in-hold.ts";
 import { DmUnconfirmedError } from "./dm-errors.ts";
 export interface SendDmArgs {
   /** The home signing client (the sender's own provider) — used as the default. */
@@ -50,6 +51,11 @@ export interface SendDmArgs {
    */
   clientMessageId?: string;
   sentStore: DmSentStore;
+  /**
+   * The sign-in that asked for the send, held when the user did (before any key
+   * read or upload). Omitted when the call itself is that moment.
+   */
+  signIn?: SignInHold;
 }
 
 /**
@@ -74,9 +80,16 @@ export interface SendDmArgs {
  * The send is delivered to the RECIPIENT's home provider (`deliveryClient`, which
  * for a cross-provider DM targets the recipient's domain). The sender still keeps
  * the canonical sent copy locally — the server keeps no sender copy (§8.3).
+ *
+ * The send is `args.signIn`'s: once that has ended nothing is sent (a
+ * `SignedOutError`, before any write), and an answer that comes after it only
+ * reaches the sender's own sent store, and the in-memory stores if the same
+ * account is signed in again, not those of another one.
  */
 export async function sendDm(args: SendDmArgs): Promise<string> {
   const { client, deliveryClient, dmId, me, counterparty, text, mime, sentStore } = args;
+  const signIn = args.signIn ?? holdSignIn();
+  signIn.assertActive();
   const attachments = args.attachments ?? [];
   const reference = args.reference;
   const sendClient = deliveryClient ?? client;
@@ -107,21 +120,24 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
       ...(reference ? { reference } : {}),
       ...(mentions.length > 0 ? { mentions } : {}),
       clientMessageId,
+      ...(signIn.signal ? { retrySignal: signIn.signal } : {}),
     });
     // Reconcile the optimistic echo with the canonical message: same id on both
     // sides, so the echo collapses in place instead of duplicating the row.
-    upsertDmMessage(dmId, {
-      id: message.id,
-      author: message.author,
-      content: message.content,
-      ...(message.attachments && message.attachments.length > 0
-        ? { attachments: message.attachments }
-        : {}),
-      ...(message.reference ? { reference: message.reference } : {}),
-      createdAt: message.createdAt,
-      clientMessageId,
-      mine: true,
-    });
+    if (signIn.ownsStores()) {
+      upsertDmMessage(dmId, {
+        id: message.id,
+        author: message.author,
+        content: message.content,
+        ...(message.attachments && message.attachments.length > 0
+          ? { attachments: message.attachments }
+          : {}),
+        ...(message.reference ? { reference: message.reference } : {}),
+        createdAt: message.createdAt,
+        clientMessageId,
+        mine: true,
+      });
+    }
     // Persist the canonical sent message locally (the server keeps no copy).
     sentStore.append(dmId, {
       id: message.id,
@@ -137,16 +153,19 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
     // Record the conversation pointer on our HOME provider (§7.4) so the
     // conversation lists on our other devices too. For a same-provider DM the
     // provider already did this on delivery; repeating it is idempotent.
-    if (sendClient !== client) {
+    // Nothing more is requested, or shown, for a sign-in that has ended.
+    if (sendClient !== client && signIn.signal?.aborted !== true) {
       void putDmConversation(client, dmId, counterparty, message).catch(() => undefined);
     }
     // Refresh the sidebar preview from this just-sent message.
-    upsertConversation({
-      dmId,
-      counterparty,
-      lastMessageText: message.content.text ?? "",
-      updatedAt: message.createdAt,
-    });
+    if (signIn.ownsStores()) {
+      upsertConversation({
+        dmId,
+        counterparty,
+        lastMessageText: message.content.text ?? "",
+        updatedAt: message.createdAt,
+      });
+    }
     return clientMessageId;
   } catch (err) {
     // Unknown outcome (aborted fetch, network drop, 5xx): the message may well be
@@ -174,6 +193,8 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
  * would deliver the message a second time.
  */
 export async function retrySendDm(args: SendDmArgs & { clientMessageId: string }): Promise<string> {
+  // Before the drop: a retry that will not be sent leaves the echo it is of.
+  (args.signIn ?? holdSignIn()).assertActive();
   dropDmOptimistic(args.dmId, args.clientMessageId);
   return sendDm(args);
 }
