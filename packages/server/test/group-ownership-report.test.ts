@@ -208,7 +208,7 @@ describe("README: settling a group's owner by hand", () => {
   const filled = (statement: string, user: string) =>
     statement.replaceAll("GROUP_ID", "g").replaceAll("USER@DOMAIN", user);
 
-  /** Alice's group `g`, with these members, and one that must stay as it is. */
+  /** Alice's group `g`, with these members, and two that must stay as they are. */
   function setup(name: string, ...members: Row[]): Db {
     const db = freshDb(`readme-${name}`);
     const addUser = db.sqlite.prepare(
@@ -218,6 +218,7 @@ describe("README: settling a group's owner by hand", () => {
     for (const handle of ["guest_a", "guest_b"]) addUser.run(handle, 1);
     addGroup(db, "g", ALICE, ...members);
     addGroup(db, "untouched", ALICE, [BOB, "admin"], [CAROL, "member"], [GUEST, "guest"]);
+    addGroup(db, "untouched-too", ALICE, [BOB, "owner"]);
     return db;
   }
 
@@ -243,10 +244,11 @@ describe("README: settling a group's owner by hand", () => {
   for (const role of ["owner", "member"]) {
     test(`naming a member with role \`${role}\` sets the field and the role, nothing else`, () => {
       const db = setup(`settle-${role}`, [BOB, role, CREATED], [CAROL, "admin"]);
-      const untouched = group(db, "untouched");
+      const others = () => ["untouched", "untouched-too"].map((id) => group(db, id));
+      const untouched = others();
       db.sqlite.exec(filled(settle, BOB));
       expect(group(db, "g")).toEqual({ owner: BOB, roles: { [BOB]: "owner", [CAROL]: "admin" } });
-      expect(group(db, "untouched")).toEqual(untouched);
+      expect(others()).toEqual(untouched);
       expect(groupOwnershipReport(db).join("\n")).not.toContain("g: ");
     });
   }
