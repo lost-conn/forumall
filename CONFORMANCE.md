@@ -369,7 +369,7 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 8. **missing**: Refresh an expired or failing attachment `url` by re-reading its message (§5.8)
     - Note: Not implemented: no `expiresAt` handling and no refetch of the message on an attachment load error.
 9. **partial**: Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)
-    - Tests: `packages/web/test/push-controller.test.ts`, `e2e/tests/push.spec.ts`
+    - Tests: `packages/web/test/push-controller.test.ts`, `packages/web/test/push-controller-tabs.test.ts`, `packages/web/test/push-controller-late.test.ts`, `e2e/tests/push.spec.ts`
     - Note: Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The client never rotates its device key, so the order when rotating has nothing to apply to yet (unit U33).
 
 ## Beyond §12: WebSocket limits

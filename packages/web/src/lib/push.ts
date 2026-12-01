@@ -32,6 +32,8 @@ export type PushStatus =
   | { readonly kind: "permission" }
   /** The provider does not offer Web Push (`404`). */
   | { readonly kind: "not_offered" }
+  /** The browser is no longer signed in to the account of this tab. */
+  | { readonly kind: "elsewhere" }
   /** It did not work; `retryInMs` only if it may later, at the earliest then. */
   | { readonly kind: "failed"; readonly message: string; readonly retryInMs?: number };
 
@@ -150,7 +152,8 @@ function failure(err: unknown): PushStatus {
  * recovers a registration the provider has dropped (§10.3).
  *
  * `isCurrent` is asked before every step that changes something: `null` is the
- * answer if this is no longer to be done.
+ * answer if this is no longer to be done. The browser may then hold a subscription
+ * made just before, which no provider knows.
  */
 export async function registerPush(
   client: OfscpClient,
@@ -167,9 +170,11 @@ export async function registerPush(
 
     const { pushManager } = await serviceWorkerReady();
     let subscription = await pushManager.getSubscription();
-    const renew = async (): Promise<PushSubscription> => {
+    const renew = async (): Promise<PushSubscription | null> => {
+      if (!isCurrent()) return null;
       await unsubscribeBrowser(subscription);
-      return within(
+      if (!isCurrent()) return null;
+      const made = await within(
         REQUEST_TIMEOUT_MS,
         pushManager.subscribe({
           userVisibleOnly: true,
@@ -177,6 +182,7 @@ export async function registerPush(
         }),
         "The browser's push service did not answer",
       );
+      return isCurrent() ? made : null;
     };
     const post = (sub: PushSubscription) =>
       client.post("/api/push/subscribe", serializeSubscription(sub), {
@@ -187,7 +193,7 @@ export async function registerPush(
 
     if (!isCurrent()) return null;
     if (subscription === null || !isForKey(subscription, publicKey)) subscription = await renew();
-    if (!isCurrent()) return null;
+    if (subscription === null) return null;
     try {
       await post(subscription);
     } catch (err) {
@@ -196,9 +202,8 @@ export async function registerPush(
       if (err.status !== 409) throw err;
       // The endpoint is another account's, under an `auth` this browser no longer
       // has: leave it to them and get an endpoint of our own.
-      if (!isCurrent()) return null;
       subscription = await renew();
-      if (!isCurrent()) return null;
+      if (subscription === null) return null;
       await post(subscription);
     }
     return isCurrent() ? { kind: "on" } : null;
@@ -213,25 +218,34 @@ async function unsubscribeBrowser(sub: PushSubscription | null): Promise<void> {
 }
 
 /**
- * Remove this browser's push subscription, whoever it was made for: at the
- * provider if it is `client`'s account's (a client can remove only its own), and
- * in the browser, after which its push service accepts nothing more for it and
- * any provider still holding it drops it. Rejects only if the browser refuses.
+ * Remove this browser's push subscription, whoever it was made for: in the
+ * browser, after which its push service accepts nothing more for it and any
+ * provider still holding it drops it, and at the provider if it is `client`'s
+ * account's (a client can remove only its own). Rejects only if the browser
+ * refuses.
+ *
+ * `isCurrent` is asked once the subscription is known, and the browser told in the
+ * same step, so a subscription made for someone else meanwhile is not removed.
  */
-export async function removePush(client: OfscpClient | null): Promise<void> {
+export async function removePush(
+  client: OfscpClient | null,
+  isCurrent: () => boolean,
+): Promise<void> {
   if (!isPushSupported()) return;
   // Not `ready`, which never resolves without one.
   const registration = await navigator.serviceWorker.getRegistration();
   const sub = (await registration?.pushManager.getSubscription()) ?? null;
-  if (sub === null) return;
-  if (client !== null) {
+  if (sub === null || !isCurrent()) return;
+  try {
+    // First, because it needs no answer from the provider, which may hang.
+    await unsubscribeBrowser(sub);
+  } finally {
     await client
-      .post(
+      ?.post(
         "/api/push/unsubscribe",
         { endpoint: sub.endpoint },
         { idempotent: true, timeoutMs: REQUEST_TIMEOUT_MS },
       )
       .catch(() => undefined);
   }
-  await unsubscribeBrowser(sub);
 }

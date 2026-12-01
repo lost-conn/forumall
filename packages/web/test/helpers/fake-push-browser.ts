@@ -1,7 +1,9 @@
 /**
  * The browser side of Web Push, for tests outside one: `localStorage`,
  * `Notification` permission, a service worker registration and its push manager,
- * which holds one subscription, as a browser does for an origin.
+ * which holds one subscription, as a browser does for an origin. Plus what its
+ * tabs share: Web Locks and, if asked for, the `storage` events of what is written
+ * (sent to the writing tab as well, which a browser does not and must not matter).
  */
 
 /** A push subscription this browser made. */
@@ -29,7 +31,9 @@ export class FakeSubscription {
 
   async unsubscribe(): Promise<boolean> {
     if (this.browser.refusesUnsubscribe) throw new Error("unsubscribe refused");
-    if (this.browser.subscription === this) this.browser.subscription = null;
+    await this.browser.unsubscribing();
+    // As browsers do: whichever subscription the registration has by now.
+    this.browser.subscription = null;
     return true;
   }
 }
@@ -43,20 +47,72 @@ export class FakePushBrowser {
   /** How often the user was asked. */
   prompts = 0;
   refusesUnsubscribe = false;
+  /** Awaited before a subscription is found, ends, and after one was made. */
+  finding: () => Promise<void> = async () => {};
+  unsubscribing: () => Promise<void> = async () => {};
+  subscribed: () => Promise<void> = async () => {};
+  /** The browser blocks `localStorage`. */
+  blocksStorage = false;
+  sendsStorageEvents = false;
+  /** Whether it has Web Locks, or refuses them when asked. */
+  locks: "yes" | "no" | "refused" = "yes";
+  /** The end of what holds the lock or waits for it. */
+  private lockTail: Promise<unknown> = Promise.resolve();
   readonly storage = new Map<string, string>();
-  private subscribed = 0;
+  private made = 0;
   private readonly restore: (() => void)[] = [];
 
   constructor(readonly name: string) {}
 
   readonly pushManager = {
-    getSubscription: async () => this.subscription,
-    subscribe: async (options: { applicationServerKey: Uint8Array<ArrayBuffer> }) => {
-      this.subscribed += 1;
-      this.subscription = new FakeSubscription(this, options.applicationServerKey, this.subscribed);
+    getSubscription: async () => {
+      await this.finding();
       return this.subscription;
     },
+    subscribe: async (options: { applicationServerKey: Uint8Array<ArrayBuffer> }) => {
+      this.made += 1;
+      const made = new FakeSubscription(this, options.applicationServerKey, this.made);
+      this.subscription = made;
+      await this.subscribed();
+      return made;
+    },
   };
+
+  private readonly lockManager = {
+    request: <T>(_name: string, operation: () => Promise<T>): Promise<T> => {
+      if (this.locks === "refused") {
+        return Promise.reject(new DOMException("denied", "SecurityError"));
+      }
+      const result = this.lockTail.then(operation);
+      this.lockTail = result.catch(() => undefined);
+      return result;
+    },
+  };
+
+  /** Until nothing holds the lock or waits for it. */
+  async idle(): Promise<void> {
+    for (let tail: unknown; tail !== this.lockTail; ) {
+      tail = this.lockTail;
+      await tail;
+    }
+  }
+
+  private store(key: string, value: string | null): void {
+    this.refuseIfBlocked();
+    const before = this.storage.get(key) ?? null;
+    if (value === null) this.storage.delete(key);
+    else this.storage.set(key, value);
+    if (this.sendsStorageEvents && before !== value) queueMicrotask(() => this.announce(key));
+  }
+
+  /** The `storage` event of a change of `key`. */
+  announce(key: string | null): void {
+    dispatchEvent(Object.assign(new Event("storage"), { key }));
+  }
+
+  private refuseIfBlocked(): void {
+    if (this.blocksStorage) throw new DOMException("blocked", "SecurityError");
+  }
 
   /** Make this the browser the code under test runs in, until {@link uninstall}. */
   install(): void {
@@ -75,15 +131,21 @@ export class FakePushBrowser {
       },
     });
     this.define("navigator", {
+      get locks() {
+        return browser.locks === "no" ? undefined : browser.lockManager;
+      },
       serviceWorker: {
         ready: Promise.resolve(registration),
         getRegistration: async () => registration,
       },
     });
     this.define("localStorage", {
-      getItem: (key: string) => this.storage.get(key) ?? null,
-      setItem: (key: string, value: string) => void this.storage.set(key, value),
-      removeItem: (key: string) => void this.storage.delete(key),
+      getItem: (key: string) => {
+        this.refuseIfBlocked();
+        return this.storage.get(key) ?? null;
+      },
+      setItem: (key: string, value: string) => this.store(key, value),
+      removeItem: (key: string) => this.store(key, null),
     });
   }
 

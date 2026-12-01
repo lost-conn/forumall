@@ -35,7 +35,7 @@ import { OfscpClient } from "./ofscp-client.ts";
 import { baseUrlForHost } from "./provider.ts";
 import { registrationRefusalOf } from "./registration.ts";
 
-const SESSION_KEY = "forumall.session";
+export const SESSION_KEY = "forumall.session";
 
 /** A restorable session descriptor (everything but the private seed). */
 export interface StoredSession {

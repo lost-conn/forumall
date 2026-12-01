@@ -56,6 +56,9 @@ export type PushFetch = (
   prepare: () => Promise<EncryptedPush | null>,
 ) => Promise<{ status: number }>;
 
+/** How often one attempt's push is encrypted before it is given up on. */
+const MAX_ENCRYPTIONS = 5;
+
 /** A push given up on because it became disallowed while it was being prepared. */
 class PushWithdrawnError extends Error {}
 
@@ -145,6 +148,8 @@ function checkAttempt(
  * The push `check` allows now, encrypted, or `null` if it allows none. Encrypting
  * is asynchronous: a push out of date by its end (the message was edited, the
  * browser's keys were renewed) is made anew, and one no longer allowed is dropped.
+ * So is one out of date {@link MAX_ENCRYPTIONS} times in a row: what is out of
+ * date is never sent, and somebody's edits cannot keep the provider encrypting.
  */
 async function preparePush(
   check: () => AllowedPush | null,
@@ -159,13 +164,14 @@ async function preparePush(
     return { to: { endpoint, p256dh, auth }, payload: JSON.stringify(allowed.build(memo)) };
   };
   let push = current();
-  while (push !== null) {
+  for (let n = 0; push !== null && n < MAX_ENCRYPTIONS; n += 1) {
     const payload = new TextEncoder().encode(push.payload);
     const { headers, body } = await buildPushRequest(push.to, payload, vapid, subject);
     const now = current();
     if (Bun.deepEquals(now, push)) return { headers, body };
     push = now;
   }
+  if (push !== null) throw new Error(`changed during each of ${MAX_ENCRYPTIONS} encryptions`);
   return null;
 }
 

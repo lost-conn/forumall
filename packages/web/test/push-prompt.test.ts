@@ -24,6 +24,7 @@ describe("pushPromptKind", () => {
     { kind: "unsupported" },
     { kind: "blocked" },
     { kind: "not_offered" },
+    { kind: "elsewhere" },
     { kind: "failed", message: "x" },
   ];
   for (const status of [null, ...others]) {
@@ -63,6 +64,12 @@ describe("what is said", () => {
   test("a provider without Web Push is named as the reason", () => {
     const status = { kind: "not_offered" } as const;
     expect(pushFailureText(status)).toContain("provider does not offer push");
+    expect(pushDetailText(status, true, false)).toBe(pushFailureText(status));
+  });
+
+  test("a tab of an account the browser has left says so", () => {
+    const status = { kind: "elsewhere" } as const;
+    expect(pushFailureText(status)).toContain("no longer signed in to this account");
     expect(pushDetailText(status, true, false)).toBe(pushFailureText(status));
   });
 

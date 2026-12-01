@@ -120,6 +120,12 @@ function sourceOf(f: Fixture, entry: Entry): PushSource {
     : { kind: "channel", type: entry, channelId: f.channelId, messageId: f.messageId };
 }
 
+/** What the push service got, unchecked: the sender swallows whatever `fetch` throws. */
+interface Sent {
+  encoding: string | null;
+  body: Uint8Array<ArrayBuffer>;
+}
+
 /** Attempt the push, running `duringDns` while its host is resolved. */
 async function attempt(
   f: Fixture,
@@ -127,7 +133,7 @@ async function attempt(
   duringDns: () => unknown = () => {},
   memo: PreviewMemo = {},
 ) {
-  const bodies: Uint8Array<ArrayBuffer>[] = [];
+  const sent: Sent[] = [];
   let lookups = 0;
   const transport = guardedPushFetch({
     async resolve() {
@@ -136,8 +142,12 @@ async function attempt(
       return ["93.184.216.34"];
     },
     async fetch(request) {
-      expect(request.headers.get("content-encoding")).toBe("aes128gcm");
-      bodies.push(new Uint8Array(await request.arrayBuffer()));
+      const record: Sent = {
+        encoding: request.headers.get("content-encoding"),
+        body: new Uint8Array(),
+      };
+      sent.push(record);
+      record.body = new Uint8Array(await request.arrayBuffer());
       return new Response(null, { status: 201 });
     },
   });
@@ -148,7 +158,8 @@ async function attempt(
     memo,
     transport,
   );
-  return { accepted, bodies, lookups };
+  for (const { encoding } of sent) expect(encoding).toBe("aes128gcm");
+  return { accepted, bodies: sent.map(({ body }) => body), lookups };
 }
 
 const run = (f: Fixture, sql: string, ...args: (string | number)[]) =>
@@ -435,6 +446,44 @@ describe("the payload is built at the attempt (§10.3)", () => {
         () => attempt(f, entry),
       );
       expect(result).toMatchObject({ accepted: 0, bodies: [] });
+    });
+  }
+
+  for (const [edits, sent] of [
+    [4, 1],
+    [5, 0],
+  ] as const) {
+    test(`edited during each of ${edits} encryptions: ${sent} sent, 5 encryptions`, async () => {
+      const f = await pushable();
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      let encryptions = 0;
+      try {
+        const { accepted, bodies, lookups } = await whileEncrypting(
+          (done) => {
+            encryptions += 1;
+            if (done < edits) storeText(f, "dm", `edit ${done + 1}`);
+            // Without a bound it would not end.
+            if (done > 20) throw new Error("unbounded");
+          },
+          () => attempt(f, "dm"),
+        );
+        expect({ accepted, lookups, encryptions }).toEqual({
+          accepted: sent,
+          lookups: 1,
+          encryptions: 5,
+        });
+        expect(bodies).toHaveLength(sent);
+        for (const body of bodies) {
+          expect(await f.receiver.decrypt(body)).toMatchObject({ body: "edit 4" });
+        }
+        // Given up on, and not silently.
+        const said = errors.mock.calls.map(([line]) => String(line));
+        expect(said.filter((line) => line.includes("changed during each of 5"))).toHaveLength(
+          1 - sent,
+        );
+      } finally {
+        errors.mockRestore();
+      }
     });
   }
 

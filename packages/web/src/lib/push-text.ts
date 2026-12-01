@@ -30,6 +30,8 @@ export function pushFailureText(status: PushStatus | null): string {
       return "Notifications are blocked in your browser settings.";
     case "unsupported":
       return "This browser does not support push notifications.";
+    case "elsewhere":
+      return "This browser is no longer signed in to this account. Reload the page.";
     case "failed":
       return `Push could not be turned on. ${status.message}`;
     default:
@@ -51,6 +53,7 @@ export function pushDetailText(
     case "blocked":
       return "Blocked — allow notifications in your browser settings to enable.";
     case "not_offered":
+    case "elsewhere":
       return pushFailureText(status);
     case "permission":
       return "Off — your browser needs your permission again. Turn it on to allow it.";

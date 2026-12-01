@@ -52,7 +52,8 @@ export const NotificationSettings: Component = () => {
   const pushWanted = (): boolean =>
     pushStatus() !== null && session.actor !== null && pushPref(session.actor) === "on";
   const pushDisabled = (): boolean =>
-    busy() || [undefined, "unsupported", "blocked", "not_offered"].includes(pushStatus()?.kind);
+    busy() ||
+    [undefined, "unsupported", "blocked", "not_offered", "elsewhere"].includes(pushStatus()?.kind);
   const pushDetail = (): string =>
     pushDetailText(
       pushStatus(),

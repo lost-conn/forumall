@@ -12,15 +12,34 @@
  *    ever turns push on for an account, and nothing asks for permission unbidden.
  *  - {@link stopPush} (logout) unsubscribes the browser and keeps the choice.
  *
- * Operations run one at a time, in order. Other tabs are told apart by the stored
- * session: a tab whose account is no longer the browser's touches nothing.
+ * All tabs share the browser's one subscription:
+ *
+ *  - Operations run one at a time, in order, over all tabs (a Web Lock). Logout
+ *    alone does not wait, as what it waits for may hang; what comes after it does.
+ *  - The stored session says whose the browser is. A tab whose account is no
+ *    longer that one touches nothing, also in the middle of an operation.
+ *  - A change made by one tab is seen by the others (`storage` events).
+ *
+ * Without Web Locks the tabs still end in step: the choice is stored before the
+ * browser is subscribed for it and checked in the step that unsubscribes it, and
+ * a tab that finds it changed after its operation does what it now says.
  */
 import { createSignal } from "solid-js";
 
-import { type StoredSession, loadSession } from "../lib/auth.ts";
+import { SESSION_KEY, type StoredSession, loadSession } from "../lib/auth.ts";
 import type { OfscpClient } from "../lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../lib/ofscp-ws.ts";
-import { pushPref, setPushPref } from "../lib/push-prefs.ts";
+import {
+  announcePushChange,
+  clearPushPref,
+  concernsPush,
+  isLeaving,
+  markLeaving,
+  pushPref,
+  setPushPref,
+  storageWorks,
+  unmarkLeaving,
+} from "../lib/push-prefs.ts";
 import {
   type PushStatus,
   isPushOffered,
@@ -33,6 +52,10 @@ import {
 /** The wait before retrying after a failure: doubled each time, up to the maximum. */
 const FIRST_RETRY_MS = 60_000;
 const MAX_RETRY_MS = 30 * 60_000;
+/** How often to follow a choice that changes while it is being carried out. */
+const MAX_PASSES = 5;
+/** The Web Lock under which the tabs of this origin change the subscription. */
+const LOCK = "forumall.push";
 
 interface Account {
   readonly client: OfscpClient;
@@ -45,12 +68,25 @@ const [pushStatus, setPushStatus] = createSignal<PushStatus | null>(null);
 export { pushStatus };
 
 let account: Account | null = null;
+/** This tab's operations, where there are no Web Locks. */
 let queue: Promise<unknown> = Promise.resolve();
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryMs = FIRST_RETRY_MS;
 
 /** Run `operation` after those asked for before it, whatever came of them. */
-function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+async function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  // A browser may have the locks and refuse them, as where storage is blocked.
+  let started = false;
+  if (typeof navigator !== "undefined" && navigator.locks !== undefined) {
+    try {
+      return await navigator.locks.request(LOCK, () => {
+        started = true;
+        return operation();
+      });
+    } catch (err) {
+      if (started) throw err;
+    }
+  }
   const result = queue.then(operation);
   queue = result.catch(() => undefined);
   return result;
@@ -58,7 +94,32 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
 
 /** Whether `of` is still the account of this tab, and of the browser. */
 function isActive(of: Account): boolean {
-  return account === of && loadSession()?.keyId === of.session.keyId;
+  return account === of && !isLeaving(of.session.keyId) && isStored(of, loadSession());
+}
+
+function isStored(of: Account, stored: StoredSession | null): boolean {
+  return stored?.keyId === of.session.keyId && stored.actor === of.session.actor;
+}
+
+/** Whether nobody has come after `of`, so a subscription found is at most its own. */
+function isLast(of: Account): boolean {
+  const stored = loadSession();
+  return stored === null || isStored(of, stored);
+}
+
+function isWanted(of: Account): boolean {
+  return pushPref(of.session.actor) === "on";
+}
+
+/** Why an account that is not {@link isActive} gets no push. */
+function inactive(): PushStatus {
+  return { kind: storageWorks() ? "elsewhere" : "unsupported" };
+}
+
+/** Another tab changed something: look again if that may concern this account. */
+function onStorage({ key }: StorageEvent): void {
+  if (account === null) return;
+  if (key === SESSION_KEY || concernsPush(key, account.session.actor)) void syncPush();
 }
 
 function cancelRetry(): void {
@@ -68,6 +129,10 @@ function cancelRetry(): void {
 
 /** Make `next` the account, of which nothing is known yet. */
 function adopt(next: Account | null): void {
+  if (typeof window !== "undefined") {
+    if (next !== null) window.addEventListener("storage", onStorage);
+    else window.removeEventListener("storage", onStorage);
+  }
   account = next;
   setPushStatus(null);
   cancelRetry();
@@ -91,7 +156,7 @@ function settle(of: Account, status: PushStatus | null): void {
 async function turnOff(of: Account): Promise<PushStatus | null> {
   if (!isPushSupported()) return { kind: "unsupported" };
   try {
-    await removePush(of.client);
+    await removePush(of.client, () => isActive(of) && !isWanted(of));
   } catch {
     const message = "Push could not be turned off in this browser.";
     return { kind: "failed", message, retryInMs: 0 };
@@ -102,15 +167,27 @@ async function turnOff(of: Account): Promise<PushStatus | null> {
   return { kind: offered ? "off" : "not_offered" };
 }
 
-async function reconcile(of: Account): Promise<PushStatus | null> {
-  const wanted = () => pushPref(of.session.actor) === "on";
-  if (!isActive(of)) return null;
-  if (wanted()) {
-    const status = await registerPush(of.client, () => isActive(of) && wanted());
-    // Turned off meanwhile in another tab, whose removal may have come first.
-    if (status !== null || !isActive(of) || wanted()) return status;
+/** {@link registerPush}, leaving nothing behind if `of` left in the middle of it. */
+async function register(of: Account): Promise<PushStatus | null> {
+  const status = await registerPush(of.client, () => isActive(of) && isWanted(of));
+  // Logout found no subscription if the browser was only just making it.
+  if (status === null && !isActive(of)) {
+    await removePush(null, () => isLast(of)).catch(() => undefined);
   }
-  return turnOff(of);
+  return status;
+}
+
+async function reconcile(of: Account): Promise<PushStatus> {
+  for (let pass = 0; pass < MAX_PASSES; pass += 1) {
+    if (!isActive(of)) return inactive();
+    const wanted = isWanted(of);
+    const status = await (wanted ? register(of) : turnOff(of));
+    // Changed meanwhile in another tab, which may have acted on it before this one did.
+    if (status !== null && isActive(of) && isWanted(of) === wanted) return status;
+  }
+  if (!isActive(of)) return inactive();
+  const message = "The setting keeps changing in another tab.";
+  return { kind: "failed", message, retryInMs: 0 };
 }
 
 /** Bring the browser and the provider in step with the account's choice. */
@@ -127,56 +204,92 @@ export function startPush(
   ws: Pick<OfscpWsClient, "onState">,
 ): void {
   const of = { client, session };
+  unmarkLeaving(session.keyId);
   adopt(of);
-  void syncPush();
+  const started = syncPush();
   let connected = false;
   ws.onState((state) => {
     if (state !== "connected" || account !== of) return;
-    // A provider that went away may have come back upgraded. (The first
-    // connection is the start, just synced.)
+    // A provider that went away may have come back upgraded.
     if (connected) void syncPush();
+    // The first connection is the start, just synced, unless that was offline.
+    else void started.then(() => retryNow(of));
     connected = true;
   });
+}
+
+/** Sync now if `of` is waiting to try again, and the provider did not say how long. */
+function retryNow(of: Account): void {
+  const status = pushStatus();
+  if (account === of && status?.kind === "failed" && status.retryInMs === 0) void syncPush();
 }
 
 /**
  * Logout: let go of the browser's subscription, so that nothing meant for this
  * account arrives here even if its device key could not be revoked. Its choice
  * stays for when it logs in again. Call before the session is dropped.
+ *
+ * At once, whatever is under way (which stops at its next step): the network may
+ * hang, or the page be closed. At the provider, revoking the device key deletes
+ * the registration. A browser that refuses is asked again when the next account
+ * starts.
  */
 export function stopPush(): Promise<void> {
-  const ours = account !== null && isActive(account);
+  const of = account;
+  const ours = of !== null && isActive(of);
   adopt(null);
-  if (!ours) return Promise.resolve();
-  // At the provider, revoking the device key deletes the registration. A browser
-  // that refuses is asked again when the next account starts.
-  return enqueue(() => removePush(null).catch(() => undefined));
+  if (of === null || !ours) return Promise.resolve();
+  markLeaving(of.session.keyId);
+  const released = removePush(null, () => isLast(of)).catch(() => undefined);
+  // Operations asked for from now on wait for it.
+  void enqueue(() => released);
+  return released;
 }
 
 /**
  * The user turns push on: ask for permission (so call it from their click), then
- * register. The choice is kept only once it worked.
+ * register. The choice is kept only if it worked.
  */
 export async function enablePush(): Promise<PushStatus | null> {
   const of = account;
   if (of === null) return null;
-  if (isPushSupported()) await Notification.requestPermission();
-  return enqueue(async () => {
-    if (!isActive(of)) return null;
-    let status = await registerPush(of.client, () => isActive(of));
-    const { actor } = of.session;
-    if (status?.kind === "on") {
-      setPushPref(actor, "on");
-    } else if (status?.kind === "failed" && pushPref(actor) !== "on") {
-      // Nothing to retry: it was never on. The provider may have registered it.
-      await removePush(of.client).catch(() => undefined);
-      status = { kind: "failed", message: status.message };
-    } else if (status?.kind === "permission" && pushPref(actor) !== "on") {
-      status = { kind: "off" };
-    }
+  if (isActive(of) && isPushSupported()) await Notification.requestPermission();
+  if (!isActive(of)) {
+    const status = inactive();
     settle(of, status);
     return status;
-  });
+  }
+  const before = pushPref(of.session.actor);
+  // Before registering, so that no other tab takes the registration away again.
+  setPushPref(of.session.actor, "on");
+  const status = await enqueue(() => enable(of, before));
+  announcePushChange();
+  return status;
+}
+
+/** Register `of`, whose choice was `before` until now, or go back to that. */
+async function enable(of: Account, before: "on" | "off" | null): Promise<PushStatus> {
+  const { actor } = of.session;
+  const registered = isActive(of) ? await register(of) : inactive();
+  let status = registered ?? inactive();
+  if (registered === null && isActive(of)) {
+    // Turned off in another tab meanwhile.
+    status = await reconcile(of);
+  } else if (status.kind !== "on" && before !== "on") {
+    if (isWanted(of)) {
+      if (before === null) clearPushPref(actor);
+      else setPushPref(actor, before);
+    }
+    if (status.kind === "failed") {
+      // Nothing to retry: it was never on. The provider may have registered it.
+      await removePush(of.client, () => isActive(of) && !isWanted(of)).catch(() => undefined);
+      status = { kind: "failed", message: status.message };
+    } else if (status.kind === "permission") {
+      status = { kind: "off" };
+    }
+  }
+  settle(of, status);
+  return status;
 }
 
 /** The user turns push off in this browser. */
@@ -185,4 +298,5 @@ export async function disablePush(): Promise<void> {
   if (of === null) return;
   setPushPref(of.session.actor, "off");
   await syncPush();
+  announcePushChange();
 }
