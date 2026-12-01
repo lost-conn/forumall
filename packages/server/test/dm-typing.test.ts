@@ -10,14 +10,18 @@
  *    with no active start is a no-op that sends nothing;
  *  - a non-participant's start or stop is `not_found`, correlated;
  *  - auto-expiry and a typing connection closing deliver a `stop`, but only
- *    once no other connection of the actor's still types there.
+ *    once no other connection of the actor's still types there;
+ *  - every `stop` goes to the counterparty its `start` went to, even when the
+ *    actor can no longer be matched to the conversation by then.
  *
  * Both actors are local, so participation is decided by derivation and no
  * message needs to exist (§7.4 "Non-participants answer as unknown").
  */
 import { describe, expect, test } from "bun:test";
 import { type WsEnvelope, deriveDmId, rfc3339Timestamp } from "@forumall/shared";
+import { eq } from "drizzle-orm";
 
+import { users } from "../src/db/schema.ts";
 import {
   type Booted,
   type Signer,
@@ -49,9 +53,17 @@ interface Fixture {
   bobConn: WsClient;
 }
 
+/**
+ * Delete `user`'s account row (as a guest merge does) without closing their
+ * connections, so the DM lookups no longer find them.
+ */
+function removeLocalUser(b: Booted, user: Signer): void {
+  b.db.drizzle.delete(users).where(eq(users.handle, user.handle)).run();
+}
+
 /** alice and bob converse (no messages yet); carol is a third local user. */
-async function fixture(name: string): Promise<Fixture> {
-  const b = boot(name, undefined, { TYPING_TIMEOUT_MS: String(TYPING_TIMEOUT_MS) });
+async function fixture(name: string, timeoutMs = TYPING_TIMEOUT_MS): Promise<Fixture> {
+  const b = boot(name, undefined, { TYPING_TIMEOUT_MS: String(timeoutMs) });
   const alice = await registerUserWithKey(b, "alice");
   const bob = await registerUserWithKey(b, "bob");
   const carol = await registerUserWithKey(b, "carol");
@@ -152,6 +164,44 @@ describe("DM typing targets the dmId in channelId (§7.4)", () => {
       user: f.alice.actor,
       state: "stop",
     });
+  });
+
+  test("closing the typing connection delivers the stop to the counterparty the start went to, even once it can no longer be looked up", async () => {
+    const f = await fixture("dm-typing-close-vanished");
+
+    typing(f.aliceConn, "start", "typing.start", f.dmId);
+    await f.bobConn.next(isDmTyping);
+    // bob's account goes away while his connection is still open: alice can no
+    // longer be matched to the conversation (no message, so no conversation
+    // row; the dmId derives from no local user).
+    removeLocalUser(f.b, f.bob);
+    f.aliceConn.close();
+    expect((await f.bobConn.next(isDmTyping)).data).toEqual({
+      dmId: f.dmId,
+      user: f.alice.actor,
+      state: "stop",
+    });
+  });
+
+  test("a typing.stop ends an active start for the counterparty it went to, then answers not_found once the actor no longer matches the conversation", async () => {
+    // No expiry during the test: only the `typing.stop` can end the start.
+    const f = await fixture("dm-typing-stop-vanished", 60_000);
+
+    typing(f.aliceConn, "start", "typing.start", f.dmId);
+    await f.bobConn.next(isDmTyping);
+    removeLocalUser(f.b, f.bob);
+    typing(f.aliceConn, "stop", "typing.stop", f.dmId);
+    expect((await f.bobConn.next(isDmTyping)).data).toMatchObject({
+      user: f.alice.actor,
+      state: "stop",
+    });
+    expect((await f.aliceConn.next(correlated("stop"))).data).toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    // The start is gone: closing the connection sends no second stop.
+    f.aliceConn.close();
+    expect(await f.bobConn.none(isDmTyping, 200)).toBe(true);
   });
 
   test("the non-spec `dmId` field is not a target: a frame without channelId is bad_request", async () => {

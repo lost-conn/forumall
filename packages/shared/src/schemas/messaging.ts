@@ -12,6 +12,7 @@ import {
   MetadataListSchema,
   MimeTypeSchema,
   OpaqueCursorSchema,
+  ProviderAuthoritySchema,
   Rfc3339DateTimeSchema,
   UserRefSchema,
 } from "./common.ts";
@@ -33,11 +34,20 @@ export const ContentSchema = z
   .passthrough();
 export type Content = z.infer<typeof ContentSchema>;
 
-/** Typed reference to another object, e.g. a reply (`MessageReference`). */
+/**
+ * A link to another message (`MessageReference`, §5.3): a reply's parent
+ * (§7.2) or a reaction's target. The referenced message is identified by
+ * (`provider`, `id`): `provider` is the canonical authority (§2.2) of the
+ * provider holding it, absent meaning the provider holding the message (or
+ * reaction) that carries the reference, and a value equal to that provider's
+ * own authority means exactly the same as absent. Only a DM reply can name
+ * another provider (§7.2, §7.4).
+ */
 export const MessageReferenceSchema = z
   .object({
     type: z.string().min(1),
-    id: z.string().min(1),
+    id: LocalIdSchema,
+    provider: ProviderAuthoritySchema.optional(),
   })
   .passthrough();
 export type MessageReference = z.infer<typeof MessageReferenceSchema>;
@@ -81,6 +91,12 @@ export type MessageKind = z.infer<typeof MessageKindSchema>;
  * A chat/memo/article message (`BaseMessage`). `clientMessageId` echoes the
  * idempotency key the create carried (§7.1, §7.4): present on the author's
  * `message.created` and on every create response, optional elsewhere.
+ *
+ * This is the schema for reading a message a provider serves, so one bad link
+ * does not make the message, or the page around it, unreadable (§2.3): a
+ * malformed `reference` identifies nothing and parses as absent. Requests
+ * carrying a reference use {@link MessageReferenceSchema} itself and reject a
+ * malformed one.
  */
 export const MessageSchema = z
   .object({
@@ -90,7 +106,7 @@ export const MessageSchema = z
     type: MessageKindSchema,
     content: ContentSchema,
     attachments: z.array(AttachmentSchema),
-    reference: MessageReferenceSchema.optional(),
+    reference: MessageReferenceSchema.optional().catch(undefined),
     tags: z.array(z.string()).optional(),
     mentions: MentionsSchema.optional(),
     ...ArticleFieldsShape,
@@ -279,7 +295,12 @@ export const DmConversationsResponseSchema = z
   .passthrough();
 export type DmConversationsResponse = z.infer<typeof DmConversationsResponseSchema>;
 
-/** POST .../dms/{dmId}/messages body (`dm-message-create-request`). */
+/**
+ * POST /api/federation/dms/{dmId}/messages body (`dm-message-create-request`): a
+ * new DM's `reference` is always a reply (§7.4 "Replies"). The receiving provider
+ * checks only `clientMessageId` and `to` before the duplicate lookup, and the
+ * rest for a new message only (§7.1, §7.4).
+ */
 export const DmMessageCreateRequestSchema = z
   .object({
     clientMessageId: z.string().min(1),
@@ -292,7 +313,7 @@ export const DmMessageCreateRequestSchema = z
     content: ContentSchema,
     attachments: z.array(AttachmentSchema).optional(),
     mentions: MentionsSchema.optional(),
-    reference: MessageReferenceSchema.optional(),
+    reference: MessageReferenceSchema.extend({ type: z.literal("reply") }).optional(),
   })
   .passthrough();
 export type DmMessageCreateRequest = z.infer<typeof DmMessageCreateRequestSchema>;
@@ -300,12 +321,15 @@ export type DmMessageCreateRequest = z.infer<typeof DmMessageCreateRequestSchema
 /**
  * PUT /api/me/dms/{dmId} body (OFSCP §7.4 conversation pointers): record on the
  * caller's HOME provider that they have a conversation with `with`, plus an
- * optional non-authoritative preview of the message they just sent.
+ * optional non-authoritative preview of the message they just sent. Being a
+ * request, it rejects a malformed `lastMessage.reference`.
  */
 export const DmConversationPointerRequestSchema = z
   .object({
     with: UserRefSchema,
-    lastMessage: MessageSchema.optional(),
+    lastMessage: MessageSchema.extend({
+      reference: MessageReferenceSchema.optional(),
+    }).optional(),
   })
   .passthrough();
 export type DmConversationPointerRequest = z.infer<typeof DmConversationPointerRequestSchema>;

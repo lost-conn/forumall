@@ -1,24 +1,21 @@
 /**
  * Follows stored before channel refs were checked (§2.2, §7.6), served by the
- * current routes without migration 0047 having rewritten them (it defers while
- * DOMAIN is unset and leaves what it cannot place): every spelling of one
- * channel is one follow, every listed follow can be unfollowed, and none tells
- * its owner whether a channel hidden from them still exists (§11.3).
+ * current routes: every spelling of one channel is one follow, and every listed
+ * follow can be unfollowed. For channels hidden from the follow's owner see
+ * `follows-hidden.test.ts`.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Follow, FollowSchema, FollowsResponseSchema } from "@forumall/shared";
-import { and, eq } from "drizzle-orm";
 
 import { migrate } from "../src/db/migrate.ts";
-import { follows, groupMembers } from "../src/db/schema.ts";
+import { follows } from "../src/db/schema.ts";
 import {
   type Booted,
   DOMAIN,
   type Signer,
-  addMember,
   boot,
   makeGroupChannel,
   registerUserWithKey,
@@ -164,6 +161,24 @@ describe("rows that name no followable channel", () => {
     expect(listed.filter((f) => f.groupId !== undefined)).toEqual([]);
     for (const ref of refs) expect({ ref, status: await del(ref) }).toEqual({ ref, status: 204 });
     expect(stored()).toEqual([]);
+    // Repeating it (a lost first answer) is 204 too.
+    for (const ref of refs) expect({ ref, status: await del(ref) }).toEqual({ ref, status: 204 });
+  });
+
+  test("one is also unfollowed by another spelling of its URI, and no other row is", async () => {
+    const wrong = uri("grp_other", channelId);
+    const others = [channelId, "http://remote.example/api/groups/grp_x/channels/chn_r"];
+    for (const ref of [
+      `${wrong}?x=1`,
+      `${wrong}#f`,
+      wrong.replace("https:", "http:"),
+      wrong.replace(DOMAIN, `${DOMAIN.toUpperCase()}:443`),
+    ]) {
+      for (const [i, channel] of [wrong, ...others].entries()) store(channel, 1000 + i);
+      expect({ ref, status: await del(ref) }).toEqual({ ref, status: 204 });
+      expect(stored().sort()).toEqual([...others].sort());
+      b.db.drizzle.delete(follows).run();
+    }
   });
 
   test("they survive migration 0047 and stay listed and unfollowable", async () => {
@@ -187,41 +202,9 @@ describe("rows that name no followable channel", () => {
     expect(stored()).toEqual([uri("grp_other", channelId)]);
   });
 
-  test("an invalid ref that is not followed is still 400", async () => {
-    expect(await del("http://remote.example/api/groups/grp_x/channels/chn_r")).toBe(400);
+  test("a ref that is no spelling of any follow is 400", async () => {
+    for (const ref of ["not a ref", "ftp://remote.example/chn_r"]) {
+      expect({ ref, status: await del(ref) }).toEqual({ ref, status: 400 });
+    }
   });
-});
-
-test("rows of a channel hidden from their owner look the same once it is deleted (§11.3)", async () => {
-  const bob = await registerUserWithKey(b, "bob");
-  const spellings = (c: string, g: string) => [uri(g, c), uri("grp_wrong", c)];
-  const setup = async () => {
-    const made = await makeGroupChannel(b, alice, "group");
-    addMember(b, made.groupId, bob, "member");
-    return made;
-  };
-  const hidden = await setup();
-  const deleted = await setup();
-  for (const { groupId: g, channelId: c } of [hidden, deleted]) {
-    for (const ref of spellings(c, g)) store(ref, 1000, "bob");
-    b.db.drizzle
-      .delete(groupMembers)
-      .where(and(eq(groupMembers.groupId, g), eq(groupMembers.user, bob.actor)))
-      .run();
-  }
-  const path = `/api/groups/${deleted.groupId}/channels/${deleted.channelId}`;
-  expect((await signedReq(b, alice, "DELETE", path)).status).toBe(204);
-
-  // Each lists as its bare id, with no group, and a wrong-group URI unfollows it.
-  const shape = (c: string) => expect.objectContaining({ channel: c });
-  const listed = await list(bob);
-  expect(listed).toHaveLength(2);
-  expect(listed).toEqual(
-    expect.arrayContaining([shape(hidden.channelId), shape(deleted.channelId)]),
-  );
-  expect(listed.filter((f) => f.groupId !== undefined)).toEqual([]);
-  for (const { channelId: c } of [hidden, deleted]) {
-    expect(await del(uri("grp_wrong2", c), bob)).toBe(204);
-  }
-  expect(await list(bob)).toEqual([]);
 });

@@ -34,10 +34,12 @@
  *    then stored without fetching the remote channel.
  *
  * Following is idempotent (an already-followed channel returns the existing
- * `Follow` with 200; a new follow returns 201). Unfollow is idempotent too: a
- * delete of a valid ref always returns **204**, whether or not a row existed. A
- * follow stored before refs were checked is removed by the spelling it is listed
- * or stored under, valid or not.
+ * `Follow` with 200; a new follow returns 201). Unfollow is idempotent too, for
+ * every spelling a follow can have been stored under, including those stored
+ * before refs were checked and since refused: deleting a local id or an
+ * `http(s)` URI always returns **204**, whether or not a row existed and whether
+ * or not the channel does (§11.3), and removes the follow of the channel it
+ * names. Anything else is `400`.
  */
 import { FollowCreateRequestSchema, FollowsResponseSchema } from "@forumall/shared";
 import { type Context, Hono } from "hono";
@@ -49,9 +51,9 @@ import {
   addFollow,
   classifyChannelRef,
   followKey,
+  isFollowSpelling,
   listFollows,
   removeFollow,
-  removeFollowStoredAs,
 } from "../provider/follows.ts";
 import { assertCanonicalUriAuthority } from "./canonical-fields.ts";
 import { AppError } from "./errors.ts";
@@ -147,23 +149,23 @@ export function createMeFollowsRouter() {
   });
 
   // -- DELETE /follows/{channelRef} (§7.6 — signed) -----------------------
-  // Stop following. The ref of an existing follow is accepted as stored or
-  // listed, even one a follow would now be refused, so no legacy row is stuck.
-  // Otherwise idempotent: 204 for any valid ref, whether or not a row existed
-  // (a malformed ref is 400, as on follow).
+  // Stop following. Any spelling of the channel's ref removes the follow, even
+  // one a follow would now be refused under, and the answer is 204 whether or
+  // not there was one; only a value no follow was ever stored under is 400.
   router.delete("/:channelRef", signed, local, (c) => {
     const { db, config } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const owner = requireLocalHandle(c);
     // Hono has already percent-decoded the segment; a second decode would
     // change a ref that itself contains percent-escapes.
     const ref = requireParam(c, "channelRef");
-    if (!removeFollowStoredAs(db, config.domain, owner, ref)) {
-      const key = followKey(db, actor.actor, resolveChannelRef(config.domain, ref));
-      if (key !== null) removeFollow(db, config.domain, owner, key);
+    if (!isFollowSpelling(ref)) {
+      throw AppError.badRequest({
+        detail: "a channel ref is a local id or an https object URI (OFSCP §2.2)",
+      });
     }
+    removeFollow(db, config.domain, requireLocalHandle(c), ref);
     return c.body(null, 204);
   });
 

@@ -49,6 +49,7 @@ import type { Db } from "../db/index.ts";
 import { type MessageRow, messages } from "../db/schema.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { editWindowEnd } from "./edit-window.ts";
+import { storedReference } from "./stored-reference.ts";
 
 /** `id` prefix per the §5.3 wire examples (`msg_…`). */
 const MESSAGE_ID_PREFIX = "msg_";
@@ -113,7 +114,7 @@ export function rowToMessage(row: MessageRow): Message {
   const attachments = JSON.parse(row.attachments) as Attachment[];
   const tags = JSON.parse(row.tags) as string[];
   const metadata = JSON.parse(row.metadata) as MetadataList;
-  const reference = row.reference ? (JSON.parse(row.reference) as MessageReference) : undefined;
+  const reference = storedReference(row.reference);
   const mentions = row.mentions != null ? (JSON.parse(row.mentions) as string[]) : undefined;
   return MessageSchema.parse({
     id: row.id,

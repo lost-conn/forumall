@@ -61,6 +61,17 @@ export function signedTo(
   bodyObj?: unknown,
 ): Promise<Response> {
   const body = bodyObj === undefined ? undefined : JSON.stringify(bodyObj);
+  return signedRawTo(p, user, method, target, body);
+}
+
+/** {@link signedTo} with the body given byte for byte, e.g. one that is not JSON. */
+export function signedRawTo(
+  p: Provider,
+  user: FedUser,
+  method: string,
+  target: string,
+  body?: string,
+): Promise<Response> {
   const q = target.indexOf("?");
   const { headers } = sign({
     actor: user.actor,

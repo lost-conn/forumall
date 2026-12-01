@@ -78,6 +78,11 @@ export function setFollows(list: FollowedChannel[]): void {
   );
 }
 
+/** Set the source a followed channel is actually read from (so it is not pruned). */
+export function setFollowSource(f: FollowedChannel): void {
+  setFeed("follows", f.channelId, (prev) => (prev ? { ...prev, ...f, pruned: false } : prev));
+}
+
 /** Patch a follow's display metadata (name/groupName) once it resolves. */
 export function setFollowMeta(
   channelId: string,

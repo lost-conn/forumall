@@ -15,11 +15,11 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     note: "`GET /api/groups/{groupId}` never includes `membership` and sets no `Cache-Control`; once it does, it must omit it for unsigned/non-members and send `private` or `no-store`.",
   },
   {
-    item: "Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version or profile it holds references it: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)",
+    item: "Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version, profile (a user's or group's avatar, or the provider's icon) or reaction (an `image` its author uploaded) it holds references it, nor any image field of its own that it counts (a **MAY**), a conversation pointer's `lastMessage` not counting: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)",
     level: "provider-should",
     covers: ["packages/server/test/media-serving.test.ts"],
     status: "partial",
-    note: "Caching is done (`Cache-Control: private, max-age=31536000, immutable`, never public). Nothing tracks references or removes a local upload once unreferenced, and no short-lived URLs are minted.",
+    note: "Caching is done (`Cache-Control: private, max-age=31536000, immutable`, never public). Nothing tracks references (messages, user and group avatars, the provider's icon, reaction images) or removes a local upload once unreferenced, and no short-lived URLs are minted, so an unreferenced upload stays fetchable for good (unit U7). Counting image fields of its own is a MAY; none are counted.",
   },
   {
     item: "Serve attachments from an origin other than the web client's (§5.8)",
@@ -57,26 +57,67 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     level: "provider-may",
     covers: [
       "packages/server/test/guest-claim.test.ts",
+      "packages/server/test/guest-merge-dms.test.ts",
       "packages/server/test/guest-merge-join-requests.test.ts",
       "packages/server/test/guest-merge.test.ts",
       "packages/server/test/ws-access-revocation.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "A merge of a guest owner into a target who is already a member (ofscp#52) is wrong: `mergeGroupMembers` (`provider/merge.ts`) keeps the target's role, so the group's `owner` is the target but no member has role `owner`, and no `member.updated` is sent. A merge of a guest owner into a non-member target moves the membership with its role, and a claim renames it; no test covers either for an owner.",
     context:
       'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially.',
   },
   {
-    item: "Offer a notification feed with mentions, per-scope notification settings, and Web Push (§10.1–§10.3)",
+    item: "Offer a notification feed with mentions (answering `seen` or `read` whose `ids` is present but not an array of strings with `400`, after the remote-actor `403`), per-scope notification settings, and Web Push (§10.1–§10.3)",
     level: "provider-may",
     covers: [
       "packages/server/test/notifications-feed.test.ts",
+      "packages/server/test/notifications-mark.test.ts",
       "packages/server/test/notification-prefs.test.ts",
       "packages/server/test/push.test.ts",
+      "packages/server/test/push-body.test.ts",
       "packages/server/test/web-push.test.ts",
       "packages/server/test/push-egress-check.test.ts",
       "packages/shared/test/push.test.ts",
+      "packages/shared/test/push-preview.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap: the remote-actor `403` before the body's `400` on `seen` and `read` is asserted nowhere (`packages/server/src/http/notifications-feed.ts` does it). The `400` for a bad `ids` is (`notifications-mark.test.ts`).",
+  },
+  {
+    item: "For Web Push subscriptions: reject a denied host with `403` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",
+    level: "provider-may",
+    covers: [
+      "packages/server/test/canonical-authority.test.ts",
+      "packages/server/test/push.test.ts",
+    ],
+    status: "partial",
+    note: "Behaviour gaps (unit U26): `addSubscription` (`packages/server/src/provider/push.ts`) moves another user's endpoint to the caller with no `keys.auth` check, so there is no `409`; a subscription records no device key, so a revoke (logout included) deletes none and later pushes still go to it, and existing rows with no key are still sent to; a re-subscribe does not renew the registration time. `unsubscribe` compares the endpoint as sent, unconverted. Met but untested: a claim or merge moves the subscriptions to the new actor (by user, `claim.ts`, `merge.ts`). Asserted: the non-canonical `400` and denied-host `403`, and a re-subscribe by the same user keeping one row.",
+    context:
+      "A non-canonical endpoint host is rejected rather than converted at subscribe (§2.2 allows either). There is no per-user bound (a MAY), so nothing is evicted.",
+  },
+  {
+    item: "For Web Push sends: before every send attempt, retries included, re-check the federation policy, that the user has no live WebSocket connection, that the subscription exists and still belongs to the user, that its device key is not revoked, that the account is active (a guest past its `expiresAt` is not), that the message (or DM copy) exists and is not deleted and, for channel activity, that the channel is still readable and the mode still allows it, and otherwise send nothing; build the payload after the re-check, encrypted to the subscription's current keys (§10.3)",
+    level: "provider-may",
+    covers: ["packages/server/test/push-delivery-egress.test.ts"],
+    status: "partial",
+    note: "Behaviour gap (unit U26): only the federation policy is checked by the sender (`sendPushToRecipient`, `packages/server/src/provider/push-send.ts`; tested). The live-connection check, and for channel activity read access and the mode, are made by the caller when the notification or DM is created, not before the send; the payload is built before the sender runs. Never checked: the device key (none is recorded), that the account is active (an expired guest is still pushed to), and that the message or DM copy still exists. Untested: every re-check except the federation policy.",
+    context:
+      "Each subscription gets one attempt: there is no queue and no retry. Its keys are read from the database when the sender runs.",
+  },
+  {
+    item: "For Web Push payloads: show a remote author as the full actor in `title`; limit `body` to 120 Unicode code points; preview `text/html` with its markup removed (SHOULD) (§10.3)",
+    level: "provider-may",
+    covers: [
+      "packages/server/test/push-body.test.ts",
+      "packages/shared/test/push-preview.test.ts",
+      "packages/shared/test/push.test.ts",
+      "packages/shared/test/schemas.test.ts",
+    ],
+    status: "partial",
+    note: "Behaviour gaps: `title` shows a remote author as a bare handle, for channel activity (`channelPushPayload`, `packages/server/src/provider/message-notifications.ts`) and DMs (`packages/server/src/http/dms-federation.ts`) (unit U26); `text/html` is previewed with its markup (SHOULD, U26). Untested: the title of a remote author, and an HTML body. The `body` limit is met and tested.",
+    context:
+      "`push-body.test.ts` decrypts the push a real request makes for a mention, reply, message and DM: at most 120 code points, the ellipsis included, an astral character never split.",
   },
   {
     item: "Embed DM reactions inline in DM history (§7.4)",
@@ -101,7 +142,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/message-edit-dm.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:153`, asserted as intended by `dm-reactions.test.ts:820`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:195`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
+    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:153`, asserted as intended by `dm-reactions.test.ts:820`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
     context:
       "Edits are author-only within the edit window (`dm-reactions.test.ts:820`, `:851`); a third party gets `404` (`:1043`). There is no `moderate` path.",
   },
@@ -110,6 +151,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     level: "provider-may",
     covers: [
       "packages/server/test/dm-typing.test.ts",
+      "packages/server/test/typing-registry.test.ts",
       "packages/server/test/dm-subscriptions.test.ts",
     ],
     status: "covered",
@@ -117,11 +159,17 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "The DM is the command's `channelId` (`dm_…`), per §7.4 and `ws/typing-start.json`; a frame with only the non-spec `dmId` field is `bad_request`. Any participant may type with no group permission; a successful start is unacknowledged and not echoed; a stop with no active start, from this connection or another of the actor's, sends nothing; a non-participant's start and stop are `not_found` (`dm-typing.test.ts`); a remote participant types both ways and is answered as an unknown `dmId` when not a participant (`dm-subscriptions.test.ts`).",
   },
   {
-    item: "Support DM replies: check the parent only when `reference.provider` is absent or its own (`400` if it is not in the conversation), otherwise require (`400`) a participant's home provider; and serve the reply listing with its `provider` parameter, listing the replies it holds to (`provider`, `{messageId}`) (§7.4)",
+    item: 'Support DM replies: reject (`400`) a `reference` whose `type` is not `"reply"`; check the parent only when `reference.provider` is absent or its own (`400` if it is not in the conversation), otherwise require (`400`) a participant\'s home provider; and serve the reply listing with its `provider` parameter, listing the replies it holds to (`provider`, `{messageId}`) (§7.4)',
     level: "provider-may",
-    covers: ["packages/server/test/dm-reactions.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: a DM send (`packages/server/src/http/dms-federation.ts:55`) stores `body.reference` unchecked (`:119`): no parent lookup in the conversation, no participant-home-provider check of `reference.provider`, no §2.2 canonicalization. The reply listing (`packages/server/src/http/dms.ts:97`) takes no `provider` query parameter, and `listDmReplies` matches on `reference.id` alone (`packages/server/src/provider/dm-reactions.ts:307`), so it also lists replies whose parent another provider holds under the same id. Only same-provider listing is tested (`dm-reactions.test.ts:414`).",
+    covers: [
+      "packages/server/test/dm-replies.test.ts",
+      "packages/server/test/dm-send-order.test.ts",
+      "packages/server/test/legacy-references.test.ts",
+      "packages/server/test/dm-reactions.test.ts",
+    ],
+    status: "covered",
+    context:
+      'A `reference.type` other than `"reply"` is refused with the other reply checks, after the duplicate lookup (§7.4), from a local sender and from another provider; a retry of a stored message gets that message whatever its reference, a malformed one included (`dm-replies.test.ts`, `dm-send-order.test.ts`).',
   },
   {
     item: "Keep read markers and unread counts by message id, with `unreadCount` exact and counting tombstones (§7.7)",

@@ -1,5 +1,5 @@
 import { clientForHost } from "../../lib/federation.ts";
-import { channelIdFromRef, fetchFollows, followGroupId, hostForRef } from "../../lib/feed-api.ts";
+import { fetchFollows } from "../../lib/feed-api.ts";
 import { fetchChannel, fetchGroup } from "../../lib/groups-api.ts";
 import { keyStore } from "../../lib/key-store.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
@@ -31,8 +31,15 @@ import { OfscpWsRegistry } from "../../lib/ofscp-ws.ts";
 import type { OfscpWsClient } from "../../lib/ofscp-ws.ts";
 import { baseUrlForHost } from "../../lib/provider.ts";
 import { upsertChannel } from "../../stores/chat.ts";
-import { type FollowedChannel, pruneFollow, setFollowMeta, setFollows } from "../../stores/feed.ts";
+import {
+  type FollowedChannel,
+  pruneFollow,
+  setFollowMeta,
+  setFollowSource,
+  setFollows,
+} from "../../stores/feed.ts";
 import { type ChannelHandle, openChannel } from "../chat/chat-controller.ts";
+import { feedSources } from "./feed-sources.ts";
 
 /** Per-host WS registry for foreign sources (federation-ready). */
 const registry = new OfscpWsRegistry();
@@ -57,10 +64,10 @@ interface FeedDeps {
   keyId: string;
 }
 
-/** One open source channel: its chat-controller handle + the WS it rode in on. */
+/** One open source channel: its chat-controller handle + the listed ref it is read from. */
 interface OpenSource {
   handle: ChannelHandle;
-  host: string;
+  ref: string;
 }
 
 /**
@@ -103,16 +110,15 @@ export async function startFeed(deps: FeedDeps): Promise<FeedHandle> {
     return clientForHost(host, { actor: deps.actor, keyId: deps.keyId, privateKey });
   }
 
-  /** Open one followed channel (history + live subscribe), or prune on failure. */
-  async function openOne(f: FollowedChannel): Promise<void> {
-    if (open.has(f.channelId)) return;
+  /**
+   * Open one channel from one source: history + live subscribe. `false` when it
+   * cannot be read there.
+   */
+  async function openSource(f: FollowedChannel): Promise<boolean> {
     // A bare/local channel ref needs its owning group id to read history. The
-    // follow pointer SHOULD carry it; if missing we cannot read it → prune.
+    // follow pointer SHOULD carry it; if missing we cannot read it.
     const groupId = f.groupId;
-    if (!groupId) {
-      pruneFollow(f.channelId);
-      return;
-    }
+    if (!groupId) return false;
     try {
       const ws = await wsForHost(f.host);
       const client = await clientForSource(f.host);
@@ -122,47 +128,49 @@ export async function startFeed(deps: FeedDeps): Promise<FeedHandle> {
         groupId,
         channelId: f.channelId,
       });
-      open.set(f.channelId, { handle, host: f.host });
+      open.set(f.channelId, { handle, ref: f.ref });
+      setFollowSource(f);
       // Resolve display metadata (channel + group names) for the feed item header,
       // read from the SOURCE provider (home or peer).
       void hydrateMeta(client, f);
+      return true;
     } catch {
-      // Reads failed / access lost → drop the stale pointer from the feed (§7.6).
-      pruneFollow(f.channelId);
+      return false;
     }
+  }
+
+  /**
+   * Open a followed channel from the first of its listed `sources` that can be
+   * read, one at a time (they share the channel's subscription and store key).
+   * Only when none can is the stale pointer dropped from the feed (§7.6).
+   */
+  async function openOne(sources: FollowedChannel[]): Promise<void> {
+    for (const f of sources) {
+      if (open.has(f.channelId) || (await openSource(f))) return;
+    }
+    const [first] = sources;
+    if (first) pruneFollow(first.channelId);
   }
 
   /** Read the follow list and open every channel, closing ones no longer followed. */
   async function load(): Promise<void> {
-    const raw = await fetchFollows(deps.client);
-    const list: FollowedChannel[] = raw.map((follow) => {
-      const host = hostForRef(follow.channel, deps.homeHost);
-      // The bare channel id (the source provider's WS `channelId` + chat-store key)
-      // works for a bare local id, a local channel URI, AND a remote channel URI.
-      const channelId = channelIdFromRef(follow.channel) ?? follow.channel;
-      // Owning group, as the channel's own provider names it: the pointer's
-      // derived `groupId` (a local id, or a group URI for a remote channel), else
-      // the group a channel URI names (`…/groups/{g}/channels/{c}`).
-      const groupId = followGroupId(follow) ?? undefined;
-      return {
-        channelId,
-        ref: follow.channel,
-        ...(groupId ? { groupId } : {}),
-        host,
-      };
-    });
-    setFollows(list);
+    const sources = feedSources(await fetchFollows(deps.client), deps.homeHost);
 
-    // Close channels no longer in the follow list.
-    const wanted = new Set(list.map((f) => f.channelId));
+    // Close channels no longer listed under the ref they are read from.
     for (const [id, src] of open) {
-      if (!wanted.has(id)) {
+      if (!sources.get(id)?.some((f) => f.ref === src.ref)) {
         src.handle.close();
         open.delete(id);
       }
     }
+    // An open channel stays shown as the source it is read from.
+    setFollows(
+      [...sources].flatMap(
+        ([id, list]) => list.find((f) => f.ref === open.get(id)?.ref) ?? list[0] ?? [],
+      ),
+    );
     // Open any new ones.
-    await Promise.all(list.map((f) => openOne(f)));
+    await Promise.all([...sources.values()].map((list) => openOne(list)));
   }
 
   await load();

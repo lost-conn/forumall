@@ -24,6 +24,15 @@ export function assertCanonicalActorField(value: string, field: string): void {
   }
 }
 
+/** Throw `400` unless `value` is a canonical provider authority (§2.2). */
+export function assertCanonicalAuthorityField(value: string, field: string): void {
+  if (!isCanonicalAuthority(value)) {
+    throw AppError.badRequest({
+      detail: `\`${field}\` must be a canonical provider authority (OFSCP §2.2)`,
+    });
+  }
+}
+
 /**
  * The authority of absolute URI `uri` exactly as written (not normalized by a
  * URL parser, which would hide e.g. a trailing dot), or `null` if `uri` is not

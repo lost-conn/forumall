@@ -23,10 +23,11 @@
  * id) is `invalid` and the HTTP layer answers `400`.
  *
  * Rows stored before these rules hold other spellings, and migration 0047
- * rewrites only those it can prove, and only once DOMAIN is configured. So every
+ * rewrites only remote URIs, and only once DOMAIN is configured. So every
  * operation here works on the key of each stored row, not its spelling
  * ({@link followEntries}): spellings of one channel are one follow. A row with
- * no key stays listed as stored until its owner unfollows it.
+ * no key stays listed as stored until its owner unfollows it. Whether a channel
+ * the owner cannot read exists decides none of this (§11.3).
  *
  * ## `groupId` is derived, never stored (§7.6)
  * The provider MUST derive a `Follow`'s `groupId` from the channel and MUST
@@ -131,8 +132,7 @@ export function followKey(
 
 /**
  * The valid ref a STORED `channel` stands for, or `null` when it stands for
- * none. A row stored before refs were checked (and not yet rewritten by
- * migration 0047, which may defer or leave it) can be this provider's own
+ * none. A row stored before refs were checked can be this provider's own
  * URI, over `http:` too, a URI with a query or fragment, or one whose authority
  * is not canonical: each stands for the object URI without those. A remote
  * `http:` URI, one with userinfo and an unparsable one stand for nothing.
@@ -153,15 +153,23 @@ function storedRef(domain: string, stored: string): string | null {
 }
 
 /**
- * The {@link followKey} of a stored row, or `null` when the row names no
- * followable channel. Such a row is still listed, under its stored spelling,
- * and unfollowed by it ({@link removeFollowStoredAs}).
+ * The {@link followKey} of `owner`'s (a local handle's) stored `channel`, or
+ * `null` when it names no followable channel. Such a row is still listed, under
+ * its stored spelling, and unfollowed by it ({@link removeFollow}).
  */
-function storedKey(db: Db, domain: string, row: FollowRow): string | null {
-  const ref = storedRef(domain, row.channel);
+function storedKey(db: Db, domain: string, owner: string, channel: string): string | null {
+  const ref = storedRef(domain, channel);
   if (ref === null) return null;
   const target = classifyChannelRef(domain, ref);
-  return target.kind === "invalid" ? null : followKey(db, ownerActor(domain, row.owner), target);
+  return target.kind === "invalid" ? null : followKey(db, ownerActor(domain, owner), target);
+}
+
+/**
+ * Whether `ref` is a spelling a follow can be stored under: a local id, or any
+ * `http:`/`https:` URI (which the code before the ref rules accepted).
+ */
+export function isFollowSpelling(ref: string): boolean {
+  return LOCAL_ID.test(ref) || /^https?:\/\//.test(ref);
 }
 
 /** The actor (`handle@domain`, §2.2) of local follow owner `owner`. */
@@ -218,7 +226,7 @@ function followEntries(db: Db, domain: string, owner: string): FollowEntry[] {
     .all();
   const entries = new Map<string, FollowEntry>();
   for (const row of rows) {
-    const key = storedKey(db, domain, row);
+    const key = storedKey(db, domain, owner, row.channel);
     const channel = key ?? row.channel;
     const entry = entries.get(channel);
     if (entry) entry.rows.push(row);
@@ -283,27 +291,21 @@ export function addFollow(
 }
 
 /**
- * Stop following the channel with `key` ({@link followKey}) for `owner`,
- * removing every stored spelling of it. A no-op when it is not followed (the
- * HTTP layer treats both as success, §7.6).
+ * Stop following the channel `ref` names for `owner`, removing every stored
+ * spelling of it. `ref` can be any spelling, valid or not: it is matched like a
+ * stored one, by its key, so the spelling the follow was stored under does not
+ * matter. A row with no key is matched by the URI it stands for, or exactly.
+ * A no-op when it is not followed (the HTTP layer treats both as success, §7.6).
  */
-export function removeFollow(db: Db, domain: string, owner: string, key: string): void {
-  const entry = followEntries(db, domain, owner).find((e) => e.followable && e.channel === key);
-  if (entry) removeEntry(db, entry);
-}
-
-/**
- * Stop the follow that has a row stored (or is listed) as exactly `ref`, and
- * report whether there was one. `ref` need not be valid: this is how a legacy
- * row whose spelling a follow would now be refused is unfollowed.
- */
-export function removeFollowStoredAs(db: Db, domain: string, owner: string, ref: string): boolean {
-  const entry = followEntries(db, domain, owner).find(
-    (e) => e.channel === ref || e.rows.some((r) => r.channel === ref),
-  );
-  if (!entry) return false;
-  removeEntry(db, entry);
-  return true;
+export function removeFollow(db: Db, domain: string, owner: string, ref: string): void {
+  const key = storedKey(db, domain, owner, ref);
+  const uri = storedRef(domain, ref);
+  for (const entry of followEntries(db, domain, owner)) {
+    const named = entry.followable
+      ? entry.channel === key
+      : entry.channel === ref || (uri !== null && storedRef(domain, entry.channel) === uri);
+    if (named) removeEntry(db, entry);
+  }
 }
 
 /** All of `owner`'s follows, oldest-first, each `groupId` derived (§7.6). */

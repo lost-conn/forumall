@@ -498,7 +498,7 @@ describe("channel refs (§2.2)", () => {
     expect((await listFollows(app, alice)).map((f) => f.channel)).toEqual([pub.id]);
   });
 
-  test("a non-https URI, a query or fragment, or a non-ref → 400; nothing stored", async () => {
+  test("a non-https URI, a query or fragment, or a non-ref → 400; DELETE takes any URI", async () => {
     const { app } = freshApp("follows-ref-malformed");
     const alice = await registerUserWithKey(app, "alice");
     const group = await createGroup(app, alice, { name: "G", tier: "public" });
@@ -523,7 +523,10 @@ describe("channel refs (§2.2)", () => {
         "DELETE",
         `/api/me/follows/${encodeURIComponent(channel)}`,
       );
-      expect({ channel, status: del.status }).toEqual({ channel, status: 400 });
+      // An older follow can be stored under any http(s) URI, so unfollowing one
+      // is idempotent (204) whether or not it is followed; a non-ref is 400.
+      const status = /^https?:/.test(channel) ? 204 : 400;
+      expect({ channel, status: del.status }).toEqual({ channel, status });
     }
     expect(await listFollows(app, alice)).toEqual([]);
   });

@@ -9,7 +9,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { readMessageReference, withReadableReference } from "../src/message-reference.ts";
 import {
+  DmConversationPointerRequestSchema,
+  DmMessageCreateRequestSchema,
   MessageCreateRequestSchema,
   MessageSchema,
   WsDmMessageSchema,
@@ -46,6 +49,38 @@ const envelope = (type: string, data: unknown) => ({
   data,
 });
 
+describe("DmMessageCreateRequestSchema (§7.4)", () => {
+  // ofscp tests/dm-message-create-request.reference-not-reply.invalid.json (lost-conn/ofscp#48).
+  const referenceNotReply = {
+    clientMessageId: "cmsg_dm_002",
+    to: "bob@b.com",
+    content: { text: "see this", mime: "text/plain" },
+    reference: { type: "message", id: "msg_77" },
+  };
+
+  test("a reference is a reply; extra fields pass through", () => {
+    expect(DmMessageCreateRequestSchema.safeParse(referenceNotReply).success).toBe(false);
+    const reply = {
+      ...referenceNotReply,
+      future: true,
+      reference: { type: "reply", id: "msg_77", provider: "b.com", note: "n" },
+    };
+    expect<unknown>(DmMessageCreateRequestSchema.parse(reply)).toEqual(reply);
+    const { reference: _, ...plain } = referenceNotReply;
+    expect(DmMessageCreateRequestSchema.safeParse(plain).success).toBe(true);
+  });
+
+  test("a malformed reference is rejected", () => {
+    for (const reference of [{ type: "" }, { id: "msg/1" }, { provider: "B.COM" }]) {
+      const body = {
+        ...referenceNotReply,
+        reference: { ...referenceNotReply.reference, type: "reply", ...reference },
+      };
+      expect(DmMessageCreateRequestSchema.safeParse(body).success).toBe(false);
+    }
+  });
+});
+
 describe("MessageCreateRequestSchema (§7.1 MessageCreate)", () => {
   test("only content is required; every optional field is accepted", () => {
     expect(MessageCreateRequestSchema.safeParse({ content }).success).toBe(true);
@@ -61,6 +96,12 @@ describe("MessageCreateRequestSchema (§7.1 MessageCreate)", () => {
     });
     expect(full.type).toBe("article");
     expect((full as Record<string, unknown>).futureField).toBe(true);
+    // A reference may name the provider holding its parent (§7.2).
+    const reply = MessageCreateRequestSchema.parse({
+      content,
+      reference: { type: "reply", id: "msg_0", provider: "b.com:8443" },
+    });
+    expect(reply.reference?.provider).toBe("b.com:8443");
   });
 
   test("rejects a body that does not match the schema", () => {
@@ -73,6 +114,11 @@ describe("MessageCreateRequestSchema (§7.1 MessageCreate)", () => {
       { content, attachments: [{ id: "att_1", mime: "image/png" }] },
       { content, attachments: [{ ...attachment, url: "http://cdn.a.com/x.png" }] },
       { content, reference: { type: "reply" } },
+      // `reference.id` is a LocalId; `reference.provider` a ProviderAuthority.
+      { content, reference: { type: "reply", id: "msg/0" } },
+      { content, reference: { type: "reply", id: "msg_0", provider: "A.COM" } },
+      { content, reference: { type: "reply", id: "msg_0", provider: "https://a.com" } },
+      { content, reference: { type: "reply", id: "msg_0", provider: 7 } },
       { content, tags: ["#ok", 7] },
       { content, metadata: [{ schema: "x" }] },
     ];
@@ -187,5 +233,39 @@ describe("events carry the full Message (§7.1, §7.4)", () => {
     const { clientMessageId: _omit, ...without } = fullMessage;
     expect(MessageSchema.safeParse(without).success).toBe(true);
     expect(MessageSchema.safeParse({ ...fullMessage, clientMessageId: "" }).success).toBe(false);
+  });
+});
+
+describe("a malformed reference: rejected in a request, absent when read (§2.3, §5.3)", () => {
+  const message = MessageSchema.parse(fullMessage);
+  const good = { type: "reply", id: "msg_0", provider: "b.com" };
+  const malformed: unknown[] = [
+    { ...good, id: "optimistic:cmsg_1" },
+    { ...good, provider: "https://b.com" },
+    { ...good, provider: 7 },
+    { type: "reply" },
+    "msg_0",
+  ];
+
+  test("malformed", () => {
+    for (const reference of malformed) {
+      const bad = { ...fullMessage, reference };
+      expect(MessageCreateRequestSchema.safeParse({ content, reference }).success).toBe(false);
+      const pointer = { with: "bob@b.com", lastMessage: bad };
+      expect(DmConversationPointerRequestSchema.safeParse(pointer).success).toBe(false);
+      expect(MessageSchema.parse(bad)).toEqual(message);
+      expect(readMessageReference(reference)).toBeUndefined();
+    }
+  });
+
+  test("a valid one is kept as given; one with a non-canonical provider is not usable", () => {
+    const reply = { ...message, reference: good };
+    expect(MessageSchema.parse(reply).reference).toEqual(good);
+    expect(readMessageReference(good)).toEqual(good);
+    expect(withReadableReference(reply)).toEqual(reply);
+    const nonCanonical = { ...good, provider: "b.com." };
+    expect(readMessageReference(nonCanonical)).toBeUndefined();
+    const read = withReadableReference({ ...message, reference: nonCanonical });
+    expect("reference" in read).toBe(false);
   });
 });

@@ -61,6 +61,8 @@ import {
   m0038MediaDurationMs,
   m0039MessagesMentionsArticle,
   m0042MessagesEditUntilNullable,
+  m0045MessageReferences,
+  m0048MediaTargetThumbnail,
 } from "./migrations/messages.ts";
 import {
   m0020NotificationEndpoints,
@@ -141,8 +143,10 @@ export const migrations: readonly Migration[] = [
   m0042MessagesEditUntilNullable,
   m0043InvitesTokenDigest,
   m0044UsersGuestGroup,
+  m0045MessageReferences,
   m0046FollowsDropGroupId,
   m0047FollowsCanonicalChannelRefs,
+  m0048MediaTargetThumbnail,
 ];
 
 const LEDGER_DDL = `

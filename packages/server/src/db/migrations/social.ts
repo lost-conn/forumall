@@ -102,24 +102,16 @@ export const m0046FollowsDropGroupId: Migration = {
   },
 };
 
-/** 0047: a canonical channel URI path (§2.2), capturing the group and channel ids. */
-const M0047_CHANNEL_URI_PATH =
-  /^\/api\/groups\/([A-Za-z0-9_-]{1,128})\/channels\/([A-Za-z0-9_-]{1,128})$/;
-
 /**
  * 0047: the spelling to store for a legacy follow `channel` URI under this
  * provider's canonical `domain` (§2.2); `channel` itself when it must stay as
- * it is. `inGroup` tells whether a stored channel is in a group. Kept here, not
- * imported from `provider/follows.ts`, so the migration's behaviour never
- * changes with the runtime code.
+ * it is. Kept here, not imported from `provider/follows.ts`, so the migration's
+ * behaviour never changes with the runtime code.
  */
-function m0047StoredSpelling(
-  domain: string,
-  channel: string,
-  inGroup: (channelId: string, groupId: string) => boolean,
-): string {
-  const m = /^(https?):\/\/([^/?#]+)([^?#]*)/.exec(channel);
-  if (!m || /[@\\]/.test(m[2] ?? "")) return channel;
+function m0047StoredSpelling(domain: string, channel: string): string {
+  // A remote object URI is HTTPS (§2.2): an http:// pointer names no object.
+  const m = /^https:\/\/([^/?#]+)([^?#]*)/.exec(channel);
+  if (!m || /[@\\]/.test(m[1] ?? "")) return channel;
   let url: URL;
   try {
     url = new URL(channel);
@@ -127,41 +119,32 @@ function m0047StoredSpelling(
     return channel;
   }
   const authority = canonicalAuthority(url.host);
-  if (authority === domain) {
-    const [, groupId, channelId] = url.pathname.match(M0047_CHANNEL_URI_PATH) ?? [];
-    return groupId !== undefined && channelId !== undefined && inGroup(channelId, groupId)
-      ? channelId
-      : channel;
-  }
-  // A remote object URI is HTTPS (§2.2): an http:// pointer names no object.
-  if (m[1] === "http") return channel;
+  if (authority === domain) return channel;
   // An object URI's authority is canonical, with no query or fragment after it.
-  return `https://${authority}${m[3] ?? ""}`;
+  return `https://${authority}${m[2] ?? ""}`;
 }
 
 export const m0047FollowsCanonicalChannelRefs: Migration = {
-  // §2.2 for follows stored before the ref rules were enforced: a provider
-  // MUST treat its own object URI exactly like the local id, and object URIs
-  // are HTTPS with no query or fragment. Each URI row's `channel` is rewritten
-  // to the one spelling the runtime stores (`provider/follows.ts` `followKey`):
-  //  - this provider's channel URI (http or https, any query/fragment) → the
-  //    bare channel id, if that channel is stored in the group the URI names;
-  //  - a remote https URI → the URI with a canonical authority and without
-  //    query or fragment.
-  // Every other row is LEFT as stored, never deleted: a remote http:// URI, an
-  // unparsable one, a local URI that is not a channel URI, or one naming a
-  // wrong group or a channel since deleted. The runtime lists those and lets
-  // their owner unfollow them by that spelling.
+  // §2.2 for follows stored before the ref rules were enforced: object URIs are
+  // HTTPS with a canonical authority and no query or fragment. Each remote https
+  // URI row's `channel` is rewritten to that spelling, the one the runtime
+  // stores (`provider/follows.ts` `followKey`).
+  // Every other row is LEFT as stored, never deleted: this provider's own URIs,
+  // a remote http:// URI, an unparsable one. Own URIs are matched at runtime by
+  // the channel they name (`storedKey`) instead: rewriting one to the bare id
+  // only if its channel exists would leave a trace of whether a channel hidden
+  // from the follow's owner still does (§11.3), and rewriting it unchecked could
+  // point it at another channel. So what this does to a row depends on the
+  // owner's stored spellings alone, never on the stored channels.
   // Rows that become one follow are folded into the one already stored under
   // that spelling, keeping the earliest `created_at`.
   // Safety: telling local URIs from remote ones needs this provider's
   // authority, so with no configured DOMAIN it DEFERS (independent: nothing
-  // later depends on it). A DOMAIN that is configured wrongly does no harm: a
-  // URI only becomes a bare id if this provider stores that very channel in
-  // that very group, and an own URI taken for a remote one keeps naming the
-  // same channel. Deferred, or run under a wrong DOMAIN, the rows left over are
-  // still matched by the channel they name (`storedKey`). Data-only and
-  // idempotent; logs what it rewrote, folded and left.
+  // later depends on it). A DOMAIN that is configured wrongly does no harm: an
+  // own URI taken for a remote one keeps naming the same channel, and a remote
+  // one taken for an own one is left. Either is still matched at runtime by the
+  // channel it names. Data-only and idempotent; logs what it rewrote, folded
+  // and left.
   id: "0047_follows_canonical_channel_refs",
   independent: true,
   up: (sqlite, ctx) => {
@@ -178,11 +161,6 @@ export const m0047FollowsCanonicalChannelRefs: Migration = {
         "DOMAIN is not configured, so followed channel URIs cannot be told local from remote. Set DOMAIN to this provider's public hostname (a localhost-only install can ignore this); such follows keep their stored spelling meanwhile",
       );
     }
-    const channelInGroup = sqlite.prepare<{ one: number }, [string, string]>(
-      "SELECT 1 AS one FROM channels WHERE id = ? AND group_id = ?",
-    );
-    const inGroup = (channelId: string, groupId: string) =>
-      channelInGroup.get(channelId, groupId) !== null;
     const stored = sqlite.prepare<{ one: number }, [string, string]>(
       "SELECT 1 AS one FROM follows WHERE owner = ? AND channel = ?",
     );
@@ -195,7 +173,7 @@ export const m0047FollowsCanonicalChannelRefs: Migration = {
     let folded = 0;
     let unchanged = 0;
     for (const r of legacy) {
-      const spelling = m0047StoredSpelling(domain, r.channel, inGroup);
+      const spelling = m0047StoredSpelling(domain, r.channel);
       if (spelling === r.channel) {
         unchanged++;
       } else if (stored.get(r.owner, spelling)) {

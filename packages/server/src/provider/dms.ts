@@ -32,6 +32,7 @@ import {
   canonicalActor,
   deriveDmId,
   rfc3339Timestamp,
+  withReadableReference,
 } from "@forumall/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -47,6 +48,7 @@ import {
 } from "../db/schema.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { encodeMessageCursor } from "./messages.ts";
+import { storedReference } from "./stored-reference.ts";
 
 /** `id` prefix per the §5.3 wire examples (`msg_…`). */
 const MESSAGE_ID_PREFIX = "msg_";
@@ -85,7 +87,7 @@ function mintMessageId(): string {
 export function rowToDmMessage(row: DmMessageRow): Message {
   const content = JSON.parse(row.content) as Content;
   const attachments = JSON.parse(row.attachments) as Attachment[];
-  const reference = row.reference ? (JSON.parse(row.reference) as MessageReference) : undefined;
+  const reference = storedReference(row.reference);
   const tags = JSON.parse(row.tags) as string[];
   const mentions = row.mentions != null ? (JSON.parse(row.mentions) as string[]) : undefined;
   return MessageSchema.parse({
@@ -137,6 +139,22 @@ export function getDmMessageRow(
       )
       .limit(1)
       .all()[0] ?? null
+  );
+}
+
+/**
+ * Does this provider hold a message `messageId` of conversation `dmId`, in any
+ * local participant's inbox (a tombstone included)? Both inboxes of a
+ * conversation between two local users are held here.
+ */
+export function holdsDmMessage(db: Db, dmId: string, messageId: string): boolean {
+  return (
+    db.drizzle
+      .select({ id: dmMessages.id })
+      .from(dmMessages)
+      .where(and(eq(dmMessages.dmId, dmId), eq(dmMessages.id, messageId)))
+      .limit(1)
+      .all().length > 0
   );
 }
 
@@ -461,7 +479,8 @@ function conversationItem(db: Db, row: DmConversationRow) {
 function parseCachedMessage(json: string | null | undefined): Message | undefined {
   if (!json) return undefined;
   try {
-    return JSON.parse(json) as Message;
+    const message = JSON.parse(json) as Message | null;
+    return message ? withReadableReference(message) : undefined;
   } catch {
     return undefined;
   }

@@ -90,8 +90,11 @@ export type NotificationsResponse = z.infer<typeof NotificationsResponseSchema>;
  */
 export const NotificationsMarkRequestSchema = z
   .object({
-    /** Ids to mark; omit or pass `[]` to mark all. */
-    ids: z.array(z.string().min(1)).optional(),
+    /**
+     * Ids to mark; omit or pass `[]` to mark all. Any string is accepted: one
+     * that names no entry of the caller's (`""` included) is ignored (§10.1).
+     */
+    ids: z.array(z.string()).optional(),
   })
   .passthrough();
 export type NotificationsMarkRequest = z.infer<typeof NotificationsMarkRequestSchema>;

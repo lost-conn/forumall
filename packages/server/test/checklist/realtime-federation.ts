@@ -27,7 +27,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/read-markers-http.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: `GET /api/dms/{dmId}/messages` and `…/replies` (`packages/server/src/http/dms.ts:77`, `:105`) decide participation from stored rows only (`isDmThreadParticipant`, `packages/server/src/provider/dms.ts:336`), not by derivation, so a participant with nothing stored yet (a remote caller, or a local caller whose counterparty is local) gets `404` instead of an empty page. Untested: those two reads for such a participant.",
+    note: "Behaviour gap: `GET /api/dms/{dmId}/messages` and `…/replies` (`packages/server/src/http/dms.ts:78`, `:111`) decide participation from stored rows only (`isDmThreadParticipant`, `packages/server/src/provider/dms.ts:354`), not by derivation, so a participant with nothing stored yet (a remote caller, or a local caller whose counterparty is local) gets `404` instead of an empty page. Untested: those two reads for such a participant.",
     context:
       "`dmId` subscribe and typing decide by derivation (`resolveLocalDmOwner`, `packages/server/src/http/dm-request.ts:29`), and a local caller whose counterparty is remote by its consistent conversation row (an inbox message or a pointer), as §7.4 says; reactions and edits name a message, which exists only once stored. `dm.typing` is delivered to a remote participant's `dmId` subscription (a MAY).",
   },
@@ -75,6 +75,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/follows.test.ts",
       "packages/server/test/follows-legacy.test.ts",
+      "packages/server/test/follows-hidden.test.ts",
       "packages/server/test/follows-migrations.test.ts",
       "packages/server/test/conformance.test.ts",
     ],
@@ -179,21 +180,38 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "`provider-signed-routes.test.ts` sends a permitted provider's signature, and this provider's own valid one, to every anonymous-reader route: `401`, never served as an anonymous viewer, with no discovery fetch or nonce recorded; a digest mismatch gets the step-5 `400`.",
   },
   {
-    item: "Support the `private` tier",
+    item: "Support the `private` tier, refusing with `403` (after the `400` for a non-JSON body) a join (or channel-join alias) by a caller who is not a member, whatever the stored `joinPolicy`, while a member gets the already-a-member `200` (§5.7, §8.2, §11)",
     level: "provider-must",
     covers: [
-      "packages/server/test/groups.test.ts",
+      "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/channels.test.ts",
+      "packages/server/test/groups.test.ts",
+      "packages/server/test/guest-binding.test.ts",
       "packages/server/test/membership.test.ts",
       "packages/server/test/server.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap: a non-member's `403` is asserted only with a stored `joinPolicy` of `open` (`membership.test.ts`, `channel-join-alias.test.ts`), not `request` or `invite`, and a member's `200` in a `private`-tier group only on `/join` (`guest-binding.test.ts`), not on the channel-join alias. The `400` for a non-JSON body before the `403` is not asserted in a `private`-tier group. The code does all of it (`packages/server/src/http/group-join.ts`).",
   },
   {
     item: "Expose `GET /api/tiers` endpoint",
     level: "provider-must",
     covers: ["packages/server/test/server.test.ts", "packages/server/test/conformance.test.ts"],
     status: "covered",
+  },
+  {
+    item: "When not offering Web Push, answer `404` to every request other than a CORS preflight (§3.4) on the three `/api/push` routes, signed or not, without verifying it (§4.5, §8, §10.3)",
+    level: "provider-must",
+    covers: [],
+    status: "missing",
+    note: "Not applicable as built: Forumall always offers Web Push and has no switch to turn it off, so the case cannot arise; there is no `404` path and no test. A switch would have to add both (unit U26).",
+  },
+  {
+    item: "Apply the guest rules only to accounts the provider itself holds; treat an accepted remote guest as any remote actor, and its claimed or merged actor as another user (§4.8, §4.8.1)",
+    level: "provider-must",
+    covers: ["packages/server/test/guest-rejoin.test.ts"],
+    status: "partial",
+    note: "Test gap: the guest rules look the account up by the caller's local handle only (`guestRow`, `packages/server/src/http/guest-binding.ts`), which a remote actor does not have, so a remote `guest_…` is treated as any remote actor, and its claimed or merged actor is simply another actor. Asserted only for the binding's backfill, where a remote namesake's membership is not a local guest's (`guest-rejoin.test.ts`). Untested: a remote guest joining several groups, sharing a local guest's handle, or creating a group; and its claimed or merged actor.",
   },
   {
     item: "On create, store `metadata` as given, rejecting (`400`) an invalid metadata object (§5.4, §7.1)",

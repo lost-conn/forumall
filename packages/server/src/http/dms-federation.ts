@@ -9,6 +9,7 @@ import {
   ReactionSchema,
   canonicalAuthority,
   deriveDmId,
+  previewText,
 } from "@forumall/shared";
 import { type Context, Hono } from "hono";
 import type { Config } from "../config.ts";
@@ -22,7 +23,7 @@ import {
   upsertDmPointer,
 } from "../provider/dms.ts";
 import { getUserRow } from "../provider/guests.ts";
-import { previewText, sendPushToRecipient } from "../provider/push-send.ts";
+import { sendPushToRecipient } from "../provider/push-send.ts";
 import { assertCanonicalActorField } from "./canonical-fields.ts";
 import {
   applyDmDelete,
@@ -31,6 +32,7 @@ import {
   publishDmConversation,
   publishDmMessage,
 } from "./dm-events.ts";
+import { assertDmReplyReference } from "./dm-reply-reference.ts";
 import {
   assertValidReactionKey,
   domainOf,
@@ -38,10 +40,17 @@ import {
   resolveLocalDmOwner,
 } from "./dm-request.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
-import { checkCreateFields } from "./message-fields.ts";
+import { bodyIssue, checkCreateFields } from "./message-fields.ts";
 import { reactionExtras, readReactionPutBody } from "./reaction-body.ts";
 import { requireActorOrProviderSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
+
+/**
+ * What a DM send needs before the duplicate lookup (§7.1, §7.4): the idempotency
+ * key, and the recipient whose conversation it is looked up in. The rest of the
+ * body is checked afterwards, for a new message only.
+ */
+const DmCreateKeySchema = DmMessageCreateRequestSchema.pick({ clientMessageId: true, to: true });
 
 /**
  * The federation DM ingest router: `POST /api/federation/dms/{dmId}/messages`.
@@ -59,7 +68,11 @@ export function createFederationDmsRouter() {
     const dmId = requireParam(c, "dmId");
     const author = actor.actor;
 
-    const body = parseRequestBody(DmMessageCreateRequestSchema, await c.req.json());
+    // --- What the duplicate lookup needs (§7.1 step 1, §7.4) ---------------
+    // A body that is not JSON (→ undefined) or not an object is a 400 here, as
+    // is a bad `clientMessageId` or `to`. Nothing else in it is checked yet.
+    const raw: unknown = await c.req.json().catch(() => undefined);
+    const key = parseRequestBody(DmCreateKeySchema, raw);
 
     // --- Recipient resolution + §8.3 {dmId} verification -------------------
     // With `to` (OFSCP §7.4), the recipient is named: it must be a LOCAL user
@@ -69,11 +82,11 @@ export function createFederationDmsRouter() {
     // mismatch → 400 (inbox poisoning).
     const authority = canonicalAuthority(config.domain);
     let owner: string | null = null;
-    if (body.to !== undefined) {
-      assertCanonicalActorField(body.to, "to");
-      const at = body.to.lastIndexOf("@");
-      const toHandle = at > 0 ? body.to.slice(0, at) : "";
-      const toDomain = at > 0 ? canonicalAuthority(body.to.slice(at + 1)) : "";
+    if (key.to !== undefined) {
+      assertCanonicalActorField(key.to, "to");
+      const at = key.to.lastIndexOf("@");
+      const toHandle = at > 0 ? key.to.slice(0, at) : "";
+      const toDomain = at > 0 ? canonicalAuthority(key.to.slice(at + 1)) : "";
       if (
         toDomain === authority &&
         getUserRow(db, toHandle) &&
@@ -98,16 +111,30 @@ export function createFederationDmsRouter() {
     const recipientActor = `${owner}@${authority}`;
 
     // --- Idempotency: a duplicate delivery returns the existing message ----
-    const existing = getDmMessageByClientId(db, owner, dmId, author, body.clientMessageId);
+    const existing = getDmMessageByClientId(db, owner, dmId, author, key.clientMessageId);
     if (existing) {
       return c.json(MessageSchema.parse(existing.message), 200);
     }
 
+    // --- The full body (new only) ------------------------------------------
+    const parsed = DmMessageCreateRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw AppError.badRequest({ detail: bodyIssue("message body", parsed.error.issues) });
+    }
+    const body = parsed.data;
     // --- The §5.8 attachment checks and canonical mentions (new only) -------
     // A DM is a `message`, never an `article` (§7.4), so no article fields.
     const checked = checkCreateFields(db, config, author, "message", body);
     if (checked.error) throw AppError.badRequest({ detail: checked.error.message });
     const { fields } = checked;
+    // --- The reply checks (§7.4 "Replies", new only) -----------------------
+    if (body.reference !== undefined) {
+      assertDmReplyReference(
+        db,
+        { dmId, participants: [author, recipientActor], ownAuthority: authority },
+        body.reference,
+      );
+    }
 
     // --- Store in the recipient's inbox (only here — no sender copy) -------
     const record = storeDmMessage(db, config, {
