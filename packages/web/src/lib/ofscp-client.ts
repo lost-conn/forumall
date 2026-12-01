@@ -142,6 +142,12 @@ export interface RequestOptions {
   bearer?: string;
   /** Forwarded to fetch; once it aborts, no (further) attempt is signed or sent. */
   signal?: AbortSignal;
+  /**
+   * Once aborted, no further attempt is signed or sent, but unlike `signal` the
+   * one under way is let finish: what it did stays known. A `Retry-After` wait
+   * it overtakes ends in its reason (an UNKNOWN outcome).
+   */
+  retrySignal?: AbortSignal;
   /** How fetch uses the browser's HTTP cache; `no-store` always asks the provider. */
   cache?: RequestCache;
   /**
@@ -435,6 +441,7 @@ export class OfscpClient {
       await res.body?.cancel();
       // Abort-aware: an aborted request stops waiting and rejects at once.
       await sleep(waitMs, signal);
+      opts.retrySignal?.throwIfAborted();
       waited += waitMs;
     }
   }

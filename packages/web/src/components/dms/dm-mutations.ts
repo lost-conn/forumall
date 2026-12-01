@@ -12,7 +12,11 @@ import {
 } from "../../lib/dm-api.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { mentionedActors } from "../../lib/mentions.ts";
-import { type OfscpClient, isDefinitiveRejection } from "../../lib/ofscp-client.ts";
+import {
+  type OfscpClient,
+  type RequestOptions,
+  isDefinitiveRejection,
+} from "../../lib/ofscp-client.ts";
 import {
   type DmVersion,
   addDmReactionAgg,
@@ -20,6 +24,7 @@ import {
   removeDmReactionAgg,
   tombstoneDmMessage,
 } from "../../stores/dms.ts";
+import { type SignInHold, holdSignIn } from "../../stores/sign-in-hold.ts";
 import { DmUnconfirmedError } from "./dm-errors.ts";
 import {
   type DmMessageLike,
@@ -50,6 +55,8 @@ export interface DmReactionArgs {
   me: string;
   key: string;
   unicode?: string;
+  /** The sign-in that asked for it, held at the click (see `SendDmArgs.signIn`). */
+  signIn?: SignInHold;
 }
 
 /**
@@ -64,17 +71,25 @@ export interface DmReactionArgs {
  * (§8.3) — which is also the only address that works for a conversation the
  * caller has only ever sent in, since their home provider stores nothing for it
  * and cannot learn the remote counterparty to forward to.
+ *
+ * Nothing is sent or shown once the sign-in that asked for it has ended, and a
+ * failure answered after that has nothing to revert.
  */
 export async function toggleDmReaction(args: DmReactionArgs & { has: boolean }): Promise<void> {
   const { client, dmId, messageId, messageAuthor, me, key, unicode, has } = args;
+  const signIn = args.signIn ?? holdSignIn();
+  signIn.assertActive();
   const target = deliveryClientFor(client, args.deliveryClient, messageAuthor, me);
+  const opts = signIn.signal ? { retrySignal: signIn.signal } : {};
   if (has) {
     // Optimistic remove → DELETE; revert on failure.
     removeDmReactionAgg(dmId, messageId, key, me);
     try {
-      await apiRemoveDmReaction(target, dmId, messageId, key);
+      await apiRemoveDmReaction(target, dmId, messageId, key, opts);
     } catch (err) {
-      addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
+      if (signIn.isCurrent()) {
+        addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
+      }
       throw err;
     }
     return;
@@ -82,9 +97,9 @@ export async function toggleDmReaction(args: DmReactionArgs & { has: boolean }):
   // Optimistic add → PUT; revert on failure.
   addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
   try {
-    await apiAddDmReaction(target, dmId, messageId, key);
+    await apiAddDmReaction(target, dmId, messageId, key, opts);
   } catch (err) {
-    removeDmReactionAgg(dmId, messageId, key, me);
+    if (signIn.isCurrent()) removeDmReactionAgg(dmId, messageId, key, me);
     throw err;
   }
 }
@@ -194,24 +209,30 @@ function mutationTarget(args: DmMutationArgs): Promise<Target> {
  * The outcome: `send`'s, or `kept` as unconfirmed when the request fails with
  * an unknown outcome (aborted, network drop, timeout, 5xx; thrown as
  * {@link DmUnconfirmedError}), or rejected for a definitive 4xx and for any
- * failure before the request was sent (it certainly did not land).
+ * failure before the request was sent (it certainly did not land), a sign-out
+ * while it waited included.
  */
 async function runDmMutation(steps: {
   mutation: DmMutation;
   target: Promise<Target>;
   kept: DmVersion;
   apply(): void;
-  send(target: OfscpClient): Promise<DmMutationOutcome>;
+  send(target: OfscpClient, opts: Pick<RequestOptions, "retrySignal">): Promise<DmMutationOutcome>;
 }): Promise<void> {
   const { mutation } = steps;
+  const signIn = holdSignIn();
   let outcome: DmMutationOutcome = { kind: "rejected" };
   try {
     steps.apply();
     await mutation.turn;
     const target = await steps.target;
+    signIn.assertActive();
     if (!target.ok) throw target.error;
     try {
-      outcome = await steps.send(target.client);
+      outcome = await steps.send(
+        target.client,
+        signIn.signal ? { retrySignal: signIn.signal } : {},
+      );
     } catch (err) {
       // Unknown outcome: the server may well have applied it, so KEEP the
       // optimistic state — see {@link DmUnconfirmedError} for why a wrong
@@ -294,12 +315,13 @@ export async function editDm(
       });
       sentStore.append(dmId, { ...identity, ...edited, localVersion: mutation.basedOn });
     },
-    async send(client) {
+    async send(client, opts) {
       // §5.3 `mentions` is authoritative and §7.1 keeps a field the edit omits,
       // so resend it recomputed from the new text (`[]` once it names nobody). A
       // bare `@handle` names a user of the provider holding the message.
       const mentions = mentionedActors(text, client.host);
       const answer = await editDmMessage(client, dmId, message.id, content, mentions, {
+        ...opts,
         timeoutMs: args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS,
       });
       // The edit landed: the provider's stored copy is the settled version. An
@@ -359,8 +381,9 @@ export async function deleteDm(args: DmMutationArgs): Promise<void> {
       tombstoneDmMessage(dmId, message.id, deletedAt, { local: true });
       sentStore.append(dmId, { ...identity, ...tombstone });
     },
-    async send(client) {
+    async send(client, opts) {
       await deleteDmMessage(client, dmId, message.id, {
+        ...opts,
         timeoutMs: args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS,
       });
       return { kind: "confirmed", version: tombstone };
