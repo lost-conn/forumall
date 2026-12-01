@@ -3,20 +3,17 @@
  * pure client prefs (localStorage, via the notify-prefs store). The third toggle,
  * "Push notifications", enrols THIS device for real Web Push: it requests
  * Notification permission, subscribes via the service worker's PushManager, and
- * registers the subscription with the provider (all signed). It is disabled with
- * a hint when push is unsupported (e.g. the Vite dev server, where the SW does
- * not register) or permission has been denied.
+ * registers the subscription with the provider (all signed). It shows whether
+ * that is really the case now, and why not otherwise; it is disabled with a hint
+ * when push is unsupported (e.g. the Vite dev server, where the SW does not
+ * register), permission has been denied, or the provider does not offer push.
  */
 import { useQuery } from "@tanstack/solid-query";
 import type { Component, JSX } from "solid-js";
 import { For, Show, createSignal, onMount } from "solid-js";
-import {
-  disablePush,
-  enablePush,
-  isPushSupported,
-  pushEnabledPref,
-  pushPermission,
-} from "../../lib/push.ts";
+import { pushPref, pushWasOnForSomeone } from "../../lib/push-prefs.ts";
+import { pushDetailText } from "../../lib/push-text.ts";
+import { isPushSupported, pushPermission } from "../../lib/push.ts";
 import {
   type NotificationMode,
   clearPref,
@@ -32,13 +29,13 @@ import {
   setSoundEnabled,
   soundEnabled,
 } from "../../stores/notify-prefs.ts";
-import { sessionClient } from "../../stores/session.ts";
+import { disablePush, enablePush, pushStatus, syncPush } from "../../stores/push-controller.ts";
+import { session } from "../../stores/session.ts";
 import { channelsQuery, myGroupsQuery } from "../groups/queries.ts";
 import { SettingsSection } from "../shared/SettingsSection.tsx";
 import { Toggle } from "../shared/Toggle.tsx";
 
 export const NotificationSettings: Component = () => {
-  const [pushOn, setPushOn] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
 
   // Capability + permission are read once on mount (they don't change reactively).
@@ -47,16 +44,22 @@ export const NotificationSettings: Component = () => {
 
   onMount(() => {
     setDenied(pushPermission() === "denied");
-    setPushOn(pushEnabledPref());
+    void syncPush();
   });
 
-  const pushDisabled = (): boolean => !supported || denied() || busy();
-
-  const pushDetail = (): string => {
-    if (!supported) return "Not available on this device or in development.";
-    if (denied()) return "Blocked — allow notifications in your browser settings to enable.";
-    return "Get notified on this device when the app is closed.";
-  };
+  const pushOn = (): boolean => pushStatus()?.kind === "on";
+  // The choice changes only along with the status, which is what is tracked.
+  const pushWanted = (): boolean =>
+    pushStatus() !== null && session.actor !== null && pushPref(session.actor) === "on";
+  const pushDisabled = (): boolean =>
+    busy() ||
+    [undefined, "unsupported", "blocked", "not_offered", "elsewhere"].includes(pushStatus()?.kind);
+  const pushDetail = (): string =>
+    pushDetailText(
+      pushStatus(),
+      pushWanted(),
+      session.actor !== null && pushWasOnForSomeone(session.actor),
+    );
 
   const desktopDetail = (): string => {
     if (!supported) return "Not available on this device or in development.";
@@ -75,30 +78,18 @@ export const NotificationSettings: Component = () => {
         /* ignore — the pref still flips; it's simply a no-op until granted */
       }
       setDenied(pushPermission() === "denied");
+      void syncPush();
     }
     setDesktopEnabled(on);
   }
 
   async function togglePush(on: boolean): Promise<void> {
-    const client = sessionClient();
-    if (!client) return;
     setBusy(true);
-    // Optimistic, but reconcile to the true outcome.
-    setPushOn(on);
     try {
-      if (on) {
-        await enablePush(client);
-        setPushOn(true);
-      } else {
-        await disablePush(client);
-        setPushOn(false);
-      }
-    } catch {
-      // Revert on failure; reflect a fresh denied state if the user blocked it.
-      setPushOn(pushEnabledPref());
-      setDenied(pushPermission() === "denied");
+      await (on ? enablePush() : disablePush());
     } finally {
       setBusy(false);
+      setDenied(pushPermission() === "denied");
     }
   }
 
@@ -139,6 +130,18 @@ export const NotificationSettings: Component = () => {
           disabled={pushDisabled()}
           onToggle={(on) => void togglePush(on)}
         />
+        {/* Wanted but not on: it is retried, so it must be possible to say no. */}
+        <Show when={pushWanted() && !pushOn() && pushStatus()?.kind !== "unsupported"}>
+          <button
+            type="button"
+            class="btn-ghost mt-2 px-3 py-1.5 text-[11px]"
+            data-testid="notify-push-give-up"
+            disabled={busy()}
+            onClick={() => void togglePush(false)}
+          >
+            Keep push off
+          </button>
+        </Show>
       </SettingsSection>
       <ChannelGroupNotificationSettings />
     </>

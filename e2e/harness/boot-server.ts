@@ -57,6 +57,9 @@ const config = loadConfig({
   ...(process.env.ENABLE_DISCOVER_FEED !== undefined
     ? { ENABLE_DISCOVER_FEED: process.env.ENABLE_DISCOVER_FEED }
     : {}),
+  ...(process.env.ENABLE_WEB_PUSH !== undefined
+    ? { ENABLE_WEB_PUSH: process.env.ENABLE_WEB_PUSH }
+    : {}),
   ...(process.env.ENABLE_KNOWN_PROVIDERS !== undefined
     ? { ENABLE_KNOWN_PROVIDERS: process.env.ENABLE_KNOWN_PROVIDERS }
     : {}),

@@ -117,6 +117,14 @@ export function resolveActorKeys(db: Db, handle: string): DeviceKeyRecord[] {
     .filter((row) => !row.revoked);
 }
 
+/** Whether `keyId` is a non-revoked device key of the local user `handle`. */
+export function isActiveDeviceKey(db: Db, handle: string, keyId: string): boolean {
+  const row = db.sqlite
+    .prepare("SELECT 1 FROM device_keys WHERE key_id = ? AND user_handle = ? AND revoked = 0")
+    .get(keyId, handle);
+  return row !== null;
+}
+
 /**
  * Mark a device key revoked (§4.7.1). The revocation only applies if the key
  * exists *and* belongs to `handle` — a caller cannot revoke another user's key.
@@ -124,15 +132,20 @@ export function resolveActorKeys(db: Db, handle: string): DeviceKeyRecord[] {
  * found (unknown id, wrong owner, or already revoked).
  *
  * After this returns true the key is gone from {@link resolveActorKeys} and from
- * the §4.6 keys endpoint.
+ * the §4.6 keys endpoint, and the push subscriptions that belong to it are
+ * deleted (§4.7.1, §10.3).
  */
 export function revokeDeviceKey(db: Db, handle: string, keyId: string): boolean {
-  // Scope the update to (key_id, owner, not-already-revoked) so it is a no-op
-  // for another user's key or a double-revoke. Use the raw handle for `.changes`.
-  const result = db.sqlite
-    .prepare(
-      "UPDATE device_keys SET revoked = 1 WHERE key_id = ? AND user_handle = ? AND revoked = 0",
-    )
-    .run(keyId, handle);
-  return result.changes > 0;
+  return db.sqlite.transaction(() => {
+    // Scope the update to (key_id, owner, not-already-revoked) so it is a no-op
+    // for another user's key or a double-revoke. Use the raw handle for `.changes`.
+    const result = db.sqlite
+      .prepare(
+        "UPDATE device_keys SET revoked = 1 WHERE key_id = ? AND user_handle = ? AND revoked = 0",
+      )
+      .run(keyId, handle);
+    if (result.changes === 0) return false;
+    db.sqlite.prepare("DELETE FROM push_subscriptions WHERE device_key_id = ?").run(keyId);
+    return true;
+  })();
 }

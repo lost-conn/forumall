@@ -257,6 +257,13 @@ const RawEnvFields = z.object({
   ENABLE_DISCOVER_FEED: BoolEnvSchema.default(false),
 
   /**
+   * Whether this provider offers Web Push (§10.3, OPTIONAL/MAY). When `false`,
+   * every request to `/api/push/*` but a CORS preflight is a **404** and nothing
+   * is pushed; stored subscriptions are kept for when it is turned on again.
+   */
+  ENABLE_WEB_PUSH: BoolEnvSchema.default(true),
+
+  /**
    * Serve the built web client (`webDir`) as static for non-API routes. `true`
    * (default) is the combined single-process mode. Set `false` for a
    * provider-only deployment (API + WS only) — non-API routes then 404 and the
@@ -471,6 +478,8 @@ export interface Config {
    * /api/discover` 404s and discovery advertises `discoverFeed: false`.
    */
   readonly enableDiscoverFeed: boolean;
+  /** Whether this provider offers Web Push (§10.3); off, `/api/push/*` is a 404. */
+  readonly enableWebPush: boolean;
   /**
    * Insecure-localhost federation transport (dev/self-host/testing). When true,
    * the default federation transport rewrites `https://localhost:<port>` (and
@@ -572,6 +581,7 @@ export function loadConfig(env: Env = process.env): Config {
     federationDeny: parseDomainList(raw.FEDERATION_DENY),
     enableKnownProviders: raw.ENABLE_KNOWN_PROVIDERS,
     enableDiscoverFeed: raw.ENABLE_DISCOVER_FEED,
+    enableWebPush: raw.ENABLE_WEB_PUSH,
     federationInsecureLocalhost: raw.FEDERATION_INSECURE_LOCALHOST,
     dnsResultOrder: raw.DNS_RESULT_ORDER,
     dnsServers: parseCsv(raw.DNS_SERVERS),

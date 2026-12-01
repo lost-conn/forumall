@@ -143,6 +143,7 @@ Highlights:
 | `CONTACT` | _(unset)_ | Admin contact published in discovery. |
 | `FEDERATION_ALLOW` / `FEDERATION_DENY` | empty (open) | Federation allow/deny lists. |
 | `ENABLE_KNOWN_PROVIDERS` / `ENABLE_DISCOVER_FEED` | `false` | Optional discovery features. |
+| `ENABLE_WEB_PUSH` | `true` | Web Push; `false` = `404` on `/api/push/*` and nothing pushed. |
 
 > **Uploads are recognised by `DOMAIN`.** An image URL set as an avatar or icon,
 > or used in a reaction, keeps its file only if it is under this provider's
@@ -228,6 +229,14 @@ On the next boot the server applies any new schema migrations idempotently (it
 logs `applied migrations: …`) and continues. Take a backup first if you want a
 safety net; a backup from an older version restores cleanly onto a newer image
 because migrations run on the restored DB.
+
+**Upgrading past migration 0052 (Web Push):** it deletes every stored push
+subscription, because older versions did not record which device key each belongs
+to. Your users get no push notifications until their browser registers again:
+each has to open the web client once. It asks whether to turn push back on
+(a banner, or Settings → Notifications), since older versions did not record which
+account of a browser had turned it on either. From then on the client registers
+again by itself, after any login or upgrade.
 
 ### Groups whose owner is unsettled
 

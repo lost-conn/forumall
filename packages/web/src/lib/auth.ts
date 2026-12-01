@@ -35,7 +35,7 @@ import { OfscpClient } from "./ofscp-client.ts";
 import { baseUrlForHost } from "./provider.ts";
 import { registrationRefusalOf } from "./registration.ts";
 
-const SESSION_KEY = "forumall.session";
+export const SESSION_KEY = "forumall.session";
 
 /** A restorable session descriptor (everything but the private seed). */
 export interface StoredSession {
@@ -113,8 +113,12 @@ export function persistUpgradedSession(args: {
   return next;
 }
 
-/** Wipe the persisted session descriptor. */
-function dropSession(): void {
+/**
+ * Wipe the persisted session descriptor of device key `keyId`, but not that of a
+ * session another tab has started since (it has a key of its own).
+ */
+function dropSession(keyId: string): void {
+  if (loadSession()?.keyId !== keyId) return;
   try {
     localStorage.removeItem(SESSION_KEY);
   } catch {
@@ -345,7 +349,7 @@ export async function restore(
   if (!privateKey) {
     // The session descriptor outlived its key (shouldn't happen, but stay safe):
     // treat as logged out so the UI shows the auth screen.
-    dropSession();
+    dropSession(session.keyId);
     return null;
   }
   const client = new OfscpClient({
@@ -361,7 +365,8 @@ export async function restore(
 
 /**
  * Logout (§4.7): revoke THIS device's key on the server, then wipe the local
- * private seed and the session descriptor. The server revoke is best-effort —
+ * private seed and the session descriptor (unless the browser is signed in as
+ * another by now). The server revoke is best-effort —
  * even if it fails (offline), the local credential is destroyed so the device
  * can no longer sign. Returns `true` iff the server-side revoke succeeded.
  */
@@ -381,7 +386,7 @@ export async function logout(
     revoked = false;
   } finally {
     await store.remove(session.keyId).catch(() => undefined);
-    dropSession();
+    dropSession(session.keyId);
   }
   return revoked;
 }

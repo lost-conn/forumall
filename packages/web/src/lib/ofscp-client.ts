@@ -272,6 +272,10 @@ export class OfscpClient {
     return this.config.actor;
   }
 
+  get keyId(): string | undefined {
+    return this.config.keyId;
+  }
+
   /** Return a NEW client with merged config (e.g. after login attaches identity). */
   withIdentity(identity: { actor: string; keyId: string; privateKey: string }): OfscpClient {
     return new OfscpClient({ ...this.config, ...identity });

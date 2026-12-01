@@ -14,12 +14,13 @@
  *
  * Distinct from the §10 OUTBOUND notification webhooks (`provider/notifications.ts`).
  */
-import { type Notification, canonicalAuthority, previewText } from "@forumall/shared";
+import { type Notification, canonicalAuthority } from "@forumall/shared";
 
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import { notifyForChannelMessage } from "./notifications-feed.ts";
-import { type PushPayload, sendPushToRecipient } from "./push-send.ts";
+import { sendPushToRecipient } from "./push-send.ts";
+import type { PreviewMemo } from "./push-source.ts";
 
 /**
  * The publish surface this helper needs from the hub: per-actor fan-out plus the
@@ -70,21 +71,22 @@ export function fireMessageNotifications(
     });
     const out: Notification[] = [];
     // The same for every recipient: made once, when the first push needs it.
-    let pushBody: string | undefined;
+    const preview: PreviewMemo = {};
     for (const { recipient, notification } of created) {
       const recipientActor = `${recipient}@${localDomain}`;
       hub.publishToActor(recipientActor, {
         type: "notification.created",
         data: { notification },
       });
-      // Push: only when the recipient has NO live WS connection (a connected
-      // recipient already got the in-app chime/badge). Fire-and-forget — never
-      // block or fail message creation.
-      if (hub.liveConnectionCount(recipientActor) === 0) {
-        pushBody ??= previewText(input.text);
-        const payload = channelPushPayload(notification, pushBody);
-        void sendPushToRecipient(db, config, recipientActor, payload);
-      }
+      // Push: the sender decides at each attempt whether it may be sent (§10.3).
+      // Fire-and-forget — never block or fail message creation.
+      const { type, channelId, sourceMessageId: messageId } = notification;
+      void sendPushToRecipient(
+        { db, config, hub },
+        recipientActor,
+        { kind: "channel", type, channelId, messageId },
+        preview,
+      );
       out.push(notification);
     }
     return out;
@@ -92,28 +94,4 @@ export function fireMessageNotifications(
     console.error("inbound notification creation failed:", err);
     return [];
   }
-}
-
-/** Build the Web Push payload for a channel mention/reply/message notification. */
-function channelPushPayload(notification: Notification, body: string): PushPayload {
-  const { type, author, groupId, channelId, sourceMessageId } = notification;
-  const handle = author.includes("@") ? author.slice(0, author.lastIndexOf("@")) : author;
-  const title =
-    type === "reply"
-      ? `New reply from ${handle}`
-      : type === "message"
-        ? `New message from ${handle}`
-        : `New mention from ${handle}`;
-  return {
-    title,
-    body,
-    tag: `chan:${groupId}`,
-    data: {
-      type,
-      groupId,
-      channelId,
-      messageId: sourceMessageId,
-      targetUrl: `/groups/${groupId}`,
-    },
-  };
 }

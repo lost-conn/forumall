@@ -1,4 +1,4 @@
-import { persistUpgradedSession } from "./auth.ts";
+import { loadSession, persistUpgradedSession } from "./auth.ts";
 /**
  * Guest account-upgrade flows (§4.8 — Forumall guest → full account).
  *
@@ -22,6 +22,7 @@ import { persistUpgradedSession } from "./auth.ts";
  * swap).
  */
 import type { OfscpClient } from "./ofscp-client.ts";
+import { carryPushPref } from "./push-prefs.ts";
 
 /** Reserved prefix for provider-minted guest handles — a claim MUST NOT use it. */
 export const GUEST_HANDLE_PREFIX = "guest_";
@@ -138,6 +139,9 @@ export function applyUpgradedIdentity(
   opts: { reload?: () => void } = {},
 ): void {
   const handle = handleOf(result.actor, result.profile?.handle);
+  // The device key, and with it the push subscription, is now the new actor's (§10.3).
+  const before = loadSession();
+  if (before) carryPushPref(before.actor, result.actor);
   persistUpgradedSession({ actor: result.actor, handle });
   const reload =
     opts.reload ??

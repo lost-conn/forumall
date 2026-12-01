@@ -1,66 +1,64 @@
 /**
- * First-load push nudge — a slim, dismissible inline banner shown to a signed-in
- * user who *could* enable Web Push but hasn't been asked yet. Web Push is fully
- * functional via Settings → Notifications, but nothing surfaces it; this gives a
- * quiet, one-time prompt.
+ * Push nudge — a slim, dismissible inline banner shown to a signed-in user who
+ * could have Web Push here but does not ({@link pushPromptKind}): a quiet,
+ * one-time invitation, or the question whether to turn it back on.
  *
- * Visibility (computed once on mount via the pure {@link shouldShowPushPrompt}):
- * push supported + permission still `default` + not already enabled + not
- * previously dismissed on this device. It renders nothing otherwise, and never
- * nags: "Not now" persists a dismiss flag, and a failed/denied Enable also sets
- * it (so we don't loop).
+ * It never nags: "Not now" (or refusing the browser's permission prompt) is kept.
+ * A try that fails for another reason is no answer: it is reported, and the
+ * banner may come back.
  */
 import type { Component } from "solid-js";
-import { Show, createSignal, onMount } from "solid-js";
+import { Show, createSignal } from "solid-js";
 import {
-  enablePush,
-  isPushSupported,
-  pushEnabledPref,
-  pushPermission,
+  dismissPushPrompt,
   pushPromptDismissed,
-  setPushPromptDismissed,
-  shouldShowPushPrompt,
-} from "../../lib/push.ts";
-import { sessionClient } from "../../stores/session.ts";
+  pushWasOnForSomeone,
+} from "../../lib/push-prefs.ts";
+import { pushFailureText, pushPromptKind } from "../../lib/push-text.ts";
+import { pushPermission } from "../../lib/push.ts";
+import { disablePush, enablePush, pushStatus } from "../../stores/push-controller.ts";
+import { session } from "../../stores/session.ts";
 import { Icon } from "../Icon.tsx";
 
 export const PushPromptBanner: Component = () => {
-  const [visible, setVisible] = createSignal(false);
+  const [closed, setClosed] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
+  /** Why the last try failed. The banner stays, to say so. */
+  const [problem, setProblem] = createSignal<string | null>(null);
 
-  onMount(() => {
-    setVisible(
-      shouldShowPushPrompt({
-        supported: isPushSupported(),
-        permission: pushPermission(),
-        enabledPref: pushEnabledPref(),
-        dismissed: pushPromptDismissed(),
-      }),
-    );
-  });
+  const kind = () =>
+    pushPromptKind({
+      status: pushStatus(),
+      permission: pushPermission(),
+      wasOnForSomeone: session.actor !== null && pushWasOnForSomeone(session.actor),
+      dismissed: pushPromptDismissed(),
+    });
+  const visible = () => !closed() && (busy() || problem() !== null || kind() !== null);
 
-  /** Permanently dismiss on this device (never show again). */
-  function dismiss(): void {
-    setPushPromptDismissed(true);
-    setVisible(false);
+  /** The user's "no", kept. After a failure it only closes the banner. */
+  function decline(): void {
+    const declined = kind();
+    setClosed(true);
+    if (declined === "invite") dismissPushPrompt();
+    else if (declined === "resume") void disablePush();
   }
 
   async function onEnable(): Promise<void> {
-    const client = sessionClient();
-    if (!client) {
-      // No session yet — bail without nagging.
-      setVisible(false);
-      return;
-    }
+    const asked = kind();
     setBusy(true);
+    setProblem(null);
     try {
-      await enablePush(client);
-      // Granted + subscribed — the nudge has served its purpose.
-      setVisible(false);
+      const status = await enablePush();
+      if (status?.kind === "on") return;
+      // Refusing (or closing) the browser's prompt answers this one too.
+      if (pushPermission() !== "granted") {
+        if (asked === "invite") dismissPushPrompt();
+        setClosed(true);
+      } else {
+        setProblem(pushFailureText(status));
+      }
     } catch {
-      // Denied / unsupported / network error: hide and don't loop on reload.
-      setPushPromptDismissed(true);
-      setVisible(false);
+      setProblem(pushFailureText(null));
     } finally {
       setBusy(false);
     }
@@ -78,10 +76,15 @@ export const PushPromptBanner: Component = () => {
         </span>
         <div class="min-w-0 flex-1">
           <div class="font-body text-[13.5px] font-semibold text-ink">
-            Get notified about mentions and replies
+            {kind() === "resume"
+              ? "Turn push notifications back on?"
+              : "Get notified about mentions and replies"}
           </div>
-          <div class="fa-meta mt-[2px]">
-            Turn on push to hear about it even when Forumall is closed.
+          <div class="fa-meta mt-[2px]" aria-live="polite" data-testid="push-prompt-detail">
+            {problem() ??
+              (kind() === "resume"
+                ? "They were on in this browser, and need your OK to continue."
+                : "Turn on push to hear about it even when Forumall is closed.")}
           </div>
         </div>
         <div class="flex shrink-0 items-center gap-2">
@@ -89,7 +92,7 @@ export const PushPromptBanner: Component = () => {
             type="button"
             class="btn-ghost px-3 py-1.5 text-[11px]"
             data-testid="push-prompt-dismiss"
-            onClick={dismiss}
+            onClick={decline}
           >
             Not now
           </button>

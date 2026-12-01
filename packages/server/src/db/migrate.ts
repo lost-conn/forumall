@@ -73,6 +73,7 @@ import {
   m0029Notifications,
   m0030Push,
   m0031NotificationPreferences,
+  m0052PushSubscriptionsDeviceKey,
 } from "./migrations/notifications.ts";
 import {
   m0015Contacts,
@@ -153,6 +154,7 @@ export const migrations: readonly Migration[] = [
   m0048MediaTargetThumbnail,
   m0049MediaLifecycle,
   m0050GuestRolesReset,
+  m0052PushSubscriptionsDeviceKey,
   m0053GroupPointers,
 ];
 
