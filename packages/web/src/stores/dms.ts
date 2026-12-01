@@ -392,6 +392,12 @@ export function settleDmMessage(
   return installed;
 }
 
+/** Whether the thread's copy of a message is the caller's own unsettled one. */
+export function hasUnsettledDmCopy(dmId: string, messageId: string): boolean {
+  const copy = dms.threads[dmId]?.find((m) => m.id === messageId);
+  return copy?.localVersion?.unsettled === true;
+}
+
 /**
  * Mark a DM message tombstoned (clear content + attachments, set `deletedAt`),
  * preserving its position in the timeline — mirrors the chat store's

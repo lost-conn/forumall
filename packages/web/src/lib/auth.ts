@@ -36,6 +36,10 @@ import { baseUrlForHost } from "./provider.ts";
 import { registrationRefusalOf } from "./registration.ts";
 
 export const SESSION_KEY = "forumall.session";
+/** The device keys logged out of in this browser, newest last ({@link isSignedOut}). */
+const SIGNED_OUT_KEY = "forumall.signed-out";
+/** Enough for every tab still open; each logout adds one. */
+const MAX_SIGNED_OUT = 50;
 
 /** A restorable session descriptor (everything but the private seed). */
 export interface StoredSession {
@@ -93,6 +97,36 @@ export function loadSession(): StoredSession | null {
 export function isStoredSession(session: StoredSession): boolean {
   const stored = loadSession();
   return stored?.keyId === session.keyId && stored.actor === session.actor;
+}
+
+const signOutId = ({ host, keyId }: StoredSession): string => `${host} ${keyId}`;
+
+function signedOutIds(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(SIGNED_OUT_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether any tab of this browser has logged out of `session`'s device key. Not
+ * the same as {@link isStoredSession} being false: another tab's login replaces
+ * the persisted session without ending this one, whose key stays valid.
+ */
+export function isSignedOut(session: StoredSession): boolean {
+  return signedOutIds().includes(signOutId(session));
+}
+
+/** Tell the browser's other tabs that `session` was logged out of. */
+function recordSignOut(session: StoredSession): void {
+  try {
+    const ids = [...signedOutIds(), signOutId(session)].slice(-MAX_SIGNED_OUT);
+    localStorage.setItem(SIGNED_OUT_KEY, JSON.stringify(ids));
+  } catch {
+    /* best-effort: the provider refuses the revoked key */
+  }
 }
 
 /**
@@ -386,6 +420,7 @@ export async function logout(
     revoked = false;
   } finally {
     await store.remove(session.keyId).catch(() => undefined);
+    recordSignOut(session);
     dropSession(session.keyId);
   }
   return revoked;

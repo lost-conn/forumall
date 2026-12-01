@@ -11,6 +11,7 @@ import { domainOf } from "../../lib/federation.ts";
 import type { DmMessage } from "../../stores/dms.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
 import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { holdSignIn } from "../../stores/sign-in-hold.ts";
 import { Icon } from "../Icon.tsx";
 import { AttachmentChips } from "../shared/AttachmentChips.tsx";
 import { ReplyContextPill } from "../shared/ReplyContextPill.tsx";
@@ -77,8 +78,9 @@ export const DmComposer: Component<{
     if (preparing || !client || !store || !me || !props.counterparty) return;
     if (body.length === 0 && pendingAttachments().length === 0) return;
     setSendError(null);
-    // Capture the conversation now: the composer outlives a switch of
-    // conversation, and the attachments may need uploading again first.
+    // Capture the conversation and the sign-in now: the composer outlives a
+    // switch of conversation, and the attachments may need uploading again first.
+    const signIn = holdSignIn();
     const dmId = props.dmId;
     const counterparty = props.counterparty;
     const target = props.replyTarget();
@@ -88,6 +90,7 @@ export const DmComposer: Component<{
         preparing = false;
       })
       .then((atts) => {
+        signIn.assertActive();
         // The attachments are ready for the recipient's provider: the message
         // is now on its way, so the composer can be cleared.
         setText("");
@@ -106,6 +109,7 @@ export const DmComposer: Component<{
             ...(atts.length > 0 ? { attachments: atts } : {}),
             ...(target ? { reference: dmReplyReference(target, me, counterparty) } : {}),
             sentStore: store,
+            signIn,
           }),
         );
       })
