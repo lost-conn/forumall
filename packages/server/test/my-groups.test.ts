@@ -454,6 +454,20 @@ test("deleting a group reads nothing back per member, and reaches each local one
   expect(remote()).toEqual([]);
 });
 
+test("a deleted group is gone when its members are told", async () => {
+  const b = boot("delete-order");
+  const alice = await registerUserWithKey(b, "alice");
+  const { groupId } = await openGroup(b, alice);
+  const rows = b.db.sqlite.prepare("SELECT count(*) AS n FROM groups WHERE id = ?");
+  const left: unknown[] = [];
+  const send = (frame: string) => {
+    if (isUpdate(JSON.parse(frame))) left.push(rows.get(groupId));
+  };
+  b.hub.add({ socket: { send }, actor: alice.actor, subscriptions: new Set() });
+  await expectStatus(signedReq(b, alice, "DELETE", `/api/groups/${groupId}`), 204);
+  expect(left).toEqual([{ n: 0 }]);
+});
+
 describe("guests (§4.8)", () => {
   test("a guest account's first membership is published to it, once", async () => {
     const b = boot("guest-publish");

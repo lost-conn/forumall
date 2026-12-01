@@ -5,7 +5,7 @@
  */
 import { WsGroupsUpdatedSchema } from "@forumall/shared";
 import { createSignal } from "solid-js";
-import type { OwnRemovals } from "../lib/my-groups.ts";
+import type { ListChanges, OwnRemovals } from "../lib/my-groups.ts";
 import type { OfscpWsClient } from "../lib/ofscp-ws.ts";
 
 const [groupListRevision, setRevision] = createSignal(0);
@@ -24,6 +24,11 @@ export const ownRemovals: OwnRemovals = {
   expect: (uri) => removing.add(uri),
   forget: (uri) => removing.delete(uri),
 };
+
+let changesSeen = 0;
+
+/** Changes told of on the home connection, counted at once (a refetch is coalesced). */
+export const listChanges: ListChanges = { count: () => changesSeen };
 
 /** Whether `event` tells only of this client's own removals; each is told of once. */
 function isOwnRemoval(event: unknown): boolean {
@@ -46,6 +51,7 @@ export function installGroupListSync(
 ): void {
   let pending = false;
   const changed = () => {
+    changesSeen++;
     if (pending) return;
     pending = true;
     setTimeout(() => {

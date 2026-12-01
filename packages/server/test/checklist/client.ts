@@ -215,9 +215,14 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Record a membership pointer at the home provider after joining a remote group, and remove it after leaving (§5.7)",
     level: "client-should",
-    covers: ["e2e/tests/remote-groups.spec.ts", "packages/web/test/my-groups.test.ts"],
+    covers: [
+      "e2e/tests/remote-groups.spec.ts",
+      "packages/web/test/group-departures.test.ts",
+      "packages/web/test/my-groups.test.ts",
+      "packages/web/test/remote-groups-query.test.ts",
+    ],
     status: "partial",
-    note: "The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), when the provider's complete member list no longer names the user, or when the user takes it off the list. A `403` does not remove it: it may be a federation denial, and a lost pointer can't be rebuilt. It never records one: it has no remote-group join (U15).",
+    note: "The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. A `403` does not remove it: it may be a federation denial, and a lost pointer can't be rebuilt. It never records one: it has no remote-group join (U15).",
   },
   {
     item: "Refresh an expired or failing attachment `url` by re-reading its message (§5.8)",

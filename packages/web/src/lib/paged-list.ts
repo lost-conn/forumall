@@ -4,6 +4,9 @@ import type { OfscpClient, RequestOptions } from "./ofscp-client.ts";
 /** Largest page a §7.2 listing serves; whole-list reads ask for this. */
 const MAX_PAGE_LIMIT = 100;
 
+/** Pages after which a listing counts as endless: cursors need not repeat to never end. */
+export const MAX_PAGES = 1000;
+
 /** The items and continuation of one page. */
 interface Page<T> {
   readonly items: T[];
@@ -26,34 +29,53 @@ function parsePage<T>(
   throw new Error(`The provider's answer to ${path} is not a list.`);
 }
 
+/** Read the page of the listing at `path` that `cursor` names (the first one for `null`). */
+export async function readPage<T>(
+  client: OfscpClient,
+  path: string,
+  cursor: string | null,
+  opts?: RequestOptions,
+): Promise<Page<T>> {
+  const query = new URLSearchParams({ limit: String(MAX_PAGE_LIMIT) });
+  if (cursor !== null) query.set("cursor", cursor);
+  const res = await client.get<{ items?: T[]; page?: { nextCursor?: string | null } }>(
+    `${path}?${query.toString()}`,
+    opts,
+  );
+  return parsePage(res.data, path);
+}
+
 /**
- * Read every item of the listing at `path`, following `nextCursor` in the default
- * (`backward`) direction until the last page. Throws unless every page was read and
- * well formed, so a result is always the complete listing. `T` is the caller's
- * claim about the items, which are not checked.
+ * The pages of the listing at `path`, following `nextCursor` in the default
+ * (`backward`) direction. Throws unless every page is read and well formed, so an
+ * iteration that ends has seen the complete listing. `T` is the caller's claim
+ * about the items, which are not checked.
  */
+export async function* pagesOf<T>(
+  client: OfscpClient,
+  path: string,
+  opts?: RequestOptions,
+): AsyncGenerator<T[], void, undefined> {
+  const seen = new Set<string>();
+  let cursor: string | null = null;
+  for (let read = 0; read < MAX_PAGES; read++) {
+    const page: Page<T> = await readPage<T>(client, path, cursor, opts);
+    yield page.items;
+    if (page.next === null) return;
+    if (seen.has(page.next)) break;
+    seen.add(page.next);
+    cursor = page.next;
+  }
+  throw new Error(`The provider's list at ${path} does not end.`);
+}
+
+/** Every item of the listing at `path`, complete or not at all ({@link pagesOf}). */
 export async function readAllPages<T>(
   client: OfscpClient,
   path: string,
   opts?: RequestOptions,
 ): Promise<T[]> {
   const items: T[] = [];
-  const seen = new Set<string>();
-  let cursor: string | null = null;
-  do {
-    const query = new URLSearchParams({ limit: String(MAX_PAGE_LIMIT) });
-    if (cursor !== null) query.set("cursor", cursor);
-    const res = await client.get<{ items?: T[]; page?: { nextCursor?: string | null } }>(
-      `${path}?${query.toString()}`,
-      opts,
-    );
-    const page: Page<T> = parsePage(res.data, path);
-    items.push(...page.items);
-    cursor = page.next;
-    if (cursor !== null) {
-      if (seen.has(cursor)) throw new Error(`The provider's list at ${path} does not end.`);
-      seen.add(cursor);
-    }
-  } while (cursor !== null);
+  for await (const page of pagesOf<T>(client, path, opts)) items.push(...page);
   return items;
 }

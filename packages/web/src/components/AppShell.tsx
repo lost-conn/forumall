@@ -17,7 +17,7 @@ import { displayNameFor, warmProfile } from "../stores/profiles";
 import { unreadForGroup } from "../stores/read-markers";
 import { session } from "../stores/session";
 import { Icon, type IconName } from "./Icon";
-import { groupsKeys, myGroupsQuery } from "./groups/queries";
+import { myGroupsQuery, refetchGroupLists } from "./groups/queries";
 import { UnreadBadge } from "./shared/UnreadBadge";
 import { Avatar } from "./social/Avatar";
 import { GuestUpgradeBanner } from "./social/GuestUpgradeBanner";
@@ -49,16 +49,7 @@ export const AppShell: ParentComponent = (props) => {
 
   // The group list changed on another device, or on the provider (§5.7).
   const queryClient = useQueryClient();
-  createEffect(
-    on(
-      groupListRevision,
-      () => {
-        void queryClient.invalidateQueries({ queryKey: groupsKeys.myGroups() });
-        void queryClient.invalidateQueries({ queryKey: groupsKeys.remoteGroups() });
-      },
-      { defer: true },
-    ),
-  );
+  createEffect(on(groupListRevision, () => refetchGroupLists(queryClient), { defer: true }));
 
   // Warm the signed-in user's own profile so their avatar (settings entries,
   // etc.) resolves — nothing else fetches self at startup.

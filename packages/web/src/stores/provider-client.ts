@@ -2,7 +2,7 @@
 import { clientForHost } from "../lib/federation.ts";
 import { keyStore } from "../lib/key-store.ts";
 import type { GroupListSession } from "../lib/my-groups.ts";
-import { ownRemovals } from "./group-list.ts";
+import { listChanges, ownRemovals } from "./group-list.ts";
 import { session, sessionClient } from "./session.ts";
 
 /**
@@ -16,6 +16,7 @@ export function groupListSession(): GroupListSession {
   return {
     home,
     ownRemovals,
+    changes: listChanges,
     clientFor: async (host) => {
       const privateKey = await keyStore.getKey(keyId);
       if (!privateKey) throw new Error("not authenticated");

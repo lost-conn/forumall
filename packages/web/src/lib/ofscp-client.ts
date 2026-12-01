@@ -147,6 +147,8 @@ export interface RequestOptions {
    * already have applied it. Unset: no bound beyond `fetch`'s own.
    */
   timeoutMs?: number;
+  /** Send the request once: a `503` + `Retry-After` is not retried, whatever the method. */
+  once?: boolean;
   /**
    * Mark a POST/PATCH as safe to resend — its body carries an idempotency key
    * the server dedupes on (e.g. a message/DM `clientMessageId`) or it replaces
@@ -389,7 +391,8 @@ export class OfscpClient {
     // while the summed waits stay within `retryMaxWaitMs` (default 15s). Past
     // that the 503 surfaces as an OfscpHttpError with a user-facing message and
     // `retryAfterSeconds`.
-    const retryable = IDEMPOTENT_METHODS.has(method.toUpperCase()) || opts.idempotent === true;
+    const retryable =
+      !opts.once && (IDEMPOTENT_METHODS.has(method.toUpperCase()) || opts.idempotent === true);
     const maxWait = this.config.retryMaxWaitMs ?? DEFAULT_RETRY_MAX_WAIT_MS;
     const sleep = this.config.sleep ?? abortableSleep;
     let waited = 0;

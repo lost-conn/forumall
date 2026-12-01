@@ -11,8 +11,8 @@ import {
   parseGroupObjectUri,
 } from "@forumall/shared";
 import { domainOf } from "./federation.ts";
-import { type OfscpClient, OfscpHttpError } from "./ofscp-client.ts";
-import { type RemoteGroupRead, isProviderNotFound, readRemoteGroup } from "./remote-membership.ts";
+import { type OfscpClient, OfscpHttpError, type RequestOptions } from "./ofscp-client.ts";
+import { type Standing, isProviderNotFound, readRemoteGroup } from "./remote-membership.ts";
 
 /** How long a remote provider may take to answer about one group. */
 export const REMOTE_GROUP_TIMEOUT_MS = 8_000;
@@ -28,6 +28,12 @@ export interface OwnRemovals {
   forget(uri: string): void;
 }
 
+/** What is known of changes to the list made elsewhere. */
+export interface ListChanges {
+  /** Grows with every change told of, and with every (re)connect, which may hide some. */
+  count(): number;
+}
+
 /** Everything the list is read and changed with, all of one signed-in identity. */
 export interface GroupListSession {
   /** The client for the home provider. */
@@ -35,6 +41,7 @@ export interface GroupListSession {
   /** Clients for the other providers, signing as `home`'s actor. */
   readonly clientFor: ClientForHost;
   readonly ownRemovals: OwnRemovals;
+  readonly changes: ListChanges;
 }
 
 /** A group in the list, and when its entry last changed. */
@@ -52,6 +59,8 @@ export interface GroupListRefs {
 export interface RemoteGroup {
   readonly ref: GroupListRef;
   readonly group: Group | null;
+  /** As last read; a `gone` group is not shown unless a second look finds otherwise. */
+  readonly standing: Standing;
 }
 
 /** Split list entries into the groups `homeHost` hosts and the remote ones. */
@@ -67,9 +76,12 @@ export function splitGroupList(entries: readonly GroupPointer[], homeHost: strin
 }
 
 /** Read the group list of `home`'s signed-in user. */
-export async function fetchGroupList(home: OfscpClient): Promise<GroupListRefs> {
+export async function fetchGroupList(
+  home: OfscpClient,
+  opts?: RequestOptions,
+): Promise<GroupListRefs> {
   if (!home.actor) throw new Error("not authenticated");
-  const res = await home.get<GroupPointersResponse>("/api/me/groups");
+  const res = await home.get<GroupPointersResponse>("/api/me/groups", opts);
   return splitGroupList(res.data.groups, domainOf(home.actor));
 }
 
@@ -77,77 +89,47 @@ export async function fetchGroupList(home: OfscpClient): Promise<GroupListRefs> 
 export async function forgetGroup(
   { home, ownRemovals }: GroupListSession,
   ref: GroupObjectRef,
+  opts?: RequestOptions,
 ): Promise<void> {
   ownRemovals.expect(ref.uri);
   try {
-    await home.delete(`/api/me/groups/${encodeURIComponent(ref.uri)}`);
+    await home.delete(`/api/me/groups/${encodeURIComponent(ref.uri)}`, opts);
   } catch (err) {
     ownRemovals.forget(ref.uri);
     throw err;
   }
 }
 
-/** A list entry together with what its provider answered. */
-type EntryRead = RemoteGroup & RemoteGroupRead;
-
-/** Ask each group's own provider about it. */
-function readEntries(
-  session: GroupListSession,
-  refs: readonly GroupListRef[],
-  timeoutMs: number,
-): Promise<EntryRead[]> {
-  return Promise.all(
-    refs.map(async (ref) => {
-      const client = await session.clientFor(ref.authority);
-      return { ref, ...(await readRemoteGroup(client, ref.groupId, timeoutMs)) };
-    }),
-  );
-}
-
 /**
- * Remove the pointers to groups the user was found to have left, and return the
- * ones that turn out to belong in the list. Another device may have rejoined
- * since, and the DELETE has no precondition: so the group's provider is asked once
- * more, and then the entry must be as it was when the list was first read.
- */
-async function removeDeparted(
-  session: GroupListSession,
-  refs: readonly GroupListRef[],
-  timeoutMs: number,
-): Promise<EntryRead[]> {
-  const reads = await readEntries(session, refs, timeoutMs);
-  const { remote } = await fetchGroupList(session.home);
-  const updatedAt = new Map(remote.map((ref) => [ref.uri, ref.updatedAt]));
-  const gone: EntryRead[] = [];
-  const kept: EntryRead[] = [];
-  for (const read of reads) {
-    const now = updatedAt.get(read.ref.uri);
-    if (now === undefined) continue; // already removed elsewhere
-    (read.departed && now === read.ref.updatedAt ? gone : kept).push(read);
-  }
-  // Best effort: a failed removal is retried on the next read.
-  await Promise.allSettled(gone.map(({ ref }) => forgetGroup(session, ref)));
-  return kept;
-}
-
-/**
- * Read every remote group from its own provider, each within `timeoutMs`, and
- * remove the pointers to those the user has left (§5.7; what counts as that is
- * {@link readRemoteGroup}'s to say). A group that can't be read stays in the list.
+ * Read every remote group from its own provider, each within `timeoutMs`. A group
+ * that can't be read stays in the list. Nothing is removed: what looks like a group
+ * the user has left is for `DepartureChecks` (`departures.ts`) to settle.
  */
 export async function fetchRemoteGroups(
   session: GroupListSession,
   timeoutMs = REMOTE_GROUP_TIMEOUT_MS,
 ): Promise<RemoteGroup[]> {
   const { remote } = await fetchGroupList(session.home);
-  const reads = await readEntries(session, remote, timeoutMs);
-  const departed = reads.filter((read) => read.departed).map((read) => read.ref);
-  const kept = departed.length > 0 ? await removeDeparted(session, departed, timeoutMs) : [];
-  const still = new Map(kept.map((read) => [read.ref.uri, read]));
-  return reads.flatMap((read) => {
-    const shown = read.departed ? still.get(read.ref.uri) : read;
-    return shown ? [{ ref: shown.ref, group: shown.group }] : [];
-  });
+  return Promise.all(
+    remote.map(async (ref) => {
+      const client = await session.clientFor(ref.authority);
+      return { ref, ...(await readRemoteGroup(client, ref.groupId, { timeoutMs })) };
+    }),
+  );
+}
+
+/** Leave at the group's provider; resolves once the user is not a member there. */
+async function leaveAtProvider(
+  client: OfscpClient,
+  ref: GroupObjectRef,
+  timeoutMs: number,
+): Promise<void> {
+  try {
+    await client.post(`/api/groups/${ref.groupId}/leave`, {}, { timeoutMs });
+  } catch (err) {
+    // The provider's 404: not a member (any more), so only the pointer is left.
+    if (!isProviderNotFound(err)) throw err;
+  }
 }
 
 /** Leave a remote group at its provider, then remove its pointer at home (§5.7). */
@@ -156,21 +138,41 @@ export async function leaveRemoteGroup(
   ref: GroupObjectRef,
   timeoutMs = REMOTE_GROUP_TIMEOUT_MS,
 ): Promise<void> {
-  const client = await session.clientFor(ref.authority);
-  try {
-    await client.post(`/api/groups/${ref.groupId}/leave`, {}, { timeoutMs });
-  } catch (err) {
-    // The provider's 404: not a member (any more), so only the pointer is left.
-    if (!isProviderNotFound(err)) throw err;
-  }
+  await leaveAtProvider(await session.clientFor(ref.authority), ref, timeoutMs);
   await forgetGroup(session, ref);
 }
 
+/** Answers that ask for another try later (`401`: a skewed clock, most likely). */
+const TRY_AGAIN = new Set([401, 408, 425, 429, 503]);
+
 /**
  * Whether a group that could not be left may be taken off the list instead
- * ({@link forgetGroup}, the user's own choice). Not after a `409`: its provider
- * answered that the user is the owner, who must hand the group over first.
+ * ({@link removeRemoteGroup}). Not after a `409`: its provider answered that the
+ * user is the owner, who must hand the group over first. Nor when another try may
+ * well succeed: the user would stay a member, without a way back to the group.
  */
 export function offersListRemoval(err: unknown): boolean {
-  return !(err instanceof OfscpHttpError && err.status === 409);
+  return !(err instanceof OfscpHttpError && (err.status === 409 || TRY_AGAIN.has(err.status)));
+}
+
+/**
+ * Take a group that could not be left off the list. Leaving is tried once more; if
+ * that still fails (other than as {@link offersListRemoval} excludes), the pointer
+ * is removed only if `accept`, told to the user then, says so: they may still be a
+ * member. Returns whether the pointer was removed.
+ */
+export async function removeRemoteGroup(
+  session: GroupListSession,
+  ref: GroupObjectRef,
+  accept: () => boolean,
+  timeoutMs = REMOTE_GROUP_TIMEOUT_MS,
+): Promise<boolean> {
+  try {
+    await leaveAtProvider(await session.clientFor(ref.authority), ref, timeoutMs);
+  } catch (err) {
+    if (!offersListRemoval(err)) throw err;
+    if (!accept()) return false;
+  }
+  await forgetGroup(session, ref);
+  return true;
 }

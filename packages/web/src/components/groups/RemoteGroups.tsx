@@ -6,9 +6,9 @@ import { useQuery, useQueryClient } from "@tanstack/solid-query";
 import { type Component, For, Show, createSignal } from "solid-js";
 import {
   type RemoteGroup,
-  forgetGroup,
   leaveRemoteGroup,
   offersListRemoval,
+  removeRemoteGroup,
 } from "../../lib/my-groups.ts";
 import { groupListSession } from "../../stores/provider-client.ts";
 import { groupsKeys, remoteGroupsQuery } from "./queries.ts";
@@ -21,6 +21,9 @@ export const RemoteGroups: Component = () => {
   const [error, setError] = createSignal<string | null>(null);
   /** The group, if any, that could not be left but may be taken off the list. */
   const [unleavable, setUnleavable] = createSignal<string | null>(null);
+
+  /** Without the groups found gone, unless a second look finds otherwise. */
+  const shown = () => (groups.data ?? []).filter((entry) => entry.standing !== "gone");
 
   const nameOf = (entry: RemoteGroup) => entry.group?.name ?? entry.ref.groupId;
 
@@ -48,24 +51,25 @@ export const RemoteGroups: Component = () => {
     );
   };
 
-  /** The user's own choice: the space's provider is not told, and may still count them in. */
+  /** Try leaving once more; if that fails too, the user decides, told what it means. */
   const removeFromList = async (entry: RemoteGroup) => {
     const { authority } = entry.ref;
-    const question = `Remove "${nameOf(entry)}" from your list? ${authority} is not told: you may still be a member there.`;
-    if (!confirm(question)) return;
+    const question = `${authority} did not confirm that you left "${nameOf(entry)}". You may still be a member, or even its owner, and can't get back to it from here. Remove it from your list anyway?`;
     await act(
       entry,
-      () => forgetGroup(groupListSession(), entry.ref),
+      async () => {
+        await removeRemoteGroup(groupListSession(), entry.ref, () => confirm(question));
+      },
       "Could not remove the space from your list.",
     );
   };
 
   return (
-    <Show when={(groups.data ?? []).length > 0}>
+    <Show when={shown().length > 0}>
       <section class="mt-8">
         <h2 class="mb-3 font-display text-lg font-bold tracking-tight">On other providers</h2>
         <ul class="flex flex-col gap-2" data-testid="remote-groups-list">
-          <For each={groups.data ?? []}>
+          <For each={shown()}>
             {(entry) => (
               <li
                 class="card-raised flex items-center gap-3"
@@ -81,7 +85,7 @@ export const RemoteGroups: Component = () => {
                     <Show when={!entry.group}> (unreachable)</Show>
                   </span>
                 </span>
-                <Show when={!entry.group || unleavable() === entry.ref.uri}>
+                <Show when={unleavable() === entry.ref.uri}>
                   <button
                     type="button"
                     class="text-sm text-muted hover:text-danger"
