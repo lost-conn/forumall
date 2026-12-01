@@ -13,6 +13,12 @@ export interface MigrationContext {
    * authority the stored data was written under.
    */
   readonly domain?: string;
+  /**
+   * The authority this provider issues upload URLs under now (`config.domain`,
+   * the localhost fallback included). It is only ever added to those it has had,
+   * so, unlike {@link domain}, it need not be trusted (`db/media-references.ts`).
+   */
+  readonly authority?: string;
   /** Progress lines from data migrations (default `console.log`). */
   readonly log?: (line: string) => void;
   /**

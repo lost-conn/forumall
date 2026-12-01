@@ -32,6 +32,7 @@ import {
   messages,
   reactions,
 } from "../db/schema.ts";
+import { issuedUrl, rolesJson } from "./media-url.ts";
 
 /** `id` prefix per the §5.2 wire examples (`grp_…`). */
 const GROUP_ID_PREFIX = "grp_";
@@ -112,12 +113,12 @@ export function createGroup(db: Db, owner: string, req: GroupCreateRequest): Gro
     id: mintGroupId(),
     name: req.name,
     description: req.description ?? null,
-    avatar: req.avatar ?? null,
+    avatar: req.avatar !== undefined ? issuedUrl(db, req.avatar) : null,
     owner,
     joinPolicy: req.joinPolicy ?? DEFAULT_JOIN_POLICY,
     tier: req.tier ?? DEFAULT_TIER,
     permissions: JSON.stringify(req.permissions ?? DEFAULT_PERMISSIONS),
-    roles: JSON.stringify(req.roles ?? DEFAULT_ROLES),
+    roles: rolesJson(db, req.roles ?? DEFAULT_ROLES),
     metadata: JSON.stringify(req.metadata ?? []),
     createdAt: now,
     updatedAt: now,
@@ -147,11 +148,11 @@ export function updateGroup(db: Db, groupId: string, req: GroupUpdateRequest): G
   const patch: Partial<GroupRow> = { updatedAt: Date.now() };
   if (req.name !== undefined) patch.name = req.name;
   if (req.description !== undefined) patch.description = req.description;
-  if (req.avatar !== undefined) patch.avatar = req.avatar;
+  if (req.avatar !== undefined) patch.avatar = issuedUrl(db, req.avatar);
   if (req.tier !== undefined) patch.tier = req.tier;
   if (req.joinPolicy !== undefined) patch.joinPolicy = req.joinPolicy;
   if (req.permissions !== undefined) patch.permissions = JSON.stringify(req.permissions);
-  if (req.roles !== undefined) patch.roles = JSON.stringify(req.roles);
+  if (req.roles !== undefined) patch.roles = rolesJson(db, req.roles);
   if (req.metadata !== undefined) patch.metadata = JSON.stringify(req.metadata);
 
   db.drizzle.update(groups).set(patch).where(eq(groups.id, groupId)).run();

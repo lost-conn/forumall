@@ -77,6 +77,8 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-must",
     covers: [
       "packages/web/test/feed-store.test.ts",
+      "packages/web/test/feed-controller.test.ts",
+      "packages/web/test/feed-hosts.test.ts",
       "e2e/tests/feed.spec.ts",
       "e2e/tests/federation.spec.ts",
     ],

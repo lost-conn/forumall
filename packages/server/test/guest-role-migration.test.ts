@@ -23,13 +23,13 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-/** A database 0050 has not run on: every other migration applied (it is independent). */
+/** A database from before 0050: every earlier migration applied, not this one. */
 function preMigrationDb(name: string): Db {
   const db = openDb(join(tmp, `${name}.sqlite`));
   open.push(db);
-  const others = migrations.filter((m) => m.id !== RESET);
-  expect(others).toHaveLength(migrations.length - 1);
-  runMigrations(db, others);
+  const reset = migrations.findIndex((m) => m.id === RESET);
+  expect(reset).toBeGreaterThan(0);
+  runMigrations(db, migrations.slice(0, reset));
   return db;
 }
 

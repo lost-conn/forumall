@@ -17,7 +17,9 @@ import { openDb } from "./db/index.ts";
 import { migrate, migrationDomain } from "./db/migrate.ts";
 import { installShutdown } from "./lib/shutdown.ts";
 import { warnOfUnsettledGroups } from "./provider/group-ownership-report.ts";
+import { MediaSweeper } from "./provider/media-sweeper.ts";
 import { getProviderSigningKey } from "./provider/signing-key.ts";
+import { FsStorage } from "./provider/storage.ts";
 
 /**
  * Load config, turning a Zod validation failure into a single, human-readable,
@@ -74,6 +76,7 @@ const db = openDb(config.dbPath);
 // domain is passed only when the operator configured it.
 const applied = migrate(db, {
   domain: migrationDomain(config),
+  authority: config.domain,
   onDeferred: (id, reason) => {
     console.warn(
       [
@@ -136,10 +139,20 @@ const server = Bun.serve({
   maxRequestBodySize: app.__maxRequestBodySize,
 });
 
+// Removal of unreferenced uploads (§5.8), at boot and then periodically.
+const mediaSweeper = new MediaSweeper(db, new FsStorage(config.mediaDir), {
+  pendingMs: config.mediaPendingSeconds * 1000,
+  releaseGraceMs: config.mediaReleaseGraceSeconds * 1000,
+});
+mediaSweeper.start(config.mediaSweepIntervalSeconds * 1000);
+
 // Shutdown (§7.1 "Close codes"): close every WebSocket with 1001 so clients
 // know to reconnect, then stop the server. A stop that outlasts its grace
 // period, or a second signal, is forced (see lib/shutdown.ts).
 installShutdown({
   closeWebSockets: () => app.__closeWebSockets(),
-  stop: (force) => server.stop(force),
+  stop: (force) => {
+    mediaSweeper.stop();
+    return server.stop(force);
+  },
 });

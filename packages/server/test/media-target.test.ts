@@ -332,13 +332,16 @@ describe("migration 0048_media_target_thumbnail", () => {
     const id = "0048_media_target_thumbnail";
     runMigrations(
       db,
-      migrations.filter((m) => m.id !== id),
+      migrations.slice(
+        0,
+        migrations.findIndex((m) => m.id === id),
+      ),
     );
     db.sqlite.exec(`
       INSERT INTO media (id, mime, size, filename, hash, width, height, owner, created_at)
       VALUES ('att_old', 'image/png', 4, NULL, 'sha-256:x', NULL, NULL, 'alice@providera.test', 1);
     `);
-    expect(migrate(db)).toEqual([id]);
+    expect(at(migrate(db), 0)).toBe(id);
     const row = getMediaRow(db, "att_old");
     expect(row).toMatchObject({ target: null, thumbnailId: null });
     expect(migrate(db)).toEqual([]);

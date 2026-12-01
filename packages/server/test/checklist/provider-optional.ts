@@ -19,9 +19,17 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version, profile (a user's or group's avatar, or the provider's icon) or reaction (an `image` its author uploaded) it holds references it, nor any image field of its own that it counts (a **MAY**), a conversation pointer's `lastMessage` not counting: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)",
     level: "provider-should",
-    covers: ["packages/server/test/media-serving.test.ts"],
-    status: "partial",
-    note: "Caching is done (`Cache-Control: private, max-age=31536000, immutable`, never public). Nothing tracks references (messages, user and group avatars, the provider's icon, reaction images) or removes a local upload once unreferenced, and no short-lived URLs are minted, so an unreferenced upload stays fetchable for good (unit U7). Counting image fields of its own is a MAY; none are counted.",
+    covers: [
+      "packages/server/test/media-serving.test.ts",
+      "packages/server/test/media-lifecycle.test.ts",
+      "packages/server/test/media-references.test.ts",
+      "packages/server/test/media-migration.test.ts",
+      "packages/server/test/media-boot.test.ts",
+      "packages/server/test/media-url.test.ts",
+    ],
+    status: "covered",
+    context:
+      "An unreferenced local upload is removed (no short-lived URLs). Someone else's upload shown as an avatar or icon counts. Of the image fields of its own, which a provider MAY count, a group role's `icon` is counted; free text and `metadata` are not. Uploads from before references were kept that cannot be fully accounted for are kept for good (migration 0049).",
   },
   {
     item: "Serve attachments from an origin other than the web client's (§5.8)",
@@ -65,7 +73,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/ws-access-revocation.test.ts",
     ],
     status: "partial",
-    note: "A merge of a guest owner into a target who is already a member (ofscp#52) is wrong: `mergeGroupMembers` (`provider/merge.ts`) keeps the target's role, so the group's `owner` is the target but no member has role `owner`, and no `member.updated` is sent. A merge of a guest owner into a non-member target moves the membership with its role, and a claim renames it; no test covers either for an owner.",
+    note: "A merge of a guest owner into a target who is already a member (ofscp#52) is wrong: `mergeGroupMembers` (`provider/merge.ts`) keeps the target's role, so the group's `owner` is the target but no member has role `owner`, and no `member.updated` is sent. A merge of a guest owner into a non-member target moves the membership with its role, and a claim renames it; no test covers either for an owner. From ofscp#54, all missing and untested (unit U39): a guest with role `owner` who is not in the group's `owner` field is not demoted to `guest` before a claim or merge, so a claim, or a merge into a target who is not a member, carries the role over; and a merge is not refused with `409` (after the target's `401`) while the ownership is disputed.",
     context:
       'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially.',
   },
@@ -84,7 +92,8 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/shared/test/push.test.ts",
       "packages/shared/test/push-preview.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Behaviour gap (ofscp#55, unit U37): Forumall sets no maximum on `ids` (a MAY), so a request with any number of strings is to be answered `200`, but each id is one SQL variable (`markSeen` and `markRead`, `packages/server/src/provider/notifications-feed.ts`) and a body within the JSON limit can hold more than SQLite allows: 349,000 empty strings are `500`. Untested, as is a request with 100 ids (met), the smallest maximum allowed.",
   },
   {
     item: "For Web Push subscriptions: reject a denied host with `403` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",

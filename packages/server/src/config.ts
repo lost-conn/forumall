@@ -14,12 +14,19 @@ import { z } from "zod";
 const PortSchema = z.coerce.number().int().min(1).max(65535);
 
 /**
+ * `schema`, with a blank value (compose's `${NAME:-}`) read as unset rather
+ * than coerced to 0.
+ */
+function blankAsUnset<T extends z.ZodTypeAny>(schema: T) {
+  return z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), schema);
+}
+
+/**
  * Parse a feature-flag env var into a boolean. Accepts the usual truthy/falsy
  * spellings; an unset/empty value is left `undefined` so the schema `.default()`
  * applies (default OFF). Anything unrecognized is rejected at boot.
  */
-const BoolEnvSchema = z.preprocess(
-  (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+const BoolEnvSchema = blankAsUnset(
   z
     .union([z.boolean(), z.enum(["true", "1", "yes", "on", "false", "0", "no", "off"])])
     .transform((v) => v === true || v === "true" || v === "1" || v === "yes" || v === "on")
@@ -152,9 +159,27 @@ const RawEnvFields = z.object({
    * (the cross-field check in {@link RawEnvSchema}). Chat types (`message`,
    * `memo`) and DMs always use `MESSAGE_EDIT_WINDOW_SECONDS`.
    */
-  ARTICLE_EDIT_WINDOW_SECONDS: z.preprocess(
-    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
-    z.coerce.number().int().min(0).optional(),
+  ARTICLE_EDIT_WINDOW_SECONDS: blankAsUnset(z.coerce.number().int().min(0).optional()),
+
+  /**
+   * How long an upload nothing has referenced yet is kept, in seconds (§5.8:
+   * at least 24 hours, so a smaller value is rejected). Default 86400.
+   */
+  MEDIA_PENDING_SECONDS: blankAsUnset(z.coerce.number().int().min(86_400).default(86_400)),
+
+  /**
+   * How long an upload outlives its last reference, in seconds, counted from
+   * the sweep that first sees it unreferenced; a sweep after that removes it.
+   * The maxima of this and the sweep interval keep the total within the 24
+   * hours §5.8 RECOMMENDS. Default 3600.
+   */
+  MEDIA_RELEASE_GRACE_SECONDS: blankAsUnset(
+    z.coerce.number().int().min(0).max(43_200).default(3600),
+  ),
+
+  /** How often unreferenced uploads are looked for, in seconds. Default 900. */
+  MEDIA_SWEEP_INTERVAL_SECONDS: blankAsUnset(
+    z.coerce.number().int().min(1).max(21_600).default(900),
   ),
 
   /**
@@ -417,6 +442,12 @@ export interface Config {
   readonly messageEditWindowSeconds: number;
   /** `article` edit window in seconds (§7.1); `null` = no limit (no `editUntil`). */
   readonly articleEditWindowSeconds: number | null;
+  /** Minimum age at which a never-referenced upload is removed, seconds (§5.8). */
+  readonly mediaPendingSeconds: number;
+  /** How long an upload outlives its last reference, seconds (§5.8). */
+  readonly mediaReleaseGraceSeconds: number;
+  /** Interval between sweeps for unreferenced uploads, seconds. */
+  readonly mediaSweepIntervalSeconds: number;
   /** Max post-cursor messages the WS resume path replays per channel (§7.1). */
   readonly maxResumeReplay: number;
   /** Typing-indicator auto-expiry window in ms (§7.1 "Typing indicators"). */
@@ -517,6 +548,9 @@ export function loadConfig(env: Env = process.env): Config {
     userKeysCacheSeconds: raw.USER_KEYS_CACHE_SECONDS,
     messageEditWindowSeconds: raw.MESSAGE_EDIT_WINDOW_SECONDS,
     articleEditWindowSeconds: raw.ARTICLE_EDIT_WINDOW_SECONDS ?? null,
+    mediaPendingSeconds: raw.MEDIA_PENDING_SECONDS,
+    mediaReleaseGraceSeconds: raw.MEDIA_RELEASE_GRACE_SECONDS,
+    mediaSweepIntervalSeconds: raw.MEDIA_SWEEP_INTERVAL_SECONDS,
     maxResumeReplay: raw.MAX_RESUME_REPLAY,
     typingTimeoutMs: raw.TYPING_TIMEOUT_MS,
     wsMaxFrameBytes: raw.WS_MAX_FRAME_BYTES,
