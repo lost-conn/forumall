@@ -10,6 +10,7 @@ import {
   createSignal,
   on,
 } from "solid-js";
+import { groupPath } from "../lib/app-paths.ts";
 import { resolveAttachmentUrl } from "../lib/chat-api";
 import { brandIconUrl, brandName } from "../stores/branding";
 import { groupListRevision } from "../stores/group-list";
@@ -92,10 +93,10 @@ export const AppShell: ParentComponent = (props) => {
         <div class="flex w-full flex-col items-center gap-2 overflow-y-auto">
           <For each={groups.data ?? []}>
             {(grp) => {
-              const active = () => location.pathname.startsWith(`/groups/${grp.id}`);
+              const active = () => location.pathname.startsWith(groupPath(grp.id));
               return (
                 <A
-                  href={`/groups/${grp.id}`}
+                  href={groupPath(grp.id)}
                   title={grp.name}
                   class="fa-ava fa-ava--rail relative transition-colors"
                   classList={{ "fa-ava--phosphor": active() }}

@@ -7,6 +7,7 @@
 import { A, useNavigate, useParams } from "@solidjs/router";
 import { useQuery } from "@tanstack/solid-query";
 import { type Component, For, Show, createSignal } from "solid-js";
+import { groupPath, routeParam } from "../../lib/app-paths.ts";
 import { canCreateGroups } from "../../stores/branding.ts";
 import { Icon } from "../Icon.tsx";
 import { CreateGroupModal } from "./CreateGroupModal.tsx";
@@ -20,7 +21,7 @@ export const GroupsPage: Component = () => {
   const groups = useQuery(myGroupsQuery);
   const [showCreate, setShowCreate] = createSignal(false);
 
-  const selected = () => params.groupId;
+  const selected = () => routeParam(params.groupId);
 
   return (
     <div class="flex min-h-0 flex-1">
@@ -82,7 +83,7 @@ export const GroupsPage: Component = () => {
                   <For each={groups.data ?? []}>
                     {(grp) => (
                       <A
-                        href={`/groups/${grp.id}`}
+                        href={groupPath(grp.id)}
                         class="card-raised flex items-center gap-3 transition-transform hover:-translate-x-px hover:-translate-y-px"
                         data-testid="my-group-item"
                         data-group-name={grp.name}
@@ -112,7 +113,7 @@ export const GroupsPage: Component = () => {
           onClose={() => setShowCreate(false)}
           onCreated={(groupId) => {
             setShowCreate(false);
-            navigate(`/groups/${groupId}`);
+            navigate(groupPath(groupId));
           }}
         />
       </Show>

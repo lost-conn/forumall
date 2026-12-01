@@ -16,10 +16,13 @@
  *    401 at §4.5 step 1.
  *  - `PATCH /members/{userRef}` (signed; `manage`): change a member's role. The
  *    subset rule (§5.7) applies to both the current and the assigned role (the
- *    caller must hold every permission each holds); the assigned role must be
- *    known (canonical or in the group's `roles`). Transferring `owner` is
- *    owner-only and demotes the old owner to `admin` (single-owner invariant).
- *    → 200 Member.
+ *    caller must hold every permission each holds); a guest account's role is
+ *    always `guest` (§4.8); the assigned role must be known (canonical or in the
+ *    group's `roles`). The checks run in this order: `manage`, the owner rules
+ *    and the subset rule on the current role (403); the guest rule (403); the
+ *    known-role check (400); the subset rule on the assigned role (403).
+ *    Transferring `owner` is owner-only and demotes the old owner to `admin`
+ *    (`guest` for a guest account; single-owner invariant). → 200 Member.
  *  - `DELETE /members/{userRef}` (signed; `moderate`): kick; the subset rule
  *    (§5.7) applies (caller must hold every permission the target holds); the
  *    owner cannot be kicked. → 204.
@@ -37,7 +40,7 @@
  */
 import { type Context, Hono } from "hono";
 
-import { JoinRequestsPageSchema, type Member, canonicalAuthority } from "@forumall/shared";
+import { JoinRequestsPageSchema, type Member } from "@forumall/shared";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { listChannelRows } from "../provider/channels.ts";
 import { publishMembershipListChange } from "../provider/group-list.ts";
@@ -47,6 +50,7 @@ import {
   denyJoinRequest,
   getJoinRequestRow,
   getMemberRow,
+  isGroupOwner,
   listMembersPage,
   listPendingJoinRequestsPage,
   markJoinRequestApproved,
@@ -59,11 +63,15 @@ import {
 } from "../provider/membership.ts";
 import { canActor, getMembership, isKnownRole, roleHoldsAll } from "../provider/permissions.ts";
 import { effectiveJoinPolicy } from "../provider/tiers.ts";
-import { localHandleOfUserRef } from "../provider/user-refs.ts";
 import type { Hub } from "../provider/ws-hub.ts";
 import { AppError } from "./errors.ts";
 import { joinGroup } from "./group-join.ts";
-import { joinPolicyRole } from "./guest-binding.ts";
+import {
+  isGuest,
+  joinPolicyRole,
+  localIdentityOf,
+  refuseGuestRoleChange,
+} from "./guest-binding.ts";
 import { readJsonBody } from "./json-body.ts";
 import { pageQuery } from "./page-query.ts";
 import { requireSignature } from "./signature.ts";
@@ -198,7 +206,7 @@ export function createMembershipRouter() {
 
   // -- PATCH /api/groups/{groupId}/members/{userRef} (§5.7, signed) ---------
   router.patch("/members/:userRef", signed, async (c) => {
-    const { db, hub } = c.var;
+    const { db, hub, config } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized(); // unreachable
     const groupId = requireParam(c, "groupId");
@@ -221,26 +229,33 @@ export function createMembershipRouter() {
     const targetRow = getMemberRow(db, groupId, target);
     if (!targetRow) throw AppError.notFound({ detail: "no such member" });
 
-    // Transferring `owner` is owner-only and demotes the current owner to admin
-    // (single-owner invariant).
+    const targetIdentity = localIdentityOf(db, config.domain, targetRow.user);
+
+    // Transferring `owner` is owner-only and demotes the current owner to admin,
+    // or to guest when it is a guest account (single-owner invariant).
     if (role === "owner") {
-      if (getMembership(db, groupId, actor.actor)?.role !== "owner") {
+      if (!isGroupOwner(db, groupRow, actor.actor)) {
         throw AppError.forbidden({
           detail: "only the current owner may transfer ownership",
         });
       }
-      if (targetRow.role === "owner") {
+      // Never to a guest, a guest owner naming itself included (§4.8, §5.7).
+      refuseGuestRoleChange(db, targetIdentity, role);
+      if (targetRow.user === actor.actor) {
         // Target is already the owner — nothing to transfer.
         return c.json(rowToMember(targetRow), 200);
       }
-      const newOwner = transferOwnership(db, groupId, target);
-      // The previous owner is demoted to admin: re-check `view`-restricted channels.
+      const { formerOwner, newOwner } = transferOwnership(db, groupId, {
+        owner: actor.actor,
+        formerOwnerRole: isGuest(db, actor) ? "guest" : "admin",
+        newOwner: targetRow.user,
+      });
+      // The previous owner is demoted: re-check `view`-restricted channels.
       revalidateGroupSubscriptions(db, hub, groupId);
       // Both members' roles changed (§5.7 `member.updated`).
       fanOutMemberUpdated(hub, db, groupId, newOwner);
       publishMembershipListChange(c.var, groupId, [target, actor.actor]);
-      const formerOwner = getMemberRow(db, groupId, actor.actor);
-      if (formerOwner) fanOutMemberUpdated(hub, db, groupId, rowToMember(formerOwner));
+      fanOutMemberUpdated(hub, db, groupId, formerOwner);
       return c.json(newOwner, 200);
     }
 
@@ -252,20 +267,26 @@ export function createMembershipRouter() {
       });
     }
 
-    // The assigned role must be known: canonical or in the group's `roles`.
-    const group = rowToGroup(groupRow);
-    if (!isKnownRole(role, group)) {
-      throw AppError.badRequest({ detail: `unknown role: ${role}` });
-    }
-
     // Subset (self-protect) rule (§5.7): the caller must hold every permission
-    // held by both the member's current role and the role being assigned.
+    // held by the member's current role, checked first, and by the role being
+    // assigned, checked last: an undefined role has no permissions to compare.
+    const group = rowToGroup(groupRow);
     const callerRole = getMembership(db, groupId, actor.actor)?.role ?? "";
     if (!roleHoldsAll(callerRole, targetRow.role, group)) {
       throw AppError.forbidden({
         detail: "you may not change a member more privileged than you",
       });
     }
+
+    // A guest account's role is always `guest` (§4.8) → 403, also for a role the
+    // group does not define.
+    refuseGuestRoleChange(db, targetIdentity, role);
+
+    // The assigned role must be known: canonical or in the group's `roles`.
+    if (!isKnownRole(role, group)) {
+      throw AppError.badRequest({ detail: `unknown role: ${role}` });
+    }
+
     if (!roleHoldsAll(callerRole, role, group)) {
       throw AppError.forbidden({
         detail: "you may not assign a role more privileged than your own",
@@ -456,8 +477,7 @@ export function createMembershipRouter() {
 
     // A guest requester joins as `guest`; one whose `expiresAt` has passed
     // cannot be approved → 403, the request left pending (§4.8, §5.7).
-    const handle = localHandleOfUserRef(db, canonicalAuthority(config.domain), row.user);
-    const role = joinPolicyRole(db, handle === null ? {} : { localHandle: handle }, groupId);
+    const role = joinPolicyRole(db, localIdentityOf(db, config.domain, row.user), groupId);
     const member = approveJoinRequest(db, row, role);
     publishMembershipListChange(c.var, groupId, [row.user]);
     return c.json(member, 200);

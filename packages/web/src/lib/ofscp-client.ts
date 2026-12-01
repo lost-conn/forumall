@@ -23,6 +23,8 @@
 import {
   type AuthBootstrapResponse,
   type DeviceKeyResponse,
+  UnsafePathError,
+  assertPathAsWritten,
   contentDigest,
   generateNonce,
   parseRetryAfterMs,
@@ -209,8 +211,9 @@ function formatWait(seconds: number): string {
  * Whether `err` is a DEFINITIVE rejection — the provider answered and refused, so
  * the request certainly did NOT take effect.
  *
- * Only a 4xx {@link OfscpHttpError} qualifies. Everything else is an UNKNOWN
- * OUTCOME and must not be treated as "it didn't happen":
+ * Only a 4xx {@link OfscpHttpError} qualifies, or an `UnsafePathError`: that
+ * request was refused here and never sent. Everything else is an UNKNOWN OUTCOME
+ * and must not be treated as "it didn't happen":
  *   - `TypeError` — `fetch` never got a response (network drop, DNS, CORS
  *     pre-flight); the request may still have reached the server.
  *   - `DOMException` (`AbortError`, or `TimeoutError` from
@@ -226,6 +229,7 @@ function formatWait(seconds: number): string {
  * where §8.3 leaves the author no server copy to re-sync a bad revert from.
  */
 export function isDefinitiveRejection(err: unknown): boolean {
+  if (err instanceof UnsafePathError) return true;
   return err instanceof OfscpHttpError && err.status >= 400 && err.status < 500;
 }
 
@@ -316,7 +320,7 @@ export class OfscpClient {
     contentType: string,
     opts: RequestOptions = {},
   ): Promise<OfscpResponse<T>> {
-    const url = new URL(path, this.config.baseUrl);
+    const url = this.urlOf(path);
     const headers: Record<string, string> = { ...opts.headers, "content-type": contentType };
     if (!opts.anonymous && this.canSign()) {
       const { headers: signed } = sign({
@@ -360,6 +364,24 @@ export class OfscpClient {
     opts: RequestOptions = {},
   ): Promise<OfscpResponse<T>> {
     return withDeadline(opts, (signal) => this.send<T>(method, path, body, opts, signal));
+  }
+
+  /**
+   * The URL of `path` on this provider. Throws `UnsafePathError` when parsing
+   * would send any other path (or leave the provider) than the one written, or
+   * when a `?` or `#` in a raw value may have cut the path short: there is a
+   * fragment, or a query `URLSearchParams` would not have written.
+   */
+  private urlOf(path: string): URL {
+    const url = new URL(path, this.config.baseUrl);
+    assertPathAsWritten(url, path);
+    const queryAt = path.indexOf("?");
+    const query = path.slice(queryAt + 1);
+    const builtQuery = query !== "" && new URLSearchParams(query).toString() === query;
+    if (path.includes("#") || (queryAt >= 0 && !builtQuery)) {
+      throw new UnsafePathError("the path has a `?` or `#` that does not start a built query");
+    }
+    return url;
   }
 
   /** {@link request}'s attempts and retries, under `signal`. */
@@ -420,7 +442,7 @@ export class OfscpClient {
     body?: unknown,
     opts: RequestOptions = {},
   ): { url: URL; headers: Record<string, string>; canonicalString?: string } {
-    const url = new URL(path, this.config.baseUrl);
+    const url = this.urlOf(path);
     const { text, contentType } = serializeBody(body);
 
     const headers: Record<string, string> = { ...opts.headers };

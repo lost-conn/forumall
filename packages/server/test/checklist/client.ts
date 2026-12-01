@@ -217,6 +217,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-should",
     covers: [
       "e2e/tests/remote-groups.spec.ts",
+      "packages/web/test/departure-session.test.ts",
       "packages/web/test/group-departures.test.ts",
       "packages/web/test/my-groups.test.ts",
       "packages/web/test/remote-groups-query.test.ts",

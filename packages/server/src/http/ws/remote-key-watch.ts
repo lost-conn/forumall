@@ -56,6 +56,7 @@ import {
   type WsCtx,
   terminate,
 } from "./connection.ts";
+import type { WsTimer } from "./timers.ts";
 
 /** The largest delay `setTimeout` honours (2³¹−1 ms); longer ones fire at once. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -84,7 +85,7 @@ export interface RemoteKeyWatch {
   /** A lookup is in flight (don't start another). */
   inFlight: boolean;
   /** Wakes the watch at its refresh point, retry points and expiry. */
-  timer?: ReturnType<typeof setTimeout>;
+  timer?: WsTimer;
 }
 
 /**
@@ -124,18 +125,22 @@ export function stopRemoteKeyWatch(state: ConnState): void {
  * One check of a remote connection's key; run on every heartbeat tick and by
  * the watch's timer. Closes on a policy denial, on a completed fetch that shows
  * the key gone, or on a lapsed confirmation; otherwise starts a lookup when one
- * is due (see the module docs).
+ * is due (see the module docs). `now` is the cache-clock time to judge by.
  */
-export function checkRemoteKey(ctx: WsCtx, ws: WsContext, state: ConnState): void {
+export function checkRemoteKey(
+  ctx: WsCtx,
+  ws: WsContext,
+  state: ConnState,
+  now: number = ctx.userKeysCache.now(),
+): void {
   const watch = state.remoteKey;
   if (!watch || !state.authenticated || state.terminated) return;
   if (closeIfDenied(ctx, ws, state, watch)) return;
-  if (adoptLastFetch(ctx, ws, state, watch) || closeIfLapsed(ctx, ws, state, watch)) return;
+  if (adoptLastFetch(ctx, ws, state, watch) || closeIfLapsed(ctx, ws, state, watch, now)) return;
   if (watch.inFlight) return;
 
   const { actor, keyId } = state;
   if (actor === undefined || keyId === undefined) return;
-  const now = ctx.userKeysCache.now();
   const refreshDue = watch.refreshAt !== null && now >= watch.refreshAt;
   if (!refreshDue && now - watch.lastCheck < ctx.timings.remoteKeyRevalidateMs) return;
 
@@ -189,7 +194,7 @@ function applyLookup(
         terminate(ctx, ws, state, WS_CLOSE_AUTH_FAILED, unconfirmedReason(lookup.kind));
         return;
       }
-      closeIfLapsed(ctx, ws, state, watch);
+      closeIfLapsed(ctx, ws, state, watch, ctx.userKeysCache.now());
     }
   }
 }
@@ -235,13 +240,14 @@ function confirm(
   until: number | null,
 ): void {
   watch.confirmedUntil = until;
+  const now = ctx.userKeysCache.now();
   if (until === null) {
     watch.refreshAt = null;
   } else {
-    const remaining = Math.max(0, until - ctx.userKeysCache.now());
+    const remaining = Math.max(0, until - now);
     watch.refreshAt = until - Math.min(ctx.timings.remoteKeyRefreshLeadMs, remaining / 2);
   }
-  armTimer(ctx, ws, state, watch);
+  armTimer(ctx, ws, state, watch, now);
 }
 
 /** Close with `4001` if the actor's provider is now denied by federation policy. */
@@ -268,10 +274,9 @@ function closeIfLapsed(
   ws: WsContext,
   state: ConnState,
   watch: RemoteKeyWatch,
+  now: number,
 ): boolean {
-  if (watch.confirmedUntil === null || ctx.userKeysCache.now() < watch.confirmedUntil) {
-    return false;
-  }
+  if (watch.confirmedUntil === null || now < watch.confirmedUntil) return false;
   terminate(
     ctx,
     ws,
@@ -290,7 +295,7 @@ function unconfirmedReason(kind: "fetch_failed" | "rate_limited" | "refused"): s
 /** Clear a watch's timer, if armed. */
 function clearTimer(watch: RemoteKeyWatch | undefined): void {
   if (watch?.timer !== undefined) {
-    clearTimeout(watch.timer);
+    watch.timer.cancel();
     watch.timer = undefined;
   }
 }
@@ -301,12 +306,22 @@ function clearTimer(watch: RemoteKeyWatch | undefined): void {
  * itself. Each wake runs {@link checkRemoteKey}, which compares on the cache's
  * clock, so a wake that comes early (another clock, or a delay clamped to the
  * timer maximum) only looks; the timer is re-armed after every wake.
+ *
+ * `now` is the time the check before this call judged by. Were the clock read
+ * again here, the refresh point could fall between the two readings: too early
+ * for the check to re-fetch, yet already behind when choosing the next wake,
+ * which would then be a retry or the expiry. The refresh would be skipped.
  */
-function armTimer(ctx: WsCtx, ws: WsContext, state: ConnState, watch: RemoteKeyWatch): void {
+function armTimer(
+  ctx: WsCtx,
+  ws: WsContext,
+  state: ConnState,
+  watch: RemoteKeyWatch,
+  now: number,
+): void {
   clearTimer(watch);
   const until = watch.confirmedUntil;
   if (until === null || watch.refreshAt === null) return;
-  const now = ctx.userKeysCache.now();
   let wakeAt: number;
   if (now < watch.refreshAt) {
     wakeAt = watch.refreshAt;
@@ -315,12 +330,13 @@ function armTimer(ctx: WsCtx, ws: WsContext, state: ConnState, watch: RemoteKeyW
     wakeAt = remaining > 2 * MIN_RETRY_SPACING_MS ? now + remaining / 2 : until;
   }
   const delay = Math.min(Math.max(0, wakeAt - now), MAX_TIMER_DELAY_MS);
-  watch.timer = setTimeout(() => {
+  watch.timer = ctx.timers.after(delay, () => {
     watch.timer = undefined;
-    checkRemoteKey(ctx, ws, state);
+    const wokeAt = ctx.userKeysCache.now();
+    checkRemoteKey(ctx, ws, state, wokeAt);
     // A lookup that completes re-arms through `confirm`; otherwise wake again.
     if (!state.terminated && state.remoteKey === watch && watch.timer === undefined) {
-      armTimer(ctx, ws, state, watch);
+      armTimer(ctx, ws, state, watch, wokeAt);
     }
-  }, delay);
+  });
 }

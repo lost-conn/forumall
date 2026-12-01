@@ -6,6 +6,7 @@ import "uno.css";
 // MUST load after uno.css so the variable layer the UnoCSS tokens resolve to wins.
 import "./forumall.css";
 import "./message-body.css";
+import { apiPath } from "@forumall/shared";
 import { render } from "solid-js/web";
 import { App } from "./App.tsx";
 import { applyAppearance } from "./stores/appearance.ts";
@@ -67,7 +68,7 @@ if (!root) throw new Error("#root not found");
   if (!client) return [];
   try {
     const res = await client.get<{ items: { content?: { text?: string } }[] }>(
-      `/api/dms/${dmId}/messages?direction=forward`,
+      `${apiPath`/api/dms/${dmId}/messages`}?direction=forward`,
     );
     return (res.data.items ?? []).map((m) => m.content?.text ?? "");
   } catch (err) {

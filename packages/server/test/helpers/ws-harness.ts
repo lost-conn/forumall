@@ -7,8 +7,11 @@
  * Device keys are registered over HTTP and the `authenticate` frame is signed
  * with the shared `signWsAuthenticate` helper.
  *
- * Heartbeat/handshake timings are configured SHORT so timeout/close paths run
- * fast. {@link useWsBoot} registers the suite's temp dir and stops every booted
+ * Heartbeat timings are configured SHORT so ping/idle paths run fast; the
+ * handshake window is the product's, because a short one closes slow (loaded)
+ * handshakes with 4001 in tests about something else. A suite whose subject IS
+ * timing injects `ManualTimers` (`manual-timers.ts`) instead of sleeping.
+ * {@link useWsBoot} registers the suite's temp dir and stops every booted
  * server after each test, so the suite exits cleanly.
  *
  * Argon2id cost is reduced (TEST-ONLY) so register stays fast.
@@ -26,13 +29,13 @@ import {
   signWsAuthenticate,
 } from "@forumall/shared";
 
-import { type AppWithWebSocket, createApp } from "../../src/app.ts";
+import { type AppDeps, type AppWithWebSocket, createApp } from "../../src/app.ts";
 import { type Argon2Params, type Config, loadConfig } from "../../src/config.ts";
-import { openDb } from "../../src/db/index.ts";
 import { migrate } from "../../src/db/migrate.ts";
 import { groupMembers } from "../../src/db/schema.ts";
 import type { WsTimings } from "../../src/http/ws.ts";
 import type { Hub } from "../../src/provider/ws-hub.ts";
+import { openTestDb } from "./test-db.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 export const DOMAIN = "providera.test";
@@ -40,7 +43,6 @@ export const DOMAIN = "providera.test";
 // Short timings so timeout/heartbeat paths fire quickly. ping interval doubles
 // as the idle sweep, so it must be < idleTimeoutMs for the sweep to ever run.
 export const FAST_TIMINGS: Partial<WsTimings> = {
-  authTimeoutMs: 300,
   challengeTtlMs: 10_000,
   pingIntervalMs: 80,
   idleTimeoutMs: 100_000,
@@ -49,7 +51,7 @@ export const FAST_TIMINGS: Partial<WsTimings> = {
 export interface Booted {
   app: AppWithWebSocket;
   hub: Hub;
-  db: ReturnType<typeof openDb>;
+  db: ReturnType<typeof openTestDb>;
   config: Config;
   server: ReturnType<typeof Bun.serve>;
   url: string;
@@ -60,7 +62,7 @@ export type BootFn = (
   name: string,
   timings?: Partial<WsTimings>,
   env?: Record<string, string>,
-  mintChallengeNonce?: () => string,
+  deps?: Pick<AppDeps, "mintChallengeNonce" | "wsTimers">,
 ) => Booted;
 
 /**
@@ -81,7 +83,7 @@ export function useWsBoot(prefix: string): BootFn {
     for (const b of booted.splice(0)) b.server.stop(true);
   });
 
-  return (name, timings, env, mintChallengeNonce) => {
+  return (name, timings, env, deps) => {
     const base = loadConfig({
       DATA_DIR: tmp,
       DB_PATH: join(tmp, `${name}.sqlite`),
@@ -90,13 +92,13 @@ export function useWsBoot(prefix: string): BootFn {
       ...(env ?? {}),
     });
     const config: Config = Object.freeze({ ...base, argon2: FAST_ARGON2 });
-    const db = openDb(config.dbPath);
+    const db = openTestDb(config.dbPath);
     migrate(db);
     const app = createApp(config, {
       testOnlySkipReplayWarmup: true,
       db,
       wsTimings: timings ?? FAST_TIMINGS,
-      ...(mintChallengeNonce !== undefined ? { mintChallengeNonce } : {}),
+      ...deps,
     });
     const server = Bun.serve({ port: 0, fetch: app.fetch, websocket: app.__websocket });
     const url = `ws://${server.hostname}:${server.port}/api/ws`;
@@ -235,6 +237,8 @@ export class WsClient {
   private readonly queue: WsEnvelope[] = [];
   private readonly waiters: ((f: WsEnvelope) => void)[] = [];
   closeCode: number | undefined;
+  closeReason = "";
+  private fences = 0;
   closed = false;
   private readonly closeWaiters: (() => void)[] = [];
 
@@ -249,6 +253,7 @@ export class WsClient {
     this.ws.addEventListener("close", (e) => {
       this.closed = true;
       this.closeCode = e.code;
+      this.closeReason = e.reason;
       for (const w of this.closeWaiters.splice(0)) w();
     });
   }
@@ -281,7 +286,13 @@ export class WsClient {
         // be swallowed by this abandoned one.
         const at = this.waiters.indexOf(waiter);
         if (at !== -1) this.waiters.splice(at, 1);
-        reject(new Error("timeout waiting for frame"));
+        reject(
+          new Error(
+            this.closed
+              ? `no frame: the connection closed (${this.closeCode} ${this.closeReason})`
+              : "timeout waiting for frame",
+          ),
+        );
       }, timeoutMs);
       const waiter = (f: WsEnvelope) => {
         if (!pred(f)) {
@@ -298,6 +309,18 @@ export class WsClient {
 
   ofType(type: string, timeoutMs = 2000): Promise<WsEnvelope> {
     return this.next((f) => f.type === type, timeoutMs);
+  }
+
+  /**
+   * True iff no frame matching `pred` was sent to this connection by the time
+   * the server answered a `ping` sent now: an answer to what already happened
+   * on the server, at any speed.
+   */
+  async noneSent(pred: (f: WsEnvelope) => boolean): Promise<boolean> {
+    const id = `fence_${++this.fences}`;
+    this.send({ id, type: "ping", data: {} });
+    await this.next((f) => f.type === "pong" && f.correlationId === id);
+    return !this.queue.some(pred);
   }
 
   /** True iff no frame matching `pred` arrives within `ms`. */

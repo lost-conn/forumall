@@ -130,7 +130,14 @@ describe("WS handshake (§7.1 Authentication)", () => {
   // not share.
   test("a challenge nonce reused on a different connection is rejected (shared store, not just per-connection)", async () => {
     const FIXED_NONCE = "fixed-ws-challenge-nonce-AAAAAAAA";
-    const b = boot("ws-nonce-shared", FAST_TIMINGS, {}, () => FIXED_NONCE);
+    const b = boot(
+      "ws-nonce-shared",
+      FAST_TIMINGS,
+      {},
+      {
+        mintChallengeNonce: () => FIXED_NONCE,
+      },
+    );
     const signer = await registerUserWithKey(b, "alice");
 
     // Connection 1: authenticate over the (fixed) challenge nonce → succeeds
