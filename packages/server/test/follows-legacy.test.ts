@@ -139,6 +139,18 @@ describe("one follow per channel, whatever the stored spelling", () => {
     expect(await del(REMOTE)).toBe(204);
     expect(stored()).toEqual([]);
   });
+
+  test("the same remote path on another port is another follow", async () => {
+    const other = REMOTE.replace("remote.example", "remote.example:8443");
+    store(`${REMOTE}?x=1`, 1000);
+    store(`${other}?x=1`, 2000);
+    expect((await list()).map((f) => [f.channel, f.groupId])).toEqual([
+      [REMOTE, "https://remote.example/api/groups/grp_x"],
+      [other, "https://remote.example:8443/api/groups/grp_x"],
+    ]);
+    expect(await del(other)).toBe(204);
+    expect(stored()).toEqual([`${REMOTE}?x=1`]);
+  });
 });
 
 describe("rows that name no followable channel", () => {

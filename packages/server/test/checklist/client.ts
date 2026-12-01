@@ -61,7 +61,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-must",
     covers: ["packages/web/test/dm-reference.test.ts", "e2e/tests/federation.spec.ts"],
     status: "partial",
-    note: "Keying not implemented: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` and DM reactions are keyed by bare `reference.id`; a reply's parent and replies are matched by bare id (`packages/web/src/components/dms/DmMessageRow.tsx`). Channel stores key by bare `channelId` (`packages/web/src/stores/chat.ts:75`). A reply whose parent is unresolved is untested.",
+    note: "Keying not implemented: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` and DM reactions are keyed by bare `reference.id`; a reply's parent and replies are matched by bare id (`packages/web/src/components/dms/DmMessageRow.tsx`). Channel stores key by bare `channelId` (`ChatState`, `packages/web/src/stores/chat.ts`). A reply whose parent is unresolved is untested.",
     context:
       'A DM reply names the parent\'s provider when another provider holds it, and the reply listing asks for that parent (`dm-reference.ts`). A reply whose parent is not loaded still renders, quoting "a message" (`packages/web/src/components/shared/ReplyQuote.tsx:28`).',
   },
@@ -78,6 +78,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     covers: [
       "packages/web/test/feed-store.test.ts",
       "packages/web/test/feed-controller.test.ts",
+      "packages/web/test/feed-hosts.test.ts",
       "e2e/tests/feed.spec.ts",
       "e2e/tests/federation.spec.ts",
     ],

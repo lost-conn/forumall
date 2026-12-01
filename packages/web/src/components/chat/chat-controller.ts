@@ -129,6 +129,13 @@ export interface OpenChannelDeps {
   groupId: string;
   channelId: string;
   /**
+   * The key the channel's messages, reactions, cursors and head are stored
+   * under: the channel id by default, which names a home channel. A channel id
+   * is unique within its provider only (§2.2), so a remote channel is opened
+   * under another key (the feed's, see `feed-sources.ts`).
+   */
+  storeKey?: string;
+  /**
    * Ends the channel from outside, as `close()` does. A view passes it so a
    * channel switch can close the old channel while it is still opening (before
    * there is a handle to close); the pending `openChannel` then rejects with the
@@ -156,14 +163,14 @@ export interface ChannelHandle {
  * with the signal's reason if `deps.signal` aborts before it is open.
  */
 export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle> {
-  const { client, ws, groupId, channelId } = deps;
+  const { client, ws, groupId, channelId, storeKey = channelId } = deps;
   deps.signal?.throwIfAborted();
   let olderCursor: string | null = null;
   // The channel's lifetime: every REST load below carries `signal`, and
   // `close()` aborts it (see the module doc).
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  const backfillDeps = { client, groupId, channelId, signal };
+  const backfillDeps = { client, groupId, channelId, storeKey, signal };
 
   // Order matters: register the listeners + SUBSCRIBE synchronously BEFORE the
   // async history backfill. The server only fans `message.created` (incl. the
@@ -175,7 +182,7 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
 
   // The timeline head starts over with this open: what the last open saw says
   // nothing about what this one has delivered.
-  resetTimelineHead(channelId);
+  resetTimelineHead(storeKey);
 
   // 1) Wire WS events → store. Each listener filters to THIS channel.
   const offCreated = ws.on("message.created", (e: WsEnvelope) => {
@@ -192,13 +199,13 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     // commit order (live, or a resume replay up to now), so it is the newest.
     const duplicateAnswer = correlationId !== undefined && data.cursor === undefined;
     const pending = correlationId ? pendingSends.get(correlationId) : undefined;
-    if (pending && pending.channelId === channelId) {
+    if (pending && pending.channelId === storeKey) {
       pendingSends.delete(correlationId as string);
-      reconcileOptimistic(channelId, pending.clientMessageId, canonical);
+      reconcileOptimistic(storeKey, pending.clientMessageId, canonical);
     } else {
-      upsertMessage(channelId, canonical);
+      upsertMessage(storeKey, canonical);
     }
-    if (!duplicateAnswer) advanceTimelineHead(channelId, canonical.id);
+    if (!duplicateAnswer) advanceTimelineHead(storeKey, canonical.id);
   });
 
   // A correlated `error` answering one of our `message.create`s (e.g. `403` no
@@ -207,55 +214,55 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   const offError = ws.on("error", (e: WsEnvelope) => {
     const correlationId = e.correlationId;
     const pending = correlationId ? pendingSends.get(correlationId) : undefined;
-    if (!pending || pending.channelId !== channelId) return;
+    if (!pending || pending.channelId !== storeKey) return;
     pendingSends.delete(correlationId as string);
-    markOptimisticFailed(channelId, pending.clientMessageId);
+    markOptimisticFailed(storeKey, pending.clientMessageId);
   });
 
   const offUpdated = ws.on("message.updated", (e: WsEnvelope) => {
     const data = (e as WsMessageUpdated).data;
     if (data.channelId !== channelId) return;
-    applyEdit(channelId, toChatMessage(data.message, data.cursor));
+    applyEdit(storeKey, toChatMessage(data.message, data.cursor));
   });
 
   const offDeleted = ws.on("message.deleted", (e: WsEnvelope) => {
     const data = (e as WsMessageDeleted).data;
     if (data.channelId !== channelId) return;
-    tombstoneMessage(channelId, data.messageId, data.deletedAt ?? rfc3339Timestamp());
+    tombstoneMessage(storeKey, data.messageId, data.deletedAt ?? rfc3339Timestamp());
   });
 
   const offReactionAdded = ws.on("reaction.added", (e: WsEnvelope) => {
     const data = (e as WsReactionAdded).data;
     if (data.channelId !== channelId) return;
     const reaction = data.reaction as Reaction;
-    noteLiveReaction(channelId, reaction.reference.id, reaction.key, reaction.author);
-    addReactionAgg(channelId, reaction);
+    noteLiveReaction(storeKey, reaction.reference.id, reaction.key, reaction.author);
+    addReactionAgg(storeKey, reaction);
   });
 
   const offReactionRemoved = ws.on("reaction.removed", (e: WsEnvelope) => {
     const data = (e as WsReactionRemoved).data;
     if (data.channelId !== channelId) return;
-    noteLiveReaction(channelId, data.messageId, data.key, data.author);
-    removeReactionAgg(channelId, data.messageId, data.key, data.author);
+    noteLiveReaction(storeKey, data.messageId, data.key, data.author);
+    removeReactionAgg(storeKey, data.messageId, data.key, data.author);
   });
 
   const offTyping = ws.on("channel.typing", (e: WsEnvelope) => {
     const data = (e as WsChannelTyping).data;
     if (data.channelId !== channelId) return;
-    setTyping(channelId, data.user, data.state === "start");
+    setTyping(storeKey, data.user, data.state === "start");
   });
 
   // 2) Subscribe NOW (before history) with any resume cursor we already hold for
   // this channel (e.g. a prior open). The server replays post-cursor messages;
   // the store de-dupes the overlap with the history we load next, by message id.
-  const since = cursorFor(channelId);
+  const since = cursorFor(storeKey);
   ws.subscribe([channelId], since ? { since: { [channelId]: since } } : {});
 
   const close = (): void => {
     if (signal.aborted) return;
     lifetime.abort();
     deps.signal?.removeEventListener("abort", close);
-    resetTimelineHead(channelId);
+    resetTimelineHead(storeKey);
     offCreated();
     offError();
     offUpdated();
@@ -287,14 +294,14 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   // Publish the older cursor so the UI can offer "load older" / auto-page on a
   // scroll to the top. The closure variable above stays the fetch's own source
   // of truth; the store copy is purely what the view renders off.
-  setOlderCursor(channelId, olderCursor);
+  setOlderCursor(storeKey, olderCursor);
   for (const m of [...page.messages].reverse()) {
-    upsertMessage(channelId, toChatMessage(m));
+    upsertMessage(storeKey, toChatMessage(m));
   }
   // The newest page (newest first) settles the head against any create that
   // arrived while it was in flight.
   settleTimelineHead(
-    channelId,
+    storeKey,
     page.messages.map((m) => m.id),
   );
 
@@ -328,11 +335,11 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
       // A backward page arrives NEWEST-first; reverse it so the block lands at
       // the front of the timeline in chronological order.
       prependHistory(
-        channelId,
+        storeKey,
         [...older.messages].reverse().map((m) => toChatMessage(m)),
       );
       olderCursor = older.nextCursor;
-      setOlderCursor(channelId, olderCursor);
+      setOlderCursor(storeKey, olderCursor);
       await backfillReactions(
         backfillDeps,
         older.messages.map((m) => m.id),

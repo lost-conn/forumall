@@ -16,6 +16,7 @@ import { Hono } from "hono";
 import { type GroupCreationPolicy, setGroupCreationPolicy } from "../provider/group-policy.ts";
 import { requireAdmin } from "./admin-guard.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -27,9 +28,7 @@ export function createAdminSettingsRouter(): Hono<AppBindings> {
   /** PUT /api/admin/group-policy — set who may create groups. */
   router.put("/group-policy", signed, admin, async (c) => {
     const { db } = c.var;
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be JSON" });
-    });
+    const raw = await readJsonBody(c);
     if (typeof raw !== "object" || raw === null) {
       throw AppError.badRequest({ detail: "request body must be a JSON object" });
     }

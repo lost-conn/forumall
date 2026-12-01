@@ -69,25 +69,25 @@ async function forEachBounded<T>(
 }
 
 /**
- * Every running backfill, by channel: each entry maps the messageIds whose
- * listings it is fetching to the live `(key, author)` pairs seen for them since
- * it began. An entry is removed when its load ends, so only in-flight listings
- * are tracked.
+ * Every running backfill, by the channel's store key: each entry maps the
+ * messageIds whose listings it is fetching to the live `(key, author)` pairs
+ * seen for them since it began. An entry is removed when its load ends, so only
+ * in-flight listings are tracked.
  */
 const running = new Map<string, Set<Map<string, Set<string>>>>();
 
 /**
- * Record a live `reaction.added` / `reaction.removed` on `messageId` in
- * `channelId`, so a listing for it still in flight does not overwrite the newer
- * live state. Every reaction listener for a channel calls this.
+ * Record a live `reaction.added` / `reaction.removed` on `messageId` in the
+ * channel stored under `storeKey`, so a listing for it still in flight does not
+ * overwrite the newer live state. Every reaction listener for a channel calls this.
  */
 export function noteLiveReaction(
-  channelId: string,
+  storeKey: string,
   messageId: string,
   key: string,
   author: string,
 ): void {
-  for (const live of running.get(channelId) ?? []) live.get(messageId)?.add(pairOf(key, author));
+  for (const live of running.get(storeKey) ?? []) live.get(messageId)?.add(pairOf(key, author));
 }
 
 /** What a backfill needs: the channel's REST client, its ids and its lifetime. */
@@ -95,6 +95,8 @@ export interface BackfillDeps {
   client: OfscpClient;
   groupId: string;
   channelId: string;
+  /** The key the channel is stored under (`OpenChannelDeps.storeKey`). */
+  storeKey?: string;
   /**
    * The channel's lifetime: once aborted, no listing starts, in-flight requests
    * are aborted and their answers are dropped. Omitted only by a caller whose
@@ -113,14 +115,14 @@ export async function backfillReactions(
   deps: BackfillDeps,
   messageIds: readonly string[],
 ): Promise<void> {
-  const { client, groupId, channelId, signal } = deps;
+  const { client, groupId, channelId, storeKey = channelId, signal } = deps;
   const ids = [...new Set(messageIds)];
   if (ids.length === 0 || signal?.aborted) return;
   const live = new Map(ids.map((id) => [id, new Set<string>()]));
-  let channelLoads = running.get(channelId);
+  let channelLoads = running.get(storeKey);
   if (!channelLoads) {
     channelLoads = new Set();
-    running.set(channelId, channelLoads);
+    running.set(storeKey, channelLoads);
   }
   channelLoads.add(live);
   try {
@@ -140,11 +142,11 @@ export async function backfillReactions(
       const liveSince = live.get(messageId) ?? new Set<string>();
       for (const r of reactions) {
         if (liveSince.has(pairOf(r.key, r.author))) continue;
-        addReactionAgg(channelId, r);
+        addReactionAgg(storeKey, r);
       }
     });
   } finally {
     channelLoads.delete(live);
-    if (channelLoads.size === 0) running.delete(channelId);
+    if (channelLoads.size === 0) running.delete(storeKey);
   }
 }

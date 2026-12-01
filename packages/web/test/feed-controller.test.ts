@@ -2,7 +2,7 @@
  * The home feed's sources (§7.6): a channel listed under several refs is one feed
  * channel, read from the first ref that works, and a ref that cannot be read
  * never prunes one that can. Drives the real controller against a scripted
- * client and WS stand-in.
+ * client and WS stand-in. Channels on several hosts: `feed-hosts.test.ts`.
  */
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Follow } from "@forumall/shared";
@@ -55,8 +55,23 @@ function provider(list: Follow[], readable: string[] = [REAL]) {
       state.subscribed--;
     },
   } as unknown as OfscpWsClient;
-  const start = () =>
-    startFeed({ client, homeWs: ws, homeHost: HOST, actor: `me@${HOST}`, keyId: "k" });
+  // Channels open after `startFeed`/`refresh` resolve; the scripted answers are
+  // all microtasks, so a timer turn sees every one opened or pruned.
+  const start = async () => {
+    const handle = await startFeed({
+      client,
+      homeWs: ws,
+      homeHost: HOST,
+      actor: `me@${HOST}`,
+      keyId: "k",
+    });
+    await Bun.sleep(0);
+    const refresh = async () => {
+      await handle.refresh();
+      await Bun.sleep(0);
+    };
+    return { ...handle, refresh };
+  };
   return { state, start };
 }
 

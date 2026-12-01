@@ -26,7 +26,13 @@ import {
 } from "solid-js";
 import { formatTime } from "../../lib/time.ts";
 import { reactionsFor } from "../../stores/chat.ts";
-import { type FeedItem, activeFollows, feed, mergedTimeline } from "../../stores/feed.ts";
+import {
+  type FeedItem,
+  activeFollows,
+  feed,
+  feedItemGroupPath,
+  mergedTimeline,
+} from "../../stores/feed.ts";
 import { clearFeed } from "../../stores/feed.ts";
 import { session, sessionClient, sessionWs } from "../../stores/session.ts";
 import { MessageBody } from "../chat/MessageBody.tsx";
@@ -130,17 +136,17 @@ export const HomeFeed: Component = () => {
  * One merged-feed item, rendered with the same layout as a channel message
  * (avatar + author/time header + typed {@link MessageBody} + attachments +
  * reactions) so Home reads identically to a channel. The only feed addition is
- * the source channel/group badge (it links back to the group); message actions
+ * the source channel/group badge (it links back to a home group); message actions
  * (reply/edit/react) are channel-local and intentionally omitted here.
  */
 const FeedRow: Component<{ item: FeedItem }> = (props) => {
   const item = () => props.item;
   const isDeleted = () => item().deletedAt !== undefined;
   const navigate = useNavigate();
-  const reactions = () => reactionsFor(item().channelId, item().id);
+  const reactions = () => reactionsFor(item().channelKey, item().id);
   const openSource = (): void => {
-    const gid = item().groupId;
-    if (gid) navigate(`/groups/${gid}`);
+    const path = feedItemGroupPath(item(), session.host);
+    if (path) navigate(path);
   };
   return (
     <li
@@ -174,7 +180,7 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
               (edited)
             </span>
           </Show>
-          {/* Source channel/group — feed-specific context; links back to the group. */}
+          {/* Source channel/group — feed-specific context; links back to a home group. */}
           <button
             type="button"
             class="ml-auto inline-flex items-center gap-1 rounded-md bg-surface-2 px-2 py-0.5 text-xs text-muted transition-colors hover:text-ink"
