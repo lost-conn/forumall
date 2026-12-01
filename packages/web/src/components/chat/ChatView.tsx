@@ -280,13 +280,16 @@ export const ChatView: Component<{
   const landOlder = (apply: () => void): void => {
     const list = scrollEl;
     landingOlder = true;
-    if (!list) apply();
-    else {
-      follower.changeAbove(apply, (change) =>
-        holdView(list, list.querySelectorAll("[data-message-id]"), change),
-      );
+    try {
+      if (!list) apply();
+      else {
+        follower.changeAbove(apply, (change) =>
+          holdView(list, list.querySelectorAll("[data-message-id]"), change),
+        );
+      }
+    } finally {
+      landingOlder = false;
     }
-    landingOlder = false;
   };
 
   const loadOlder = async (): Promise<void> => {
@@ -340,8 +343,8 @@ export const ChatView: Component<{
     ),
   );
 
-  // Channel switch: follow again so the new channel's history lands at the
-  // bottom (mirrors initial-load behaviour).
+  // Channel switch: start over (mirrors initial-load behaviour), so that the new
+  // channel's history lands at the bottom in "recent", and is read in any sort.
   createEffect(
     on(
       channelId,
@@ -358,9 +361,11 @@ export const ChatView: Component<{
   // on open. Auto-mark-read advances the marker to the channel's timeline head
   // (the newest message delivered as part of the timeline, which the chat
   // controller records; not the list's last entry, which may be an older reply
-  // loaded for an article) while the view follows the bottom (it does
-  // from the start, so opening marks read; reading history scrolled up leaves
-  // the marker put, and so does a jump to the latest until it arrives).
+  // loaded for an article) while the follower is following. It is from
+  // the start, so opening marks read, whatever the sort. In "recent" that lasts
+  // while the view is at the bottom: reading history scrolled up leaves the
+  // marker put, and so does a jump to the latest until it arrives. In
+  // "oldest"/"top" it lasts until the reader scrolls or changes the sort.
   const dividerBeforeId = createUnreadDivider({
     scopeId: channelId,
     messages,

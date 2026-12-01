@@ -4,12 +4,13 @@ import { registerUser, uniqueHandle } from "./auth.ts";
 import { expect } from "./fixtures.ts";
 import { createChannel, createGroup } from "./groups.ts";
 
-export async function openChat(page: Page): Promise<void> {
+export async function openChat(page: Page, name = "general"): Promise<void> {
   await page
-    .locator('[data-testid="channel-row"][data-channel-name="general"]')
+    .locator(`[data-testid="channel-row"][data-channel-name="${name}"]`)
     .getByTestId("open-channel")
     .click();
   await page.getByTestId("chat-view").waitFor({ state: "visible", timeout: 10_000 });
+  await expect(page.getByTestId("chat-channel-name")).toHaveText(name, { timeout: 10_000 });
 }
 
 /** Register on `page` and open a fresh public channel; returns its group id. */

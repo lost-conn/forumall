@@ -14,16 +14,27 @@ import {
 /** A 400px-high box; a smooth scroll moves only when the test says so. */
 class FakeBox implements ScrollBox {
   readonly style = { overflowAnchor: "" };
-  readonly clientHeight = 400;
+  clientHeight = 400;
   scrollTop = 0;
   constructor(public scrollHeight: number) {}
+
+  private get maxTop(): number {
+    return this.scrollHeight - this.clientHeight;
+  }
+
+  /** Change the sizes and lay out: the browser clamps a position past the end. */
+  resize({ box = 0, content = 0 }: { box?: number; content?: number }): void {
+    this.clientHeight += box;
+    this.scrollHeight += content;
+    this.scrollTop = Math.min(this.scrollTop, this.maxTop);
+  }
 
   get distance(): number {
     return this.scrollHeight - this.scrollTop - this.clientHeight;
   }
 
   scrollTo({ top, behavior }: { top: number; behavior: "smooth" | "instant" }): void {
-    if (behavior === "instant") this.scrollTop = Math.min(top, this.scrollHeight - 400);
+    if (behavior === "instant") this.scrollTop = Math.min(top, this.maxTop);
   }
 }
 
@@ -174,6 +185,45 @@ describe("BottomFollower", () => {
     expect(follower.following).toBe(true);
   });
 
+  test("the box growing, then content, before either is observed is not leaving the bottom", () => {
+    const { follower, box, state } = setup();
+    box.resize({ box: 200 }); // clamped: 200px up
+    box.resize({ content: 400 });
+    follower.follow();
+    expect(box.distance).toBe(0);
+    expect(state.changes).toEqual([]);
+  });
+
+  test("moving up further than the box's growth explains is leaving the bottom", () => {
+    const { follower, box } = setup();
+    box.resize({ box: 200 });
+    box.scrollTop -= 5;
+    box.resize({ content: 400 });
+    follower.follow();
+    expect(follower.following).toBe(false);
+  });
+
+  test("the box's growth explains a move up only beyond what was below the view", () => {
+    const { follower, box } = setup();
+    box.scrollTop -= 60;
+    follower.observe();
+    box.resize({ box: 200 }); // 140px up, the other 60 showing what was below
+    box.scrollTop -= 5;
+    box.resize({ content: 400 });
+    follower.observe();
+    expect(follower.following).toBe(false);
+  });
+
+  test("growth of the box is counted once: a later move up is the reader's", () => {
+    const { follower, box } = setup();
+    box.resize({ box: 200 });
+    follower.observe();
+    box.resize({ content: 400 });
+    box.scrollTop -= 50;
+    follower.observe();
+    expect(follower.following).toBe(false);
+  });
+
   test("never follows while disabled; a jump after re-enabling does", () => {
     const { follower, box, state } = setup();
     state.enabled = false;
@@ -197,6 +247,43 @@ describe("BottomFollower", () => {
     box.scrollTop = 0; // the old channel's rows went, the new one's arrived
     follower.follow();
     expect(box.distance).toBe(0);
+  });
+
+  test("replaced content while disabled starts at its top, and stays there as it grows", () => {
+    const { follower, box, state } = setup();
+    state.enabled = false;
+    follower.release();
+    box.scrollTop = 900;
+    follower.observe();
+    state.changes.length = 0;
+    follower.reset();
+    expect(state.changes).toEqual(["following"]);
+    expect(box.scrollTop).toBe(0);
+    box.scrollHeight += 500;
+    follower.follow();
+    follower.observe(); // the event of the scroll to the top
+    expect(box.scrollTop).toBe(0);
+    expect(follower.state).toBe("following");
+  });
+
+  test("scrolling while disabled ends it for good, back at the top included", () => {
+    const { follower, box, state } = setup();
+    state.enabled = false;
+    follower.reset();
+    box.scrollTop = 1;
+    follower.observe();
+    expect(follower.state).toBe("away");
+    box.scrollTop = 0;
+    follower.observe();
+    expect(follower.state).toBe("away");
+  });
+
+  test("a list first shown while disabled counts as following", () => {
+    const { follower, state } = setup();
+    state.enabled = false;
+    follower.release();
+    follower.attach(new FakeBox(1000));
+    expect(follower.state).toBe("following");
   });
 
   test("browser scroll anchoring is on only while not following", () => {

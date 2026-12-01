@@ -5,7 +5,9 @@
  * message that arrives between our own scroll and its (asynchronous) scroll
  * event also puts the view far from the bottom. Only moving **up** is leaving.
  * So the follower stops following when the position has moved up since it last
- * looked, and starts again when the view is back near the bottom.
+ * looked, and starts again when the view is back near the bottom. A view at the
+ * bottom of a list whose box grows is moved up by the browser (there is nothing
+ * further down to show): a move that this explains is not the reader's.
  *
  * The smooth "jump to latest" scroll takes time, and can be interrupted without
  * moving up, so while it runs the view is only *jumping*. The jump ends
@@ -17,6 +19,11 @@
  * Rest is detected from the position standing still over several frames, not
  * from `scrollend`: some browsers lack it, and where it exists, one caused by a
  * scroll made just before the jump can arrive after the jump began.
+ *
+ * Where the bottom is not the newest entry (`enabled` is false: other sorts),
+ * nothing is scrolled to as content arrives. A list opened like that starts at
+ * its top and counts as following, so what is in it is read, until the reader
+ * scrolls; only opening it again, or {@link BottomFollower.jump}, starts it over.
  *
  * Scroll anchoring is off unless away: the browser's own adjustments would look
  * like the reader scrolling, and the list has its anchor (the bottom).
@@ -37,14 +44,14 @@ export interface Frames {
   cancel(id: number): void;
 }
 
-/** At the newest entry, on the way there, or elsewhere. */
+/** As opened or at the newest entry, on the way there, or elsewhere. */
 export type FollowState = "following" | "jumping" | "away";
 
 /** "Near the bottom" tolerance (px): within it the reader counts as at the bottom. */
 export const NEAR_BOTTOM_PX = 80;
 
-/** How far up (px) the view must be to have moved: less is sub-pixel rounding. */
-const MOVED_UP_PX = 1;
+/** How far (px) the view must be off to have moved: less is sub-pixel rounding. */
+const MOVED_PX = 1;
 
 /**
  * A jump is at rest once its position stood still this long, over this many
@@ -63,13 +70,16 @@ export class BottomFollower {
   private current: FollowState = "following";
   /** `scrollTop` when last looked at; a smaller one means the view moved up. */
   private lastTop = 0;
+  /** The box's height when last looked at, and what was below the view then. */
+  private lastHeight = 0;
+  private lastBelow = 0;
   /** Where the running jump is going: the bottom as it was when it began. */
   private jumpTop = 0;
   private frame: number | undefined;
 
   constructor(
     private readonly opts: {
-      /** Whether the bottom is the newest entry at all (else never follow). */
+      /** Whether the bottom is the newest entry at all (else never scrolled to). */
       readonly enabled: () => boolean;
       /** Told whenever {@link state} changes. */
       readonly onChange: (state: FollowState) => void;
@@ -82,7 +92,7 @@ export class BottomFollower {
     return this.current;
   }
 
-  /** Is the view at the newest entry, or on its way there? */
+  /** Is the view as opened, at the newest entry, or on its way there? */
   get following(): boolean {
     return this.current !== "away";
   }
@@ -106,11 +116,18 @@ export class BottomFollower {
     const { box } = this;
     if (!box) return;
     const top = box.scrollTop;
-    const movedUp = top <= this.lastTop - MOVED_UP_PX;
+    if (!this.opts.enabled()) {
+      // Opened at the top, which neither content nor the box's size moves it from.
+      if (top >= MOVED_PX) this.set("away");
+      return;
+    }
+    // How far the box's growth alone may have moved the view up.
+    const clamped = Math.max(0, box.clientHeight - this.lastHeight - this.lastBelow);
+    const movedUp = top <= this.lastTop - clamped - MOVED_PX;
     // Below the allowance keep the old mark, so that tiny steps up add up.
-    if (movedUp || top > this.lastTop) this.lastTop = top;
-    if (!this.opts.enabled()) this.set("away");
-    else if (box.scrollHeight - top - box.clientHeight < NEAR_BOTTOM_PX) this.set("following");
+    if (movedUp || clamped > 0 || top > this.lastTop) this.lastTop = top;
+    this.noteSizes(box);
+    if (box.scrollHeight - top - box.clientHeight < NEAR_BOTTOM_PX) this.set("following");
     else if (movedUp) this.set("away");
     else if (this.current === "jumping" && top > this.jumpTop - NEAR_BOTTOM_PX) {
       this.set("following");
@@ -119,13 +136,13 @@ export class BottomFollower {
   }
 
   /**
-   * The content or the box changed size: return to the bottom if following. A
+   * The content or the box changed size: return to the bottom if following it. A
    * running jump is left to end by itself: only its end tells whether the
    * reader still wants the bottom.
    */
   follow(): void {
     this.observe();
-    if (this.current === "following") this.toBottom("instant");
+    if (this.current === "following" && this.opts.enabled()) this.toBottom("instant");
   }
 
   /**
@@ -157,10 +174,15 @@ export class BottomFollower {
     if (this.current === "jumping") this.set("away");
   }
 
-  /** The content is being replaced (another channel): start at its bottom. */
+  /**
+   * The content is being replaced (another channel): start at its bottom, or at
+   * its top where the bottom is not the newest entry.
+   */
   reset(): void {
+    const { box } = this;
     this.lastTop = 0;
-    this.set(this.opts.enabled() ? "following" : "away");
+    if (box && !this.opts.enabled()) box.scrollTo({ top: 0, behavior: "instant" });
+    this.set("following");
   }
 
   /** Stop following, leaving the view where it is. */
@@ -173,6 +195,12 @@ export class BottomFollower {
     if (!box) return;
     box.scrollTo({ top: box.scrollHeight, behavior });
     this.lastTop = box.scrollTop;
+    this.noteSizes(box);
+  }
+
+  private noteSizes(box: ScrollBox): void {
+    this.lastHeight = box.clientHeight;
+    this.lastBelow = box.scrollHeight - this.lastTop - box.clientHeight;
   }
 
   /** Look at every frame of a jump, and end it where it comes to rest. */

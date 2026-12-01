@@ -210,9 +210,30 @@ for (const readOn of [0, 400]) {
     await landed();
     await drawn(page);
     expect(Math.abs((await place()) - before)).toBeLessThan(2);
-    await expect(page.getByTestId("jump-to-latest")).toBeVisible();
+    // Older history is not new below.
+    await expect(page.getByTestId("jump-to-latest")).toHaveText(/Jump to latest/);
   });
 }
+
+test("an older page that fails to land does not stop new messages from being noticed", async ({
+  page,
+  appServer,
+}) => {
+  const { list, tag, release } = await withOlderPage(page, appServer.baseUrl);
+  // Landing the page looks up the rows to hold: that fails, this once.
+  await list.evaluate((el) => {
+    el.querySelectorAll = () => {
+      Reflect.deleteProperty(el, "querySelectorAll");
+      el.setAttribute("data-failed", "");
+      throw new Error("the page fails to land");
+    };
+  });
+  release();
+  await expect(list).toHaveAttribute("data-failed", "", { timeout: 10_000 });
+  await compose(page, `after-${tag}`);
+  await expect(rowWith(page, `after-${tag}`)).toHaveCount(1, { timeout: 10_000 });
+  await expect(page.getByTestId("jump-to-latest")).toHaveText(/New messages/);
+});
 
 test("a message that arrives while a memo is open is read on returning to the list", async ({
   page,
