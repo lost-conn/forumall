@@ -22,6 +22,7 @@
  * the Home feed automatically.
  */
 import { createStore, produce } from "solid-js/store";
+import { groupPath } from "../lib/app-paths.ts";
 import { compareByCursorThenId } from "../lib/cursor.ts";
 import { type ChatMessage, chat } from "./chat.ts";
 
@@ -157,7 +158,7 @@ export function mergedTimeline(): FeedItem[] {
  * is the home provider's, where a remote group's id names nothing or another group.
  */
 export function feedItemGroupPath(item: FeedItem, homeHost: string | null): string | null {
-  return item.groupId && item.host === homeHost ? `/groups/${item.groupId}` : null;
+  return item.groupId && item.host === homeHost ? groupPath(item.groupId) : null;
 }
 
 /** Parse a message timestamp to ms (0 when absent/unparseable → sorts oldest). */

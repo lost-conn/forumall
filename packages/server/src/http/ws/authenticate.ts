@@ -254,10 +254,8 @@ export async function handleAuthenticate(
   if (actorDomain === authority) state.localHandle = handle;
   state.keyId = keyId;
   if (remoteKey) startRemoteKeyWatch(ctx, ws, state, actorDomain, remoteKey);
-  if (state.authTimer) {
-    clearTimeout(state.authTimer);
-    state.authTimer = undefined;
-  }
+  state.authTimer?.cancel();
+  state.authTimer = undefined;
   // Store the STABLE socket (`ws.raw`) for cross-event fan-out, not the
   // per-event WSContext.
   const socket: HubSocket = rawSocket(ws) ?? ws;

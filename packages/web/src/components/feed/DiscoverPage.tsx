@@ -12,6 +12,7 @@
 import type { DiscoverItem } from "@forumall/shared";
 import { A } from "@solidjs/router";
 import { type Component, For, Match, Show, Switch, createResource, createSignal } from "solid-js";
+import { groupPath } from "../../lib/app-paths.ts";
 import { addFollow, fetchDiscover } from "../../lib/feed-api.ts";
 import { sessionClient } from "../../stores/session.ts";
 import { EmptyState } from "../shared/EmptyState.tsx";
@@ -129,7 +130,7 @@ const DiscoverRow: Component<{ item: DiscoverItem }> = (props) => {
         <div class="flex shrink-0 items-center gap-2">
           <Show when={item().groupId}>
             <A
-              href={`/groups/${item().groupId}`}
+              href={groupPath(item().groupId ?? "")}
               class="btn-ghost px-3 py-1.5 text-xs"
               data-testid="discover-open"
             >

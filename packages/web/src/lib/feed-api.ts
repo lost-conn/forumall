@@ -17,7 +17,7 @@
  * Everything goes through the session's signing {@link OfscpClient} (follows are
  * signed; discover is a public read but still goes through the same client).
  */
-import { canonicalAuthority } from "@forumall/shared";
+import { apiPath, canonicalAuthority } from "@forumall/shared";
 import type { DiscoverItem, DiscoverResponse, Follow, FollowsResponse } from "@forumall/shared";
 import type { OfscpClient } from "./ofscp-client.ts";
 
@@ -45,7 +45,7 @@ export async function addFollow(client: OfscpClient, channel: string): Promise<F
  * existed).
  */
 export async function removeFollow(client: OfscpClient, channelRef: string): Promise<void> {
-  await client.delete(`/api/me/follows/${encodeURIComponent(channelRef)}`);
+  await client.delete(apiPath`/api/me/follows/${channelRef}`);
 }
 
 /** A discover-feed read result: the live feed, or a typed "feature off" signal. */

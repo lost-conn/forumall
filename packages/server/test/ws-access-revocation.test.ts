@@ -38,7 +38,6 @@ import type { Hub } from "../src/provider/ws-hub.ts";
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 const DOMAIN = "providera.test";
 const FAST_TIMINGS = {
-  authTimeoutMs: 1000,
   challengeTtlMs: 10_000,
   pingIntervalMs: 200,
   idleTimeoutMs: 100_000,

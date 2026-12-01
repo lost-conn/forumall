@@ -13,6 +13,7 @@ import type { PresenceRegistry } from "../../provider/presence.ts";
 import type { Hub, HubConnection, HubSocket, OutboundEvent } from "../../provider/ws-hub.ts";
 import { type RegistryErrorCode, errorCodeStatus } from "../errors.ts";
 import type { RemoteKeyWatch } from "./remote-key-watch.ts";
+import type { WsTimer, WsTimers } from "./timers.ts";
 import type { TypingRegistry } from "./typing-registry.ts";
 
 /**
@@ -142,12 +143,12 @@ export interface ConnState {
   closed: boolean;
   /** The hub registration for this connection (after auth). */
   hubConn?: HubConnection;
-  /** Last time we saw inbound traffic (any frame), epoch ms — liveness basis. */
+  /** When inbound traffic (any frame) was last seen, on `WsCtx.timers`' clock. */
   lastSeen: number;
   /** Timer that closes the connection if `authenticate` never arrives. */
-  authTimer?: ReturnType<typeof setTimeout>;
+  authTimer?: WsTimer;
   /** Periodic server-`ping` + idle-timeout sweep. */
-  heartbeatTimer?: ReturnType<typeof setInterval>;
+  heartbeatTimer?: WsTimer;
 }
 
 /**
@@ -212,6 +213,8 @@ export interface WsCtx {
   readonly federationFetch: FederationFetch;
   readonly nonceStore: NonceStore;
   readonly timings: WsTimings;
+  /** What every WebSocket timer runs on. */
+  readonly timers: WsTimers;
   /** This provider's canonical authority — what `authenticate` signatures bind. */
   readonly authority: string;
   readonly issueChallengeNonce: () => string;

@@ -33,6 +33,7 @@ import {
   on,
   onCleanup,
 } from "solid-js";
+import { dmPath, routeParam } from "../../lib/app-paths.ts";
 import { fetchDmConversations } from "../../lib/dm-api.ts";
 import { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
@@ -135,7 +136,7 @@ export const DmsPage: Component = () => {
   );
 
   const conversations = createMemo(dmConversations);
-  const selected = () => params.dmId;
+  const selected = () => routeParam(params.dmId);
   const [tab, setTab] = createSignal<InboxTab>("all");
 
   // Subscribe to live presence for every DM counterparty while the screen is
@@ -265,7 +266,7 @@ export const DmsPage: Component = () => {
               upsertConversation({ dmId, counterparty });
             }
             setShowNew(false);
-            navigate(`/dms/${dmId}`);
+            navigate(dmPath(dmId));
           }}
         />
       </Show>
@@ -279,7 +280,7 @@ export const DmsPage: Component = () => {
 
 const ConversationRow: Component<{ conv: DmConversationSummary; active: boolean }> = (props) => (
   <A
-    href={`/dms/${props.conv.dmId}`}
+    href={dmPath(props.conv.dmId)}
     class="flex gap-[11px] rounded-md border-[1.5px] p-[11px] transition-colors"
     classList={{
       "border-accent bg-accent-soft": props.active,
