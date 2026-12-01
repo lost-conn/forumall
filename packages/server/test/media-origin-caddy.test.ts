@@ -190,10 +190,66 @@ describe("one IDN host", () => {
   });
 });
 
+test("a refusal names the host as the settings spell it already", () => {
+  const [unicode, ascii] = ["https://média.test", "https://xn--mdia-bpa.test"];
+  for (const [set, others] of [
+    [unicode, ["xn--mdia-bpa.test", "https://ｍédia.test", `${ascii}.`, `${ascii}:80`]],
+    [ascii, ["média.test", "//média.test/", `${unicode}:80`]],
+  ] as const) {
+    for (const other of others) {
+      for (const [has, refused] of [
+        ["MEDIA_ORIGIN", "FORMER_MEDIA_ORIGINS"],
+        ["FORMER_MEDIA_ORIGINS", "MEDIA_ORIGIN"],
+      ] as const) {
+        const found = refusals({ [has]: set, [refused]: other });
+        expect({ other, found: Object.keys(found) }).toEqual({ other, found: [refused] });
+        const written = instead(found[refused], { [has]: set });
+        expect({ other, written }).toEqual({ other, written: set });
+      }
+      // Also when what is spelled so comes later in the list.
+      const [first] = Object.values(refusals({ FORMER_MEDIA_ORIGINS: `${other} ${set}` }));
+      expect({ other, written: instead(first) }).toEqual({ other, written: set });
+    }
+  }
+  const broken = refusals({ FORMER_MEDIA_ORIGINS: ascii, MEDIA_ORIGIN: `${unicode}\n` });
+  expect(instead(broken.MEDIA_ORIGIN, { FORMER_MEDIA_ORIGINS: ascii })).toBe(ascii);
+});
+
+test("a control character is refused, and no message has one", () => {
+  const raw = /[\p{Cc}\p{Bidi_Control}]/u;
+  for (const [given, shown, written] of [
+    ["https://[2001:db8::1]\x01", "\\u{1}", "https://[2001:db8::1]"],
+    ["https://[2001:db8::1]:8443\x1b", "\\u{1b}", "https://[2001:db8::1]:8443"],
+    ["https://media.test\x01", "\\u{1}", "https://media.test"],
+    ["https://[2001:db8::1]\x01\n", "\\u{1}", "https://[2001:db8::1]"],
+  ] as const) {
+    const found = both(given);
+    expect({ given, found }).toEqual({ given, found: refusedFor("must be written as the host") });
+    for (const why of Object.values(found)) {
+      expect(why).not.toMatch(raw);
+      expect(why).toContain(shown);
+      expect({ given, written: instead(why) }).toEqual({ given, written });
+    }
+  }
+  for (const given of ["https://a\x1bb.test", "https://a\u202eb.test", "a.test\x1b/x"]) {
+    const found = both(given);
+    expect(Object.keys(found)).toHaveLength(2);
+    for (const why of Object.values(found)) expect(why).not.toMatch(raw);
+  }
+  const list = "https://media.localhost\x1b\n";
+  expect(refusals({ DOMAIN: "localhost", FORMER_MEDIA_ORIGINS: list })).toEqual({
+    FORMER_MEDIA_ORIGINS: "must be separated by spaces, on one line: write https://media.localhost",
+  });
+  // DOMAIN is quoted too.
+  const { MEDIA_ORIGIN } = refusals({ DOMAIN: "forum\x1b.test", MEDIA_ORIGIN: "https://a.test" });
+  expect(MEDIA_ORIGIN).toContain('DOMAIN ("forum\\u{1b}.test")');
+});
+
 describe("where DOMAIN is this machine, Caddy is not used, and what it takes is not asked", () => {
   const DOMAINS = [
     ...[undefined, "forum.example.com", "localhost", "localhost:80", "localhost:3000"],
     ...["a.localhost", "127.0.0.1:3000", "[::1]"],
+    ...["LOCALHOST", " localhost ", "127.1:3000", "[::ffff:127.0.0.1]"],
   ];
 
   test("every spelling and port 80 are accepted", () => {
@@ -252,6 +308,7 @@ test("every other refusal names the value too, when there is one", () => {
     ["https://média.test。", "must not end in a dot", "https://xn--mdia-bpa.test"],
     ["https://media.test/", "must be an https origin", "https://media.test"],
     ["http://Média.test//", "must be an https origin", "https://média.test"],
+    ["HTTP://media.test", "must be an https origin", "https://media.test"],
     ["//media.test:8443", "must be an https origin", "https://media.test:8443"],
     ["media.test", "must be an https origin", "https://media.test"],
     ["[2001:db8:0::1]", "must be an https origin", "https://[2001:db8::1]"],
@@ -281,7 +338,8 @@ test("every other refusal names the value too, when there is one", () => {
   for (const [list, written] of [
     ["\n", ""],
     ["https://a.test\n", "https://a.test"],
-    ["\ufeffhttps://a.test\r\nhttps://B.test", "https://a.test https://B.test"],
+    ["\ufeffhttps://a.test\r\nhttps://B.test", "https://a.test https://b.test"],
+    ["https://[2001:db8::1]\n https://MÉDIA.test:443", "https://[2001:db8::1] https://média.test"],
     ["https://a.test\t https://b.test", "https://a.test https://b.test"],
   ] as const) {
     const why = refusals({ FORMER_MEDIA_ORIGINS: list }).FORMER_MEDIA_ORIGINS;

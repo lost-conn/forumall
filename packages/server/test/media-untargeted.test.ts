@@ -52,6 +52,9 @@ let remote: string;
 /** Never removed by 0049 either, but certainly stored with their target recorded. */
 let withThumbnail: string;
 let thumbnail: string;
+/** The same, where only the thumbnail was used here: 0049 left it to be managed. */
+let ofUsedThumbnail: string;
+let usedThumbnail: string;
 /** An upload for another provider and its thumbnail. */
 let elsewhere: string[];
 
@@ -71,6 +74,9 @@ beforeAll(async () => {
   // Stored by the version that brought targets and thumbnails.
   runMigrations(db, upTo("0049_media_lifecycle"), { domain: DOMAIN });
   [withThumbnail, thumbnail] = storedWithThumbnail(db, null);
+  [ofUsedThumbnail, usedThumbnail] = storedWithThumbnail(db, null);
+  const used = JSON.stringify([{ id: usedThumbnail, url: url(usedThumbnail) }]);
+  insertRow(db, "dm_messages", { ...ROWS.dm_messages, id: "dm_thumbnail", attachments: used });
   elsewhere = storedWithThumbnail(db, "other.test");
   // Authorities uploads were issued under before this boot.
   for (const authority of [OLD_DOMAIN, FORMER]) migrate(db, { domain: DOMAIN, authority });
@@ -394,4 +400,8 @@ test("the decision persists when the last reference ends, and over another boot"
     expect(removed).not.toContain(id);
     expect(row(id).retained).toBe(true);
   }
+  // Held by its own mark alone: its thumbnail is as managed as any upload.
+  expect(row(usedThumbnail).retained).toBe(false);
+  expect(row(ofUsedThumbnail).retained).toBe(true);
+  expect(removed).not.toContain(ofUsedThumbnail);
 });

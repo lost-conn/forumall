@@ -6,23 +6,13 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { getMediaRow } from "../src/provider/media.ts";
 import { url, ROWS, addMedia, insertRow, refs } from "./helpers/media-rows.ts";
-
-const ENTRY = resolve(import.meta.dir, "../src/index.ts");
-
-/** A free port, for a process that must be told its own. */
-function freePort(): number {
-  const server = Bun.serve({ port: 0, fetch: () => new Response() });
-  const { port } = server;
-  server.stop(true);
-  if (port === undefined) throw new Error("no port");
-  return port;
-}
+import { spawnServer } from "./helpers/server-process.ts";
 
 for (const [domain, media] of [
   [undefined, undefined],
@@ -31,8 +21,8 @@ for (const [domain, media] of [
 ] as const) {
   test(`booted ${domain ? "with" : "without"} DOMAIN${media ? " and MEDIA_ORIGIN" : ""}, an old avatar survives the boot sweep`, async () => {
     const tmp = mkdtempSync(join(tmpdir(), "forumall-media-boot-"));
-    const port = freePort();
-    const authority = domain ?? `localhost:${port}`;
+    // The process takes its port for 1 (it listens on another, which nothing uses).
+    const authority = domain ?? "localhost:1";
     const dbPath = join(tmp, "forumall.sqlite");
     // Uploads of two days ago, one in use: as if the authority had never been recorded.
     const before = openDb(dbPath);
@@ -42,11 +32,10 @@ for (const [domain, media] of [
     insertRow(before, "users", { ...ROWS.users, avatar: url(used, media ?? authority) });
     before.sqlite.close();
 
-    const proc = Bun.spawn([process.execPath, ENTRY], {
+    const { proc } = spawnServer({
       cwd: tmp,
       env: {
         PATH: process.env.PATH,
-        PORT: String(port),
         DATA_DIR: tmp,
         DB_PATH: dbPath,
         MEDIA_DIR: join(tmp, "media"),

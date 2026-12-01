@@ -30,6 +30,7 @@ import {
   uploadMedia,
 } from "./helpers/media-upload.ts";
 import { type Booted, boot as bootIn, registerUserWithKey } from "./helpers/provider-harness.ts";
+import { spawnServer } from "./helpers/server-process.ts";
 
 let tmp: string;
 const booted: Booted[] = [];
@@ -313,16 +314,12 @@ describe("the real entry point (src/index.ts)", () => {
     // Bun's default (128 MiB) would let this body through to the app, whose own
     // 413 is problem+json: Bun's, sent before the app runs, has no body.
     const limit = 1024 * 1024; // MAX_UPLOAD_BYTES=0: the JSON limit is the larger
-    const reserved = Bun.serve({ port: 0, fetch: () => new Response() });
-    const port = String(reserved.port);
-    await reserved.stop(true);
     const dataDir = join(tmp, "entry");
-    const server = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "src", "index.ts")], {
+    const { proc: server, port } = spawnServer({
       cwd: tmp,
       env: {
         ...process.env,
-        PORT: port,
-        DOMAIN: `localhost:${port}`,
+        DOMAIN: "localhost",
         DATA_DIR: dataDir,
         DB_PATH: join(dataDir, "forumall.sqlite"),
         MEDIA_DIR: join(dataDir, "media"),
@@ -333,16 +330,7 @@ describe("the real entry point (src/index.ts)", () => {
       stderr: "ignore",
     });
     try {
-      const origin = `http://localhost:${port}`;
-      const healthy = () =>
-        fetch(`${origin}/api/health`).then(
-          (res) => res.ok,
-          () => false,
-        );
-      while (!(await healthy())) {
-        expect(server.exitCode).toBeNull();
-        await Bun.sleep(50);
-      }
+      const origin = `http://127.0.0.1:${await port}`;
       const post = (size: number) =>
         fetch(`${origin}/api/auth/register`, {
           method: "POST",

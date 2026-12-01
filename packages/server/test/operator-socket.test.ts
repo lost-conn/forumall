@@ -3,7 +3,8 @@
  * server's user can open, and the command line. What the commands do:
  * `ownership-settlement.test.ts`.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -35,13 +36,11 @@ import {
 import { controlSocketPath, probeSocket } from "../src/operator/socket-state.ts";
 import { DOMAIN, useMembershipApp } from "./helpers/membership-app.ts";
 import { addGroup, rows } from "./helpers/old-group-owners.ts";
-import { BOOT_LIMIT_MS } from "./helpers/server-process.ts";
+import { BOOT_LIMIT_MS, spawnServer } from "./helpers/server-process.ts";
 import { openTestDb } from "./helpers/test-db.ts";
 import { WsClient, sendAuthenticate } from "./helpers/ws-harness.ts";
 
-const ENTRY = join(import.meta.dir, "../src/index.ts");
 const CLI = join(import.meta.dir, "../src/operator/cli.ts");
-const PRELOAD = join(import.meta.dir, "helpers/listen-anywhere.ts");
 const OTHER = join(import.meta.dir, "helpers/operator-socket-process.ts");
 /** Root may do what a file's mode forbids, so it cannot be refused for that. */
 const asRoot = process.getuid?.() === 0;
@@ -193,6 +192,10 @@ describe("the socket", () => {
       "not a database, but as long as one".repeat(20),
     );
     await expect(open("unlockable", unlockable)).rejects.toThrow("control.lock cannot be locked");
+    // One that cannot be opened is named too.
+    rmSync(join(unlockable, "control.lock"));
+    mkdirSync(join(unlockable, "control.lock"));
+    await expect(open("directory", unlockable)).rejects.toThrow("control.lock cannot be locked");
 
     const other = join(tmp, "other");
     mkdirSync(other, { mode: 0o700 });
@@ -232,6 +235,39 @@ describe("the socket", () => {
     expect(await probeSocket(path)).toBe("live");
     expect((await send(second, '{"command":"list"}')).status).toBe(200);
     expect(existsSync(`${path}.new`)).toBe(false);
+  });
+
+  test.skipIf(asRoot)("is not opened with a lock file that cannot be written", async () => {
+    const directory = join(tmp, "read-only-lock");
+    mkdirSync(directory, { mode: 0o700 });
+    // An exclusive lock of it would be none.
+    writeFileSync(join(directory, "control.lock"), "", { mode: 0o400 });
+    await expect(open("read-only-lock", directory)).rejects.toThrow(
+      "control.lock cannot be locked",
+    );
+    expect(existsSync(controlSocketPath(directory))).toBe(false);
+  });
+
+  test("a stop gives the directory up", async () => {
+    const directory = join(tmp, "given-up");
+    // Referred to here, the lock's database is not garbage, whose collection unlocks it too.
+    const databases: Database[] = [];
+    const exec = Database.prototype.exec;
+    const spy = spyOn(Database.prototype, "exec").mockImplementation(function (
+      this: Database,
+      ...args: Parameters<typeof exec>
+    ) {
+      databases.push(this);
+      return exec.apply(this, args);
+    });
+    try {
+      const socket = await open("given-up", directory);
+      expect(databases.map((db) => db.filename)).toContain(join(directory, "control.lock"));
+      await socket.stop();
+      await open("given-up-again", directory);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   /** Another process that has opened the socket in `directory`. */
@@ -468,18 +504,14 @@ describe("the command line", () => {
         .values({ ...key, algorithm: "Ed25519", deviceName: "d" })
         .run();
 
-      const listening = Promise.withResolvers<number>();
-      const proc = Bun.spawn([process.execPath, "--preload", PRELOAD, ENTRY], {
-        env: { PATH: process.env.PATH, ...env, PORT: "1" },
+      const { proc, port: listening } = spawnServer({
+        env: { PATH: process.env.PATH, ...env },
         stdout: "pipe",
         stderr: "ignore",
-        ipc: ({ port }: { port: number }) => listening.resolve(port),
       });
       const log = new Response(proc.stdout).text();
       try {
-        const exited = proc.exited.then((code) => Promise.reject(new Error(`exited: ${code}`)));
-        const port = await Promise.race([listening.promise, exited]);
-        exited.catch(() => {});
+        const port = await listening;
         // The socket is opened right after the port.
         const path = controlSocketPath(join(dataDir, "operator"));
         const deadline = Date.now() + BOOT_LIMIT_MS / 2;

@@ -25,7 +25,12 @@ interface Step {
   with?: Record<string, unknown>;
 }
 
-interface Job {
+interface Defaults {
+  defaults?: { run?: { shell?: string } };
+}
+
+interface Job extends Defaults {
+  if?: unknown;
   steps?: Step[];
   "continue-on-error"?: unknown;
 }
@@ -51,6 +56,9 @@ test("the Dockerfile's last build step is the check", () => {
   // These run nothing during the build and leave PATH and the files alone.
   const after = instructions.slice(check + 1).map((line) => line.split(/\s/)[0]);
   expect(after).toEqual(["EXPOSE", "HEALTHCHECK", "CMD"]);
+  // The check ran in the default shell, and the server is run by the `bun` it checked.
+  expect(instructions.filter((line) => /^(?:SHELL|ENTRYPOINT)\b/i.test(line))).toEqual([]);
+  expect(instructions.at(-1)).toBe('CMD ["bun", "run", "packages/server/src/index.ts"]');
 });
 
 test("the README states it as the minimum", () => {
@@ -61,15 +69,21 @@ describe("workflows", () => {
   const dir = ".github/workflows";
   const files = readdirSync(join(root, dir)).filter((f) => /\.ya?ml$/.test(f));
   const jobs = files.flatMap((file) => {
-    const parsed = Bun.YAML.parse(read(join(dir, file))) as { jobs: Record<string, Job> };
-    return Object.entries(parsed.jobs).map(([id, job]) => ({ name: `${file} ${id}`, job }));
+    const parsed = Bun.YAML.parse(read(join(dir, file))) as Defaults & {
+      jobs: Record<string, Job>;
+    };
+    return Object.entries(parsed.jobs).map(([id, job]) => ({
+      name: `${file} ${id}`,
+      job,
+      workflow: parsed,
+    }));
   });
 
   // The check sees the Bun on PATH when it runs. A step that uses another for itself
   // alone (`bunx bun@...`) goes unnoticed.
   test.each(jobs)(
     "$name, if it sets Bun up or has a bun command, checks Bun after setup and last",
-    ({ job }) => {
+    ({ job, workflow }) => {
       const steps = job.steps ?? [];
       const setups = steps.flatMap((s, i) => (s.uses?.startsWith("oven-sh/setup-bun@") ? [i] : []));
       const first = steps.findIndex((s) => /\bbunx?\s/.test(s.run ?? ""));
@@ -87,7 +101,13 @@ describe("workflows", () => {
         { name: "Check that Bun is the pinned version", run: CHECK },
         { name: "Check that Bun is still the pinned version", run: CHECK },
       ]);
+      // An action could change Bun too; this one only stores files.
+      const after = steps.slice(last + 1).map((s) => s.uses?.replace(/@.*/, ""));
+      expect(after.filter((uses) => uses !== "actions/upload-artifact")).toEqual([]);
+      // Nor is the job left out, let fail, or run in a shell that ignores the checks.
+      expect(job.if).toBeUndefined();
       expect(job["continue-on-error"]).toBeUndefined();
+      for (const { defaults } of [workflow, job]) expect(defaults?.run?.shell).toBeUndefined();
     },
   );
 

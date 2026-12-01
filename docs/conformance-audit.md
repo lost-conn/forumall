@@ -410,7 +410,7 @@ The `L` numbers are in the spec at `7dc5aad`, with both. Audited against Forumal
 L19, L46, L50 and L85 were `covered` in the map before; they are now `partial`.
 L32 is `covered` since U36.
 L11, L52, L98, L110 and L118 were `missing`; L101 is `partial`. U44's provider
-side has since covered L11, L46, L50 and L52. New units: U44
+side has since covered L11, L21, L46, L50 and L52. New units: U44
 (names, attachment signing, client rules) and U45 (`federation_denied`). U38
 took L23's tests (done), and U39 the guest case of L32 (done).
 

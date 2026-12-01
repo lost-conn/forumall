@@ -10,7 +10,12 @@ import { join } from "node:path";
 import { canonicalAuthority } from "@forumall/shared";
 import { z } from "zod";
 
-import { isBlankMediaOrigin, parseFormerMediaOrigins, parseMediaOrigin } from "./media-origin.ts";
+import {
+  isBlankMediaOrigin,
+  mediaOriginSpellings,
+  parseFormerMediaOrigins,
+  parseMediaOrigin,
+} from "./media-origin.ts";
 
 /** Coerce a possibly-undefined env string into a positive int port. */
 const PortSchema = z.coerce.number().int().min(1).max(65535);
@@ -367,7 +372,8 @@ const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
   }
   const { domain } = resolveDomain(raw);
   if (raw.MEDIA_ORIGIN !== undefined && !isBlankMediaOrigin(raw.MEDIA_ORIGIN, domain)) {
-    const { error } = parseMediaOrigin(raw.MEDIA_ORIGIN, domain);
+    const elsewhere = mediaOriginSpellings(undefined, raw.FORMER_MEDIA_ORIGINS, domain);
+    const { error } = parseMediaOrigin(raw.MEDIA_ORIGIN, domain, elsewhere);
     if (error !== undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MEDIA_ORIGIN"], message: error });
     }
