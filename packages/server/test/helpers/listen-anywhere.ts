@@ -1,9 +1,10 @@
 /**
  * Preloaded into a server process that a test starts (`server-process.ts`): the
  * process listens on a port the kernel picks, so no other process can take it
- * first, and tells the test that port over IPC once it listens.
+ * first, and tells the test that port over IPC once it listens. It ends with the test
+ * process, also when that one is killed while this one boots.
  */
-export {};
+import "./end-with-parent.ts";
 
 const serve = Bun.serve;
 Bun.serve = ((options: Parameters<typeof serve>[0]) => {

@@ -19,6 +19,7 @@ import {
 } from "@forumall/shared";
 
 import { RemoteDiscoveryCache } from "../src/provider/federation/discovery-cache.ts";
+import { guardedFetch } from "../src/provider/federation/egress-guard.ts";
 import { type FederationFetch, federationGet } from "../src/provider/federation/http.ts";
 import { RemoteUserKeysCache } from "../src/provider/federation/user-keys-cache.ts";
 import { scrapeKnownProviders } from "../src/provider/known-providers.ts";
@@ -36,7 +37,7 @@ let fed: Federation;
 let receiver: Server;
 /** All the bytes each connection sent. */
 let received: string[] = [];
-/** The real `fetch`, over http to the socket. */
+/** The guard every request of the provider passes, its `fetch` over http to the socket. */
 let toSocket: FederationFetch;
 
 beforeAll(async () => {
@@ -60,7 +61,10 @@ beforeAll(async () => {
   const { port } = receiver.address() as AddressInfo;
   toSocket = (_domain, req) => {
     const url = req.url.replace(/^https:\/\/[^/]+/, `http://127.0.0.1:${port}`);
-    return fetch(new Request(url, req), { redirect: "manual" });
+    return guardedFetch(req, {
+      resolve: () => Promise.resolve(["192.0.43.8"]),
+      fetch: (guarded, init) => fetch(new Request(url, guarded), init),
+    });
   };
 });
 afterAll(() => {

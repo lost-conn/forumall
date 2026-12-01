@@ -346,7 +346,9 @@ account has its handle (after a claim or merge, or when the account is deleted),
 next boot takes the member for a remote user and demotes it to `admin`, not `guest`.
 The same happens to a guest of a former `DOMAIN` who is still there, when that
 guest's own first membership is gone and the others show guests created under the
-current `DOMAIN` but none under the former. The log names them like the others, and
+current `DOMAIN` but none under the former. And it happens, at once, to the membership
+that a guest created under the current `DOMAIN` has from a time in between under
+another (`DOMAIN` changed, and changed back). The log names them like the others, and
 the group's owner can correct it.
 
 If the demotion fails, the server logs that, demotes nobody, starts anyway and tries
