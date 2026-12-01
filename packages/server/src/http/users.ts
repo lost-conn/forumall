@@ -41,6 +41,7 @@ import { z } from "zod";
 import { terminateHandleSessions } from "../provider/access-revocation.ts";
 import { isProviderAdmin } from "../provider/admin.ts";
 import { claimGuestAccount } from "../provider/claim.ts";
+import { listGroupList, publishGroupListDiff } from "../provider/group-list.ts";
 import { buildUserProfile, getUserRow, updateUserProfile } from "../provider/guests.ts";
 import { hostedMediaRowForUrl, isLocalUpload } from "../provider/media.ts";
 import { groupIdsReadableBy } from "../provider/membership.ts";
@@ -227,6 +228,10 @@ export function createMeUserRouter() {
     });
     // The guest account is deleted: end its sockets (4003), as for a claim.
     terminateHandleSessions(c.var.hub, guestHandle, "account merged");
+    // The target's group list gained what the guest brought (§5.7 My groups).
+    const host = canonicalAuthority(config.domain);
+    const groupList = listGroupList(db, host, result.handle);
+    publishGroupListDiff(c.var.hub, result.actor, result.groupListBefore, groupList);
 
     const profile = buildUserProfile(db, canonicalAuthority(config.domain), result.handle);
     if (!profile) throw AppError.notFound({ detail: "no such user" });

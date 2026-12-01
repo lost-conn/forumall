@@ -23,6 +23,7 @@ import { JoinCreateRequestSchema } from "@forumall/shared";
 import type { Context } from "hono";
 
 import type { GroupRow } from "../db/schema.ts";
+import { publishMembershipListChange } from "../provider/group-list.ts";
 import { addMember, getMemberRow, requestToJoin, rowToMember } from "../provider/membership.ts";
 import { effectiveJoinPolicy } from "../provider/tiers.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
@@ -50,6 +51,7 @@ export async function joinGroup(c: Context<AppBindings>, group: GroupRow): Promi
   switch (effectiveJoinPolicy(group.tier, group.joinPolicy)) {
     case "open": {
       const member = addMember(db, group.id, actor.actor, role);
+      publishMembershipListChange(c.var, group.id, [actor.actor]);
       return c.json(member, 201);
     }
     case "request": {

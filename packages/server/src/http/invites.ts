@@ -48,6 +48,7 @@ import { type Context, Hono } from "hono";
 import type { InviteRow } from "../db/schema.ts";
 import { getChannelRow } from "../provider/channels.ts";
 import { isValidEd25519PublicKey, registerDeviceKey } from "../provider/device-keys.ts";
+import { publishMembershipListChange } from "../provider/group-list.ts";
 import { getGroupRow, rowToGroup } from "../provider/groups.ts";
 import { buildUserProfile, createGuestUser } from "../provider/guests.ts";
 import {
@@ -275,6 +276,7 @@ export function createInvitesRouter() {
     }
 
     addMember(db, invite.groupId, actor.actor, role);
+    publishMembershipListChange(c.var, invite.groupId, [actor.actor]);
     return c.json(redeemBody(db, invite, role), 200);
   });
 
@@ -346,6 +348,7 @@ export function createInvitesRouter() {
 
     const actor = `${user.handle}@${config.domain}`;
     addMember(db, invite.groupId, actor, guestRole);
+    publishMembershipListChange(c.var, invite.groupId, [actor]);
 
     const profile = buildUserProfile(db, config.domain, user.handle);
 

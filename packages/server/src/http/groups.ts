@@ -4,7 +4,8 @@
  *
  *  - `POST /` (signed): create a group; the caller becomes `owner`. → 201.
  *  - `GET /:id` (optional auth): public/discoverable readable by anyone; private/
- *    group readable only by an authenticated member. 404 missing, 403 private.
+ *    group readable only by an authenticated member. 404 missing, 403 private. A
+ *    signed member's answer carries its own `membership`.
  *  - `PATCH /:id` (signed): caller must satisfy the group's `manage` action. → 200.
  *  - `DELETE /:id` (signed): owner only. → 204.
  *
@@ -17,6 +18,7 @@ import { Hono } from "hono";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { isProviderAdmin } from "../provider/admin.ts";
 import { listChannelRows } from "../provider/channels.ts";
+import { publishMembershipListChange } from "../provider/group-list.ts";
 import { getGroupCreationPolicy } from "../provider/group-policy.ts";
 import {
   createGroup,
@@ -25,6 +27,7 @@ import {
   rowToGroup,
   updateGroup,
 } from "../provider/groups.ts";
+import { getMemberRow, listMemberActors, rowToMembership } from "../provider/membership.ts";
 import { canActor } from "../provider/permissions.ts";
 import { tierReadableBy } from "../provider/tiers.ts";
 import { createChannelsRouter } from "./channels.ts";
@@ -78,6 +81,7 @@ export function createGroupsRouter() {
     }
 
     const group: Group = createGroup(db, actor.actor, parsed.data);
+    publishMembershipListChange(c.var, group.id, [actor.actor]);
     return c.json(group, 201);
   });
 
@@ -97,7 +101,14 @@ export function createGroupsRouter() {
       throw AppError.forbidden({ detail: "this group is private" });
     }
 
-    return c.json(rowToGroup(row));
+    // The caller's own membership (§5.5), for a signed member only. The answer
+    // depends on the caller, so it is never cached, whoever asked.
+    c.header("Cache-Control", "no-store");
+    const member = actor === null ? null : getMemberRow(db, id, actor);
+    return c.json({
+      ...rowToGroup(row),
+      ...(member ? { membership: rowToMembership(member) } : {}),
+    });
   });
 
   // -- PATCH /api/groups/{id} (§5.5, signed; requires `manage`) -------------
@@ -145,9 +156,11 @@ export function createGroupsRouter() {
       throw AppError.forbidden({ detail: "only the group owner may delete it" });
     }
 
-    // Capture the channel ids first: they are deleted along with the group.
+    // Capture the channel ids and members first: they go along with the group.
     const channelIds = listChannelRows(db, id).map((ch) => ch.id);
+    const members = listMemberActors(db, id);
     deleteGroup(db, id);
+    publishMembershipListChange(c.var, id, members);
     revalidateGroupSubscriptions(db, hub, id, channelIds);
     return c.body(null, 204);
   });

@@ -215,9 +215,9 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Record a membership pointer at the home provider after joining a remote group, and remove it after leaving (§5.7)",
     level: "client-should",
-    covers: [],
-    status: "missing",
-    note: "Not implemented: the web client never calls the home membership-pointer API and has no remote-group join UI.",
+    covers: ["packages/web/test/my-groups.test.ts"],
+    status: "partial",
+    note: "The web client lists remote groups from their pointers, and removes a pointer after leaving the group or on a `403`/`404` from its provider. It never records one: it has no remote-group join (U15).",
   },
   {
     item: "Refresh an expired or failing attachment `url` by re-reading its message (§5.8)",

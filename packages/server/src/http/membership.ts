@@ -40,6 +40,7 @@ import { type Context, Hono } from "hono";
 import { JoinRequestsPageSchema, type Member, canonicalAuthority } from "@forumall/shared";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { listChannelRows } from "../provider/channels.ts";
+import { publishMembershipListChange } from "../provider/group-list.ts";
 import { getGroupRow, rowToGroup } from "../provider/groups.ts";
 import {
   approveJoinRequest,
@@ -160,6 +161,7 @@ export function createMembershipRouter() {
     }
 
     removeMember(db, groupId, actor.actor);
+    publishMembershipListChange(c.var, groupId, [actor.actor]);
     // End the leaver's live subscriptions to channels they can no longer read.
     revalidateGroupSubscriptions(db, hub, groupId);
     return c.body(null, 204);
@@ -237,6 +239,7 @@ export function createMembershipRouter() {
       revalidateGroupSubscriptions(db, hub, groupId);
       // Both members' roles changed (§5.7 `member.updated`).
       fanOutMemberUpdated(hub, db, groupId, newOwner);
+      publishMembershipListChange(c.var, groupId, [target, actor.actor]);
       const formerOwner = getMemberRow(db, groupId, actor.actor);
       if (formerOwner) fanOutMemberUpdated(hub, db, groupId, rowToMember(formerOwner));
       return c.json(newOwner, 200);
@@ -275,7 +278,10 @@ export function createMembershipRouter() {
     revalidateGroupSubscriptions(db, hub, groupId);
     // Announce the new role (§5.7 `member.updated`) — after revalidation, so a
     // subscriber who just lost access does not receive it.
-    if (updated.role !== targetRow.role) fanOutMemberUpdated(hub, db, groupId, updated);
+    if (updated.role !== targetRow.role) {
+      fanOutMemberUpdated(hub, db, groupId, updated);
+      publishMembershipListChange(c.var, groupId, [target]);
+    }
     return c.json(updated, 200);
   });
 
@@ -386,6 +392,7 @@ export function createMembershipRouter() {
     }
 
     removeMember(db, groupId, target);
+    publishMembershipListChange(c.var, groupId, [target]);
     // End the removed member's live subscriptions (local or remote, §8.5).
     revalidateGroupSubscriptions(db, hub, groupId);
     return c.body(null, 204);
@@ -454,7 +461,9 @@ export function createMembershipRouter() {
     // cannot be approved → 403, the request left pending (§4.8, §5.7).
     const handle = localHandleOfUserRef(db, canonicalAuthority(config.domain), row.user);
     const role = joinPolicyRole(db, handle === null ? {} : { localHandle: handle }, groupId);
-    return c.json(approveJoinRequest(db, row, role), 200);
+    const member = approveJoinRequest(db, row, role);
+    publishMembershipListChange(c.var, groupId, [row.user]);
+    return c.json(member, 200);
   });
 
   // -- POST .../requests/{requestId}/deny (§5.7, signed; manage/moderate) ---

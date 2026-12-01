@@ -26,6 +26,7 @@ import type {
   Member,
   TiersResponse,
 } from "@forumall/shared";
+import { fetchGroupList } from "./my-groups.ts";
 import type { OfscpClient } from "./ofscp-client.ts";
 
 /** Largest page a §7.2 listing serves; whole-list reads ask for this. */
@@ -55,28 +56,10 @@ export function encodeUserRef(actor: string): string {
   return encodeURIComponent(actor);
 }
 
-/**
- * The `GET /api/users/{ref}/groups` (§6.5) response lists group refs as canonical
- * HTTPS URIs (`https://{host}/api/groups/{id}`). Pull the bare group id out.
- */
-export function groupIdFromRef(ref: string): string {
-  const m = ref.match(/\/api\/groups\/([^/]+)$/);
-  return m ? decodeURIComponent(m[1] as string) : ref;
-}
-
-interface UserGroupsResponse {
-  groups: { id: string }[];
-}
-
-/**
- * The ids of the groups the signed-in user belongs to. Uses the self-view of
- * `GET /api/users/{me}/groups` (self-visibility always returns the full set).
- */
+/** The ids of the groups the home provider hosts that the signed-in user belongs to. */
 export async function fetchMyGroupIds(client: OfscpClient): Promise<string[]> {
-  const actor = client.actor;
-  if (!actor) throw new Error("not authenticated");
-  const res = await client.get<UserGroupsResponse>(`/api/users/${encodeUserRef(actor)}/groups`);
-  return (res.data.groups ?? []).map((g) => groupIdFromRef(g.id));
+  const { home } = await fetchGroupList(client);
+  return home.map((ref) => ref.groupId);
 }
 
 /** Fetch one group object (§5.5). */

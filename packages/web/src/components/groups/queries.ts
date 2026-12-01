@@ -15,6 +15,8 @@ import {
   listJoinRequests,
   listMembers,
 } from "../../lib/groups-api.ts";
+import { fetchRemoteGroups } from "../../lib/my-groups.ts";
+import { clientForProvider } from "../../stores/provider-client.ts";
 import { sessionClient } from "../../stores/session.ts";
 
 function client() {
@@ -25,6 +27,7 @@ function client() {
 
 export const groupsKeys = {
   myGroups: () => ["groups", "mine"] as const,
+  remoteGroups: () => ["groups", "remote"] as const,
   group: (id: string) => ["groups", "one", id] as const,
   channels: (id: string) => ["groups", id, "channels"] as const,
   members: (id: string) => ["groups", id, "members"] as const,
@@ -36,6 +39,12 @@ export const groupsKeys = {
 export const myGroupsQuery = () => ({
   queryKey: groupsKeys.myGroups(),
   queryFn: () => fetchMyGroups(client()),
+});
+
+/** The user's spaces on other providers, read from each one (§5.7 My groups). */
+export const remoteGroupsQuery = () => ({
+  queryKey: groupsKeys.remoteGroups(),
+  queryFn: () => fetchRemoteGroups(client(), clientForProvider),
 });
 
 export const groupQuery = (id: () => string) => ({
