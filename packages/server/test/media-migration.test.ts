@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { type Db, openDb } from "../src/db/index.ts";
 import { MEDIA_SOURCES } from "../src/db/media-references.ts";
 import { type MigrationContext, migrate, migrations, runMigrations } from "../src/db/migrate.ts";
+import { mentionedMediaIds } from "../src/db/migrations/media-mentions.ts";
 import { getMediaRow, mintMediaId } from "../src/provider/media.ts";
 import {
   url,
@@ -98,6 +99,8 @@ describe("migration 0049_media_lifecycle: uploads that already exist", () => {
       ["groups", "avatar", (id) => `https://${DOMAIN}/api/./media/${id}`],
       ["groups", "roles", (id) => JSON.stringify([{ name: "vip", icon: url(id) }])],
       ["app_meta", "value", (id) => url(id, "old.example")],
+      // Exactly as issued, but not the provider's icon.
+      ["app_meta", "value", (id) => url(id), { key: "some.other" }],
     ];
     for (const [i, [table, column, value, extra]] of cases.entries()) {
       let id = "";
@@ -326,6 +329,151 @@ describe("migration 0049_media_lifecycle: uploads that already exist", () => {
       expect([id, thumb].map((x) => retained(db, x))).toEqual([false, false]);
       db.sqlite.close();
     });
+  });
+
+  describe("a mention with escapes in its id keeps the upload for good", () => {
+    const hex = (c: string) => c.charCodeAt(0).toString(16);
+    const every = (f: (c: string) => string) => (id: string) => [...id].map(f).join("");
+    /** Ways to write an id (or some text with it). */
+    const spellings: Record<string, (id: string) => string> = {
+      "its first character percent-encoded": (id) => id.replace("a", "%61"),
+      "its underscore percent-encoded": (id) => id.replace("_", "%5F"),
+      "its underscore percent-encoded in lower case": (id) => id.replace("_", "%5f"),
+      "a middle character percent-encoded": (id) =>
+        `${id.slice(0, 12)}%${hex(id.charAt(12))}${id.slice(13)}`,
+      "all percent-encoded": every((c) => `%${hex(c)}`),
+      "percent-encoded twice": every((c) => `%25${hex(c)}`),
+      "percent-encoded three times": (id) => id.replace("a", "%252561"),
+      "beside invalid percent escapes": (id) => `%%zz%ff%2${id.replace("a", "%61")}%`,
+      "percent-encoded in HTML-encoded form": (id) => id.replace("a", "&#37;61"),
+      "percent-encoded in JSON-escaped form": (id) => id.replace("a", "\\u002561"),
+      "JSON-escaped": (id) => id.replace("_", "\\u005F"),
+      "all JSON-escaped": every((c) => `\\u00${hex(c)}`),
+      "JSON-escaped in JSON": (id) => id.replace("_", "\\\\u005f"),
+      "JavaScript-escaped": (id) => id.replace("a", "\\x61").replace("_", "\\u{5f}"),
+      "Markdown-escaped": (id) => id.replace("_", "\\_"),
+      "Markdown-escaped in JSON": (id) => id.replace("_", "\\\\_"),
+      "in HTML, decimal": (id) => id.replace("_", "&#95;"),
+      "in HTML, decimal with zeros": (id) => id.replace("_", "&#0095;"),
+      "in HTML, hexadecimal": (id) => id.replace("_", "&#x5F;"),
+      "in HTML, by name": (id) => id.replace("_", "&lowbar;"),
+      "in HTML, by the other name": (id) => id.replace("_", "&UnderBar;"),
+      "in HTML, encoded twice": (id) => id.replace("_", "&amp;#95;"),
+      "in HTML, unterminated": (id) => id.replace("tt_", "t&#116_"),
+      "with a tab and line ends": (id) => id.replace("tt_", "t\tt\r\n_"),
+      "with a JSON-escaped line end": (id) => id.replace("_", "\\n_"),
+      "with a line end by name in HTML": (id) => id.replace("_", "&NewLine;_"),
+      "with a tab by number in HTML": (id) => id.replace("_", "&#9;_"),
+    };
+    type Place = [string, Record<string, string | number | null>, string];
+    const places: Record<string, Place> = {
+      "a group's avatar": ["groups", {}, "avatar"],
+      "the provider's icon": ["app_meta", { key: "branding.iconUrl" }, "value"],
+      "a user's avatar": ["users", {}, "avatar"],
+      "another author's message text": [
+        "messages",
+        { id: "x", seq: 90, author: `bob@${DOMAIN}` },
+        "content",
+      ],
+      "a DM's text": ["dm_messages", { id: "x", seq: 91 }, "content"],
+      "a role's icon": ["groups", {}, "roles"],
+      "a reaction's image": ["reactions", {}, "image"],
+      "a group's description": ["groups", {}, "description"],
+      "a user's bio": ["users", {}, "bio"],
+    };
+
+    for (const [where, [table, extra, column]] of Object.entries(places)) {
+      for (const of of ["upload", "thumbnail"]) {
+        test(`${where} shows the ${of} of a message`, async () => {
+          for (const [spelling, spelt] of Object.entries(spellings)) {
+            const ids: string[] = [];
+            const db = upgraded((d, media) => {
+              const thumb = media();
+              const id = media(thumb);
+              ids.push(id, thumb);
+              const attachments = JSON.stringify([{ id, url: url(id) }]);
+              insertRow(d, "messages", { ...ROWS.messages, attachments });
+              const text = url(spelt(of === "upload" ? id : thumb));
+              const value = column === "roles" ? JSON.stringify([{ icon: text }]) : text;
+              insertRow(d, table, { ...ROWS[table], ...extra, [column]: value });
+            });
+            const kept = ids.map((id) => retained(db, id));
+            db.sqlite.exec("DELETE FROM messages WHERE id = 'r1'");
+            const removed = await sweepAfterAYear(db);
+            expect({ spelling, kept, removed }).toEqual({
+              spelling,
+              kept: [true, true],
+              removed: [],
+            });
+            db.sqlite.close();
+          }
+        });
+      }
+    }
+
+    test("elsewhere in the row that uses it", () => {
+      for (const [spelling, spelt] of Object.entries(spellings)) {
+        let id = "";
+        const db = upgraded((d, media) => {
+          id = media();
+          insertRow(d, "users", { ...ROWS.users, avatar: url(id), bio: spelt(id) });
+        });
+        expect({ spelling, kept: retained(db, id) }).toEqual({ spelling, kept: true });
+        db.sqlite.close();
+      }
+    });
+
+    test("the use's own text is not such a mention", () => {
+      let id = "";
+      const db = upgraded((d, media) => {
+        id = media();
+        const attachment = { id, url: url(id.replace("a", "%61")) };
+        const attachments = JSON.stringify([attachment]);
+        insertRow(d, "messages", { ...ROWS.messages, attachments });
+      });
+      expect(retained(db, id)).toBe(false);
+      db.sqlite.close();
+    });
+
+    test("in an attachment that is itself a use of another upload", () => {
+      for (const [spelling, spelt] of Object.entries(spellings)) {
+        const ids: string[] = [];
+        const db = upgraded((d, media) => {
+          ids.push(media(), media());
+          const [id = "", own = ""] = ids;
+          insertRow(d, "users", { ...ROWS.users, avatar: url(id) });
+          const attachments = JSON.stringify([{ id: own, name: spelt(id) }]);
+          insertRow(d, "messages", { ...ROWS.messages, attachments });
+        });
+        const kept = ids.map((id) => retained(db, id));
+        expect({ spelling, kept }).toEqual({ spelling, kept: [true, false] });
+        db.sqlite.close();
+      }
+    });
+
+    test("any one character of an id may be escaped", () => {
+      const id = "att_AZaz09_-BCDEFbcdef1234";
+      expect(id).toHaveLength(mintMediaId().length);
+      for (let i = 0; i < id.length; i++) {
+        const spelt = `${id.slice(0, i)}%${hex(id.charAt(i))}${id.slice(i + 1)}`;
+        expect([...mentionedMediaIds(spelt)]).toEqual([id]);
+      }
+      for (const deep of [`%${"25".repeat(9)}61`, `&${"amp;".repeat(9)}#97;`]) {
+        expect([...mentionedMediaIds(id.replace("a", deep))]).toEqual([id]);
+      }
+      expect([...mentionedMediaIds(id.replace("a", `&#${0x10000 + 97};`))]).toEqual([]);
+      // Both the text as it stands and as decoded.
+      expect([...mentionedMediaIds(`${id.slice(0, -2)}%41%42`)]).toEqual([`${id.slice(0, -2)}AB`]);
+      const other = `${id.slice(0, -1)}x`;
+      expect([...mentionedMediaIds(`${id} ${other.replace("a", "%61")}`)]).toEqual([id, other]);
+    });
+
+    test("a text of nothing but escapes takes time linear in its length", () => {
+      const runs = ["\\", "%", "25", "%25", "&", "amp;", "&amp;", "&#0", "0", "\\u{0", "a", "\n"];
+      for (const start of ["", "%", "&", "&#", "&#x", "\\u{"]) {
+        for (const run of runs) expect(mentionedMediaIds(start + run.repeat(50_000)).size).toBe(0);
+      }
+    }, 60_000);
   });
 
   test("a thumbnail follows its parent, and one mentioned elsewhere keeps both", async () => {

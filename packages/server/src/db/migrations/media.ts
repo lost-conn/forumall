@@ -4,9 +4,7 @@
 import type { Database } from "bun:sqlite";
 
 import type { Migration } from "../migration-types.ts";
-
-/** Every (overlapping) place a media id, as minted, can start in a text. */
-const MEDIA_ID_0049 = /(?=(att_[A-Za-z0-9_-]{22}))/g;
+import { mentionedMediaIds } from "./media-mentions.ts";
 
 /** The media id in `url`, when it is exactly a URL this provider issues. */
 function idInUrl0049(url: unknown, domain: string | undefined): string | undefined {
@@ -83,8 +81,8 @@ function usedBy0049(
  * before, so a message on another provider may use any of them unseen. One is
  * managed only if a message or profile here uses it now and nothing else in
  * the database (any text column of any table, the other columns and the other
- * attachments of the row that uses it included) so much as mentions it: only
- * the avatar, the icon or the one attachment that is the use goes when the use
+ * attachments of the row that uses it included) so much as mentions it, however
+ * spelt (`media-mentions.ts`): only the avatar, the icon or the one attachment that is the use goes when the use
  * ends. Its thumbnail follows it. A message's use must be of its author's own upload, and
  * a profile's must be under `domain`; any other is a mention, so without a
  * trusted domain every upload a profile uses is kept for good.
@@ -110,10 +108,8 @@ function retainUnaccounted0049(sqlite: Database, domain: string | undefined): vo
     )
     .all();
   const mention = (text: unknown, except: readonly (string | null | undefined)[] = []) => {
-    if (typeof text !== "string" || !text.includes("att_")) return;
-    for (const [, id] of text.matchAll(MEDIA_ID_0049)) {
-      if (id !== undefined && !except.includes(id)) mentioned.add(id);
-    }
+    if (typeof text !== "string") return;
+    for (const id of mentionedMediaIds(text)) if (!except.includes(id)) mentioned.add(id);
   };
   for (const { name } of tables) {
     const rows = sqlite.query<Record<string, unknown>, []>(`SELECT * FROM "${name}"`).iterate();
