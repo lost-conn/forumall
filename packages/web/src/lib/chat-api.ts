@@ -114,8 +114,9 @@ export interface UploadMediaOptions {
    * The upload's §5.8 *target*: the canonical authority of the provider that
    * will hold the message(s) using it — the channel's home provider, or for a
    * DM the recipient's provider (§7.4). Omitted, the provider takes its own
-   * authority (a local upload): right for an avatar. An upload may be reused
-   * only in messages on its target.
+   * authority (a local upload): right for an avatar. For a reaction's `image`
+   * it is the provider holding the message reacted to. An upload may be reused
+   * only in messages and reactions on its target.
    */
   target?: string;
 }
