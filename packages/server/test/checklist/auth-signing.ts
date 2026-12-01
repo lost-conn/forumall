@@ -68,11 +68,11 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/ws-handshake.test.ts",
       "packages/server/test/provider-signed-routes.test.ts",
       "packages/server/test/replay-store-http.test.ts",
+      "packages/server/test/replay-store-capacity.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap (unit U26): a full store is noticed only when the nonce is recorded, after step 7 (`packages/server/src/http/signature.ts`), so there is no capacity check between the warm-up check and the key or discovery fetch; a forged request to a full store gets `401`, which `replay-store-http.test.ts` asserts, where the spec's answer is `503`. The check at the recording is met and tested (`503` + `Retry-After`, nothing recorded), and so is the `401` for a nonce recorded meanwhile (concurrent copies), though not against a full store.",
+    status: "covered",
     context:
-      "No quota is applied (a MAY), so no `429` is sent, and the store is not divided into parts (a MAY), so the clauses on a full part do not apply. `provider-signed-routes.test.ts` sends both identity headers (a valid user signature plus `X-OFSCP-Provider`, and a provider signature plus `X-OFSCP-Actor`, naming a denied provider in either slot) to public, anonymous-reader, user-only, either-signer and provider-signed routes: `401` at step 1 each time, with no fetch and no nonce recorded.",
+      "`replay-store-capacity.test.ts` sends every signer kind to a full store (`503` + `Retry-After`, no key or discovery fetch, nothing recorded) and everything answered before it (steps 1–5, the deny `403`, the `401` for a signer kind the route does not take, the warm-up `503`); `replay-store-http.test.ts` has the check at the recording. No quota is applied (a MAY), so no `429` is sent, and the store is not divided into parts (a MAY), so the clauses on a full part do not apply. `provider-signed-routes.test.ts` sends both identity headers (a valid user signature plus `X-OFSCP-Provider`, and a provider signature plus `X-OFSCP-Actor`, naming a denied provider in either slot) to public, anonymous-reader, user-only, either-signer and provider-signed routes: `401` at step 1 each time, with no fetch and no nonce recorded.",
   },
   {
     item: "Apply the outbound-request rules (https only, public addresses only, no redirects) to every request to a host named by someone else (§8)",
@@ -89,7 +89,14 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "Push delivery goes through `guardedPushFetch` (`packages/server/src/provider/push-send.ts`, the shared `guardedFetch`); notification-target delivery and the known-providers scrape are driven through the real guard with an injected resolver: `http`, loopback, private, link-local, metadata and mixed-address targets are never contacted, and a `3xx` is returned, not followed. The production default transports of push and the scrape are shown to be the guard: with the global `fetch` replaced by a recorder that would accept, a refused target never reaches it.",
   },
   {
-    item: "Apply federation allow/deny policy to every outbound request (including to the host of a push endpoint, §10.3) and to every signed inbound request (except to a `/api/push` route when not offering Web Push, §10.3; `403` at the start of §4.5 step 6 or §8.1 step 2, before any key or discovery fetch, including for a provider-signed request to a route that defines only user signatures, which, from a permitted provider, then gets `401` without a discovery fetch or signature check; WebSocket `4001`); answer unsigned requests to public endpoints regardless (§8)",
+    item: "When acting as a client, never send a body on a `GET` or `HEAD` (§2.5), and never sign an attachment `GET`, or the `GET` of a URL it redirects to, for a user or as itself (§5.8)",
+    level: "provider-must",
+    covers: [],
+    status: "missing",
+    note: "No test asserts it (ofscp#58, unit U44). Behaviour is met: the provider's only `GET`s are the key, discovery and known-providers fetches (`federationGet`, `packages/server/src/provider/federation/http.ts`), which are unsigned and take no body; its only `HEAD` is the push egress probe (`packages/server/src/provider/push-egress-check.ts`), without a body or signature. It never fetches an attachment, for a user or as itself, and signs only `POST`, `PATCH`, `PUT` and `DELETE` requests (`signedProviderFetch`).",
+  },
+  {
+    item: "Apply federation allow/deny policy to every outbound request (including to the host of a push endpoint, §10.3) and to every signed inbound request (except to a `/api/push` route when not offering Web Push, §10.3; `403` at the start of §4.5 step 6 or §8.1 step 2, before any key or discovery fetch, including for a provider-signed request to a route that defines only user signatures, which, from a permitted provider, then gets `401` without a discovery fetch or signature check; WebSocket `4001`), answering every refusal by this policy, and no other, with `errorCode` `federation_denied`; answer unsigned requests to public endpoints regardless (§8)",
     level: "provider-must",
     covers: [
       "packages/server/test/federation-actor.test.ts",
@@ -104,7 +111,7 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/outbound-egress.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap (unit U23): the `/api/federation/dms/{dmId}/messages/{messageId}` `PATCH`/`DELETE` and `…/reactions/{key}` `PUT`/`DELETE` routes still accept a permitted provider's signature (`requireActorOrProviderSignature`, `packages/server/src/http/dms-federation.ts`) and verify it against discovery, because Forumall's home provider forwards DM edits, deletes and reactions provider-signed (`packages/server/src/http/dm-forwarding.ts`). The spec defines no route that takes provider signatures and has the client deliver these itself, user-signed (§7.4, §8.3). The push-endpoint part is met: a denied host is refused at subscribe (`canonical-authority.test.ts`) and never contacted when denied later (`push-delivery-egress.test.ts`).",
+    note: "Behaviour gap (unit U23): the `/api/federation/dms/{dmId}/messages/{messageId}` `PATCH`/`DELETE` and `…/reactions/{key}` `PUT`/`DELETE` routes still accept a permitted provider's signature (`requireActorOrProviderSignature`, `packages/server/src/http/dms-federation.ts`) and verify it against discovery, because Forumall's home provider forwards DM edits, deletes and reactions provider-signed (`packages/server/src/http/dm-forwarding.ts`). The spec defines no route that takes provider signatures and has the client deliver these itself, user-signed (§7.4, §8.3). The push-endpoint part is met: a denied host is refused at subscribe (`canonical-authority.test.ts`) and never contacted when denied later (`push-delivery-egress.test.ts`). Behaviour gap (ofscp#57, unit U45): the registry has `federation_denied` (`packages/server/src/http/errors.ts`; pinned to the spec's table by `problem-registry.test.ts`), but nothing sends it: every refusal by the policy is `forbidden`, to a signed request (`packages/server/src/http/signature.ts`), to an `authenticate` (`packages/server/src/http/ws/authenticate.ts`), for a group pointer (`http/my-groups.ts`), a conversation pointer (`http/dm-conversation-routes.ts`), a follow (`http/follows.ts`), a notification target (`http/notifications.ts`) and a push endpoint (`http/push.ts`). A DM edit, delete or reaction to a denied counterparty's provider is relayed as a `403` without a body (`policyRefusal`, `packages/server/src/provider/federation/http.ts`; unit U23 removes the forwarding). The tests assert `forbidden`, or the status alone.",
     context:
       "The `/api/push` exception applies with `ENABLE_WEB_PUSH=false` (`push-not-offered.test.ts`). Every route that serves unsigned callers runs §4.5 only when signed (`optionalSignature`). The verifier (`packages/server/src/http/signature.ts`) answers steps 1–5, then the deny `403`, then `401` for a signer kind the route does not take, and only then the warm-up `503`, key resolution and verification. `provider-signed-routes.test.ts` covers a permitted provider (`401`), this provider's own valid key (`401`, not served) and a denied provider (`403`) on public, anonymous-reader and user-only routes, steps 1–5 first (`401` stale, `400` digest), and the same answers inside the warm-up, with an injected transport and replay store showing no fetch and no recorded nonce.",
   },
@@ -117,17 +124,18 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "`http/cors.ts` is a global, credential-less wildcard, so non-standard endpoints get CORS too; none relies on ambient authority (admin is signature-authed). There are no pre-signed upload URLs.",
   },
   {
-    item: "Authenticate WebSocket connections via the signed `auth.challenge`/`authenticate` handshake (§7.1), answering a failure with an `error` whose `code`/`status` mirror the REST answer (`401`; `403` for federation policy; `503` when the keys could not be fetched) and then close code `4001`, never `1013`; never fail it for a full replay store, a full part of it or a quota",
+    item: "Authenticate WebSocket connections via the signed `auth.challenge`/`authenticate` handshake (§7.1), answering a failure with an `error` whose `code`/`status` mirror the REST answer (`401`; `403` `federation_denied` for federation policy; `503` when the keys could not be fetched) and then close code `4001`, never `1013`; never fail it for a full replay store, a full part of it or a quota",
     level: "provider-must",
     covers: [
       "packages/server/test/ws-handshake.test.ts",
+      "packages/server/test/ws-full-replay-store.test.ts",
       "packages/server/test/ws-remote-key.test.ts",
       "packages/server/test/federation-realtime.test.ts",
       "packages/shared/test/ws-auth.test.ts",
       "packages/shared/test/conformance.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap (unit U26): a handshake's challenge nonce is recorded in the replay store, and when the store is full the record fails and the handshake is refused with `unauthorized` and `4001` (`packages/server/src/http/ws/authenticate.ts`), where the spec skips the record. Untested: a handshake with a full store.",
+    note: "Behaviour gap (ofscp#57, unit U45): a denied provider's actor gets `forbidden`, not `federation_denied` (asserted as `forbidden` by `ws-remote-key.test.ts` and `federation-realtime.test.ts`); the `403` and the close `4001` are met.",
     context:
       "There is no replay-store quota, and the store is not divided into parts (both a MAY).",
   },
@@ -178,13 +186,14 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "Reject a keys response whose `actor` is not the requested actor, and a discovery document whose `provider.domain` is not the authority it was fetched from (§3.1, §4.6); answer `403` for a denied signer and `401` when the outbound-request rules forbid the fetch (§4.6, §8)",
+    item: "Reject a keys response whose `actor` is not the requested actor, and a discovery document whose `provider.domain` is not the authority it was fetched from (§3.1, §4.6); answer `403` `federation_denied` for a denied signer and `401` when the outbound-request rules forbid the fetch (§4.6, §8)",
     level: "provider-must",
     covers: [
       "packages/server/test/signer-resolution.test.ts",
       "packages/server/test/canonical-authority.test.ts",
       "packages/server/test/federation-actor.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Behaviour gap (ofscp#57, unit U45): a denied signer's `403` carries `forbidden`, not `federation_denied` (`packages/server/src/http/signature.ts`; `signer-resolution.test.ts` asserts `forbidden`). The rest is met and tested.",
   },
 ];

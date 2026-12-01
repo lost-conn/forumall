@@ -19,6 +19,13 @@ export const CLIENT: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
+    item: "Never send a body on a `GET` or `HEAD` (§2.5)",
+    level: "client-must",
+    covers: [],
+    status: "missing",
+    note: "No test asserts it (ofscp#58, unit U44). Behaviour is met: `OfscpClient.get` takes no body, and `OfscpClient` never passes one to `fetch` for a `GET` or `HEAD` (`packages/web/src/lib/ofscp-client.ts`), and its other `GET`s (`lib/provider.ts`, `stores/branding.ts`) have none. `ofscp-client.test.ts` asserts only that a `GET`'s signed digest is the empty body's.",
+  },
+  {
     item: "Complete the WebSocket signed-challenge handshake before sending other commands (§7.1)",
     level: "client-must",
     covers: [
@@ -43,6 +50,13 @@ export const CLIENT: readonly ChecklistEntry[] = [
     status: "covered",
     context:
       'Register and claim send an optional `inviteToken` (prefilled from a `/register?invite=` link for this provider, whose authority is shown first, and then stripped from the address bar), each refusal gets its own message read from the problem `errorCode`, the advertised mode shapes the form, and `invite_required` after sending a token retries as a login (§4.1.1 "Retries"). This provider is always open, so the e2e test answers register and claim with each refusal through a route and drives both forms against them.',
+  },
+  {
+    item: "Keep a remote group's membership pointer on a `403` or `404` to `GET /api/groups/{groupId}` not known to be a removal: on `federation_denied`, always; on a `403` without an `errorCode` or with one other than `forbidden`; on a `403` `forbidden` from a provider not known to send `federation_denied` (the client has not received that code from it in answer to a signed request or `authenticate`); and on a `404` without an `errorCode` or with one other than `not_found` (§5.7)",
+    level: "client-must",
+    covers: ["packages/web/test/group-departures.test.ts"],
+    status: "partial",
+    note: "Test gap (ofscp#57, unit U44). Behaviour is met: only a `404` whose `errorCode` is `not_found` counts as a removal (`isProviderNotFound`, `packages/web/src/lib/remote-membership.ts`), and no `403` does. Asserted by `group-departures.test.ts` on the group's read: a `403` `forbidden`, and a `404` in HTML, without a body, without an `errorCode` and with another code. Untested: a `403` `federation_denied`, one without an `errorCode` and one with another code.",
   },
   {
     item: "Derive `dmId` per §7.4 (no sender copy is stored server-side)",
@@ -125,6 +139,13 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider.",
   },
   {
+    item: "Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)",
+    level: "client-must",
+    covers: [],
+    status: "missing",
+    note: "No test asserts it (ofscp#58, unit U44). Behaviour is met: an attachment, or any other image, is loaded only through an element or opened by a link (`AttachmentView`, `MediaLightbox`, `BodyContent`, the avatars), so the browser makes the request and follows its redirect, with no `X-OFSCP-*` header; no code fetches one, and the service worker leaves `/api/` and other origins alone (`packages/web/public/sw.js`).",
+  },
+  {
     item: "Render `text/plain` and CommonMark `text/markdown`, showing raw HTML in Markdown as text; render `text/html` only through the §5.3 allow-list sanitizer (or as text with tags removed); make only `http`, `https`, `mailto` and `attachment:` links active (§5.3)",
     level: "client-must",
     covers: [
@@ -169,6 +190,13 @@ export const CLIENT: readonly ChecklistEntry[] = [
     covers: [],
     status: "missing",
     note: "No `metadata` rendering exists in the web client. Spec question: with no known extension schema this may hold vacuously.",
+  },
+  {
+    item: "Show a control character in a name as nothing or as a replacement character, and isolate a name when displaying it so that it cannot reorder the text around it (§5.1.1)",
+    level: "client-should",
+    covers: [],
+    status: "missing",
+    note: "Not implemented (ofscp#58, unit U44): names are rendered as plain text, as they are, with no replacement of control characters and no isolation (`<bdi>`, `unicode-bidi: isolate` or isolate characters).",
   },
   {
     item: "Provide UX for tiers (access + discoverability)",
@@ -225,7 +253,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "packages/web/test/remote-groups-query.test.ts",
     ],
     status: "partial",
-    note: "The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. A `403` does not remove it: it may be a federation denial, and a lost pointer can't be rebuilt. It never records one: it has no remote-group join (U15).",
+    note: "The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. A `403` does not remove it: it may be a federation denial, and a lost pointer can't be rebuilt. It never records one: it has no remote-group join (U15). Since ofscp#57 a `403` `forbidden` to the group's `GET` from a provider known to send `federation_denied` is a removal signal too (§5.7, a SHOULD); the client does not record which providers have sent that code, so it keeps the pointer. Untested (unit U44).",
   },
   {
     item: "Refresh an expired or failing attachment `url` by re-reading its message (§5.8)",

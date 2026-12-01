@@ -20,16 +20,18 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "The declared type is the part's own `Content-Type`, read by the route's own multipart parser (`provider/multipart.ts`; Bun's `File.type` is a filename guess); an inline type is confirmed by structural checks of bounded cost (`provider/media-sniff/`). A remote `target` is stored canonical; a local one (omitted or this provider) is stored as NULL. The `thumbnail` part is stored as its own upload sharing the target. Forumall offers no pre-signed uploads, so the completion check does not apply.",
   },
   {
-    item: "Serve attachments as capability URLs: `https`, at least 128 bits of entropy, unlisted, fetchable unsigned, with the §3.4 CORS headers, from any host the provider chooses (§5.8)",
+    item: "Serve attachments as capability URLs: `https`, at least 128 bits of entropy, unlisted, fetchable unsigned, with the §3.4 CORS headers, from any host the provider chooses, one that is not the provider's own authority ignoring `X-OFSCP-*` headers (§5.8)",
     level: "provider-must",
     covers: [
       "packages/server/test/media.test.ts",
       "packages/server/test/media-serving.test.ts",
+      "packages/server/test/media-origin.test.ts",
       "packages/server/test/cors.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Behaviour gap (ofscp#58, unit U44): `X-OFSCP-*` headers are not ignored on a host that is not the provider's own authority. `GET /api/media/{id}` runs `optionalSignature()` on every host (`packages/server/src/http/media.ts`), so on the `MEDIA_ORIGIN` host a signed `GET` whose authority is that host is `401` and a denied provider's is `403`, where an unsigned one is served; `media-origin.test.ts` asserts both. The same holds on a `FORMER_MEDIA_ORIGINS` host and, without `MEDIA_ORIGIN`, on any other host. Everything else is met and tested.",
     context:
-      "Served from the provider's own host (`https://{domain}/api/media/{id}`); the id is `att_` + 16 bytes from `crypto.getRandomValues`.",
+      "Served from the provider's own host (`https://{domain}/api/media/{id}`), or from `MEDIA_ORIGIN` when set; the id is `att_` + 16 bytes from `crypto.getRandomValues`.",
   },
   {
     item: "Check each attachment in a stored message: for one it hosts (from `POST /api/media` or a completed `POST /api/media/uploads`), that the `id` exists, was uploaded by the author, is a local upload (or one without a recorded target treated as local), and matches in `mime`, `size` and `hash`; reject any it does not host from a local author; for a remote author's, that `url` and `thumbnail.url` are `https` and the `thumbnail` has no `thumbnail`, dropping the author's `expiresAt` and fetching only under the §8 outbound rules (§5.8)",
@@ -77,14 +79,17 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested). Deviation: an upload for this provider stored between migrations 0048 and 0049 without a thumbnail, and not accounted for by 0049, is refused as remote although its target was recorded: its row is like an older one's, and only clocks could tell them apart. It can be uploaded again. A reaction's `image` is not refused for its upload's target: the spec asks that of the client only.",
   },
   {
-    item: "Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated` (§5.7)",
+    item: "Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated`; keep a pointer's stored `role` hint on a `PUT` without `role`; if pointers are capped, refuse only a `PUT` that would record a new one, with `409` `conflict` after the `400` and federation checks, never an update, a group it hosts or a guest merge (§5.7)",
     level: "provider-must",
     covers: [
       "packages/server/test/my-groups-federation.test.ts",
       "packages/server/test/my-groups.test.ts",
       "packages/shared/test/edits-media-groups.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap (ofscp#57, unit U44): no test sends an empty `role` to the `PUT` (`400`, nothing recorded). Behaviour is met.",
+    context:
+      "A `PUT` without `role` keeps the stored hint (`my-groups.test.ts`). Pointers are not capped (a MAY), so the clauses on a cap do not apply. The code of the federation `403` is the federation-policy item's.",
   },
   {
     item: 'Answer `PATCH /api/me/profile` with the updated `UserProfile`, clear the avatar on `"avatar": null`, reject a non-`https` `avatar` (SHOULD also reject one it does not host, one whose `mime` is not `image/*`, and a remote upload), and keep a hosted avatar\'s `url` stable, never short-lived (§6.3)',
@@ -99,6 +104,13 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
     status: "covered",
     context:
       "A hosted avatar's `url` is the upload's stable `url` (Forumall mints no short-lived URLs). The uploads refused as remote include those of the deviation noted at the attachment checks (stored between migrations 0048 and 0049, without a thumbnail). A new avatar is stored as the URL issued for its upload now; re-sending the stored one unchanged is always accepted.",
+  },
+  {
+    item: "Refuse with `400` `bad_request` a C0, DEL or C1 control character wherever a local user's `displayName` is set (profile update, registration however the account is made, guest creation and claim) and in every `displayNameOverride` after trimming, one set for or by a remote member included, serving names already stored unchanged and neither refusing nor rewriting the `displayName` of a remote provider's user (§5.1.1, §5.7)",
+    level: "provider-must",
+    covers: [],
+    status: "missing",
+    note: "Not implemented (ofscp#58, unit U44): no name is checked for control characters. `PATCH /api/me/profile` (`packages/server/src/http/users.ts`), guest creation (`packages/server/src/http/invites.ts`) and the guest claim (`packages/server/src/provider/claim.ts`) store any string as `displayName`; registration takes none. `PATCH …/members/{userRef}/display-name` (`packages/server/src/http/membership.ts`) stores any string, for and by remote members too, and trims with JavaScript's `trim()`, which differs from Unicode `White_Space` (§5.7): it removes U+FEFF and leaves U+0085. The rest holds, untested: stored names are served unchanged, and a remote provider's user's `displayName` is neither stored nor served.",
   },
   {
     item: "Serve `GET /api/users/{userRef}/profile`, `…/presence` and `…/groups` to signed and anonymous viewers, evaluating visibility per §6.1 (subject always; `denyList`, then `allowList`, then the setting); answer a viewer not permitted with the uniform `200` responses (base profile, `offline`, empty groups), never `403`, and every non-hosted, unknown, disabled or invalid subject with the same `404`; list only hosted groups the viewer may read (§6.1–§6.5)",

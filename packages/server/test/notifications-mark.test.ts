@@ -4,14 +4,16 @@
  *  - an id that is not one of the caller's entries, `""` included, is ignored,
  *    so a list of only such ids marks nothing: it is never read as "all";
  *  - an omitted or empty `ids` marks all of the caller's entries;
+ *  - any number of ids the body limit allows is accepted (a maximum is a MAY);
  *  - an `ids` that is present but not an array of strings is `400`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NotificationsMarkResponseSchema } from "@forumall/shared";
+import { NotificationsMarkResponseSchema, sign } from "@forumall/shared";
 
+import { maxJsonBodyBytes } from "../src/http/body-limits.ts";
 import { listNotifications } from "../src/provider/notifications-feed.ts";
 import { at } from "./helpers/at.ts";
 import {
@@ -87,6 +89,80 @@ describe.each([...MARKS])("POST /api/me/notifications/%s", (which) => {
     expect(await markAffected(which, { ids: ["", "ntf_unknown", id] })).toBe(1);
     expect(unmarked(which).map((n) => n.id)).not.toContain(id);
     expect(unmarked(which).length).toBe(before - 1);
+  });
+
+  test("100 ids, the fewest any maximum may allow, are all marked", async () => {
+    await markAffected(which, {}); // a page of the feed would not show them all
+    const ids: string[] = [];
+    for (let i = 0; i < 100; i++) ids.push(await mentionBob());
+    const other = await mentionBob();
+    expect(await markAffected(which, { ids })).toBe(100);
+    expect(unmarked(which).map((n) => n.id)).toEqual([other]);
+  }, 30_000);
+
+  test("as many ids as the body limit allows, the first and last the caller's", async () => {
+    const first = await mentionBob();
+    const last = await mentionBob();
+    const before = unmarked(which).length;
+    const envelope = JSON.stringify({ ids: [first, last] }).length;
+    const filler = Math.floor((maxJsonBodyBytes(b.config) - envelope) / '"",'.length);
+    expect(filler).toBeGreaterThan(300_000);
+    const ids = [first, ...new Array<string>(filler).fill(""), last];
+    expect(await markAffected(which, { ids })).toBe(2);
+    const left = unmarked(which);
+    expect(left.length).toBe(before - 2);
+    expect(left.map((n) => n.id)).not.toContain(first);
+  }, 30_000);
+
+  test("a body over the limit is 413, with many ids or one, and marks nothing", async () => {
+    const id = await mentionBob();
+    const before = unmarked(which).length;
+    const limit = maxJsonBodyBytes(b.config);
+    const ids = [id, ...new Array<string>(Math.floor(limit / '"",'.length)).fill("")];
+    const json = JSON.stringify({ ids });
+    expect(json.length).toBeGreaterThan(limit);
+    const over = [json, JSON.stringify({ ids: [id] }).padEnd(limit + 1, " ")];
+    for (const body of over) {
+      const path = `/api/me/notifications/${which}`;
+      const { headers } = sign({ ...bob, authority: b.config.domain, method: "POST", path, body });
+      const res = await fetch(`${b.server.url.origin}${path}`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body,
+      });
+      const { errorCode } = (await res.json()) as { errorCode: string };
+      expect([res.status, errorCode]).toEqual([413, "payload_too_large"]);
+    }
+    expect(unmarked(which).length).toBe(before);
+  });
+
+  test("a repeated id counts once, and one that only resembles the caller's names nothing", async () => {
+    const id = await mentionBob();
+    const before = unmarked(which).length;
+    const alike = [
+      `${id}\u0000`,
+      `\u0000${id}`,
+      `${id} `,
+      id.toUpperCase(),
+      `"${id}"`,
+      "%",
+      "\ud800",
+      `["${id}"]`,
+    ];
+    expect(await markAffected(which, { ids: alike })).toBe(0);
+    expect(unmarked(which).length).toBe(before);
+    expect(await markAffected(which, { ids: [...alike, id, id] })).toBe(1);
+  });
+
+  test("another user's ids are ignored in a long list", async () => {
+    const id = await mentionBob();
+    const before = unmarked(which).length;
+    const ids = [...new Array<string>(40_000).fill("ntf_unknown"), id];
+    const path = `/api/me/notifications/${which}`;
+    const res = await signedReq(b, alice, "POST", path, { ids });
+    expect(res.status).toBe(200);
+    expect(NotificationsMarkResponseSchema.parse(await res.json()).affected).toBe(0);
+    expect(unmarked(which).length).toBe(before);
   });
 
   test("ids that is not an array of strings is 400 and marks nothing", async () => {

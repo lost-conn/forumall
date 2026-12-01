@@ -32,7 +32,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "An unreferenced local upload is removed (no short-lived URLs). Someone else's upload shown as an avatar or icon counts. Of the image fields of its own, which a provider MAY count, a group role's `icon` is counted; free text and `metadata` are not. Uploads from before references were kept that cannot be fully accounted for are kept for good (migration 0049).",
   },
   {
-    item: "Serve attachments from an origin other than the web client's (§5.8)",
+    item: "Serve attachments from an origin other than that of the web client the provider serves or configures, or, with no such client, from an origin that serves no client (§5.8)",
     level: "provider-should",
     covers: [
       "packages/server/test/media-origin.test.ts",
@@ -43,7 +43,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "Opt-in: with `MEDIA_ORIGIN` set, attachments are issued under and served from that origin only, and nothing else is served there; `FORMER_MEDIA_ORIGINS` keeps serving the URLs issued on earlier ones, also once it is unset. Unset (the default), they are on the web client's own origin.",
+      "Opt-in: with `MEDIA_ORIGIN` set, attachments are issued under and served from that origin only, and nothing else is served there; `FORMER_MEDIA_ORIGINS` keeps serving the URLs issued on earlier ones, also once it is unset. Unset (the default), they are on the web client's own origin. The web client meant is the one Forumall serves, at `DOMAIN`; a `MEDIA_ORIGIN` equal to its origin is refused at boot (`media-origin-config.test.ts`), and the media host serves no client (`media-origin.test.ts`).",
   },
   {
     item: "Give `article` messages a longer edit window than chat, or none (§7.1)",
@@ -99,11 +99,12 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/shared/test/push.test.ts",
       "packages/shared/test/push-preview.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap (ofscp#55, unit U37): Forumall sets no maximum on `ids` (a MAY), so a request with any number of strings is to be answered `200`, but each id is one SQL variable (`markSeen` and `markRead`, `packages/server/src/provider/notifications-feed.ts`) and a body within the JSON limit can hold more than SQLite allows: 349,000 empty strings are `500`. Untested, as is a request with 100 ids (met), the smallest maximum allowed.",
+    status: "covered",
+    context:
+      "Forumall sets no maximum on `ids` (a MAY): `notifications-mark.test.ts` marks with 100 ids and with as many as the JSON body limit allows (about 349,000).",
   },
   {
-    item: "For Web Push subscriptions: reject a denied host with `403` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",
+    item: "For Web Push subscriptions: reject a denied host with `403` `federation_denied` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",
     level: "provider-may",
     covers: [
       "packages/server/test/push-subscriptions.test.ts",
@@ -111,7 +112,8 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/canonical-authority.test.ts",
       "packages/server/test/push.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Behaviour gap (ofscp#57, unit U45): a denied host's `403` carries `forbidden`, not `federation_denied` (`packages/server/src/http/push.ts`; asserted as `forbidden` by `push-subscriptions.test.ts`, as a bare `403` by `canonical-authority.test.ts`). The rest is met and tested.",
     context:
       "A non-canonical endpoint host is rejected rather than converted at subscribe (§2.2 allows either). There is no per-user bound (a MAY), so nothing is evicted. Migration `0052_push_subscriptions_device_key` deletes the subscriptions registered before device keys were recorded; a row without a key cannot be stored since. Sends to a revoked key are stopped in `push-recheck.test.ts`.",
   },
