@@ -78,11 +78,11 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/guest-merge-join-requests.test.ts",
       "packages/server/test/guest-merge.test.ts",
       "packages/server/test/ws-access-revocation.test.ts",
+      "packages/server/test/guest-owner-upgrade.test.ts",
     ],
-    status: "partial",
-    note: "A merge of a guest owner into a target who is already a member (ofscp#52) is wrong: `mergeGroupMembers` (`provider/merge.ts`) keeps the target's role, so the group's `owner` is the target but no member has role `owner`, and no `member.updated` is sent. A merge of a guest owner into a non-member target moves the membership with its role, and a claim renames it; no test covers either for an owner. From ofscp#54, all missing and untested (unit U39): a guest with role `owner` who is not in the group's `owner` field is not demoted to `guest` before a claim or merge, so a claim, or a merge into a target who is not a member, carries the role over; and a merge is not refused with `409` (after the target's `401`) while the ownership is disputed.",
+    status: "covered",
     context:
-      'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially.',
+      'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially. Guest owners, and guests with role `owner` beside the owner or in a dispute: `guest-owner-upgrade.test.ts`.',
   },
   {
     item: "Offer a notification feed with mentions (answering `seen` or `read` whose `ids` is present but not an array of strings with `400`, after the remote-actor `403`), per-scope notification settings, and Web Push (§10.1–§10.3)",

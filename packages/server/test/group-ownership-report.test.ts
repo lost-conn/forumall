@@ -1,10 +1,10 @@
 /**
  * Groups whose stored ownership does not match (§5.7; `groups.owner` and the
- * members with role `owner`): reported on every boot, and never changed, since
+ * members with role `owner`): reported on every boot, and never changed by it, since
  * histories with different owners leave the same rows. The report never stops
  * the boot, and a stored value can neither forge nor flood the log.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,10 @@ import { join } from "node:path";
 import { type Db, openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { groupMembers } from "../src/db/schema.ts";
-import { groupOwnershipReport } from "../src/provider/group-ownership-report.ts";
+import {
+  groupOwnershipReport,
+  warnOfUnsettledGroups,
+} from "../src/provider/group-ownership-report.ts";
 
 const ALICE = "alice@p.test";
 const BOB = "bob@p.test";
@@ -107,8 +110,8 @@ describe("group ownership report", () => {
     ]);
   });
 
-  test("a former owner who came back through an `owner` invite beside the transferee", () => {
-    const db = freshDb("returned");
+  test("an owner beside whom others hold the role (while migration 0055 is deferred)", () => {
+    const db = freshDb("beside");
     addGroup(db, "g", ALICE, [ALICE, "owner", LATER], [BOB, "owner", CREATED + 1]);
     expect(report(db)).toEqual([
       summary(1),
@@ -148,6 +151,39 @@ describe("group ownership report", () => {
     }
   }, 60_000);
 
+  test("a guest in the field who no longer holds role `owner`: the owner is unknown", () => {
+    const db = freshDb("guest-lost");
+    addGroup(db, "g", GUEST, [GUEST, "guest", CREATED], [BOB, "owner"]);
+    expect(report(db)).toEqual([
+      summary(1),
+      "g: owner guest_a@p.test (member without role owner); other members with role owner: bob@p.test",
+    ]);
+  });
+
+  test("a boot with nothing to report logs nothing about it", async () => {
+    const db = freshDb("quiet");
+    addGroup(db, "g", ALICE, [ALICE, "owner"], [BOB, "admin"]);
+    const stderr = await bootOutput(join(tmp, "quiet.sqlite"));
+    expect(stderr).not.toContain("unsettled");
+    expect(stderr).not.toContain("nothing was changed");
+  }, 60_000);
+
+  test("names that are not valid UTF-8 still find the group's members", () => {
+    const db = freshDb("utf8");
+    addGroup(db, "g", ALICE, [ALICE, "owner"], [BOB, "admin"]);
+    addGroup(db, "h", ALICE, [ALICE, "admin"], [BOB, "owner"], [CAROL, "owner"]);
+    // The group's id and its owner, with the byte 0xff in both.
+    db.sqlite.exec(`PRAGMA foreign_keys = OFF;
+      UPDATE groups SET id = CAST(x'67ff' AS TEXT), owner = CAST(x'61ff' AS TEXT) WHERE id = 'h';
+      UPDATE group_members SET group_id = CAST(x'67ff' AS TEXT) WHERE group_id = 'h';
+      UPDATE group_members SET user = CAST(x'61ff' AS TEXT)
+       WHERE group_id = CAST(x'67ff' AS TEXT) AND user = '${ALICE}'`);
+    expect(report(db)).toEqual([
+      summary(1),
+      "g\\u{fffd}: owner a\\u{fffd} (member without role owner); other members with role owner: bob@p.test, carol@p.test",
+    ]);
+  });
+
   test("is bounded: 20 groups, 5 members of each, and the rest counted", () => {
     const db = freshDb("bounded");
     const others = Array.from({ length: 7 }, (_, i): Row => [`u${i}@p.test`, "owner"]);
@@ -168,10 +204,10 @@ describe("stored values in the log", () => {
     ["line breaks and tabs", "a\n[server]\r\tb", "a\\u{a}[server]\\u{d}\\u{9}b"],
     ["BEL, BS, ESC and DEL", "\x07\b\x1b[31m\x7f", "\\u{7}\\u{8}\\u{1b}[31m\\u{7f}"],
     ["C1 characters", "\x80\x85\x9b\x9f", "\\u{80}\\u{85}\\u{9b}\\u{9f}"],
-    ["bidi marks", "؜‎‏", "\\u{61c}\\u{200e}\\u{200f}"],
-    ["bidi overrides", "‪‮", "\\u{202a}\\u{202e}"],
-    ["bidi isolates", "⁦⁩", "\\u{2066}\\u{2069}"],
-    ["line separators", "  ", "\\u{2028}\\u{2029}"],
+    ["bidi marks", "\u061c\u200e\u200f", "\\u{61c}\\u{200e}\\u{200f}"],
+    ["bidi overrides", "\u202a\u202e", "\\u{202a}\\u{202e}"],
+    ["bidi isolates", "\u2066\u2069", "\\u{2066}\\u{2069}"],
+    ["line separators", "\u2028\u2029", "\\u{2028}\\u{2029}"],
     ["spaces", "x (has role owner)", "x\\u{20}(has\\u{20}role\\u{20}owner)"],
     ["backslashes", "\\u{a}", "\\u{5c}u{a}"],
     ["astral characters", "\u{e0041}", "\\u{e0041}"],
@@ -216,6 +252,45 @@ test("a report that fails is logged, and the server still starts", async () => {
   expect(stderr).not.toContain("\x9b");
   expect(stderr).not.toContain(summary(1));
 }, 60_000);
+
+describe("what is logged of a failure", () => {
+  const PREFIX =
+    "[server]   \u26a0 the check for groups whose owner is unsettled failed; starting without it: ";
+
+  /** The warning when reading the groups throws `thrown`. */
+  function warningFor(thrown: unknown): unknown[] {
+    const db = freshDb(`thrown-${open.length}`);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const query = spyOn(db.sqlite, "query").mockImplementation(() => {
+      throw thrown;
+    });
+    try {
+      warnOfUnsettledGroups(db);
+      return warn.mock.calls.flat();
+    } finally {
+      query.mockRestore();
+      warn.mockRestore();
+    }
+  }
+
+  test("its message escaped, spaces kept, cut at 320 characters as written", () => {
+    expect(warningFor(new Error("a b\n\x9b"))).toEqual([`${PREFIX}a b\\u{a}\\u{9b}`]);
+    expect(warningFor("text")).toEqual([`${PREFIX}text`]);
+    const long = `${"\uffff".repeat(39)} `.repeat(50);
+    const [line] = warningFor(new Error(long));
+    expect(String(line)).toEndWith("... [cut: 2000 characters]");
+    expect(String(line).length).toBeLessThanOrEqual(
+      PREFIX.length + 320 + "... [cut: 2000 characters]".length,
+    );
+  });
+
+  test("anything without a text is an unknown error, and never throws", () => {
+    const badMessage = Object.assign(new Error(), { message: Symbol("x") });
+    for (const thrown of [Object.create(null), badMessage, undefined, Symbol("x")]) {
+      expect(warningFor(thrown)).toEqual([`${PREFIX}unknown error`]);
+    }
+  });
+});
 
 /** Boots `src/index.ts` on the database until it answers requests; what it wrote to stderr. */
 async function bootOutput(dbPath: string): Promise<string> {

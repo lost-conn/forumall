@@ -30,6 +30,7 @@ import {
   m0040DmMessagesTagsMentions,
   m0041DmReactionsUnicodeImage,
 } from "./migrations/dms.ts";
+import { m0055GroupOwnersDemoted } from "./migrations/group-ownership.ts";
 import {
   m0005GroupsAndMembers,
   m0006Channels,
@@ -156,6 +157,7 @@ export const migrations: readonly Migration[] = [
   m0050GuestRolesReset,
   m0052PushSubscriptionsDeviceKey,
   m0053GroupPointers,
+  m0055GroupOwnersDemoted,
 ];
 
 const LEDGER_DDL = `

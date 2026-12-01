@@ -285,28 +285,43 @@ again by itself, after any login or upgrade.
 A group has one owner: the user in its `owner` field, who is a member with role
 `owner`. Older versions could leave data that does not match: ownership transfers
 did not update the field, and invites could grant role `owner`. Merging a guest
-owner into an account that is already a member also drops the role. The stored
-data cannot show which of these happened, so Forumall changes nothing. On **every
-boot** it warns about such groups (at most 20 by name) until they match:
+owner into an account that was already a member also dropped the role.
+
+**The user in the field has role `owner`, others do too.** The user in the field is
+the owner. The first boot of a version with this rule demotes the others, once, to
+`admin` (guest accounts of this provider to `guest`) and logs up to 50 of them. It
+changes nothing else. If it cannot tell whether one of them is a guest of this
+provider or a remote member of the same name (`DOMAIN` is unset or not the one the
+guests were created under, say), it demotes nobody, logs why, and tries again on
+every boot.
+
+```
+[migrate] demoted 1 further owner(s) of groups, which have one owner:
+[migrate]   grp_def: dan@forum.example.com is now admin
+```
+
+**The user in the field does not have role `owner`.** The ownership is *disputed*,
+whether other members have the role or nobody does. The stored data cannot show
+which of the above happened, so Forumall changes nothing. On **every boot** it warns
+about such groups (at most 20 by name), and about any whose demotion is put off:
 
 ```
 [server]   ⚠ 2 group(s) have ownership data that does not match (nothing was changed).
 [server]     See "Groups whose owner is unsettled" in README.md.
 [server]     grp_abc: owner alice@forum.example.com (member without role owner); other members with role owner: bob@forum.example.com
-[server]     grp_def: owner carol@forum.example.com (has role owner); other members with role owner: dan@forum.example.com
+[server]     grp_ghi: owner carol@forum.example.com (not a member); other members with role owner: none
 ```
 
 In the names, every character but visible ASCII is escaped (`\u{hex}`), and long
 names are cut. If the check itself fails, the server logs that and starts anyway.
 
-**The stored owner `has role owner`, others do too.** The stored owner is the
-owner: only they can transfer or delete the group. There is nothing to settle, but
-the group stays in the report while the others keep the role.
+While the ownership is disputed, **nobody can transfer or delete the group**. The
+user in its `owner` field and every member with role `owner` cannot leave, be kicked
+or get another role. A guest among them can become a full account under a new handle
+(claim), but cannot be merged into an existing one. A command with which the operator
+settles it is planned (unit U36); there is none yet.
 
-**Any other group stays unsettled until the operator settles it.** Nobody can
-transfer it, but the **stored owner can still delete it**, even one who transferred
-it long ago. A command for settling a group is planned (unit U36); there is none
-yet. A settlement follows these rules:
+A settlement follows these rules:
 
 - Only evidence of a transfer tells who the owner is, such as an old backup that
   shows the owner before and after it. Holding role `owner`, even alone, is not
