@@ -30,6 +30,7 @@ import { type AppDeps, createApp } from "../src/app.ts";
 import { type Argon2Params, type Config, loadConfig } from "../src/config.ts";
 import { openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
+import { requireProviderSignature } from "../src/http/signature.ts";
 import { InMemoryNonceStore } from "../src/provider/nonce-store.ts";
 import { getProviderSigningKey } from "../src/provider/signing-key.ts";
 
@@ -212,18 +213,19 @@ describe("§4.5 Restarts: replay-store warm-up", () => {
     const { clock, store } = clockedStore();
     const { app, db } = freshApp("provider-signed", { nonceStore: store });
     const key = getProviderSigningKey(db);
-    // A DM delete accepts a provider signature (§8.3, `requireActorOrProviderSignature`).
-    const path = "/api/federation/dms/dm_x/messages/msg_x";
+    // No route of the spec takes a provider signature (§8): mount a receiver.
+    const path = "/api/test/provider-probe";
+    app.get(path, requireProviderSignature(), (c) => c.json({ ok: true }));
     const { headers } = signProvider({
       provider: DOMAIN,
       keyId: key.keyId,
       privateKey: key.privateKey,
       authority: DOMAIN,
-      method: "DELETE",
+      method: "GET",
       path,
       timestamp: rfc3339Timestamp(new Date(clock.now)),
     });
-    const res = await app.request(path, { method: "DELETE", headers });
+    const res = await app.request(path, { method: "GET", headers });
     await expectWarmup503(res, 300);
   });
 });

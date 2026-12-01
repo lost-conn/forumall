@@ -27,12 +27,8 @@ import { MessageStatus } from "../shared/MessageStatus.tsx";
 import { ReactionBar, ReactionPicker } from "../shared/Reactions.tsx";
 import { ReplyQuote } from "../shared/ReplyQuote.tsx";
 import { Avatar } from "../social/Avatar.tsx";
-import { resolveDeliveryClient } from "./dm-delivery.ts";
-import {
-  DM_UNCONFIRMED_NOTICE,
-  DM_UNCONFIRMED_SEND_NOTICE,
-  DmUnconfirmedError,
-} from "./dm-errors.ts";
+import { remoteHolderOf, resolveDeliveryClient } from "./dm-delivery.ts";
+import { DM_UNCONFIRMED_SEND_NOTICE, DmUnconfirmedError, dmChangeNotice } from "./dm-errors.ts";
 import { deleteDm, editDm, toggleDmReaction } from "./dm-mutations.ts";
 import { resendOf, retrySendDm } from "./dm-send.ts";
 import { retainServerCopy } from "./dm-sent-copies.ts";
@@ -123,7 +119,9 @@ export const DmMessageRow: Component<{
     // but keyed on WHO WROTE this message, since either participant may react to
     // either side's: a message the caller SENT lives on the RECIPIENT's provider,
     // one they RECEIVED lives in their own inbox on the home provider.
-    void resolveDeliveryClient(props.counterparty)
+    const mine = m().author === me;
+    const remote = remoteHolderOf(m(), me, props.counterparty);
+    void (mine ? resolveDeliveryClient(props.counterparty) : Promise.resolve(null))
       .then((deliveryClient) =>
         toggleDmReaction({
           client,
@@ -137,9 +135,7 @@ export const DmMessageRow: Component<{
           has: myReactionKeys().has(key),
         }),
       )
-      .catch((err) =>
-        setActionError(err instanceof Error ? err.message : "Could not update the reaction."),
-      );
+      .catch((err) => setActionError(dmChangeNotice(err, "reaction", remote)));
   };
 
   const startEdit = (): void => {
@@ -154,6 +150,7 @@ export const DmMessageRow: Component<{
     const text = editText().trim();
     if (!client || !store || !me || text.length === 0) return;
     setEditError(null);
+    const remote = remoteHolderOf(m(), me, props.counterparty);
     // Storage-follows-message (§8.3): a message the caller SENT lives on the
     // RECIPIENT's provider, so the edit is addressed there — the same delivery
     // client the send used (null → same provider → the home client). `editDm`
@@ -173,11 +170,7 @@ export const DmMessageRow: Component<{
         // An unconfirmed outcome is NOT a failure: the optimistic edit is kept.
         // Stay in the editor (that's where `editError` renders) so the distinct
         // notice is visible and a re-submit is one click away.
-        if (err instanceof DmUnconfirmedError) {
-          setEditError(DM_UNCONFIRMED_NOTICE);
-          return;
-        }
-        setEditError(err instanceof Error ? err.message : "Could not edit this message.");
+        setEditError(dmChangeNotice(err, "edit", remote));
       });
   };
   const doDelete = (): void => {
@@ -187,6 +180,7 @@ export const DmMessageRow: Component<{
     if (!client || !store || !me) return;
     if (!confirm("Delete this message?")) return;
     setActionError(null);
+    const remote = remoteHolderOf(m(), me, props.counterparty);
     // Same §8.3 routing as the edit above (`deleteDm` keeps a received message's
     // delete on the home provider — that copy lives in the caller's own inbox),
     // and joins the message's order at once, as the edit does.
@@ -200,11 +194,7 @@ export const DmMessageRow: Component<{
     }).catch((err) => {
       // As in `submitEdit`: an unconfirmed delete keeps its optimistic
       // tombstone, so say "couldn't confirm", not "couldn't delete".
-      if (err instanceof DmUnconfirmedError) {
-        setActionError(DM_UNCONFIRMED_NOTICE);
-        return;
-      }
-      setActionError(err instanceof Error ? err.message : "Could not delete this message.");
+      setActionError(dmChangeNotice(err, "delete", remote));
     });
   };
 

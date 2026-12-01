@@ -10,8 +10,7 @@
  * included), a non-object, a non-string `unicode`, a non-`https` `image` — is
  * `400 bad_request`, and comes last: every route reads the body with
  * `readOptionalBody` and judges it after its `404`s and `403`s (§7.1 "Order of
- * checks": the body rules are step 5). One exception: where only a remote provider
- * knows the message, the DM route judges it before forwarding (`dm-forwarding.ts`).
+ * checks": the body rules are step 5).
  */
 import { type ReactionPutRequest, ReactionPutRequestSchema } from "@forumall/shared";
 
@@ -28,7 +27,7 @@ export function parseReactionPutBody(bytes: Uint8Array | undefined): ReactionPut
 
 /**
  * The `unicode`/`image` of a validated body, with absent and unknown fields left
- * out: everything of it that is stored or forwarded.
+ * out: everything of it that is stored.
  */
 export function reactionExtras(body: ReactionPutRequest): { unicode?: string; image?: string } {
   return {

@@ -90,10 +90,8 @@ export function createMeDmsRouter() {
     if (holder !== undefined) {
       assertCanonicalAuthorityField(holder, "lastMessage.reference.provider");
     }
-    // A pointer row makes this provider send provider-signed requests to the
-    // counterparty's host (reaction/edit/delete forwards), so it must obey the
-    // same federation policy as an inbound remote sender (§8),
-    // checked after every 400 (§7.4).
+    // The counterparty's provider obeys the same federation policy as an
+    // inbound remote sender (§8), checked after every 400 (§7.4).
     if (
       withDomain !== canonicalAuthority(config.domain) &&
       !isProviderAllowed(config, withDomain)

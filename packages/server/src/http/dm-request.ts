@@ -46,8 +46,8 @@ export function resolveLocalDmOwner(
  * inbox here, so callers must not reach for this with a foreign handle.
  */
 export function counterpartyOf(db: Db, owner: string, dmId: string, domain: string): string | null {
-  // An inconsistent pointer (§7.4) resolves to `null`, so it never triggers a
-  // forward or a fan-out. Served in canonical form.
+  // An inconsistent pointer (§7.4) resolves to `null`, so it never causes a
+  // fan-out. Served in canonical form.
   const row = getDmConversationRow(db, owner, dmId, domain);
   return row ? canonicalActor(row.counterparty) : null;
 }
@@ -74,7 +74,7 @@ export function domainOf(actor: string): string {
 
 /**
  * Reject with a clean 400 an over-long reaction key (mirrors channels), or one
- * that is not a path segment and so could not name a reaction on a peer.
+ * that is not a path segment.
  */
 export function assertValidReactionKey(key: string): void {
   if (!isPathSegment(key) || key.length > MAX_REACTION_KEY_LENGTH) {

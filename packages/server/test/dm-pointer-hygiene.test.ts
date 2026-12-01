@@ -484,8 +484,7 @@ test("a pointer whose counterparty does not derive its dmId is ignored", async (
   const scopes = ((await summary.json()) as { scopes: { scopeId: string }[] }).scopes;
   expect(scopes.map((s) => s.scopeId)).not.toContain(dmId);
 
-  // Triggers no outbound request: reaction add/remove, edit and delete of a
-  // "sent" message would otherwise be forwarded to the counterparty's provider.
+  // Triggers no outbound request: no reaction, edit or delete is forwarded (§7.4).
   const base = `/api/dms/${dmId}/messages/msg_x`;
   await signedRequest(app, alice, "PUT", `${base}/reactions/heart`);
   await signedRequest(app, alice, "DELETE", `${base}/reactions/heart`);

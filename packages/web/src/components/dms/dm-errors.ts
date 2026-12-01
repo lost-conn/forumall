@@ -1,10 +1,11 @@
 /** Errors shared by the DM send and mutation paths, and the notices the UI shows for them. */
+import { OfscpHttpError, isDefinitiveRejection } from "../../lib/ofscp-client.ts";
 
 /**
  * Thrown by {@link sendDm} / {@link editDm} / {@link deleteDm} when the request
  * failed in a way that leaves the provider's outcome UNKNOWN — an aborted fetch
- * (navigation), a network drop, a 5xx — as opposed to a definitive 4xx refusal
- * (`isDefinitiveRejection`).
+ * (navigation), a network drop, a 5xx — as opposed to a refusal
+ * ({@link wasNotApplied}).
  *
  * On an unknown outcome the optimistic state is deliberately KEPT rather than
  * reverted (edit/delete) or marked failed (send). §8.3 leaves the author no
@@ -45,3 +46,60 @@ export const DM_UNCONFIRMED_NOTICE =
  */
 export const DM_UNCONFIRMED_SEND_NOTICE =
   "Couldn't confirm this send — it may have gone through. Reopen the conversation to see the provider's copy.";
+
+/** What the user did to a DM, as a notice names it. */
+export type DmChange = "edit" | "delete" | "reaction";
+
+/** The §7.3 `errorCode` of a problem answer. */
+function errorCodeOf(err: OfscpHttpError): unknown {
+  const { body } = err;
+  return typeof body === "object" && body !== null && "errorCode" in body
+    ? body.errorCode
+    : undefined;
+}
+
+/**
+ * Whether the provider's answer says the request was NOT applied: a definitive
+ * rejection, or the `service_unavailable` problem (§7.3: the replay-store
+ * warm-up, signing keys it could not fetch…), by which a provider declines a
+ * request it has not carried out. Any other `5xx` may come after it was.
+ */
+export function wasNotApplied(err: unknown): boolean {
+  if (isDefinitiveRejection(err)) return true;
+  return (
+    err instanceof OfscpHttpError &&
+    err.status === 503 &&
+    errorCodeOf(err) === "service_unavailable"
+  );
+}
+
+/**
+ * What to show when a change to a DM failed. `remoteHolder` is the authority of
+ * the provider holding the message when that is not the user's own: they need to
+ * know it is the one that did not answer, refused, or no longer has the message.
+ */
+export function dmChangeNotice(
+  err: unknown,
+  change: DmChange,
+  remoteHolder: string | null,
+): string {
+  const unconfirmed = err instanceof DmUnconfirmedError;
+  if (remoteHolder === null) {
+    if (unconfirmed && change !== "reaction") return DM_UNCONFIRMED_NOTICE;
+    if (unconfirmed) return "Couldn't confirm the reaction. Please try again.";
+    return err instanceof Error ? err.message : `Could not make the ${change}.`;
+  }
+  if (unconfirmed) {
+    return change === "reaction"
+      ? `Couldn't confirm the reaction with ${remoteHolder}. Please try again.`
+      : `Couldn't confirm the ${change} with ${remoteHolder}. It is kept here, but the recipient may not see it.`;
+  }
+  if (!(err instanceof OfscpHttpError)) {
+    return err instanceof Error ? err.message : `Could not make the ${change}.`;
+  }
+  if (err.status === 404) {
+    return `${remoteHolder} has no such message any more, so the ${change} was not made.`;
+  }
+  if (err.status === 503) return `The ${change} was not made at ${remoteHolder}. ${err.message}`;
+  return `${remoteHolder} refused the ${change}. ${err.message}`;
+}

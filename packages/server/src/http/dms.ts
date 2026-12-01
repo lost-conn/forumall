@@ -18,8 +18,8 @@
  *    `dm-events.ts`; `dmId` WS subscriptions and their `since` resume:
  *    `ws/subscriptions.ts` + `ws/dm-subscriptions.ts`.
  *
- * Shared request helpers are in `dm-request.ts`, peer forwarding in
- * `dm-forwarding.ts`.
+ * Shared request helpers are in `dm-request.ts`. No route forwards a request to
+ * another provider (§7.4).
  *
  * ## Non-participants
  * A caller who is not a participant of an existing conversation gets exactly

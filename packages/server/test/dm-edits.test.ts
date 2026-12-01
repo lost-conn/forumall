@@ -1,6 +1,6 @@
 /**
  * DM edits and deletes (§7.4, §8.3): by the author, on the provider that holds
- * the message. Local and cross-provider (forwarded, or author-signed straight to
+ * the message. Local and cross-provider (author-signed straight to
  * the message's home provider), by an author who has only ever sent, and refused
  * for anyone else, past the edit window, or under another provider's signature.
  */
@@ -160,8 +160,8 @@ describe("DM edit/delete — local counterparty path", () => {
   });
 });
 
-describe("DM edit/delete — cross-provider forwarding", () => {
-  test("alice@a edits/deletes a message she SENT to bob@b → forwarded + applied on b", async () => {
+describe("DM edit/delete — cross-provider, with a conversation on both sides", () => {
+  test("alice@a edits/deletes a message she SENT to bob@b directly at b → applied there", async () => {
     const fed = federate("aedit.test", "bedit.test");
 
     const alice = await registerAt(fed.a.base, "aedit.test", "aliceedit");
@@ -180,8 +180,7 @@ describe("DM edit/delete — cross-provider forwarding", () => {
     expect(sent.status).toBe(201);
     const msgId = ((await sent.json()) as { id: string }).id;
 
-    // bob@b replies so alice@a holds a conversation row on a (needed for the
-    // route's participation check before it forwards).
+    // bob@b replies, so alice@a holds a conversation row on a as well.
     const reply = await signedReqAt(
       fed.a.base,
       "aedit.test",
@@ -198,13 +197,13 @@ describe("DM edit/delete — cross-provider forwarding", () => {
       bob,
     );
 
-    // alice@a edits the message she sent (lives on b) → a forwards to b.
+    // alice@a edits the message she sent (lives on b) on b.
     const patch = await signedReqAt(
-      fed.a.base,
-      "aedit.test",
+      fed.b.base,
+      "bedit.test",
       alice,
       "PATCH",
-      `/api/dms/${dmId}/messages/${msgId}`,
+      `/api/federation/dms/${dmId}/messages/${msgId}`,
       { content: { mime: "text/plain", text: "typo here" } },
     );
     expect(patch.status).toBe(200);
@@ -228,13 +227,13 @@ describe("DM edit/delete — cross-provider forwarding", () => {
       .items;
     expect(items.find((x) => x.id === msgId)?.content.text).toBe("typo here");
 
-    // alice@a deletes the message she sent → a forwards the tombstone to b.
+    // alice@a deletes the message she sent on b.
     const del = await signedReqAt(
-      fed.a.base,
-      "aedit.test",
+      fed.b.base,
+      "bedit.test",
       alice,
       "DELETE",
-      `/api/dms/${dmId}/messages/${msgId}`,
+      `/api/federation/dms/${dmId}/messages/${msgId}`,
     );
     expect(del.status).toBe(204);
 
@@ -509,7 +508,7 @@ describe("DM edit/delete — author-signed on the message's home provider (§8.3
     expect(items.find((x) => x.id === msgId)?.content.text).toBe("alice's words");
   });
 
-  test("a provider-signed forward may only act for that provider's OWN users (403)", async () => {
+  test("a provider-signed edit is 401: no provider acts for a user", async () => {
     const fed = fedForEdit();
     const alice = await registerAt(fed.a.base, "aedit2.test", "aliceedit2c");
     const bob = await registerAt(fed.b.base, "bedit2.test", "bobedit2c");
@@ -525,8 +524,8 @@ describe("DM edit/delete — author-signed on the message's home provider (§8.3
     );
     const msgId = ((await sent.json()) as { id: string }).id;
 
-    // A THIRD provider (here: b itself, signing as b) forwards an edit naming
-    // alice@a — a user it has no authority over → 403, message untouched.
+    // Even with a valid provider signature (b's own) and a named actor: the
+    // route takes user signatures only, and the message is untouched.
     const key = getProviderSigningKey(fed.b.db);
     const path = `/api/federation/dms/${dmId}/messages/${msgId}`;
     const body = JSON.stringify({
@@ -547,7 +546,7 @@ describe("DM edit/delete — author-signed on the message's home provider (§8.3
       headers: { ...headers, "content-type": "application/json" },
       body,
     });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(401);
 
     const hist = await signedReqAt(
       fed.b.base,

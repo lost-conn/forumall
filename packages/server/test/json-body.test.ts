@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AuthBootstrapResponse, deriveDmId, signProvider } from "@forumall/shared";
+import { type AuthBootstrapResponse, deriveDmId } from "@forumall/shared";
 
 import { getProviderSigningKey } from "../src/provider/signing-key.ts";
 import { INVALID_UTF8, NOT_JSON, bytesWithin } from "./helpers/bad-bodies.ts";
@@ -170,25 +170,4 @@ describe("a body judged after other checks, with invalid UTF-8 in a string", () 
       expect((await request(withString(body(), [0xc3, 0xa9]))).ok).toBe(true);
     },
   );
-
-  test("a provider-signed DM delete: the body names no actor, so 400", async () => {
-    const remote = await registerOn(fed.a, "remote");
-    const key = getProviderSigningKey(fed.a.db);
-    const path = `/api/federation/dms/${deriveDmId(remote.actor, bob.actor)}/messages/none`;
-    const request = (body: Uint8Array<ArrayBuffer>) => {
-      const { headers } = signProvider({
-        provider: fed.a.domain,
-        keyId: key.keyId,
-        privateKey: key.privateKey,
-        authority: fed.b.domain,
-        method: "DELETE",
-        path,
-        body,
-      });
-      return fetch(`${fed.b.base}${path}`, { method: "DELETE", headers, body });
-    };
-    const named = { actor: remote.actor };
-    await expectBadRequest("invalid", await request(withString(named, [0xff])));
-    expect((await request(withString(named, [0x61]))).status).toBe(404);
-  });
 });

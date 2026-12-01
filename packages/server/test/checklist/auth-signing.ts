@@ -72,7 +72,7 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
     status: "partial",
     note: "Behaviour gap (unit U26): a full store is noticed only when the nonce is recorded, after step 7 (`packages/server/src/http/signature.ts`), so there is no capacity check between the warm-up check and the key or discovery fetch; a forged request to a full store gets `401`, which `replay-store-http.test.ts` asserts, where the spec's answer is `503`. The check at the recording is met and tested (`503` + `Retry-After`, nothing recorded), and so is the `401` for a nonce recorded meanwhile (concurrent copies), though not against a full store.",
     context:
-      "No quota is applied (a MAY), so no `429` is sent, and the store is not divided into parts (a MAY), so the clauses on a full part do not apply. `provider-signed-routes.test.ts` sends both identity headers (a valid user signature plus `X-OFSCP-Provider`, and a provider signature plus `X-OFSCP-Actor`, naming a denied provider in either slot) to public, anonymous-reader, user-only, either-signer and provider-signed routes: `401` at step 1 each time, with no fetch and no nonce recorded.",
+      "No quota is applied (a MAY), so no `429` is sent, and the store is not divided into parts (a MAY), so the clauses on a full part do not apply. `provider-signed-routes.test.ts` sends both identity headers (a valid user signature plus `X-OFSCP-Provider`, and a provider signature plus `X-OFSCP-Actor`, naming a denied provider in either slot) to public, anonymous-reader, user-only and provider-signed routes: `401` at step 1 each time, with no fetch and no nonce recorded.",
   },
   {
     item: "Apply the outbound-request rules (https only, public addresses only, no redirects) to every request to a host named by someone else (§8)",
@@ -83,8 +83,7 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/push-delivery-egress.test.ts",
       "packages/server/test/outbound-egress.test.ts",
     ],
-    status: "partial",
-    note: "DM forwarding (`packages/server/src/http/dm-forwarding.ts`, which unit U23 replaces) is only structurally guarded: it uses the app-wide `federationFetch` (policy over `guardedFetch`), but no test drives a forward through the real guard.",
+    status: "covered",
     context:
       "Push delivery goes through `guardedPushFetch` (`packages/server/src/provider/push-send.ts`, the shared `guardedFetch`); notification-target delivery and the known-providers scrape are driven through the real guard with an injected resolver: `http`, loopback, private, link-local, metadata and mixed-address targets are never contacted, and a `3xx` is returned, not followed. The production default transports of push and the scrape are shown to be the guard: with the global `fetch` replaced by a recorder that would accept, a refused target never reaches it.",
   },
@@ -101,10 +100,11 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/public-route-signatures.test.ts",
       "packages/server/test/provider-signed-routes.test.ts",
       "packages/server/test/push-delivery-egress.test.ts",
+      "packages/server/test/dm-direct-mutations.test.ts",
       "packages/server/test/outbound-egress.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap (unit U23): the `/api/federation/dms/{dmId}/messages/{messageId}` `PATCH`/`DELETE` and `…/reactions/{key}` `PUT`/`DELETE` routes still accept a permitted provider's signature (`requireActorOrProviderSignature`, `packages/server/src/http/dms-federation.ts`) and verify it against discovery, because Forumall's home provider forwards DM edits, deletes and reactions provider-signed (`packages/server/src/http/dm-forwarding.ts`). The spec defines no route that takes provider signatures and has the client deliver these itself, user-signed (§7.4, §8.3). The push-endpoint part is met: a denied host is refused at subscribe (`canonical-authority.test.ts`) and never contacted when denied later (`push-delivery-egress.test.ts`).",
+    status: "covered",
+    note: "No route takes provider signatures; DM edits, deletes and reactions are never forwarded (`dm-direct-mutations.test.ts`). The push-endpoint part: a denied host is refused at subscribe (`canonical-authority.test.ts`) and never contacted when denied later (`push-delivery-egress.test.ts`).",
     context:
       "The `/api/push` exception applies with `ENABLE_WEB_PUSH=false` (`push-not-offered.test.ts`). Every route that serves unsigned callers runs §4.5 only when signed (`optionalSignature`). The verifier (`packages/server/src/http/signature.ts`) answers steps 1–5, then the deny `403`, then `401` for a signer kind the route does not take, and only then the warm-up `503`, key resolution and verification. `provider-signed-routes.test.ts` covers a permitted provider (`401`), this provider's own valid key (`401`, not served) and a denied provider (`403`) on public, anonymous-reader and user-only routes, steps 1–5 first (`401` stale, `400` digest), and the same answers inside the warm-up, with an injected transport and replay store showing no fetch and no recorded nonce.",
   },

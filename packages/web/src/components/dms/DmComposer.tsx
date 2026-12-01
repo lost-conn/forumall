@@ -87,27 +87,26 @@ export const DmComposer: Component<{
       .finally(() => {
         preparing = false;
       })
-      .then((atts) => {
-        // The attachments are ready for the recipient's provider: the message
+      .then(async (atts) => {
+        const deliveryClient = await resolveDeliveryClient(counterparty);
+        // The attachments and the recipient's client are ready: the message
         // is now on its way, so the composer can be cleared.
         setText("");
         clearAttachments();
         props.onClearReply();
         stopTyping();
-        return resolveDeliveryClient(counterparty).then((deliveryClient) =>
-          sendDm({
-            client,
-            ...(deliveryClient ? { deliveryClient } : {}),
-            dmId,
-            me,
-            counterparty,
-            text: body,
-            mime: COMPOSED_MIME,
-            ...(atts.length > 0 ? { attachments: atts } : {}),
-            ...(target ? { reference: dmReplyReference(target, me, counterparty) } : {}),
-            sentStore: store,
-          }),
-        );
+        return sendDm({
+          client,
+          ...(deliveryClient ? { deliveryClient } : {}),
+          dmId,
+          me,
+          counterparty,
+          text: body,
+          mime: COMPOSED_MIME,
+          ...(atts.length > 0 ? { attachments: atts } : {}),
+          ...(target ? { reference: dmReplyReference(target, me, counterparty) } : {}),
+          sentStore: store,
+        });
       })
       .then(() => props.onSent())
       .catch((err) => {

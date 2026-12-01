@@ -1,10 +1,11 @@
 /**
  * Reactions, edits and deletes on DM messages (REST, §7.4 / §8.3), each
- * addressed to the provider that HOLDS the message ({@link deliveryClientFor}).
+ * addressed to the provider that HOLDS the message ({@link holderTarget}).
  */
 import type { Attachment, Reaction } from "@forumall/shared";
 import { MessageSchema, rfc3339Timestamp } from "@forumall/shared";
 import {
+  type DmHolderTarget,
   addDmReaction as apiAddDmReaction,
   removeDmReaction as apiRemoveDmReaction,
   deleteDmMessage,
@@ -12,7 +13,7 @@ import {
 } from "../../lib/dm-api.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { mentionedActors } from "../../lib/mentions.ts";
-import { type OfscpClient, isDefinitiveRejection } from "../../lib/ofscp-client.ts";
+import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import {
   type DmVersion,
   addDmReactionAgg,
@@ -20,7 +21,7 @@ import {
   removeDmReactionAgg,
   tombstoneDmMessage,
 } from "../../stores/dms.ts";
-import { DmUnconfirmedError } from "./dm-errors.ts";
+import { DmUnconfirmedError, wasNotApplied } from "./dm-errors.ts";
 import {
   type DmMessageLike,
   type DmMutation,
@@ -35,7 +36,7 @@ export interface DmReactionArgs {
    * The RECIPIENT's provider client for a cross-provider conversation (built by
    * the caller via `clientForHost`, exactly as for {@link sendDm}). Omitted /
    * `undefined` for a same-provider recipient → the home `client` is used. Only
-   * consulted for a message the caller SENT — see {@link deliveryClientFor}.
+   * consulted for a message the caller SENT — see {@link holderTarget}.
    */
   deliveryClient?: OfscpClient;
   dmId: string;
@@ -58,16 +59,17 @@ export interface DmReactionArgs {
  * The server fans `dm.reaction` back to BOTH participants (idempotent against the
  * aggregate), so the live confirmation is a no-op; on a REST failure we revert.
  *
- * The request goes to the provider that HOLDS the message ({@link deliveryClientFor}):
+ * The request goes to the provider that HOLDS the message ({@link holderTarget}):
  * a message the caller RECEIVED sits in their own inbox on their home provider,
  * while one they SENT sits in the recipient's inbox on the RECIPIENT's provider
- * (§8.3) — which is also the only address that works for a conversation the
- * caller has only ever sent in, since their home provider stores nothing for it
- * and cannot learn the remote counterparty to forward to.
+ * (§8.3). No provider forwards it (§7.4).
+ *
+ * An unknown outcome is reverted too, as a {@link DmUnconfirmedError}: toggling
+ * again is idempotent, and the provider's `dm.reaction` restores one that landed.
  */
 export async function toggleDmReaction(args: DmReactionArgs & { has: boolean }): Promise<void> {
   const { client, dmId, messageId, messageAuthor, me, key, unicode, has } = args;
-  const target = deliveryClientFor(client, args.deliveryClient, messageAuthor, me);
+  const target = holderTarget(client, args.deliveryClient, messageAuthor, me);
   if (has) {
     // Optimistic remove → DELETE; revert on failure.
     removeDmReactionAgg(dmId, messageId, key, me);
@@ -75,7 +77,7 @@ export async function toggleDmReaction(args: DmReactionArgs & { has: boolean }):
       await apiRemoveDmReaction(target, dmId, messageId, key);
     } catch (err) {
       addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
-      throw err;
+      throw wasNotApplied(err) ? err : new DmUnconfirmedError(err);
     }
     return;
   }
@@ -85,7 +87,7 @@ export async function toggleDmReaction(args: DmReactionArgs & { has: boolean }):
     await apiAddDmReaction(target, dmId, messageId, key);
   } catch (err) {
     removeDmReactionAgg(dmId, messageId, key, me);
-    throw err;
+    throw wasNotApplied(err) ? err : new DmUnconfirmedError(err);
   }
 }
 
@@ -108,8 +110,8 @@ function optimisticReaction(
 }
 
 /**
- * Pick the client an operation on a message written by `messageAuthor` must be
- * addressed to, following §8.3 storage-follows-message:
+ * The provider holding a message written by `messageAuthor`, which every
+ * operation on it must be addressed to, following §8.3 storage-follows-message:
  *
  *  - a message the caller **sent** is stored ONLY in the recipient's inbox, so
  *    the operation goes to the RECIPIENT's provider — the same delivery target
@@ -122,16 +124,18 @@ function optimisticReaction(
  * side's message: reacting to a message the caller RECEIVED stays on their home
  * provider, while reacting to one they SENT goes to the recipient's provider.
  *
- * Falls back to the home `client` whenever no delivery client was resolvable
- * (same-provider recipient, or no signing identity) — same shape as `sendDm`.
+ * No delivery client means a same-provider recipient: `resolveDeliveryClient`
+ * throws rather than fall back to a home provider that does not hold the message.
  */
-function deliveryClientFor(
+function holderTarget(
   client: OfscpClient,
   deliveryClient: OfscpClient | undefined,
   messageAuthor: string,
   me: string,
-): OfscpClient {
-  return messageAuthor === me ? (deliveryClient ?? client) : client;
+): DmHolderTarget {
+  return messageAuthor === me && deliveryClient
+    ? { client: deliveryClient, route: "federation" }
+    : { client, route: "home" };
 }
 
 /**
@@ -166,22 +170,41 @@ interface DmMutationArgs {
 }
 
 /** Where a mutation's request goes, once known, or why that is not known. */
-type Target = { ok: true; client: OfscpClient } | { ok: false; error: unknown };
+type Target = { ok: true; holder: DmHolderTarget } | { ok: false; error: unknown };
 
 /**
- * The client a mutation of `message` is addressed to ({@link deliveryClientFor}),
- * as a promise that never rejects: it is awaited only after the mutation's turn,
- * and a failure to resolve it is the mutation's own rejection.
+ * Where a mutation of `message` is addressed ({@link holderTarget}), as a promise
+ * that never rejects: it is awaited only after the mutation's turn, and a failure
+ * to resolve it is the mutation's own rejection. A lookup that hangs fails after
+ * the request's own time limit, for the same reason that has one. A message the
+ * caller received needs no lookup.
  */
 function mutationTarget(args: DmMutationArgs): Promise<Target> {
   const { client, message, me } = args;
-  return Promise.resolve(args.deliveryClient).then(
+  const lookup = Promise.resolve(args.deliveryClient).then(
     (delivery): Target => ({
       ok: true,
-      client: deliveryClientFor(client, delivery ?? undefined, message.author, me),
+      holder: holderTarget(client, delivery ?? undefined, message.author, me),
     }),
     (error: unknown): Target => ({ ok: false, error }),
   );
+  if (message.author !== me) {
+    return Promise.resolve({
+      ok: true,
+      holder: holderTarget(client, undefined, message.author, me),
+    });
+  }
+  return new Promise((resolve) => {
+    const error = new Error("Could not prepare the request to the recipient's provider in time.");
+    const timer = setTimeout(
+      () => resolve({ ok: false, error }),
+      args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS,
+    );
+    void lookup.then((target) => {
+      clearTimeout(timer);
+      resolve(target);
+    });
+  });
 }
 
 /**
@@ -193,15 +216,15 @@ function mutationTarget(args: DmMutationArgs): Promise<Target> {
  *
  * The outcome: `send`'s, or `kept` as unconfirmed when the request fails with
  * an unknown outcome (aborted, network drop, timeout, 5xx; thrown as
- * {@link DmUnconfirmedError}), or rejected for a definitive 4xx and for any
- * failure before the request was sent (it certainly did not land).
+ * {@link DmUnconfirmedError}), or rejected for an answer that says it was not
+ * applied ({@link wasNotApplied}) and for any failure before the request was sent (it certainly did not land).
  */
 async function runDmMutation(steps: {
   mutation: DmMutation;
   target: Promise<Target>;
   kept: DmVersion;
   apply(): void;
-  send(target: OfscpClient): Promise<DmMutationOutcome>;
+  send(holder: DmHolderTarget): Promise<DmMutationOutcome>;
 }): Promise<void> {
   const { mutation } = steps;
   let outcome: DmMutationOutcome = { kind: "rejected" };
@@ -211,13 +234,13 @@ async function runDmMutation(steps: {
     const target = await steps.target;
     if (!target.ok) throw target.error;
     try {
-      outcome = await steps.send(target.client);
+      outcome = await steps.send(target.holder);
     } catch (err) {
       // Unknown outcome: the server may well have applied it, so KEEP the
       // optimistic state — see {@link DmUnconfirmedError} for why a wrong
-      // revert is the worse failure. A definitive 4xx did NOT land: the
-      // rejected settle rewinds both stores to the version before it.
-      if (isDefinitiveRejection(err)) throw err;
+      // revert is the worse failure. A refusal did NOT land: the rejected
+      // settle rewinds both stores to the version before it.
+      if (wasNotApplied(err)) throw err;
       outcome = { kind: "unconfirmed", version: steps.kept };
       throw new DmUnconfirmedError(err);
     }
@@ -231,12 +254,10 @@ async function runDmMutation(steps: {
  *
  * §8.3 reality: the author's sent copy is retained CLIENT-SIDE (the server keeps
  * no sender copy); the server's stored copy lives in the RECIPIENT's inbox. The
- * server routes the `PATCH` storage-follows-message: it edits the caller's own
- * inbox copy when one exists (a received copy or a self/same-node DM), else the
- * recipient's inbox copy — so the call SUCCEEDS instead of 404ing, and the
+ * `PATCH` goes to the provider holding it ({@link holderTarget}), and the
  * recipient receives the edit live over `dm.message`. We apply the edit
  * optimistically (own view + local sent-store, so it survives reload) and revert
- * it ONLY on a DEFINITIVE 4xx refusal (e.g. an expired edit window → 403), which
+ * it ONLY on a refusal ({@link wasNotApplied}; e.g. an expired edit window → 403), which
  * proves the edit did not land. Any other rejection — aborted fetch, network
  * drop, timeout ({@link DM_MUTATION_TIMEOUT_MS}), 5xx — is an unknown outcome:
  * the optimistic state is KEPT and a {@link DmUnconfirmedError} is thrown for
@@ -256,7 +277,7 @@ async function runDmMutation(steps: {
  * edit is replaced by any later server copy of the message, while a stale copy
  * (an older history page) still cannot undo it (`lib/merge-message.ts`).
  *
- * The request goes to the provider that HOLDS the message ({@link deliveryClientFor}):
+ * The request goes to the provider that HOLDS the message ({@link holderTarget}):
  * for a message the caller SENT that is the recipient's provider (the same
  * delivery target `sendDm` uses, §8.3), otherwise the caller's home provider.
  */
@@ -294,12 +315,12 @@ export async function editDm(
       });
       sentStore.append(dmId, { ...identity, ...edited, localVersion: mutation.basedOn });
     },
-    async send(client) {
+    async send(holder) {
       // §5.3 `mentions` is authoritative and §7.1 keeps a field the edit omits,
       // so resend it recomputed from the new text (`[]` once it names nobody). A
       // bare `@handle` names a user of the provider holding the message.
-      const mentions = mentionedActors(text, client.host);
-      const answer = await editDmMessage(client, dmId, message.id, content, mentions, {
+      const mentions = mentionedActors(text, holder.client.host);
+      const answer = await editDmMessage(holder, dmId, message.id, content, mentions, {
         timeoutMs: args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS,
       });
       // The edit landed: the provider's stored copy is the settled version. An
@@ -331,12 +352,10 @@ function storedCopy(answer: unknown, messageId: string): DmVersion | null {
 }
 
 /**
- * Delete (tombstone) a DM message. Like {@link editDm}, the server routes the
- * `DELETE` storage-follows-message, so it SUCCEEDS (tombstoning the copy that
- * actually exists) and the inbox owner receives it live over `dm.message`, and
- * the request is addressed to the provider that HOLDS the message
- * ({@link deliveryClientFor}). We tombstone optimistically (own view + local
- * sent-store) and — as in {@link editDm} — un-tombstone ONLY on a definitive 4xx
+ * Delete (tombstone) a DM message. Like {@link editDm}, the request is
+ * addressed to the provider that HOLDS the message ({@link holderTarget}), whose
+ * inbox owner receives it live over `dm.message`. We tombstone optimistically (own view + local
+ * sent-store) and — as in {@link editDm} — un-tombstone ONLY on a
  * refusal; an unknown outcome keeps the tombstone and throws
  * {@link DmUnconfirmedError}. It joins the message's order when called, like
  * {@link editDm} (`dm-mutation-chain.ts`): sent after the edits made before it,
@@ -359,8 +378,8 @@ export async function deleteDm(args: DmMutationArgs): Promise<void> {
       tombstoneDmMessage(dmId, message.id, deletedAt, { local: true });
       sentStore.append(dmId, { ...identity, ...tombstone });
     },
-    async send(client) {
-      await deleteDmMessage(client, dmId, message.id, {
+    async send(holder) {
+      await deleteDmMessage(holder, dmId, message.id, {
         timeoutMs: args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS,
       });
       return { kind: "confirmed", version: tombstone };

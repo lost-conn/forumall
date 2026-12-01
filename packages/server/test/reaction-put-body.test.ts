@@ -308,7 +308,7 @@ describe("PUT /api/federation/dms/{dmId}/messages/{m}/reactions/{key} body (user
 });
 
 // ---------------------------------------------------------------------------
-// Cross-provider: forwarded body + provider-signed federation ingest (§8.3)
+// Cross-provider: the federation ingest, user-signed by a remote author (§8.3)
 // ---------------------------------------------------------------------------
 
 describe("DM reaction body across providers", () => {
@@ -340,33 +340,13 @@ describe("DM reaction body across providers", () => {
     return { fed, alice, bob, dmId, messageId };
   }
 
-  test("a reaction alice@a makes through her home provider is forwarded to b with its unicode/image", async () => {
-    const { fed, alice, bob, dmId, messageId } = await crossSetup("fw");
-    // bob replies so a holds alice's conversation row (and so forwards to b).
-    const reply = await signedReqAt(
-      fed.a.base,
-      "a.test",
-      bob,
-      "POST",
-      `/api/federation/dms/${dmId}/messages`,
-      {
-        clientMessageId: "rfw",
-        content: { mime: "text/plain", text: "hey" },
-      },
-    );
-    expect(reply.status).toBe(201);
-
-    const path = `/api/dms/${dmId}/messages/${messageId}/reactions/heart`;
-    const bad = await signedReqAt(fed.a.base, "a.test", alice, "PUT", path, {
-      image: "http://x.example/h.png",
-    });
-    await expectBadRequest(bad, "forwarded http image");
-
-    const res = await signedReqAt(fed.a.base, "a.test", alice, "PUT", path, {
-      unicode: "❤️",
-      image: IMAGE,
-    });
-    await expectReaction(res, "forwarded", {
+  test("the author's client gives b its unicode/image directly; a mismatch is 400", async () => {
+    const { fed, alice, bob, dmId, messageId } = await crossSetup("direct");
+    const path = `/api/federation/dms/${dmId}/messages/${messageId}/reactions/heart`;
+    const put = (body: unknown) => signedReqAt(fed.b.base, "b.test", alice, "PUT", path, body);
+    await expectBadRequest(await put({ image: "http://x.example/h.png" }), "http image");
+    await expectBadRequest(await put({ unicode: 7 }), "non-string unicode");
+    await expectReaction(await put({ actor: bob.actor, unicode: "❤️", image: IMAGE }), "direct", {
       key: "heart",
       author: alice.actor,
       unicode: "❤️",
@@ -380,52 +360,5 @@ describe("DM reaction body across providers", () => {
     expect(stored.map((r) => ({ author: r.author, unicode: r.unicode, image: r.image }))).toEqual([
       { author: alice.actor, unicode: "❤️", image: IMAGE },
     ]);
-  });
-
-  test("the provider-signed federation ingest takes the body beside `actor`; a mismatch is 400", async () => {
-    const { fed, alice, bob, dmId, messageId } = await crossSetup("ps");
-    const keyA = getProviderSigningKey(fed.a.db);
-    const path = `/api/federation/dms/${dmId}/messages/${messageId}/reactions`;
-    const providerPut = (key: string, bodyObj: unknown) => {
-      const body = JSON.stringify(bodyObj);
-      const { headers } = signProvider({
-        provider: "a.test",
-        keyId: keyA.keyId,
-        privateKey: keyA.privateKey,
-        authority: "b.test",
-        method: "PUT",
-        path: `${path}/${key}`,
-        body,
-      });
-      return fetch(`${fed.b.base}${path}/${key}`, {
-        method: "PUT",
-        headers: { ...headers, "content-type": "application/json" },
-        body,
-      });
-    };
-
-    await expectBadRequest(
-      await providerPut("bad", { actor: alice.actor, image: "http://x.example/h.png" }),
-      "provider-signed http image",
-    );
-    await expectBadRequest(
-      await providerPut("bad", { actor: alice.actor, unicode: 7 }),
-      "provider-signed non-string unicode",
-    );
-    await expectReaction(await providerPut("bare", { actor: alice.actor }), "actor only", {
-      key: "bare",
-      author: alice.actor,
-    });
-    await expectReaction(
-      await providerPut("full", { actor: alice.actor, unicode: "🎉", image: IMAGE }),
-      "actor + unicode + image",
-      { key: "full", author: alice.actor, unicode: "🎉", image: IMAGE },
-    );
-
-    const hist = await signedReqAt(fed.b.base, "b.test", bob, "GET", `/api/dms/${dmId}/messages`);
-    const items = ((await hist.json()) as { items: { id: string; reactions?: Reaction[] }[] })
-      .items;
-    const keys = (items.find((m) => m.id === messageId)?.reactions ?? []).map((r) => r.key).sort();
-    expect(keys).toEqual(["bare", "full"]);
   });
 });

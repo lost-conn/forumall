@@ -198,6 +198,77 @@ test("cross-provider DM: alice@A ↔ bob@B live, same dmId, recipient-only inbox
   await bob.page.context().close();
 });
 
+test("cross-provider DM: alice@A edits and deletes her message at bob's provider B", async ({
+  browser,
+  twoProviders,
+}) => {
+  const { a: A, b: B } = twoProviders;
+  const alice = await userOn(browser, A);
+  const bob = await userOn(browser, B);
+  const dmId = await startDm(alice.page, bob.actor);
+  const text = `held-at-b-${Date.now().toString(36)}`;
+  await sendDm(alice.page, text);
+  const sent = alice.page.locator('[data-testid="dm-message"]').filter({ hasText: text });
+  await expect
+    .poll(() => sent.first().getAttribute("data-message-id"), { timeout: 15_000 })
+    .toMatch(/^(?!optimistic:)./);
+  const id = await sent.first().getAttribute("data-message-id");
+  const row = (page: Page) => page.locator(`[data-testid="dm-message"][data-message-id="${id}"]`);
+  await openConversationWith(bob.page, alice.actor);
+  await expect(row(bob.page)).toContainText(text, { timeout: 15_000 });
+
+  // §7.4: every operation goes to the provider holding the message, and no other.
+  const requests: string[] = [];
+  alice.page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (r.method() !== "OPTIONS" && url.pathname.includes(`/messages/${id}`)) {
+      requests.push(`${r.method()} ${url.host}${url.pathname}`);
+    }
+  });
+  const held = `${new URL(B.baseUrl).host}/api/federation/dms/${dmId}/messages/${id}`;
+
+  const edit = async (to: string) => {
+    await row(alice.page).hover();
+    await row(alice.page).getByTestId("dm-edit-message").click();
+    await row(alice.page).getByTestId("dm-edit-input").fill(to);
+    await row(alice.page).getByTestId("dm-save-edit").click();
+  };
+  await edit(`${text}-edited`);
+  await expect(row(bob.page)).toContainText(`${text}-edited`, { timeout: 15_000 });
+  await expect(row(alice.page).getByTestId("dm-edit-input")).toHaveCount(0);
+  expect(requests).toEqual([`PATCH ${held}`]);
+
+  // B refuses: the retained copy is the last one B accepted, and B is named.
+  await alice.page.route(`**/api/federation/dms/${dmId}/messages/${id}`, (route) =>
+    route.request().method() === "OPTIONS"
+      ? route.continue()
+      : route.fulfill({
+          status: 403,
+          headers: { "access-control-allow-origin": "*" },
+          contentType: "application/problem+json",
+          body: JSON.stringify({ errorCode: "forbidden", detail: "denied" }),
+        }),
+  );
+  await edit(`${text}-refused`);
+  await expect(row(alice.page).getByTestId("dm-edit-error")).toContainText(
+    `${new URL(B.baseUrl).host} refused the edit`,
+    { timeout: 15_000 },
+  );
+  await row(alice.page).getByRole("button", { name: "Cancel" }).click();
+  await expect(row(alice.page)).toContainText(`${text}-edited`);
+  await alice.page.unroute(`**/api/federation/dms/${dmId}/messages/${id}`);
+
+  requests.length = 0;
+  alice.page.once("dialog", (d) => void d.accept());
+  await row(alice.page).hover();
+  await row(alice.page).getByTestId("dm-delete-message").click();
+  await expect(row(bob.page).getByTestId("dm-message-tombstone")).toBeVisible({ timeout: 15_000 });
+  expect(requests).toEqual([`DELETE ${held}`]);
+
+  await alice.page.context().close();
+  await bob.page.context().close();
+});
+
 // ---------------------------------------------------------------------------
 // 2) Cross-provider contact
 // ---------------------------------------------------------------------------

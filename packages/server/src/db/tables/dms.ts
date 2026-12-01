@@ -132,10 +132,9 @@ export type NewDmConversationRow = typeof dmConversations.$inferInsert;
  * stored at the SAME provider the message lives on, scoped by `(dm_id,
  * message_id)`. The inbox `owner` is therefore implicit (the single inbox that
  * holds `message_id` for `dm_id` on this provider), so — unlike channel
- * reactions — no group/channel denormalization is needed. When the local user
- * reacts to a message they SENT to a remote peer (no local copy here), the HTTP
- * layer forwards the reaction to the peer's provider rather than storing it
- * here (see `http/dms.ts`).
+ * reactions — no group/channel denormalization is needed. A local
+ * user's reaction to a message they SENT to a remote peer is never here: their
+ * client delivers it to the peer's provider, which holds the message (§8.3).
  *
  * `unicode` / `image` are nullable: the optional `PUT …/reactions/{key}` body
  * (§7.1, `reaction-put-request.json`, also taken by the DM and federation DM

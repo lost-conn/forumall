@@ -46,8 +46,16 @@ const tmp = useTmpDir("forumall-provider-sig-");
 const freshApp = (opts?: Parameters<typeof bootApp>[1]) => bootApp(tmp(), opts);
 type Booted = ReturnType<typeof freshApp>;
 
-/** A route on the §8.3 ingest that takes either signer (`requireActorOrProviderSignature`). */
-const EITHER_ROUTE: Route = { method: "DELETE", path: "/api/federation/dms/dm_x/messages/msg_x" };
+/** The §8.3 DM routes: user-signed like every route, no provider forwards (§7.4). */
+const DM_ROUTES: Route[] = ["/api/federation/dms", "/api/dms"].flatMap((root) => {
+  const message = `${root}/dm_x/messages/msg_x`;
+  return [
+    { method: "PATCH", path: message },
+    { method: "DELETE", path: message },
+    { method: "PUT", path: `${message}/reactions/heart` },
+    { method: "DELETE", path: `${message}/reactions/heart` },
+  ];
+});
 
 /** A provider-signed receiver (`requireProviderSignature`), mounted for the test. */
 const PROVIDER_ROUTE: Route = { method: "GET", path: "/api/test/provider-probe" };
@@ -63,7 +71,7 @@ async function seededRoutes(booted: Booted) {
   const routes = {
     public: [...PUBLIC_200, ...PUBLIC_OTHER],
     anonymousReader: anonymousReaderRoutes(groupId, channelId, messageId),
-    userOnly: userOnlyRoutes(groupId),
+    userOnly: [...userOnlyRoutes(groupId), ...DM_ROUTES],
   };
   return {
     ...seeded,
@@ -98,11 +106,11 @@ function expectUntouched(booted: Booted): void {
 }
 
 describe("both identity headers → step-1 401 (§4.5 step 1, §4.4.1)", () => {
-  test("on public, anonymous-reader, user-only, either-signer and provider routes", async () => {
+  test("on public, anonymous-reader, user-only and provider routes", async () => {
     const booted = freshApp();
     mountProviderProbe(booted);
     const { alice, all } = await seededRoutes(booted);
-    const routes = [...all, EITHER_ROUTE, PROVIDER_ROUTE];
+    const routes = [...all, PROVIDER_ROUTE];
     const remembered = booted.nonces.remembered.length;
 
     // A valid user signature plus a provider header — permitted or denied.
@@ -144,20 +152,21 @@ describe("a provider signature on a route that does not take one (§8 Authorizat
     expectUntouched(booted);
   });
 
-  test("positive control: on the either-signer route a permitted provider's key IS fetched", async () => {
+  test("positive control: on a provider-signed receiver a permitted provider's key IS fetched", async () => {
     // Guards `expectUntouched`: the recorders do capture a key resolution.
     const booted = freshApp();
-    const res = await send(booted.app, EITHER_ROUTE, providerHeaders(PERMITTED, EITHER_ROUTE));
+    mountProviderProbe(booted);
+    const res = await send(booted.app, PROVIDER_ROUTE, providerHeaders(PERMITTED, PROVIDER_ROUTE));
     await expectProblem(res, 503, "service_unavailable");
     expect(booted.calls).toEqual([`https://${PERMITTED}/.well-known/ofscp-provider`]);
 
     // A signature that verifies records its nonce under the `provider:` prefix.
     const key = getProviderSigningKey(booted.db);
-    const own = providerHeaders(DOMAIN, EITHER_ROUTE, {
+    const own = providerHeaders(DOMAIN, PROVIDER_ROUTE, {
       keyId: key.keyId,
       privateKey: key.privateKey,
     });
-    await send(booted.app, EITHER_ROUTE, own);
+    await send(booted.app, PROVIDER_ROUTE, own);
     expect(booted.nonces.remembered.filter((k) => k.startsWith("provider:"))).toEqual([
       `provider:${key.keyId} ${own[HEADER.NONCE]}`,
     ]);
@@ -254,6 +263,7 @@ describe("unverified answers precede the replay warm-up 503 (§4.5 Restarts)", (
       ...PUBLIC_OTHER,
       ...anonymousReaderRoutes("grp_x", "ch_x", "msg_x"),
       ...userOnlyRoutes("grp_x"),
+      ...DM_ROUTES,
     ];
     const alice = await registerUserWithKey(booted.app, "alice");
     await expectEach(booted, routes, (r) => providerHeaders(PERMITTED, r), 401, "unauthorized");
@@ -292,13 +302,14 @@ describe("unverified answers precede the replay warm-up 503 (§4.5 Restarts)", (
     expect(booted.nonces.remembered).toEqual([]);
   });
 
-  test("a provider signature on the either-signer route is still verified, so it 503s", async () => {
+  test("a provider signature on a provider-signed receiver is still verified, so it 503s", async () => {
     const booted = freshApp({ warmup: true });
+    mountProviderProbe(booted);
     const key = getProviderSigningKey(booted.db);
-    const own = providerHeaders(DOMAIN, EITHER_ROUTE, {
+    const own = providerHeaders(DOMAIN, PROVIDER_ROUTE, {
       keyId: key.keyId,
       privateKey: key.privateKey,
     });
-    await expectProblem(await send(booted.app, EITHER_ROUTE, own), 503, "service_unavailable");
+    await expectProblem(await send(booted.app, PROVIDER_ROUTE, own), 503, "service_unavailable");
   });
 });

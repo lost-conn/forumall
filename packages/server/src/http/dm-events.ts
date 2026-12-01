@@ -172,7 +172,7 @@ export function applyDmEdit(
  * `requireAuthor` controls the §7.1 authorization: it is `false` for the local
  * own-inbox path (the inbox owner may delete their OWN stored copy — preserving
  * the original DM-delete semantics where a recipient can tombstone a received
- * message in their inbox), and `true` for the forwarded / federation-ingest path
+ * message in their inbox), and `true` for the federation-ingest path
  * (a sender deleting a message they SENT that lives in the counterparty's inbox
  * — only the ORIGINAL AUTHOR may do so; else 403).
  */
