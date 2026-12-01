@@ -24,6 +24,7 @@ import { type AppWithWebSocket, createApp } from "../../src/app.ts";
 import { type Argon2Params, type Config, loadConfig } from "../../src/config.ts";
 import { migrate } from "../../src/db/migrate.ts";
 import type { WsTimings } from "../../src/http/ws.ts";
+import { mediaAuthority } from "../../src/media-origin.ts";
 import { RemoteDiscoveryCache } from "../../src/provider/federation/discovery-cache.ts";
 import type { FederationFetch } from "../../src/provider/federation/http.ts";
 import { RemoteUserKeysCache } from "../../src/provider/federation/user-keys-cache.ts";
@@ -122,7 +123,7 @@ export function startFederation(dir: string, opts: StartFederationOptions = {}):
     });
     const config: Config = Object.freeze({ ...base, argon2: FAST_ARGON2 });
     const db = openTestDb(config.dbPath);
-    migrate(db);
+    migrate(db, { authority: config.domain, mediaAuthority: mediaAuthority(config) });
     const app = createApp(config, {
       testOnlySkipReplayWarmup: true,
       db,

@@ -45,6 +45,32 @@ export function baseUrlForHost(host: string): string {
   return `${insecure ? "http" : "https"}://${host}`;
 }
 
+/** A host name that always means this machine, as `URL.hostname` spells it. */
+function isLoopbackName(hostname: string): boolean {
+  return /^(?:localhost|.+\.localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(hostname);
+}
+
+/**
+ * The URL to load a provider-hosted file (an attachment, an avatar, an icon)
+ * from. Providers issue `https` URLs, but in dev/test both the page and the
+ * provider are on this machine over plain `http`, so a URL on the page's own
+ * host, or on another name of this machine while the page itself is there (a
+ * second provider, or a provider's media origin), takes the page's scheme. Any
+ * other URL, or anything that is not an absolute one, is returned unchanged.
+ */
+export function resolveFileUrl(url: string): string {
+  if (typeof location === "undefined" || !URL.canParse(url)) return url;
+  const u = new URL(url);
+  if (u.host === location.host) return `${location.origin}${u.pathname}${u.search}`;
+  const page = new URL(location.origin);
+  return page.protocol === "http:" &&
+    u.protocol === "https:" &&
+    isLoopbackName(page.hostname) &&
+    isLoopbackName(u.hostname)
+    ? `http://${u.host}${u.pathname}${u.search}`
+    : url;
+}
+
 /**
  * The default provider host to suggest on first run. A client hosted separately
  * from its provider can bake in the target at build time via `VITE_PROVIDER_HOST`

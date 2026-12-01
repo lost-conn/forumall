@@ -23,7 +23,10 @@ interface HostedUrl {
 /** The path of an upload as issued: a minted id, nothing encoded. */
 const ISSUED_PATH = /^\/api\/media\/att_[A-Za-z0-9_-]{22}$/;
 
-/** The authorities this provider has, or has had (`media_authorities`). */
+/**
+ * The authorities uploads here are, or have been, issued under: every DOMAIN and
+ * every MEDIA_ORIGIN (`media_authorities`).
+ */
 function ownAuthorities(db: Db): ReadonlySet<string> {
   const rows = db.sqlite
     .query<{ authority: string }, []>("SELECT authority FROM media_authorities")
