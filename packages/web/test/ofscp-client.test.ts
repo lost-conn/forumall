@@ -173,6 +173,35 @@ describe("OfscpClient signed request (§4.4/§4.5 round-trip)", () => {
     expect(sent).toEqual(Array(3).fill(`${BASE}/api/media?a=1`));
   });
 
+  test("a path or query that parsing would respell is refused, and nothing is sent (§4.4.2)", async () => {
+    const sent: string[] = [];
+    const client = new OfscpClient({
+      baseUrl: BASE,
+      actor: "alice@providera.com",
+      keyId: "key_test_1",
+      privateKey: generateKeyPair().privateKey,
+      fetch: Object.assign(
+        async (...[url]: Parameters<typeof fetch>) => {
+          sent.push(String(url));
+          return Response.json({});
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    // Each would be sent, and signed, as another target than the one written: no
+    // conforming target is either (a dot segment, a raw `'` in a query, a fragment).
+    const paths = ["/api/x/../media", "/api/x/%2e%2e/media", "/api/media?a='", "/api/media#f"];
+    for (const path of paths) {
+      const outcomes = await Promise.all([
+        client.get(path).catch((e: unknown) => e),
+        client.post(path, { a: 1 }).catch((e: unknown) => e),
+        client.postBinary(path, new Uint8Array([1]), "text/plain").catch((e: unknown) => e),
+      ]);
+      for (const outcome of outcomes) expect(outcome).toBeInstanceOf(UnsafePathError);
+    }
+    expect(sent).toEqual([]);
+  });
+
   test("a non-default port is carried into the signing authority", () => {
     const { privateKey } = generateKeyPair();
     const publicKey = publicKeyFromPrivate(privateKey);

@@ -81,7 +81,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/guest-owner-upgrade.test.ts",
     ],
     status: "partial",
-    note: "A guest with role `owner` beside the owner is demoted before its claim or merge (§4.8.1, §5.7) only under the current `DOMAIN`: a membership under a former `DOMAIN` keeps the role, and a later boot demotes it to `admin` rather than `guest`. No ownership is carried over from it. How such accounts are to be treated is not ruled yet (Q97). The rest is met.",
+    note: "A guest with role `owner` beside the owner is demoted before its claim or merge (§4.8.1, §5.7) only under the current `DOMAIN`: a membership under a former `DOMAIN` keeps the role, and a later boot demotes it to `admin` rather than `guest`. No ownership is carried over from it. ofscp#59 (Q97) rules that it is demoted to `guest`, before the claim or merge, when the records show it to be that guest (unit U39). The rest is met.",
     context:
       'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially. Guest owners, and guests with role `owner` beside the owner or in a dispute: `guest-owner-upgrade.test.ts`.',
   },
