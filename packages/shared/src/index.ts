@@ -10,6 +10,7 @@ export const OFSCP_VERSION = "0.1.0" as const;
 export * from "./api-path.ts";
 export * from "./dm.ts";
 export * from "./message-reference.ts";
+export * from "./names.ts";
 export * from "./published-keys.ts";
 export * from "./push-preview.ts";
 export * from "./retry-after.ts";

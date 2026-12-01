@@ -35,7 +35,9 @@
  * capability URLs (unguessable `att_<128-bit>` ids) embedded in messages, so any
  * client that legitimately received the message can fetch the blob without
  * re-running the §4.4 signing dance. This keeps `<img src>` and link previews
- * simple. Knowing the id is the capability.
+ * simple. Knowing the id is the capability. A signed `GET` is still checked
+ * (§4.5, §8) on the provider's own authority; on a media host it is an unsigned
+ * one, whatever headers it carries (§5.8).
  */
 import { Hono } from "hono";
 
@@ -52,7 +54,7 @@ import {
   mediaRedirectHeaders,
   mediaResponseHeaders,
 } from "./media-headers.ts";
-import { onMediaHost } from "./media-host.ts";
+import { exceptOnMediaHost, onMediaHost } from "./media-host.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -96,7 +98,7 @@ export function createMediaRouter(opts: MediaRouterOptions = {}): Hono<AppBindin
   });
 
   // -- GET /api/media/:id (serve the blob; unauthenticated, see file header) -
-  router.get("/:id", optionalSignature(), async (c) => {
+  router.get("/:id", exceptOnMediaHost(optionalSignature()), async (c) => {
     const { config, db } = c.var;
     const id = c.req.param("id");
 

@@ -1,7 +1,7 @@
 /**
  * §2.5 "Undefined request bodies" on `GET` and `HEAD`, none of which defines one:
  * the body is ignored, its digest (§4.5 step 5) and the payload limit (`413`)
- * still apply.
+ * still apply. On a media host signatures are ignored, and the digest with them.
  *
  * Bun discards such a body before the app sees the request, so over a socket
  * step 5 compares the digest of the empty body, whatever was sent. That the
@@ -283,11 +283,12 @@ describe.each([...METHODS])("over a socket, %s", (method) => {
     expect(await declaring("/api/health", limit, "x".repeat(limit))).toBe(200);
   });
 
-  test("on a media host, uploads hold to the same and nothing else is served", async () => {
+  test("on a media host, an upload answers whatever the digest and nothing else is served", async () => {
     const limit = maxJsonBodyBytes(fed.b.config);
     const path = `/api/media/${mediaId}`;
     for (const host of MEDIA_HOSTS) {
-      expect(await answers(byAlice, method, path, host)).toEqual(digestHeld(200));
+      // Signatures are ignored there (§5.8), so step 5 is not run either.
+      expect(await answers(byAlice, method, path, host)).toEqual(digestHeld(200, 200));
       const status = (target: string, length: number, body: string) => {
         const headers = { Host: host, "Content-Length": String(length) };
         return rawHttp(fed.b.base, `${method} ${target}`, headers, body);

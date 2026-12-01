@@ -249,13 +249,15 @@ describe("the media host", () => {
     expect(count()).toEqual(before);
   });
 
-  test("a signed GET is checked as anywhere, with DOMAIN as the authority (§4.5, §8)", async () => {
+  // §5.8: there a request is never a signed one. `media-host-unsigned.test.ts`
+  // has every kind of header, and former media hosts.
+  test("ignores a signature for any authority, and the federation policy", async () => {
     const path = pathOf((await upload()).id);
     const status = async (headers: Record<string, string>) =>
       (await ask(MEDIA, path, { headers })).status;
     expect(await status(signedGet(alice, path))).toBe(200);
-    expect(await status(signedGet(alice, path, MEDIA))).toBe(401);
-    expect(await status(signedGet(deniedActor(), path))).toBe(403);
+    expect(await status(signedGet(alice, path, MEDIA))).toBe(200);
+    expect(await status(signedGet(deniedActor(), path))).toBe(200);
   });
 });
 
