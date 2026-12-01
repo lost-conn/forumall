@@ -11,6 +11,7 @@
  */
 import { useNavigate, useParams } from "@solidjs/router";
 import { type Component, Show, createSignal, onMount } from "solid-js";
+import { groupPath, routeParam } from "../../lib/app-paths.ts";
 import { redeemInvite } from "../../lib/groups-api.ts";
 import { loadProviderHost, probeProvider } from "../../lib/provider.ts";
 import { doRedeemGuest } from "../../stores/auth-controller.ts";
@@ -27,6 +28,7 @@ function hostForGuest(): string {
 
 export const InviteRedeemPage: Component = () => {
   const params = useParams<{ token: string }>();
+  const token = () => routeParam(params.token) ?? "";
   const navigate = useNavigate();
   const invalidate = useInvalidateGroup();
 
@@ -49,9 +51,9 @@ export const InviteRedeemPage: Component = () => {
     try {
       const client = sessionClient();
       if (!client) throw new Error("not authenticated");
-      const result = await redeemInvite(client, params.token);
+      const result = await redeemInvite(client, token());
       invalidate(result.groupId);
-      navigate(`/groups/${result.groupId}`);
+      navigate(groupPath(result.groupId));
     } catch (err) {
       setError(errorMessage(err, "Could not redeem this invite."));
     } finally {
@@ -75,11 +77,11 @@ export const InviteRedeemPage: Component = () => {
       }
       const { groupId } = await doRedeemGuest({
         host,
-        token: params.token,
+        token: token(),
         ...(displayName().trim() ? { displayName: displayName().trim() } : {}),
       });
       invalidate(groupId);
-      navigate(`/groups/${groupId}`);
+      navigate(groupPath(groupId));
     } catch (err) {
       setError(errorMessage(err, "Could not join as a guest."));
     } finally {

@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { TypingRegistry } from "../src/http/ws/typing-registry.ts";
+import { ManualTimers } from "./helpers/manual-timers.ts";
 
 const ACTOR = "alice@a.test";
 const SCOPE = "dm_1";
@@ -14,7 +15,7 @@ const NEVER_MS = 60_000;
 
 describe("TypingRegistry stop announcements", () => {
   test("a refreshing start replaces the announcement of the one before it", () => {
-    const registry = new TypingRegistry();
+    const registry = new TypingRegistry(new ManualTimers());
     const conn = {};
     const announced: string[] = [];
     registry.start(conn, ACTOR, SCOPE, NEVER_MS, () => announced.push("first"));
@@ -26,7 +27,7 @@ describe("TypingRegistry stop announcements", () => {
   });
 
   test("with two connections typing, only the last to close announces, with the most recent start's stop", () => {
-    const registry = new TypingRegistry();
+    const registry = new TypingRegistry(new ManualTimers());
     const [first, second] = [{}, {}];
     const announced: string[] = [];
     registry.start(first, ACTOR, SCOPE, NEVER_MS, () => announced.push("first"));

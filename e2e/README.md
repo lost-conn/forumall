@@ -11,6 +11,9 @@ temp dir. Nothing is shared between tests except the one-per-worker web build.
 - `tests/auth.spec.ts` — connect / register / device keys / logout + revocation.
 - `tests/groups.spec.ts` — group + channel CRUD, tiers, join policies, invites.
 - `tests/chat.spec.ts` — live messaging, reactions, typing, edit/delete, media.
+- `tests/chat-scroll.spec.ts`, `tests/chat-pending.spec.ts` — the message list
+  when an event lands at an awkward moment. Frames are held back
+  (`harness/held-frames.ts`) to put the page in that state on purpose.
 - `tests/dms.spec.ts` — §7.4 / §8.3 direct messages across two users.
 - `tests/social.spec.ts` — profiles / follows / social graph.
 - `tests/feed.spec.ts` — home + discover feed (the discover feed is gated, see

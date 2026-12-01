@@ -24,6 +24,7 @@
  *
  * Ephemeral, in-memory, never persisted (single-process, like the hub).
  */
+import type { WsTimer, WsTimers } from "./timers.ts";
 
 /** A connection's identity in the registry (its `ConnState`). */
 export type TypingConnection = object;
@@ -31,14 +32,12 @@ export type TypingConnection = object;
 /** Delivers the actor's `stop` in a scope to whoever was told of the `start`. */
 export type AnnounceStop = () => void;
 
-type Timer = ReturnType<typeof setTimeout>;
-
 /**
  * One actor's active starts in one scope: each typing connection's timer, and
  * the announcement of the most recent start (a refresh replaces it).
  */
 interface Starts {
-  readonly timers: Map<TypingConnection, Timer>;
+  readonly timers: Map<TypingConnection, WsTimer>;
   announceStop: AnnounceStop;
 }
 
@@ -52,6 +51,8 @@ export class TypingRegistry {
   private readonly starts = new Map<string, Starts>();
   /** `connection → the scopes it holds a start in` (for teardown). */
   private readonly byConnection = new Map<TypingConnection, Set<string>>();
+
+  constructor(private readonly timers: WsTimers) {}
 
   /**
    * Record `conn`'s `typing.start` by `actor` in `scopeId`, replacing its
@@ -77,8 +78,8 @@ export class TypingRegistry {
       this.starts.set(key, starts);
     }
     const previous = starts.timers.get(conn);
-    if (previous !== undefined) clearTimeout(previous);
-    const timer = setTimeout(() => this.drop(conn, actor, scopeId)?.(), timeoutMs);
+    previous?.cancel();
+    const timer = this.timers.after(timeoutMs, () => this.drop(conn, actor, scopeId)?.());
     starts.timers.set(conn, timer);
     let scopes = this.byConnection.get(conn);
     if (!scopes) {
@@ -103,7 +104,7 @@ export class TypingRegistry {
     const starts = this.starts.get(key);
     if (!starts) return false;
     for (const [conn, timer] of starts.timers) {
-      clearTimeout(timer);
+      timer.cancel();
       this.forgetScope(conn, scopeId);
     }
     this.starts.delete(key);
@@ -131,7 +132,7 @@ export class TypingRegistry {
     const starts = this.starts.get(key);
     const timer = starts?.timers.get(conn);
     if (!starts || timer === undefined) return null;
-    clearTimeout(timer);
+    timer.cancel();
     starts.timers.delete(conn);
     this.forgetScope(conn, scopeId);
     if (starts.timers.size > 0) return null;

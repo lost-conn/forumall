@@ -22,10 +22,10 @@ import {
 
 import { createApp } from "../../src/app.ts";
 import { type Argon2Params, type Config, loadConfig } from "../../src/config.ts";
-import { openDb } from "../../src/db/index.ts";
 import { migrate } from "../../src/db/migrate.ts";
 import type { FederationFetch } from "../../src/provider/federation/http.ts";
 import { InMemoryNonceStore, type NonceStore } from "../../src/provider/nonce-store.ts";
+import { openTestDb } from "./test-db.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 export const DOMAIN = "providera.test";
@@ -95,7 +95,7 @@ export function freshApp(tmp: string, opts: FreshAppOptions = {}) {
     ...(opts.policy ?? { FEDERATION_DENY: DENIED }),
   });
   const config: Config = Object.freeze({ ...base, argon2: FAST_ARGON2 });
-  const db = openDb(config.dbPath);
+  const db = openTestDb(config.dbPath);
   migrate(db);
   const calls: string[] = [];
   const federationFetch: FederationFetch = (_domain, request) => {
