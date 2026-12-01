@@ -18,7 +18,8 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/conformance.test.ts",
       "packages/server/test/hidden-channels.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Behaviour gap (ofscp#54): the deletion checks the group's `owner` field (`packages/server/src/http/groups.ts:144`), which an ownership transfer does not change (`transferOwnership`, `packages/server/src/provider/membership.ts:292`): after a transfer the new owner's `DELETE` is `403` and the former owner's, now an `admin`'s, deletes the group. Nor is the deletion refused while the ownership is disputed. Both are untested (unit U35).",
     context:
       "`GET`/`PATCH`/`DELETE` of a channel the caller cannot read answer `404` before the `manage` check; `GET …/channels` of an unreadable group answers `403`, as `GET /api/groups/{groupId}` does (§5.5).",
   },
@@ -38,12 +39,12 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/conformance.test.ts",
     ],
     status: "partial",
-    note: "A merge that makes an existing member the group's owner (§4.8.1, ofscp#52) must emit `member.updated` for that member; the member keeps their old role and nothing is emitted (`mergeGroupMembers`, `packages/server/src/provider/merge.ts`). Untested (unit U34).",
+    note: "A merge that makes an existing member the group's owner (§4.8.1, ofscp#52) must emit `member.updated` for that member; the member keeps their old role and nothing is emitted (`mergeGroupMembers`, `packages/server/src/provider/merge.ts`). The ownership rules of ofscp#54 are missing too: an ownership transfer leaves the group's `owner` field unchanged, other holders of role `owner` are not demoted (so no `member.updated` for them, and a transfer that demotes several emits it only for the caller and the target), and leave, kick and role change look only at the member's role, never at the `owner` field or a dispute. Untested (units U34 and U35).",
     context:
       "A nickname's 64-character limit counts code points (JSON Schema's string length), so 64 emoji fit. `member.updated` goes to the group's channel subscribers and the member's own connections, local or remote over direct-WS (`federation-realtime-access.test.ts`), one frame per connection; a non-member subscriber gets it only when `GET …/members` would list the member to it (the same `memberListVisibleTo` predicate; membership hiding is not implemented, so that is any reader of a public/discoverable group; the hub's filter in `ws-hub-audience.test.ts`, its wiring in `member-updated.test.ts`); join, leave, kick and an unchanged nickname emit none.",
   },
   {
-    item: "List the owner among the members with role `owner`, keep `joinedAt` across role changes and ownership transfers, and keep the member list's order stable for cursor paging (§5.7)",
+    item: "List the owner among the members with role `owner` when they hold that role, keep `joinedAt` across role changes and ownership transfers, and keep the member list's order stable for cursor paging (§5.7)",
     level: "provider-must",
     covers: [
       "packages/server/test/membership-listing.test.ts",
@@ -51,7 +52,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/groups.test.ts",
     ],
     status: "partial",
-    note: "After a merge of a guest owner into an existing member (§4.8.1, ofscp#52) no member is listed with role `owner`: `groups.owner` becomes the target, but `mergeGroupMembers` (`packages/server/src/provider/merge.ts`) keeps the target's old role. Untested, as is `joinedAt` across such a merge (unit U34).",
+    note: "Test gap: `joinedAt` across a merge that makes an existing member the owner (§5.7) is untested; such a merge does not give the role yet (`mergeGroupMembers`, `packages/server/src/provider/merge.ts`, unit U34). Nor does a test list a group whose `owner` field names a member with another role as a state of its own: `listMembersPage` gives each member's stored role, which meets the item, and only the listing after a transfer, which wrongly leaves the field unchanged (unit U35), has that state by accident.",
     context:
       "The listing pages by the total order (`joinedAt`, `user`); `membership-listing.test.ts` pages through it while members join, leave and change role between pages. A forged cursor reads as the first page (`provider/cursor.ts` validates the decoded position).",
   },
@@ -119,14 +120,15 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "Tokens are 256 bits from `crypto.getRandomValues` (`provider/invites.ts`) and stored only as a SHA-256 digest (`invites.token_digest`, migration 0043 converted plaintext rows). The paged listing carries neither the token nor its digest (`group-listings.test.ts`). `invite-token-logging.test.ts` captures console and stdout/stderr across create, list, the join-link page, redeem, `/guest` and the 404/409/403/500 paths and finds neither a token nor its digest.",
   },
   {
-    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner and a guest past its `expiresAt` included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId`; refuse a non-member's redemption (other than a guest rejoining its own group, which joins as `guest`) of an invite whose `role` the group no longer defines with `403`, consuming no use and creating no membership (§5.6)",
+    item: "On `redeem`, check the invite first (`404` unknown or expired, `409` exhausted, whoever the caller is); answer a valid invite redeemed by a caller who is already a member (the owner and a guest past its `expiresAt` included) with `200`, the invite's `channelId` and their current role, changing no role and consuming no use of the invite; let a redemption whose invite names a since-deleted channel succeed, omitting `channelId`; refuse a non-member's redemption (other than a guest rejoining its own group, which joins as `guest`) of an invite whose `role` is `owner` or one the group no longer defines with `403`, consuming no use and creating no membership (§5.6)",
     level: "provider-must",
     covers: [
       "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/invite-redemption.test.ts",
       "packages/server/test/invites.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Behaviour gap (ofscp#54): a non-member who redeems a stored invite whose `role` is `owner` joins as `owner` and consumes a use, instead of `403`: `isKnownRole` counts `owner` as canonical (`packages/server/src/http/invites.ts`, the redeem route). Untested, as are the two answers for such an invite that the code does give: `200` for an existing member, and role `guest` for a guest rejoining its own group (unit U35).",
     context:
       "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role and joins as `guest`, and an expired guest that is still a member gets the already-a-member `200` with its current role, consuming no use (`guest-rejoin.test.ts`).",
   },
@@ -147,11 +149,25 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`; `/join` and the channel-join alias apply it in the shared `http/group-join.ts`). An expired guest that is still a member gets `200` with the membership unchanged from redeem, join and the channel-join alias (`guest-rejoin.test.ts`).",
   },
   {
-    item: "Refuse with `403`, after the authorization checks and changing nothing, a role change that gives a guest account a role other than `guest` (an ownership transfer or a role the group does not define included), and any role change of a guest owner other than by a transfer, to `guest` included; refuse with `403` the creation of a group by a guest account; on a transfer by a guest who already owned a group, make the former owner `guest` rather than `admin`; and, when adopting this, reset to `guest` the non-owner guests that hold another role (SHOULD) (§4.8, §5.5, §5.7)",
+    item: "Refuse with `403`, after the authorization checks and changing nothing, a role change that gives a guest account a role other than `guest` (an ownership transfer or a role the group does not define included), and any role change of a guest owner other than by a transfer, to `guest` included (what the provider does under the next item is not such a change); refuse with `403` the creation of a group by a guest account; on a transfer by a guest who already owned a group, make the former owner `guest` rather than `admin`; and, when adopting this, reset to `guest` the non-owner guests that hold another role (SHOULD) (§4.8, §5.5, §5.7)",
     level: "provider-must",
     covers: ["packages/server/test/guest-binding.test.ts"],
     status: "partial",
     note: "Behaviour gap: only the refusal of group creation by a guest is implemented and asserted (`refuseGuestGroupCreation`, `packages/server/src/http/guest-binding.ts`). The role change (`PATCH …/members/{userRef}`, `packages/server/src/http/membership.ts:197`) never looks at whether the member is a guest: a guest can be given any role the subset rule allows, an ownership transfer to a guest succeeds, and a role the group does not define answers a guest's role change `400`, checked before the subset rule, rather than `403`. `transferOwnership` (`packages/server/src/provider/membership.ts:292`) always makes the former owner `admin`, a guest included, and no migration resets non-owner guests that hold another role. A role change of a guest owner to a role other than `owner` already answers `403` (the single-owner guard, for any owner), but no test has a guest owner; a guest owner naming `owner` for itself gets `200`, unchanged.",
+  },
+  {
+    item: "Treat the user in the group's `owner` field as its only owner, the only one who may transfer the ownership (which changes the field in the same change as the roles; a full-account owner's transfer to themselves is `200` and changes nothing) or delete the group: when they hold role `owner`, demote each other member with it once, to `admin` (`guest` for a guest account, before any claim or merge of it), leaving their invites and settings, and emit `member.updated` for each; when they do not but another member does, and it can be told who the owner is, first set `owner` to the owner it identified and that person's role to `owner`; do so when adopting this and again once the operator settles a dispute (§4.8.1, §5.2, §5.5, §5.7)",
+    level: "provider-must",
+    covers: ["packages/server/test/groups.test.ts", "packages/server/test/membership.test.ts"],
+    status: "partial",
+    note: "Behaviour gap (unit U35): only the refusals are asserted, for an `admin` who is not in the `owner` field: a transfer (`membership.test.ts`) and the group's deletion (`groups.test.ts`) are `403`. A transfer is open to any member with role `owner`, whatever the field says (`packages/server/src/http/membership.ts:226`), and does not change the field (`transferOwnership`, `packages/server/src/provider/membership.ts:292`), so after it the former owner can delete the group and the new one cannot. A transfer to a member who already holds `owner`, the caller included, is `200` and changes nothing: right for a full-account owner's transfer to themselves (untested), wrong for another holder, and for a guest owner's (`403`). Nothing demotes other holders of role `owner` (no migration, no step before a claim or merge, no `member.updated`), and nothing sets the field to an identified owner.",
+  },
+  {
+    item: "While the ownership is disputed (the user in the `owner` field does not hold role `owner`, other members do, and it cannot be told who the owner is; or nobody holds role `owner`), pick, promote and demote nobody (the operator decides), and refuse an ownership transfer and the group's deletion with `403`; for the user in the `owner` field, when they are a member, and every member with role `owner`, whoever the caller is, refuse leaving with `409` and a kick or role change with `403`; refuse merging a guest account that is the user in the `owner` field (a member or not) or a member with role `owner` with `409`, after the `401` for a failed authentication of the target account, but allow claiming one (§4.8.1, §5.5, §5.7)",
+    level: "provider-must",
+    covers: [],
+    status: "missing",
+    note: "Not implemented (unit U35): no code compares the group's `owner` field with the members' roles. In a disputed group a member with role `owner` can transfer the ownership (`200`), which demotes every other one; the user in the `owner` field can delete the group, and can leave, be kicked or have their role changed when they hold another role; and a guest named in the field or with role `owner` is merged instead of `409` (`packages/server/src/provider/merge.ts`). What holds, by role alone: a member with role `owner` cannot leave (`409`), be kicked (`403`) or be given a role other than `owner` (`403`); a claim is allowed; and a merge's failed authentication is `401`. All are tested at most for a group whose ownership is not disputed.",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',
