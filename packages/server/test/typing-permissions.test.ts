@@ -18,9 +18,9 @@
 import { describe, expect, test } from "bun:test";
 import { type WsEnvelope, rfc3339Timestamp } from "@forumall/shared";
 
+import { ManualTimers } from "./helpers/manual-timers.ts";
 import {
   type Booted,
-  FAST_TIMINGS,
   type Signer,
   type WsClient,
   addMember,
@@ -33,8 +33,8 @@ import {
 
 const boot = useWsBoot("forumall-typing-permissions-");
 
-/** A short typing timeout so expiry cases resolve quickly. */
-const TYPING_TIMEOUT_MS = 200;
+/** The auto-expiry window, on the clock the tests move. */
+const TYPING_TIMEOUT_MS = 6_000;
 
 interface Fixture {
   b: Booted;
@@ -43,13 +43,17 @@ interface Fixture {
   channelId: string;
   /** The owner, subscribed: sees every `channel.typing`. */
   watcher: WsClient;
+  /** The clock typing expires on. */
+  timers: ManualTimers;
 }
 
 async function fixture(
   name: string,
   channel: { tier?: string; permissions?: Record<string, unknown> } = {},
 ): Promise<Fixture> {
-  const b = boot(name, FAST_TIMINGS, { TYPING_TIMEOUT_MS: String(TYPING_TIMEOUT_MS) });
+  const timers = new ManualTimers();
+  const env = { TYPING_TIMEOUT_MS: String(TYPING_TIMEOUT_MS) };
+  const b = boot(name, {}, env, { wsTimers: timers });
   const owner = await registerUserWithKey(b, "owner");
   const g = await signedReq(b, owner, "POST", "/api/groups", { name: "g", tier: "public" });
   expect(g.status).toBe(201);
@@ -63,7 +67,7 @@ async function fixture(
   const channelId = ((await ch.json()) as { id: string }).id;
   const watcher = await connectAuthenticated(b, owner);
   await subscribe(watcher, channelId);
-  return { b, owner, groupId, channelId, watcher };
+  return { b, owner, groupId, channelId, watcher, timers };
 }
 
 /** A member of the fixture's group with `role`, connected. */
@@ -138,7 +142,8 @@ describe("what the requester gets back (§7.1)", () => {
     // Started, then expired: the automatic stop is the only one.
     command(mia, "start1", "typing.start", { channelId: f.channelId });
     await f.watcher.next(typing("start"));
-    await f.watcher.next(typing("stop"), TYPING_TIMEOUT_MS * 6);
+    await f.timers.advance(TYPING_TIMEOUT_MS);
+    await f.watcher.next(typing("stop"));
     command(mia, "late", "typing.stop", { channelId: f.channelId });
     expect(await f.watcher.none(typing())).toBe(true);
 
@@ -187,7 +192,8 @@ describe("typing is the actor's, across its connections (§7.1)", () => {
     await f.watcher.next(typing("start"));
     command(laptop, "stop", "typing.stop", { channelId: f.channelId });
     expect((await f.watcher.next(typing("stop"))).data).toMatchObject({ user: signer.actor });
-    expect(await f.watcher.none(typing(), TYPING_TIMEOUT_MS * 3)).toBe(true);
+    await f.timers.advance(TYPING_TIMEOUT_MS * 2);
+    expect(await f.watcher.noneSent(typing())).toBe(true);
   });
 
   test("one connection closing or expiring does not stop the actor while another still types", async () => {
@@ -205,9 +211,12 @@ describe("typing is the actor's, across its connections (§7.1)", () => {
     // The phone drops: the laptop still types, so no stop yet.
     phone.close();
     await phone.waitClosed();
-    expect(await f.watcher.none(typing("stop"), TYPING_TIMEOUT_MS / 2)).toBe(true);
+    await f.timers.advance(TYPING_TIMEOUT_MS - 1);
+    expect(await f.watcher.noneSent(typing("stop"))).toBe(true);
     // The laptop's start then lapses: exactly one automatic stop.
-    await f.watcher.next(typing("stop"), TYPING_TIMEOUT_MS * 6);
-    expect(await f.watcher.none(typing(), TYPING_TIMEOUT_MS * 2)).toBe(true);
+    await f.timers.advance(1);
+    await f.watcher.next(typing("stop"));
+    await f.timers.advance(TYPING_TIMEOUT_MS * 2);
+    expect(await f.watcher.noneSent(typing())).toBe(true);
   });
 });

@@ -14,10 +14,10 @@ import { timelineHeadFor } from "../../stores/timeline-heads.ts";
 /**
  * Keep the scope's marker at its timeline head (the newest message the
  * provider delivered as part of the timeline, `stores/timeline-heads.ts`),
- * while `enabled()` holds (read untracked, when the head moves). Re-fires as new
- * messages arrive. The head is tracked as messages arrive rather than read off
- * the loaded list, whose last entry may be an older message loaded out of
- * timeline order (a reply listing).
+ * while `enabled()` holds. Re-fires as new messages arrive, and when `enabled()`
+ * starts to hold again (the reader is back at the newest message). The head is
+ * tracked as messages arrive rather than read off the loaded list, whose last
+ * entry may be an older message loaded out of timeline order (a reply listing).
  */
 export function trackNewestRead(opts: {
   readonly scopeId: Accessor<string>;
@@ -27,10 +27,10 @@ export function trackNewestRead(opts: {
     on(
       () => {
         const scopeId = opts.scopeId();
-        return [scopeId, timelineHeadFor(scopeId)] as const;
+        return [scopeId, timelineHeadFor(scopeId), opts.enabled?.() ?? true] as const;
       },
-      ([scopeId, id]) => {
-        if (id !== undefined && (opts.enabled?.() ?? true)) markRead(scopeId, id);
+      ([scopeId, id, enabled]) => {
+        if (id !== undefined && enabled) markRead(scopeId, id);
       },
     ),
   );

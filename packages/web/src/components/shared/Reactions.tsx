@@ -38,6 +38,8 @@ export interface ReactionGroupView {
  * inside an `overflow-auto` message list (mirrors the chat picker).
  */
 export const ReactionPicker: Component<{
+  /** The message has no id to react to yet. */
+  disabled?: boolean;
   onPick: (key: string, unicode: string) => void;
 }> = (props) => {
   const [open, setOpen] = createSignal(false);
@@ -51,6 +53,7 @@ export const ReactionPicker: Component<{
         type="button"
         class="btn-action"
         data-testid="react-button"
+        disabled={props.disabled}
         onClick={() => setOpen((v) => !v)}
         aria-label="Add reaction"
       >
