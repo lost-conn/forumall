@@ -5,14 +5,14 @@
 # State (SQLite + media) lives under /data, mounted as a volume.
 #
 # The Bun version is the one `.tool-versions` pins, for both stages, so that the
-# image runs what CI tests (packages/server/test/bun-version.test.ts).
+# image runs what CI tests (packages/server/test/bun-version.test.ts). The runtime
+# stage's last build step fails the build if the `bun` it finds is another.
 #
-# Build note: the web bundle is produced with NODE-driven Vite, not Bun. The
-# official `oven/bun` images ship Bun's *baseline* (no-AVX2) build for CPU
-# portability, and some versions of it mis-resolved `solid-refresh`'s package
-# `exports` during `vite build` ("Cannot find module '../dist/babel.cjs'"); 1.4.5
-# does not. Node resolves it correctly whichever version is pinned, so we run Vite
-# under Node. Everything else (deps, the server runtime) uses Bun.
+# Build note: the web bundle is produced with NODE-driven Vite, not Bun. Some Bun
+# versions (1.3.9, for one, in either x64 build) mis-resolve `solid-refresh`'s package
+# `exports` during `vite build` ("Cannot find module '../dist/babel.cjs'"); 1.4.5 does
+# not. Vite is kept on Node so that the build does not depend on that. Everything else
+# (deps, the server runtime) uses Bun.
 
 # ---------------------------------------------------------------------------
 # Stage 1 — build: install all workspace deps and produce packages/web/dist.
@@ -65,6 +65,9 @@ COPY --from=build /app/packages/server/src ./packages/server/src
 COPY --from=build /app/packages/shared ./packages/shared
 # Only the built web client is needed at runtime — not its source or deps.
 COPY --from=build /app/packages/web/dist ./packages/web/dist
+# The pinned Bun version, and the check against it below.
+COPY .tool-versions ./
+COPY scripts/check-bun-version.sh ./scripts/
 
 # /data is the persistent volume root (SQLite db + media). Create it owned by
 # the non-root `bun` user so first-boot writes succeed.
@@ -73,6 +76,10 @@ VOLUME ["/data"]
 
 # Drop privileges: the official oven/bun image ships a `bun` user.
 USER bun
+
+# The `bun` on PATH is the pinned one. Keep this after everything that could change
+# that (RUN, COPY, ENV, USER, ...).
+RUN ./scripts/check-bun-version.sh
 
 EXPOSE 3000
 

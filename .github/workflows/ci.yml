@@ -67,6 +67,10 @@ jobs:
       - name: Build web bundle
         run: bun run build
 
+      # The last command: the job must not end on another Bun than it began with.
+      - name: Check that Bun is still the pinned version
+        run: ./scripts/check-bun-version.sh
+
   # Playwright e2e: drives the real Solid client against a real ephemeral
   # provider. The dev machine's OS is too new for Playwright's bundled Chromium,
   # so locally the suite uses system Google Chrome via the `chrome` channel. On
@@ -124,6 +128,10 @@ jobs:
           PW_CHANNEL: chromium
           PW_WORKERS: "2"
         run: bun run test:e2e
+
+      # The last command: the job must not end on another Bun than it began with.
+      - name: Check that Bun is still the pinned version
+        run: ./scripts/check-bun-version.sh
 
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
