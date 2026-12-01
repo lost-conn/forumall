@@ -32,7 +32,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "Served from the provider's own host (`https://{domain}/api/media/{id}`); the id is `att_` + 16 bytes from `crypto.getRandomValues`.",
   },
   {
-    item: "Check each attachment in a stored message: for one it hosts (from `POST /api/media` or a completed `POST /api/media/uploads`), that the `id` exists, was uploaded by the author, is a local upload, and matches in `mime`, `size` and `hash`; reject any it does not host from a local author; for a remote author's, that `url` and `thumbnail.url` are `https` and the `thumbnail` has no `thumbnail`, dropping the author's `expiresAt` and fetching only under the §8 outbound rules (§5.8)",
+    item: "Check each attachment in a stored message: for one it hosts (from `POST /api/media` or a completed `POST /api/media/uploads`), that the `id` exists, was uploaded by the author, is a local upload (or one without a recorded target treated as local), and matches in `mime`, `size` and `hash`; reject any it does not host from a local author; for a remote author's, that `url` and `thumbnail.url` are `https` and the `thumbnail` has no `thumbnail`, dropping the author's `expiresAt` and fetching only under the §8 outbound rules (§5.8)",
     level: "provider-must",
     covers: [
       "packages/server/test/message-create-fields.test.ts",
@@ -42,7 +42,8 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/media-target.test.ts",
       "packages/server/test/media-target-federation.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "An upload stored before targets were recorded is not judged: migration 0048 leaves its `media.target` NULL, the value that also means local (`isLocalUpload`), so every such upload is accepted in a message, also one the spec treats as remote. No test posts one. No test sends an edit that carries a remote upload (the check is shared with create, where it is tested).",
     context:
       "A hosted attachment is stored with the provider's own record, thumbnail included. Forumall never fetches a remote author's attachment URL, so the §8 outbound rule has nothing to apply to.",
   },
@@ -55,14 +56,15 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "Both `Content-Disposition: attachment` and `Content-Security-Policy: sandbox` are sent (the sandbox on every type, as defence in depth), plus `nosniff` on every response.",
   },
   {
-    item: "Give remote uploads a stable `url` without `expiresAt`, and never treat one as unreferenced because no message or profile it holds references it; use short-lived URLs (such as pre-signed `GET` URLs, with `expiresAt`) only for local uploads in messages; keep a pending local upload postable for at least 24 hours before removing it (§5.8)",
+    item: "Give remote uploads a stable `url` without `expiresAt`, and never treat one as unreferenced because no message, profile or reaction it holds, nor any image field of its own that it counts, references it; treat an upload without a recorded target as remote, or as local only if, at a one-time decision that persists, a message or profile it holds references it and nothing it holds, other than such references and `lastMessage` copies, mentions it, and answer `400` to a message, or an edit that resends it, carrying one treated as remote; use short-lived URLs (such as pre-signed `GET` URLs, with `expiresAt`) only for local uploads in messages, never in an image field that references the upload (a user's or group's avatar, the provider's icon, a reaction's `image`, or a field the provider defines itself and counts); keep a pending local upload postable for at least 24 hours before removing it (§5.8)",
     level: "provider-must",
     covers: [
       "packages/server/test/media-target.test.ts",
       "packages/server/test/media-target-federation.test.ts",
+      "packages/server/test/media.test.ts",
     ],
     status: "partial",
-    note: "The removal clauses (never treat a remote upload as unreferenced; keep a pending local upload postable for at least 24 hours before removing it) cannot be tested until upload removal exists (unit U7): today no upload is ever removed, so they hold vacuously. U7 must skip remote uploads (`media.target` non-NULL) and honour the 24-hour window, with tests.",
+    note: "Not implemented: an upload without a recorded target is never treated as remote. Migration 0048 leaves its `media.target` NULL, which reads as local, with no one-time decision on references and mentions, and no column records whether a NULL was an omitted `target` or an older upload. So a message, or an edit that resends it, carrying one is never `400` for that. Only the migration's NULL is tested. The removal clauses (never treat a remote upload as unreferenced; keep a pending local upload postable for at least 24 hours) hold vacuously and are untested: no upload is ever removed (unit U7). That a group avatar, the provider icon or a reaction `image` keeps a stable `url` holds because no short-lived URL is minted, and is untested; a user's avatar is tested (`media.test.ts`, `media-target.test.ts`).",
     context:
       "Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested).",
   },
@@ -81,7 +83,8 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/privacy.test.ts",
       "packages/server/test/media-target.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "The SHOULD on remote uploads: an upload without a recorded target is never refused as an avatar, even one the spec treats as remote (§5.8, ofscp#52), because `isLocalUpload` reads its NULL `media.target` as local (`packages/server/src/http/users.ts:277`). Untested (unit U7).",
     context:
       "A hosted avatar's `url` is the upload's stable `url` (Forumall mints no short-lived URLs).",
   },

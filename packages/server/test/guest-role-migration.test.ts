@@ -1,9 +1,6 @@
 /**
- * The migrations that adopt the guest role rules on an existing database:
- *  - 0050 resets to `guest` the non-owner guests that hold another role (spec
- *    §4.8, SHOULD) and nobody else, deferring while it cannot tell who is local;
- *  - 0051 points `groups.owner` at the member who holds role `owner`, where one
- *    member alone can be the owner.
+ * Migration 0050 resets to `guest` the non-owner guests that hold another role
+ * (spec §4.8, SHOULD) and nobody else, deferring while it cannot tell who is local.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,7 +12,6 @@ import { migrate, migrations, runMigrations } from "../src/db/migrate.ts";
 import { groupMembers } from "../src/db/schema.ts";
 
 const RESET = "0050_guest_roles_reset";
-const SYNC = "0051_groups_owner_sync";
 const DOMAIN = "p.test";
 
 let tmp = "";
@@ -28,7 +24,7 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-/** A database from before 0050: every earlier migration applied, neither of these. */
+/** A database from before 0050: every earlier migration applied, not this one. */
 function preMigrationDb(name: string): Db {
   const db = openDb(join(tmp, `${name}.sqlite`));
   open.push(db);
@@ -50,24 +46,6 @@ const LATER = 2000;
 
 function addMember(db: Db, groupId: string, user: string, role: string, joinedAt = 1): void {
   db.drizzle.insert(groupMembers).values({ groupId, user, role, joinedAt }).run();
-}
-
-function addInvite(db: Db, groupId: string, role: string, uses: number): void {
-  db.sqlite
-    .prepare(
-      `INSERT INTO invites (id, group_id, token_digest, role, uses, created_by, created_at)
-       VALUES (?1, ?2, ?1, ?3, ?4, 'mallory@p.test', 1)`,
-    )
-    .run(`${groupId}-${role}-${uses}`, groupId, role, uses);
-}
-
-function addGroup(db: Db, id: string, owner: string): void {
-  db.sqlite
-    .prepare(
-      `INSERT INTO groups (id, name, owner, join_policy, tier, permissions, roles, metadata, created_at, updated_at)
-       VALUES (?, 'G', ?, 'open', 'public', '{}', '[]', '[]', 1, 1)`,
-    )
-    .run(id, owner);
 }
 
 /** `{ "group user": role }` of every membership. */
@@ -111,7 +89,7 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
     addMember(db, "g1", "guest_gone@p.test", "admin"); // no such account here
 
     expect(run(db, DOMAIN)).toEqual({
-      applied: [RESET, SYNC],
+      applied: [RESET],
       deferred: [],
       log: ["[migrate] reset the role of 3 guest membership(s)"],
     });
@@ -140,7 +118,7 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
     const db = preMigrationDb("nothing");
     addUser(db, "guest_ok", true);
     addMember(db, "g1", "guest_ok@p.test", "guest");
-    expect(run(db)).toEqual({ applied: [RESET, SYNC], deferred: [], log: [] });
+    expect(run(db)).toEqual({ applied: [RESET], deferred: [], log: [] });
   });
 
   test("defers with no domain, then with an unproven one, holding nothing back; applies once right", () => {
@@ -149,7 +127,7 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
     addMember(db, "g1", "guest_admin@p.test", "admin");
     const before = roles(db);
 
-    expect(run(db)).toEqual({ applied: [SYNC], deferred: [RESET], log: [] });
+    expect(run(db)).toEqual({ applied: [], deferred: [RESET], log: [] });
     expect(roles(db)).toEqual(before);
     expect(run(db, "wrong.test")).toEqual({ applied: [], deferred: [RESET], log: [] });
     expect(roles(db)).toEqual(before);
@@ -161,7 +139,7 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
     const db = preMigrationDb("non-canonical");
     addUser(db, "guest_admin", true);
     addMember(db, "g1", "guest_admin@P.test:443", "admin");
-    expect(run(db, DOMAIN).applied).toEqual([RESET, SYNC]);
+    expect(run(db, DOMAIN).applied).toEqual([RESET]);
     expect(roles(db)).toEqual({ "g1 guest_admin@P.test:443": "guest" });
   });
 
@@ -170,14 +148,14 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
     addUser(db, "guest_x", true);
     addMember(db, "g1", "guest_x@p.test", "guest");
     addMember(db, "g1", "guest_x@elsewhere.test", "admin", LATER);
-    expect(run(db, DOMAIN)).toEqual({ applied: [RESET, SYNC], deferred: [], log: [] });
+    expect(run(db, DOMAIN)).toEqual({ applied: [RESET], deferred: [], log: [] });
     expect(roles(db)["g1 guest_x@elsewhere.test"]).toBe("admin");
   });
 
   /** The right domain is p.test. A mistyped one is refused and the reset runs once corrected. */
   function expectDefersUntilCorrected(db: Db, expected: Record<string, string>): void {
     const before = roles(db);
-    expect(run(db, "wrong.test")).toEqual({ applied: [SYNC], deferred: [RESET], log: [] });
+    expect(run(db, "wrong.test")).toEqual({ applied: [], deferred: [RESET], log: [] });
     expect(roles(db)).toEqual(before);
     expect(run(db, DOMAIN).applied).toEqual([RESET]);
     expect(roles(db)).toEqual(expected);
@@ -235,7 +213,7 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
       const db = preMigrationDb(`unplaced-${what.replaceAll(" ", "-")}`);
       addUser(db, "guest_a", true, binding);
       addMember(db, groupId, "guest_a@p.test", "admin", joinedAt);
-      expect(run(db, DOMAIN)).toEqual({ applied: [SYNC], deferred: [RESET], log: [] });
+      expect(run(db, DOMAIN)).toEqual({ applied: [], deferred: [RESET], log: [] });
       expect(roles(db)).toEqual({ [`${groupId} guest_a@p.test`]: "admin" });
 
       addUser(db, "guest_b", true);
@@ -263,102 +241,5 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
     for (const domain of ["elsewhere.test", DOMAIN]) {
       expect(run(db, domain).deferred).toEqual([RESET]);
     }
-  });
-});
-
-describe("migration 0051_groups_owner_sync", () => {
-  type Row = [user: string, role: string, joinedAt?: number];
-
-  /** Groups `name: [stored owner, …members]`, migrated; their owners afterwards. */
-  function migrated(
-    dbName: string,
-    groups: Record<string, [string, ...Row[]]>,
-    prepare: (db: Db) => void = () => {},
-  ) {
-    const db = preMigrationDb(dbName);
-    for (const [id, [owner, ...members]] of Object.entries(groups)) {
-      addGroup(db, id, owner);
-      for (const [user, role, joinedAt] of members) addMember(db, id, user, role, joinedAt);
-    }
-    prepare(db);
-    const members = roles(db);
-    const { applied, log } = run(db, DOMAIN);
-    expect(applied).toEqual([RESET, SYNC]);
-    const result = owners(db);
-    // No membership is touched, and a second run changes nothing.
-    expect(roles(db)).toEqual(members);
-    migrations.find((m) => m.id === SYNC)?.up(db.sqlite, { log: () => {} });
-    expect(owners(db)).toEqual(result);
-    return { owners: result, log };
-  }
-
-  function owners(db: Db): Record<string, string> {
-    const rows = db.sqlite
-      .query<{ id: string; owner: string }, []>("SELECT id, owner FROM groups")
-      .all();
-    return Object.fromEntries(rows.map((g) => [g.id, g.owner]));
-  }
-
-  test("`groups.owner` follows the only member who can be the owner", () => {
-    const { owners: after, log } = migrated(
-      "sync",
-      {
-        transferred: ["old@p.test", ["old@p.test", "admin"], ["new@p.test", "owner", LATER]],
-        left: ["old@p.test", ["new@p.test", "owner", LATER]],
-        "to-guest": ["old@p.test", ["old@p.test", "admin"], ["guest_a@p.test", "owner", LATER]],
-        same: ["new@p.test", ["new@p.test", "owner", LATER]],
-        // Owning another group is no reason to keep the one it transferred.
-        another: ["old@p.test", ["old@p.test", "owner", LATER]],
-      },
-      (db) => {
-        addUser(db, "guest_a", true);
-        // Neither of these can have made an owner.
-        addInvite(db, "transferred", "owner", 0);
-        addInvite(db, "transferred", "admin", 1);
-        addInvite(db, "same", "owner", 1);
-      },
-    );
-    expect(after).toEqual({
-      transferred: "new@p.test",
-      left: "new@p.test",
-      "to-guest": "guest_a@p.test",
-      same: "new@p.test",
-      another: "old@p.test",
-    });
-    expect(log).toEqual([]);
-  });
-
-  test("a stored owner who holds role `owner` keeps the group, whoever else holds it", () => {
-    for (const creator of ["alice@p.test", "zoe@p.test"]) {
-      const { owners: after, log } = migrated(`several-${creator}`, {
-        two: [creator, [creator, "owner"], ["mallory@p.test", "owner", LATER]],
-        guest: [creator, [creator, "owner"], ["guest_a@p.test", "owner", LATER]],
-        three: [creator, [creator, "owner"], ["b@p.test", "owner"], ["zz@p.test", "owner"]],
-        rejoined: [creator, [creator, "owner", LATER], ["m@p.test", "owner"]],
-      });
-      expect(after).toEqual({ two: creator, guest: creator, three: creator, rejoined: creator });
-      expect(log).toEqual([]);
-    }
-  });
-
-  test("ambiguous: unchanged and logged; no owner at all: unchanged", () => {
-    const old = "old@p.test";
-    const { owners: after, log } = migrated(
-      "ambiguous",
-      {
-        "a-several": [old, [old, "admin"], ["b@p.test", "owner"], ["guest_a@p.test", "owner"]],
-        "b-several-gone": [old, ["b@p.test", "owner"], ["c@p.test", "owner"]],
-        "c-invite": [old, [old, "admin"], ["b@p.test", "owner"]],
-        // Joined after the group's creation: may be a merged guest owner's account.
-        "d-merged": [old, [old, "member", LATER], ["b@p.test", "owner"]],
-        ownerless: [old, [old, "member"], ["b@p.test", "admin"]],
-        empty: [old],
-      },
-      (db) => addInvite(db, "c-invite", "owner", 1),
-    );
-    expect(new Set(Object.values(after))).toEqual(new Set([old]));
-    expect(log).toEqual([
-      "[migrate] left the owner of 4 group(s) unsettled: a-several, b-several-gone, c-invite, d-merged",
-    ]);
   });
 });
