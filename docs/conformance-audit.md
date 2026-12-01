@@ -1,7 +1,7 @@
 # OFSCP §12 conformance audit
 
 Audit of Forumall `main` at `1b336ef` against the §12 Compliance Checklist of
-OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, ofscp#48, `3f8f0cb`, ofscp#49, `0cc8314`, ofscp#50, `4fed36e`, ofscp#52 and #53, `c86c75d`, and ofscp#54, `be3dea8`, and #55, `975268f`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
+OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, ofscp#48, `3f8f0cb`, ofscp#49, `0cc8314`, ofscp#50, `4fed36e`, ofscp#52 and #53, `c86c75d`, and ofscp#54, `d7bfa1c`, and #55, `975268f`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
 was split into its sub-requirements and checked for (a) the behaviour in the
 code and (b) a test that asserts it. The per-item coverage map itself (which
 test files cover which item) lives in `packages/server/test/checklist/` and is
@@ -301,7 +301,7 @@ later lines by one. Audited against Forumall `main` at `23be47f`.
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | covered | Met by U32 on every route with an optional body: the reaction `PUT`s, notification `seen`/`read` and both joins (`http/json-body.ts`; `optional-body.test.ts`). `PUT /api/me/groups/{groupRef}` by U8 (`my-groups.test.ts`). Every JSON body, required ones too, is strict UTF-8 with no BOM (`json-body.test.ts`). | U32 |
+| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | covered | Met by U32 on every route with an optional body: the reaction `PUT`s, notification `seen`/`read` and both joins (`http/json-body.ts`; `optional-body.test.ts`). `PUT /api/me/groups/{groupRef}` by U8 (`my-groups.test.ts`). Every JSON body, required ones too, is strict UTF-8 with no BOM (`json-body.test.ts`). Superseded by ofscp#54: see L22 in its section. | U32 |
 | 23 (P MUST) | Join: missing group `404` first; non-JSON `400` on any existing group, readable or not; a refused guest's `403` order | covered | Met (`http/group-join.ts`). U32 tests a non-JSON body to a group the caller cannot read and a guest's join to a missing group, on both routes (`join-body.test.ts`). | U32 |
 | 26 (P MUST) | Invite creation: zero-length or non-JSON body → `400`; the listing includes exhausted invites | covered | Met (`http/invites.ts`, `provider/invites.ts`). U32 tests the bodies (`invite-creation.test.ts`) and the exhausted invite (`group-listings.test.ts`). | U32 |
 | 62 (P MUST) | `private` join `403` after the non-JSON `400` | met | `http/group-join.ts`; the `400` first, on both routes, for every stored `joinPolicy`: `channel-join-alias.test.ts`. | U24 |
@@ -336,33 +336,38 @@ L20, L21, L44, L48, L79 and L103 were `covered` in the map before; they are now
 `partial`. New unit: U34 (merged guest owners; L20, L21 and L79). U7 takes L44,
 L46, L48 and L71, U15 takes L103.
 
-## ofscp#54 (`be3dea8`) and ofscp#55 (`975268f`): several owners, disputed ownership, `ids` cap, divided replay store
+## ofscp#54 (`d7bfa1c`) and ofscp#55 (`975268f`): several owners, disputed ownership, `ids` cap, divided replay store
 
-ofscp#54 reworded three items (L21, L27, L29) and added two (L30, L31): who owns
-a group whose members hold role `owner` besides the user in its `owner` field,
-and what is refused while the ownership is disputed. It also changed what L19,
+ofscp#54 reworded four items (L21, L22, L27, L29) and added two (L30, L31): who
+owns a group whose members hold role `owner` besides the user in its `owner`
+field, what is refused while the ownership is disputed and how the operator
+settles it, and a body on a request that defines none. It also changed what L19,
 L20 and L81 refer to. ofscp#55 reworded L9 and L13 (a replay store divided into
 parts) and changed what L82 refers to (a maximum number of `ids`). The `L`
-numbers are in `c86c75d` with both merged; lines from the old L30 on shift by
-two. Audited against this branch's base, forumall#74 at `fddef51`.
+numbers are in ofscp `main` at `3023ac5` with both merged; lines from the old L30
+on shift by two. Audited against Forumall `main` at `897419d` (with forumall#73,
+#77 and #78).
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
 | 9 (P MUST) | Full replay store, or a full part of it → `503` | behaviour | The gap of L9 at `0cc8314` stands: no capacity check before the key fetch. The store is not divided into parts (a MAY). | U26 |
 | 13 (P MUST) | WS handshake never fails for a full store or part, or a quota | behaviour | The gap of L13 at `0cc8314` stands: a full store refuses the handshake. No parts (a MAY). | U26 |
-| 19 (P MUST) | Group deletion by the user in the `owner` field, and by nobody while disputed | behaviour | Deletion checks the field (`http/groups.ts:144`), but a transfer does not change it: the former owner can delete, the new one gets `403`. No dispute check. Untested. | U35 |
-| 20 (P MUST) | Membership: `member.updated` for a demoted owner; leave, kick and role change under the owner rules | behaviour | Besides the merge (L20 at `c86c75d`): the `owner` field and a dispute are never looked at, nobody is demoted, and a transfer that demotes several holders announces only the caller. Untested. | U34, U35 |
-| 21 (P MUST) | The owner is listed with role `owner` when they hold it | tests only | Met: the listing gives the stored role (the wrong merge is L81's gap now, no longer the listing's). Untested: `joinedAt` across a merge, and, but for a transfer's leftover, an `owner`-field member with another role. | U34, U35 |
-| 27 (P MUST) | Redeem of a stored invite whose role is `owner` → `403`, no use consumed | behaviour | A non-member joins as `owner` (`http/invites.ts`; `isKnownRole` accepts `owner`). Untested; a member's `200` and a rejoining guest's role `guest` are met and untested. | U35 |
-| 29 (P MUST) | A guest's role stays `guest`; what the provider does under L30 is not a role change | behaviour | Unchanged from L27 at `3f8f0cb`. | U24 |
-| 30 (P MUST) | The user in the `owner` field is the only owner; other holders demoted; the field follows a transfer | behaviour | Only an admin's `403` for a transfer and a deletion is tested. Any holder of role `owner` may transfer, the field never changes, another holder as the target is `200` unchanged, and nothing demotes, announces or identifies an owner (`http/membership.ts`, `provider/membership.ts`). A full-account owner's transfer to themselves is `200` unchanged, untested. | U35 |
-| 31 (P MUST) | Disputed ownership: transfer and deletion `403`, leave `409`, kick and role change `403`, merge `409` after the `401`, claim allowed | behaviour | No dispute is recognized. The refusals that rest on role `owner` hold; those of the `owner` field's user, the transfer, the deletion and the merge are missing. Untested. | U35 |
-| 81 (P MAY) | Guest upgrade: a guest holder of `owner` not in the field is demoted first; a disputed one's merge → `409` | behaviour | Besides L79 at `c86c75d`: neither is done (`provider/merge.ts`, `provider/claim.ts`). The target's `401` is checked before any change. Untested. | U34, U35 |
-| 82 (P MAY) | Notification feed: a maximum number of `ids`, at least 100 | behaviour | No maximum (a MAY), but a list with more ids than SQLite has variables, which fits the JSON body limit, is `500` (`provider/notifications-feed.ts`). Untested, as are 100 ids (met). Otherwise L80 at `4fed36e`. | U32, U36 |
+| 19 (P MUST) | Group deletion by the user in the `owner` field, and by nobody while disputed | behaviour | The field follows a transfer (forumall#73): the new owner can delete, the former one gets `403` (`guest-role-rules.test.ts`). No dispute check (`http/groups.ts:144`): the field's user deletes a disputed group. Untested. | U35 |
+| 20 (P MUST) | Membership: `member.updated` for a demoted owner; leave, kick and role change under the owner rules | behaviour | Besides the merge (L20 at `c86c75d`): nobody is demoted, and leave, kick and role change look at role `owner` only, not at the `owner` field. Untested. A transfer is met, with `member.updated` for its two members (`ownership-transfer.test.ts`). | U34, U35 |
+| 21 (P MUST) | The owner is listed with role `owner` when they hold it | tests only | Met: the listing gives the stored role (the wrong merge is L81's gap now, no longer the listing's). Untested: `joinedAt` across a merge, and an `owner`-field member with another role. | U34, U35 |
+| 22 (P MUST) | A body on a request that defines none is ignored, never `400` for its content | behaviour | No such route judges one, but for a provider-signed `DELETE` on the two federation DM routes, which takes its `actor` from the body and answers `400` without it (`http/dms-federation.ts`, `json-body.test.ts`). Tested on those two routes user-signed, digest and `413` included (`optional-body.test.ts`), and on the DM reaction `DELETE`s (`dm-reaction-order.test.ts`); no other route. Optional bodies: as L22 at `4fed36e`. | U23, U38 |
+| 27 (P MUST) | Redeem of a stored invite whose role is `owner` → `403`, no use consumed | covered | Met and tested by forumall#73, with a member's `200` and a rejoining guest's role `guest` (`invite-redemption.test.ts`). | — |
+| 29 (P MUST) | A guest's role stays `guest`; what the provider does under L30 is not a role change | covered | As L27 at `3f8f0cb` (U24). Migration 0050 leaves a guest with role `owner`, who falls under L30 instead (§4.8). | — |
+| 30 (P MUST) | The user in the `owner` field is the only owner; other holders demoted; the field follows a transfer | behaviour | Nobody is demoted or announced; boot only reports such groups (`provider/group-ownership-report.ts`). Untested: the refused deletion by a holder of role `owner` not in the field. Asserted: an admin's refused transfer and deletion, such a holder's refused transfer, the owner's successful transfer with roles and field (`ownership-transfer.test.ts`), a transfer to themselves, and deletion by the new owner, refused to the former (`guest-role-rules.test.ts`). An owner is never identified: the data cannot tell it. | U35 |
+| 31 (P MUST) | Disputed ownership: transfer and deletion `403`, leave `409`, kick and role change `403`, merge `409` after the `401`, claim allowed; the operator settles it | behaviour | Met: the transfer's `403` (`ownership-transfer.test.ts`; untested when nobody holds role `owner`), and the boot report changes nobody (`group-ownership-report.test.ts`). The refusals that rest on role `owner` hold, untested here; those of the `owner` field's user, the deletion and the merge are missing. The operator has no command to settle it. | U35, U36 |
+| 81 (P MAY) | Guest upgrade: a guest holder of `owner` not in the field is demoted first; a disputed one's merge → `409` | behaviour | Besides L79 at `c86c75d`: neither is done (`provider/merge.ts`, `provider/claim.ts`), so a claim, or a merge into a target who is not a member, carries the role over. The target's `401` is checked before any change. Untested. | U34, U35 |
+| 82 (P MAY) | Notification feed: a maximum number of `ids`, at least 100 | behaviour | No maximum (a MAY), but a list with more ids than SQLite has variables, which fits the JSON body limit, is `500` (`provider/notifications-feed.ts`). Untested, as are 100 ids (met). Otherwise L80 at `4fed36e` (met). | U37 |
 
-L19 and L27 were `covered` in the map before; they are now `partial`. L30 is
-`partial` and L31 `missing`. New units: U35 (group ownership; L19–L21, L27, L30,
-L31 and L81) and U36 (L82).
+L19 was `covered` in the map before ofscp#54, L22 since U32 and L82 until
+ofscp#55; they are now `partial`. L30 and L31 are `partial`; L27 and L29 are
+`covered`. New units: U35 (group ownership; L19–L21, L30, L31 and L81), U36 (the
+operator's settlement; L31), U37 (L82) and U38 (L22's tests). U23 takes L22's
+provider-signed `DELETE`s.
 
 ## Units of work
 
@@ -401,8 +406,10 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U32 | Optional bodies (ofscp#50): only a zero-length body is absent, so whitespace is `400` on the reaction `PUT`s and notification `seen`/`read`; JSON bodies are strict UTF-8; the DM reaction `PUT`s judge the body after the `404`s (before the holder's, when forwarding; U23); tests for it on those routes and both joins, for a non-JSON join to an unreadable group, a guest's join to a missing group (`404`), invite creation bodies, an exhausted invite listed, and the remote-actor `403` before a mark's `400`. | 22, 23, 26, 80 (at `4fed36e`) |
 | U33 | Client re-subscribes to Web Push at start (key rotation when the client has one). | 117 (at `0cc8314`) |
 | U34 | Merged guest owners (ofscp#52): a target who is already a member gets role `owner`, keeping `joinedAt` and `displayNameOverride`, with `member.updated` for that member only and the owner listed as `owner`; tests for a member and a non-member target and for a claim by an owner. | 20, 21, 79 (at `c86c75d`) |
-| U35 | Group ownership (ofscp#54): the `owner` field as the only owner, changed by a transfer, and checked by transfer and deletion; other holders of `owner` demoted once, with `member.updated`, when adopting it, after a dispute is settled and before a claim or merge; the owner identified where possible; the refusals while disputed, merge `409` after the `401` included; a stored `owner` invite's redeem `403`; tests. | 19–21, 27, 30, 31, 81 (at ofscp#54) |
-| U36 | A notification mark with more `ids` than SQLite has variables: a maximum of at least 100 (`400`, nothing changed) or batches; tests (ofscp#55). | 82 (at ofscp#55) |
+| U35 | Group ownership (ofscp#54): deletion `403` while disputed; other holders of `owner` demoted once, with `member.updated`, when adopting it and before a claim or merge; the other refusals while disputed, merge `409` after the `401` included; tests. | 19–21, 30, 31, 81 (at ofscp#54) |
+| U36 | A command with which the operator settles a disputed ownership by naming a full-account member: sets the `owner` field and that member's role, and demotes the others with `member.updated` (README, "Groups whose owner is unsettled"). | 31 (at ofscp#54) |
+| U37 | A notification mark with more `ids` than SQLite has variables: a maximum of at least 100 (`400`, nothing changed) or batches; tests (ofscp#55). | 82 (at ofscp#55) |
+| U38 | Tests that a body is ignored on every request that defines none (ofscp#54). | 22 (at ofscp#54) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7
