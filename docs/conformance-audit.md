@@ -66,7 +66,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 27 | Capability URLs (§5.8) | tests only | Entropy, unlisted, CORS on the media GET untested. | U5 |
 | 28 | Attachment checks in a stored message (§5.8) | partial | Met (U6): a hosted attachment must be a local upload and is stored with the provider's own thumbnail record; a remote author's non-`https` `thumbnail.url` is rejected (tested across two providers). Superseded by ofscp#52: see L44 in its section. | — |
 | 29 | `Content-Disposition` / CSP `sandbox` / `nosniff` | behaviour | `GET /api/media/{id}` sends none of them. | U5 |
-| 30 | Remote uploads stable; short-lived URLs only for local; 24 h pending | partial | Stable `url`, no `expiresAt` met and tested (U6). The removal clauses (remote uploads never unreferenced, 24 h pending window) are untestable until U7 adds removal; U7 must skip remote uploads. Superseded by ofscp#52: see L46 in its section. | U7 |
+| 30 | Remote uploads stable; short-lived URLs only for local; 24 h pending | met | Stable `url`, no `expiresAt` (U6); remote uploads are never removed and a pending local one is kept 24 h (U7). `media-lifecycle.test.ts`. Superseded by ofscp#52: see L46 in its section. | U7 |
 | 31 | `/api/me/groups` + `groups.updated` (§5.7) | met | Done (U8): `http/my-groups.ts`, `provider/group-list.ts`; `my-groups.test.ts`, `my-groups-federation.test.ts`. | U8 |
 | 32 | `PATCH /api/me/profile` avatar rules (§6.3) | partial | Met (U6): a remote-upload avatar is `400`; the response is a schema-valid `UserProfile` with an advanced `updatedAt` (tested). Superseded by ofscp#52: see L48 in its section. | — |
 | 33 | Users' profile/presence/groups visibility (§6.1–§6.5) | behaviour | Routes require a signature, so anonymous viewers get `401`; `…/groups` lists every membership with no tier filter; `requireParam` decodes twice, so `%25` → `500`; uniform `404` bodies untested. | U4 |
@@ -91,7 +91,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
 | 52 | `membership` on `GET` group, never publicly cacheable | met | Done (U8): `no-store` on every answer; `group-membership-field.test.ts`. | U8 |
-| 53 | Attachment caching; stop serving unreferenced uploads | behaviour | Media is `public, max-age=31536000, immutable`, no ETag (known gap); an upload is never unreferenced, including when an edit drops it (known gap). Superseded by ofscp#52: see L71 in its section. | U5 (headers), U7 (lifecycle) |
+| 53 | Attachment caching; stop serving unreferenced uploads | met | Done: private caching with an `ETag` (U5); an upload nothing references any more is removed (U7). `media-lifecycle.test.ts`, `media-references.test.ts`. Superseded by ofscp#52: see L71 in its section. | U5 (headers), U7 (lifecycle) |
 | 54 | Attachments from another origin than the web client's | behaviour | Same origin by design (one process, one port). Design decision for Joe. | — |
 | 55 | Longer or no edit window for `article` | behaviour | One 900 s window for every type (known gap). | U9 |
 
@@ -319,22 +319,22 @@ and ofscp#52 changed what L20, L21, L48 and L79 refer to: §4.8.1 and §5.7 now
 say what a merge does with a guest who owns a group, and §5.8 which untargeted
 uploads are remote. The `L` numbers are in ofscp#53 at `c86c75d`, which
 includes ofscp#52 and ofscp `main` at `c9d75e6`; no line shifts. Audited against
-Forumall `main` at `e142737`, without forumall#72 (U7, in review).
+Forumall `main` at `e142737`; L44, L46, L48 and L71 re-judged with forumall#72 (U7).
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
 | 20 (P MUST) | Membership: `member.updated` when a merge makes an existing member the owner | behaviour | The merge leaves the member's role and emits nothing (`provider/merge.ts`). Untested. Superseded by ofscp#54: see L20 in its section. | U34 |
 | 21 (P MUST) | The owner is listed with role `owner`, `joinedAt` kept, after a merge too | behaviour | After a guest owner is merged into an existing member, no member has role `owner` (`provider/merge.ts`, `mergeGroupMembers`). Untested. Superseded by ofscp#54: see L21 in its section. | U34 |
-| 44 (P MUST) | Attachment checks: a local upload, or one without a recorded target treated as local | behaviour | The checks of L28 are met and tested (`media-target.test.ts`), but every upload from before migration 0048 is accepted: its `media.target` is NULL, which `isLocalUpload` reads as local. Untested: an edit that carries a remote upload. | U7 |
-| 46 (P MUST) | Remote uploads stable and never unreferenced; an untargeted upload remote, or local by a one-time decision, with `400` for one treated as remote; short-lived URLs never in an image field; 24 h pending | behaviour | Stable `url`s without `expiresAt` are met and tested. There is no decision: an untargeted upload is always local, and NULL also stands for a `target` omitted after 0048 (no column tells them apart). The removal clauses hold vacuously and are untested (nothing is removed), as is the stable `url` of a group avatar, the provider icon and a reaction `image` (no short-lived URL is minted); a user's avatar is tested (`media.test.ts`). | U7 |
-| 48 (P MUST) | Avatar: SHOULD reject a remote upload, an untargeted one treated as remote included | behaviour | `http/users.ts` uses `isLocalUpload`, so an untargeted upload is never refused. Untested. | U7 |
-| 71 (P SHOULD) | Caching; stop serving a local upload no message version, profile or reaction references | behaviour | Private caching is met and tested (`media-serving.test.ts`). References are not tracked and nothing is removed. | U7 |
+| 44 (P MUST) | Attachment checks: a local upload, or one without a recorded target treated as local | behaviour | The checks of L28 are met and tested (`media-target.test.ts`). Migration 0049 decides which existing uploads are local (U7), but the check does not read the decision: `isLocalUpload` reads a NULL `media.target` as local, so one treated as remote is accepted too. Untested: an edit that carries a remote upload. | U35 |
+| 46 (P MUST) | Remote uploads stable and never unreferenced; an untargeted upload remote, or local by a one-time decision, with `400` for one treated as remote; short-lived URLs never in an image field; 24 h pending | partial | Met and tested (U7): stable `url`s without `expiresAt`; a remote upload is never removed; a pending local one is kept 24 h; migration 0049 decides once which existing uploads are local, on references and mentions, and keeps the others for good (`media.retained`). Left: the `400` for a message, or an edit that resends it, carrying one treated as remote; the one-time decision for every upload without a recorded target as U35 settles it (0049 also keeps one whose `target` was omitted between 0048 and 0049: nothing tells them apart); a test of the stable `url` of a group avatar, the provider icon and a reaction `image` (no short-lived URL is minted); a reaction image's upload target. | U7 (done), U35 |
+| 48 (P MUST) | Avatar: SHOULD reject a remote upload, an untargeted one treated as remote included | behaviour | `http/users.ts` uses `isLocalUpload`, which does not read migration 0049's decision, so an untargeted upload is never refused. Untested. | U35 |
+| 71 (P SHOULD) | Caching; stop serving a local upload no message version, profile or reaction references | met | Private caching (`media-serving.test.ts`); references are tracked and an unreferenced local upload is removed (U7: `media-lifecycle.test.ts`, `media-references.test.ts`). A group role's `icon` is counted as well, as an image field of its own (a MAY, Q56). | U7 |
 | 79 (P MAY) | Guest upgrade: a merged guest owner's ownership goes to the target, also when already a member | behaviour | `groups.owner` is moved, but a target who is already a member keeps their role (`provider/merge.ts`, `mergeGroupMembers`), so no member is `owner`; no `member.updated`. Merging or claiming an owner is otherwise met and untested. Superseded by ofscp#54: see L81 in its section. | U34 |
 | 103 (C MUST) | Uploads to home with `target`, reaction images included; reuse only on the target | partial | `target` and re-upload are met and tested (`media-upload.test.ts`). The client never sends a reaction `image`. The composers' target is untested for a remote channel or a cross-provider DM, and the chat view cannot post to a remote channel. | U15 |
 
 L20, L21, L44, L48, L79 and L103 were `covered` in the map before; they are now
-`partial`. New unit: U34 (merged guest owners; L20, L21 and L79). U7 takes L44,
-L46, L48 and L71, U15 takes L103.
+`partial`. New units: U34 (merged guest owners; L20, L21 and L79) and U35 (what U7
+leaves of L46, with L44 and L48). U7 takes L46 in part and L71, U15 takes L103.
 
 ## ofscp#54 (`d7bfa1c`) and ofscp#55 (`975268f`): several owners, disputed ownership, `ids` cap, divided replay store
 
@@ -345,28 +345,29 @@ settles it, and a body on a request that defines none. It also changed what L19,
 L20 and L81 refer to. ofscp#55 reworded L9 and L13 (a replay store divided into
 parts) and changed what L82 refers to (a maximum number of `ids`). The `L`
 numbers are in ofscp `main` at `3023ac5` with both merged; lines from the old L30
-on shift by two. Audited against Forumall `main` at `897419d` (with forumall#73,
-#77 and #78).
+on shift by two. Audited against Forumall `main` at `6f82ff3` (with forumall#72,
+#73, #77 and #78).
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
 | 9 (P MUST) | Full replay store, or a full part of it → `503` | behaviour | The gap of L9 at `0cc8314` stands: no capacity check before the key fetch. The store is not divided into parts (a MAY). | U26 |
 | 13 (P MUST) | WS handshake never fails for a full store or part, or a quota | behaviour | The gap of L13 at `0cc8314` stands: a full store refuses the handshake. No parts (a MAY). | U26 |
-| 19 (P MUST) | Group deletion by the user in the `owner` field, and by nobody while disputed | behaviour | The field follows a transfer (forumall#73): the new owner can delete, the former one gets `403` (`guest-role-rules.test.ts`). No dispute check (`http/groups.ts:144`): the field's user deletes a disputed group. Untested. | U35 |
-| 20 (P MUST) | Membership: `member.updated` for a demoted owner; leave, kick and role change under the owner rules | behaviour | Besides the merge (L20 at `c86c75d`): nobody is demoted, and leave, kick and role change look at role `owner` only, not at the `owner` field. Untested. A transfer is met, with `member.updated` for its two members (`ownership-transfer.test.ts`). | U34, U35 |
-| 21 (P MUST) | The owner is listed with role `owner` when they hold it | tests only | Met: the listing gives the stored role (the wrong merge is L81's gap now, no longer the listing's). Untested: `joinedAt` across a merge, and an `owner`-field member with another role. | U34, U35 |
+| 19 (P MUST) | Group deletion by the user in the `owner` field, and by nobody while disputed | behaviour | The field follows a transfer (forumall#73): the new owner can delete, the former one gets `403` (`guest-role-rules.test.ts`). No dispute check (`http/groups.ts:144`): the field's user deletes a disputed group. Untested. | U39 |
+| 20 (P MUST) | Membership: `member.updated` for a demoted owner; leave, kick and role change under the owner rules | behaviour | Besides the merge (L20 at `c86c75d`): nobody is demoted, and leave, kick and role change look at role `owner` only, not at the `owner` field. Untested. A transfer is met, with `member.updated` for its two members (`ownership-transfer.test.ts`). | U34, U39 |
+| 21 (P MUST) | The owner is listed with role `owner` when they hold it | tests only | Met: the listing gives the stored role (the wrong merge is L81's gap now, no longer the listing's). Untested: `joinedAt` across a merge, and an `owner`-field member with another role. | U34, U39 |
 | 22 (P MUST) | A body on a request that defines none is ignored, never `400` for its content | behaviour | No such route judges one, but for a provider-signed `DELETE` on the two federation DM routes, which takes its `actor` from the body and answers `400` without it (`http/dms-federation.ts`, `json-body.test.ts`). Tested on those two routes user-signed, digest and `413` included (`optional-body.test.ts`), and on the DM reaction `DELETE`s (`dm-reaction-order.test.ts`); no other route. Optional bodies: as L22 at `4fed36e`. | U23, U38 |
 | 27 (P MUST) | Redeem of a stored invite whose role is `owner` → `403`, no use consumed | covered | Met and tested by forumall#73, with a member's `200` and a rejoining guest's role `guest` (`invite-redemption.test.ts`). | — |
 | 29 (P MUST) | A guest's role stays `guest`; what the provider does under L30 is not a role change | covered | As L27 at `3f8f0cb` (U24). Migration 0050 leaves a guest with role `owner`, who falls under L30 instead (§4.8). | — |
-| 30 (P MUST) | The user in the `owner` field is the only owner; other holders demoted; the field follows a transfer | behaviour | Nobody is demoted or announced; boot only reports such groups (`provider/group-ownership-report.ts`). Untested: the refused deletion by a holder of role `owner` not in the field. Asserted: an admin's refused transfer and deletion, such a holder's refused transfer, the owner's successful transfer with roles and field (`ownership-transfer.test.ts`), a transfer to themselves, and deletion by the new owner, refused to the former (`guest-role-rules.test.ts`). An owner is never identified: the data cannot tell it. | U35 |
-| 31 (P MUST) | Disputed ownership: transfer and deletion `403`, leave `409`, kick and role change `403`, merge `409` after the `401`, claim allowed; the operator settles it | behaviour | Met: the transfer's `403` (`ownership-transfer.test.ts`; untested when nobody holds role `owner`), and the boot report changes nobody (`group-ownership-report.test.ts`). The refusals that rest on role `owner` hold, untested here; those of the `owner` field's user, the deletion and the merge are missing. The operator has no command to settle it. | U35, U36 |
-| 81 (P MAY) | Guest upgrade: a guest holder of `owner` not in the field is demoted first; a disputed one's merge → `409` | behaviour | Besides L79 at `c86c75d`: neither is done (`provider/merge.ts`, `provider/claim.ts`), so a claim, or a merge into a target who is not a member, carries the role over. The target's `401` is checked before any change. Untested. | U34, U35 |
+| 30 (P MUST) | The user in the `owner` field is the only owner; other holders demoted; the field follows a transfer | behaviour | Nobody is demoted or announced; boot only reports such groups (`provider/group-ownership-report.ts`). Untested: the refused deletion by a holder of role `owner` not in the field. Asserted: an admin's refused transfer and deletion, such a holder's refused transfer, the owner's successful transfer with roles and field (`ownership-transfer.test.ts`), a transfer to themselves, and deletion by the new owner, refused to the former (`guest-role-rules.test.ts`). An owner is never identified: the data cannot tell it. | U39 |
+| 31 (P MUST) | Disputed ownership: transfer and deletion `403`, leave `409`, kick and role change `403`, merge `409` after the `401`, claim allowed; the operator settles it | behaviour | Met: the transfer's `403` (`ownership-transfer.test.ts`; untested when nobody holds role `owner`), and the boot report changes nobody (`group-ownership-report.test.ts`). The refusals that rest on role `owner` hold, untested here; those of the `owner` field's user, the deletion and the merge are missing. The operator has no command to settle it. | U39, U36 |
+| 81 (P MAY) | Guest upgrade: a guest holder of `owner` not in the field is demoted first; a disputed one's merge → `409` | behaviour | Besides L79 at `c86c75d`: neither is done (`provider/merge.ts`, `provider/claim.ts`), so a claim, or a merge into a target who is not a member, carries the role over. The target's `401` is checked before any change. Untested. | U34, U39 |
 | 82 (P MAY) | Notification feed: a maximum number of `ids`, at least 100 | behaviour | No maximum (a MAY), but a list with more ids than SQLite has variables, which fits the JSON body limit, is `500` (`provider/notifications-feed.ts`). Untested, as are 100 ids (met). Otherwise L80 at `4fed36e` (met). | U37 |
 
 L19 was `covered` in the map before ofscp#54, L22 since U32 and L82 until
 ofscp#55; they are now `partial`. L30 and L31 are `partial`; L27 and L29 are
-`covered`. New units: U35 (group ownership; L19–L21, L30, L31 and L81), U36 (the
-operator's settlement; L31), U37 (L82) and U38 (L22's tests). U23 takes L22's
+`covered`. New units: U36 (the
+operator's settlement; L31), U37 (L82), U38 (L22's tests) and U39 (group
+ownership; L19–L21, L30, L31 and L81). U23 takes L22's
 provider-signed `DELETE`s.
 
 ## Units of work
@@ -383,7 +384,7 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U4 | Public routes: anonymous viewers on `/api/users/…`, group-tier filter, single decode, uniform `404`; signed requests to public routes run §4.5 and the federation policy; keys endpoint `500`; canonical-only privacy lists. | 11, 16, 33, 34, 45 |
 | U5 | Media serving: `Content-Disposition`/CSP/`nosniff`, private `Cache-Control` + ETag, capability-URL tests; CORS test suite. | 12, 27, 29, 53 (headers) |
 | U6 | Media upload `target` and `thumbnail`; local-upload check; remote uploads; remote-upload avatar. | 26, 28, 30, 32 |
-| U7 | Upload references and removal: an edit, delete or avatar change unreferences; removal in bounded time after the 24 h pending window; the one-time decision on uploads without a recorded target, with the `400` for one treated as remote, in a message or as an avatar (ofscp#52). | 30, 53; 44, 46, 48, 71 (at `c86c75d`) |
+| U7 | Upload references and removal: an edit, delete or avatar change unreferences; removal in bounded time after the 24 h pending window; migration 0049's decision on the uploads that already exist. | 30, 53; 46 (in part), 71 (at `c86c75d`) |
 | U8 | `/api/me/groups` + `groups.updated`; `membership` on `GET` group. | 31, 52 |
 | U9 | Message semantics: `mentions` drive notifications; edit window per type; create/idempotency/edit test gaps. | 21, 22, 24, 25, 55 |
 | U10 | DM real-time for remote participants (`dmId` subscribe, delivery, resume); DM test gaps; split `http/dms.ts`. | 35 |
@@ -406,10 +407,11 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U32 | Optional bodies (ofscp#50): only a zero-length body is absent, so whitespace is `400` on the reaction `PUT`s and notification `seen`/`read`; JSON bodies are strict UTF-8; the DM reaction `PUT`s judge the body after the `404`s (before the holder's, when forwarding; U23); tests for it on those routes and both joins, for a non-JSON join to an unreadable group, a guest's join to a missing group (`404`), invite creation bodies, an exhausted invite listed, and the remote-actor `403` before a mark's `400`. | 22, 23, 26, 80 (at `4fed36e`) |
 | U33 | Client re-subscribes to Web Push at start (key rotation when the client has one). | 117 (at `0cc8314`) |
 | U34 | Merged guest owners (ofscp#52): a target who is already a member gets role `owner`, keeping `joinedAt` and `displayNameOverride`, with `member.updated` for that member only and the owner listed as `owner`; tests for a member and a non-member target and for a claim by an owner. | 20, 21, 79 (at `c86c75d`) |
-| U35 | Group ownership (ofscp#54): deletion `403` while disputed; other holders of `owner` demoted once, with `member.updated`, when adopting it and before a claim or merge; the other refusals while disputed, merge `409` after the `401` included; tests. | 19–21, 30, 31, 81 (at ofscp#54) |
+| U35 | Rest of ofscp#52's upload rules: stable `url`s in every image field (tests); a reaction image's upload target is the provider holding the message (client and server); the one-time decision on uploads without a recorded target, with the `400` for one treated as remote, in a message, an edit that resends it, or as an avatar. Follows U7. | 44, 46, 48 (at `c86c75d`) |
 | U36 | A command with which the operator settles a disputed ownership by naming a full-account member: sets the `owner` field and that member's role, and demotes the others with `member.updated` (README, "Groups whose owner is unsettled"). | 31 (at ofscp#54) |
 | U37 | A notification mark with more `ids` than SQLite has variables: a maximum of at least 100 (`400`, nothing changed) or batches; tests (ofscp#55). | 82 (at ofscp#55) |
 | U38 | Tests that a body is ignored on every request that defines none (ofscp#54). | 22 (at ofscp#54) |
+| U39 | Group ownership (ofscp#54): deletion `403` while disputed; other holders of `owner` demoted once, with `member.updated`, when adopting it and before a claim or merge; the other refusals while disputed, merge `409` after the `401` included; tests. | 19–21, 30, 31, 81 (at ofscp#54) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7

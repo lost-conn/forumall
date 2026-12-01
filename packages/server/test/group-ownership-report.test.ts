@@ -203,13 +203,15 @@ describe("stored values in the log", () => {
 test("a report that fails is logged, and the server still starts", async () => {
   const db = freshDb("failing");
   addGroup(db, "g", ALICE, [BOB, "owner"]);
-  // Reading the groups now fails, with a message that quotes the stored name.
-  const missing = `role\x1b\x9b${"x y ".repeat(2_000)}`;
-  db.sqlite.exec(`ALTER TABLE groups RENAME TO hidden;
-    CREATE VIEW groups AS SELECT hidden.* FROM hidden JOIN "${missing}"`);
+  // Reading the members now fails, with a message that quotes a stored text.
+  // A statement on them can still be prepared, as the server does on boot.
+  const path = `role\x1b\x9b${"x y ".repeat(2_000)}`;
+  db.sqlite.exec(`ALTER TABLE group_members RENAME TO hidden;
+    CREATE VIEW group_members AS
+      SELECT * FROM hidden WHERE json_extract('{}', '${path}') IS NULL`);
   const stderr = await bootOutput(join(tmp, "failing.sqlite"));
   const line = stderr.split("\n").find((l) => l.includes("owner is unsettled failed"));
-  expect(line).toContain("; starting without it: no such table: main.role\\u{1b}\\u{9b}x y x");
+  expect(line).toContain("; starting without it: bad JSON path: 'role\\u{1b}\\u{9b}x y x");
   expect(line?.length).toBeLessThan(500);
   expect(stderr).not.toContain("\x9b");
   expect(stderr).not.toContain(summary(1));
