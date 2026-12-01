@@ -93,13 +93,13 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/group-listings.test.ts",
       "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/guest-unbound.test.ts",
       "packages/server/test/membership-requests.test.ts",
       "packages/server/test/membership-rules.test.ts",
     ],
-    status: "partial",
-    note: "Test gap: the approval of a guest with no recorded binding (`403`, request left pending) and the denial of a request by a guest bound to a different group or unbound are not asserted; the code does all three (`packages/server/src/http/membership.ts`, `packages/server/src/http/guest-binding.ts`).",
+    status: "covered",
     context:
-      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`): the moderate-only approver in `membership-rules.test.ts` lacks a permission the approved `member` role holds. `guest-rejoin.test.ts` asserts that a guest requester is approved as `guest`, that approving an expired non-member guest answers `403` with the request left pending and deniable, that approving a guest bound to another group answers `403` with the request left pending, and that approving an expired guest who is still a member answers `200` with the existing `Member` and marks the request `approved`.",
+      "Approve and deny check `manage` or `moderate` and apply no subset rule (`packages/server/src/http/membership.ts`): the moderate-only approver in `membership-rules.test.ts` lacks a permission the approved `member` role holds. `guest-rejoin.test.ts` asserts that a guest requester is approved as `guest`, that approving an expired non-member guest answers `403` with the request left pending and deniable, that approving a guest bound to another group answers `403` with the request left pending, and that approving an expired guest who is still a member answers `200` with the existing `Member` and marks the request `approved`; `guest-unbound.test.ts` that a request of an unbound or differently bound guest cannot be approved but can be denied.",
   },
   {
     item: "Keep pending join requests across tier and `joinPolicy` changes; reject an approval with `409` `conflict` while the effective join policy is `invite` (including a group whose tier makes it invite-only, such as `private`), leaving the request `pending`, and check this first, before the already-a-member case, so a requester who is already a member still gets `409`; still allow deny (§5.7)",
@@ -140,21 +140,27 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/channel-join-alias.test.ts",
       "packages/server/test/guest-binding.test.ts",
       "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/guest-unbound.test.ts",
       "packages/server/test/invite-redemption.test.ts",
       "packages/server/test/invites.test.ts",
       "packages/server/test/join-body.test.ts",
     ],
-    status: "partial",
-    note: "Test gap: the `403` of a guest with no recorded binding is asserted only for `/join` of an `open` group (`guest-rejoin.test.ts`), not for a redemption or the channel-join alias; `admitJoiner` (`packages/server/src/http/guest-binding.ts`) refuses it on every path.",
+    status: "covered",
     context:
       "The binding is stored (`users.guest_group_id`, migration 0044) and outlives the membership: a guest that left or was removed rejoins its own group only as `guest` (redeem, join or approved request); any other group, or any join by a non-member after its `expiresAt`, answers `403` (`http/guest-binding.ts`; `/join` and the channel-join alias apply it in the shared `http/group-join.ts`). An expired guest that is still a member gets `200` with the membership unchanged from redeem, join and the channel-join alias (`guest-rejoin.test.ts`).",
   },
   {
     item: "Refuse with `403`, after the authorization checks and changing nothing, a role change that gives a guest account a role other than `guest` (an ownership transfer or a role the group does not define included), and any role change of a guest owner other than by a transfer, to `guest` included; refuse with `403` the creation of a group by a guest account; on a transfer by a guest who already owned a group, make the former owner `guest` rather than `admin`; and, when adopting this, reset to `guest` the non-owner guests that hold another role (SHOULD) (§4.8, §5.5, §5.7)",
     level: "provider-must",
-    covers: ["packages/server/test/guest-binding.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: only the refusal of group creation by a guest is implemented and asserted (`refuseGuestGroupCreation`, `packages/server/src/http/guest-binding.ts`). The role change (`PATCH …/members/{userRef}`, `packages/server/src/http/membership.ts:198`) never looks at whether the member is a guest: a guest can be given any role the subset rule allows, an ownership transfer to a guest succeeds, and a role the group does not define answers a guest's role change `400`, checked before the subset rule, rather than `403`. `transferOwnership` (`packages/server/src/provider/membership.ts:292`) always makes the former owner `admin`, a guest included, and no migration resets non-owner guests that hold another role. A role change of a guest owner to a role other than `owner` already answers `403` (the single-owner guard, for any owner), but no test has a guest owner; a guest owner naming `owner` for itself gets `200`, unchanged.",
+    covers: [
+      "packages/server/test/guest-binding.test.ts",
+      "packages/server/test/guest-role-migration.test.ts",
+      "packages/server/test/guest-role-rules.test.ts",
+      "packages/server/test/ownership-transfer.test.ts",
+    ],
+    status: "covered",
+    context:
+      "`PATCH …/members/{userRef}` (`packages/server/src/http/membership.ts`) refuses with `refuseGuestRoleChange` (`packages/server/src/http/guest-binding.ts`) after `manage`, the owner rules and the subset rule on the current role, and before the known-role check. Migration 0050 resets the non-owner guests; it defers while `DOMAIN` is unset or is not shown to be the authority the guests were created under. Only the group's owner transfers (the member `groups.owner` names, holding role `owner`), which changes that membership and the new owner's, whatever others hold role `owner`. A guest owner naming `owner` for itself is refused too.",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',

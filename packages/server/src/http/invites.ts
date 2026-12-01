@@ -24,7 +24,8 @@
  *        consumes no use. A since-deleted `channelId` is omitted. A guest
  *        rejoins its own group as `guest`; another group's invite, or any
  *        once it has expired, → 403 (§4.8, `guest-binding.ts`). For anyone
- *        else, an invite whose custom role the group no longer defines → 403.
+ *        else, an invite whose custom role the group no longer defines → 403,
+ *        as does one stored with role `owner` (§5.7: only by transfer).
  *      - `POST /invites/{token}/guest`  (**unsigned**): provision a guest
  *        account (§4.8) + bind its first device key → 201. The guest's role
  *        is always `guest`, whatever the invite's `role`.
@@ -260,6 +261,12 @@ export function createInvitesRouter() {
     // custom role removed from the `roles` catalogue since the invite was
     // created is no longer one the invite may grant → 403 (§5.6), before a use
     // is consumed. A guest joins as `guest` without regard to that role.
+    if (!guest && invite.role === "owner") {
+      // Stored before creation refused it: ownership passes only by transfer (§5.7).
+      throw AppError.forbidden({
+        detail: "an invite cannot grant `owner`; ownership passes only by transfer",
+      });
+    }
     if (!guest && !isKnownRole(invite.role, rowToGroup(groupRow))) {
       throw AppError.forbidden({
         detail: `this invite grants role \`${invite.role}\`, which the group no longer defines`,
