@@ -69,8 +69,10 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/provider-signed-routes.test.ts",
       "packages/server/test/replay-store-http.test.ts",
       "packages/server/test/replay-store-capacity.test.ts",
+      "packages/server/test/request-target.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Runtime gap (unit U46): where Bun's URL parser respells the request-target, the path and query verified are the respelled ones, not those sent (§4.4.2 items 3 and 4). It resolves dot segments (`.` and `..`, with `%2e` for either dot), turns a backslash in a path into `/`, percent-encodes some characters (in a path the double quote, `<`, `>`, backtick, `{`, `}`, `^` and DEL; in a query the double quote, the single quote, `<`, `>` and DEL; in both every byte from 0x80 on, one that is not UTF-8 as U+FFFD) and, in a target in absolute form, does so too. A signature over what was sent is then a `401`. Bun gives a `fetch` handler the target in no other way. It is no way around a signature: what is verified is what is routed, for every such target (`request-target.test.ts`, with every byte), and a target with a fragment, which is no valid one, is a `400`.",
     context:
       "`replay-store-capacity.test.ts` sends every signer kind to a full store (`503` + `Retry-After`, no key or discovery fetch, nothing recorded) and everything answered before it (steps 1–5, the deny `403`, the `401` for a signer kind the route does not take, the warm-up `503`); `replay-store-http.test.ts` has the check at the recording. No quota is applied (a MAY), so no `429` is sent, and the store is not divided into parts (a MAY), so the clauses on a full part do not apply. `provider-signed-routes.test.ts` sends both identity headers (a valid user signature plus `X-OFSCP-Provider`, and a provider signature plus `X-OFSCP-Actor`, naming a denied provider in either slot) to public, anonymous-reader, user-only, either-signer and provider-signed routes: `401` at step 1 each time, with no fetch and no nonce recorded.",
   },

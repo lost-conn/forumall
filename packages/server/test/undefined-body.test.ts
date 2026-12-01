@@ -249,10 +249,10 @@ const TAKES_BODY = [
  * The app-wide middleware, in the router's terms: a route of every method. The
  * router does not tell it apart from a handler added with `app.all`, `app.use`
  * or `app.mount`, so every such route is listed, as many times as it is added:
- * the request context, CORS, the `Content-Length` check, the media host and the
- * body limits.
+ * the request context, CORS, the `Content-Length` check, the fragment check, the
+ * media host and the body limits.
  */
-const MIDDLEWARE = ["ALL /*", "ALL /*", "ALL /*", "ALL /*", "ALL /*"];
+const MIDDLEWARE = ["ALL /*", "ALL /*", "ALL /*", "ALL /*", "ALL /*", "ALL /*"];
 
 test("every route that takes a write either defines a body or is tested here", () => {
   const known = [...TAKES_BODY, ...Object.keys(NO_BODY)].sort();

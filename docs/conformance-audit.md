@@ -388,6 +388,7 @@ The `L` numbers are in the spec at `7dc5aad`, with both. Audited against Forumal
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
+| 9 (P MUST) | Signature validation over the §4.4.2 canonical string | behaviour | Found after the audit: items 3 and 4 of §4.4.2 sign the path and query as sent, and where Bun's URL parser respells the target (dot segments, a backslash, characters it percent-encodes) the respelled ones are verified, so a signature over those sent is a `401`. A runtime gap: Bun gives a `fetch` handler no other target (see U46). Not a bypass: what is verified is what is routed (`request-target.test.ts`). The rest is met and tested. | U46 |
 | 11 (P MUST) | As a client: no body on a `GET` or `HEAD`, no signature on an attachment `GET` | covered | Tested in U44 (`client-requests.test.ts`): the key, discovery and known-providers `GET`s as read off a socket, the push egress probe, and that a remote attachment, thumbnail or reaction image is never fetched. | — |
 | 12 (P MUST) | Every federation-policy refusal, and no other, carries `federation_denied` | behaviour | The code is in the registry (`http/errors.ts`) but no refusal carries it: all are `forbidden` (signed requests, `authenticate`, group and conversation pointers, follows, notification targets, push endpoints; a forwarded DM mutation relays a bodiless `403`). Seven test files assert `forbidden`. Also the gap of L11 at `0cc8314` (U23). | U45, U23 |
 | 14 (P MUST) | WS handshake: `403` `federation_denied` | behaviour | `forbidden`. The gap of L13 at `0cc8314` is fixed (U26). | U45 |
@@ -411,7 +412,8 @@ L19, L46, L50 and L85 were `covered` in the map before; they are now `partial`.
 L11, L52, L98, L110 and L118 were `missing`; L101 is `partial`. U44's provider
 side has since covered L11, L46, L50 and L52. New units: U44
 (names, attachment signing, client rules) and U45 (`federation_denied`). U38
-took L23's tests (done), and U39 the guest case of L32 (done).
+took L23's tests (done), and U39 the guest case of L32 (done). L9 was taken for
+`covered`; it is `partial` since U46, which found its gap to be Bun's.
 
 ## Units of work
 
@@ -458,6 +460,7 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U39 | Done but for two gaps: a holder of `owner` who cannot be told from a guest keeps the role, perhaps for good, and a guest's membership under a former DOMAIN is not demoted before a claim or merge (Q97, not ruled). Group ownership (ofscp#54): deletion `403` while disputed; the other holders demoted once, with `member.updated`, when adopting it and before a claim or merge; the other refusals while disputed, merge `409` after the `401` included; tests, the guest case of ofscp#57 included. | 19–21, 30, 31, 81 (at ofscp#54); 32 (at ofscp#58) |
 | U44 | The rest of ofscp#57 and #58. Provider side done: control characters in names (`400`), a nickname's trimming by `White_Space`, `X-OFSCP-*` headers ignored on media hosts; tests, also of the provider's own requests as a client and of an empty `role` in a pointer `PUT`. Left, all in the client: it shows control characters as nothing or a replacement, isolates names, and takes a `403` `forbidden` as a removal from a provider known to send `federation_denied`; tests, also of no body on a `GET` or `HEAD`, no signature on an attachment `GET`, and the kept pointers. | Done: 11, 21, 46, 50, 52. Left: 98, 101, 110, 118, 124 (at ofscp#58) |
 | U45 | The code `federation_denied` (ofscp#57) on every refusal by the federation policy, REST and WebSocket, and on no other, with its problem page (ofscp#57's map added the code to the registry, so the page exists; `forbidden`'s text there still mentions federation policy); tests. | 12, 14, 19, 85 (at ofscp#58) |
+| U46 | The request-target as received (§4.4.2 items 3 and 4). Done, as far as Bun goes: every URL has the parser's one form, read by the router and the signature alike (Bun 1.3 left absolute targets as sent); a fragment is a `400`; tests pin both. Left, as a runtime gap: the target as sent. Seen on raw sockets with Bun 1.3.9 and 1.4.5: it is in no property of `Request` or `Server`, changing the `Host` header does not bring it back, and `routes` give decoded segments only. `node:http` has it as sent (`req.url`), but on 1.3.9, the Docker image's, its WebSockets (`ws`) ignore `maxPayload`, so §7.1's close `1009` would be lost; moving the server to it is open once the image has a later Bun. | 9 (at ofscp#58) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7
