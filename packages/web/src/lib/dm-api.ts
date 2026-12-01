@@ -178,13 +178,6 @@ export interface DmHolderTarget {
   route: "home" | "federation";
 }
 
-/** The path of a DM message at the provider holding it. */
-function heldMessagePath(target: DmHolderTarget, dmId: string, messageId: string): string {
-  return target.route === "federation"
-    ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}`
-    : apiPath`/api/dms/${dmId}/messages/${messageId}`;
-}
-
 /**
  * Add the caller's reaction `key` to a DM message at the provider holding it
  * (`PUT …/reactions/{key}`, user-signed).
@@ -195,10 +188,11 @@ export async function addDmReaction(
   messageId: string,
   key: string,
 ): Promise<void> {
-  await target.client.put<unknown>(
-    `${heldMessagePath(target, dmId, messageId)}${apiPath`/reactions/${key}`}`,
-    {},
-  );
+  const path =
+    target.route === "federation"
+      ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}/reactions/${key}`
+      : apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`;
+  await target.client.put<unknown>(path, {});
 }
 
 /** Remove the caller's reaction `key` from a DM message (`DELETE …`; 204). */
@@ -208,9 +202,11 @@ export async function removeDmReaction(
   messageId: string,
   key: string,
 ): Promise<void> {
-  await target.client.delete<unknown>(
-    `${heldMessagePath(target, dmId, messageId)}${apiPath`/reactions/${key}`}`,
-  );
+  const path =
+    target.route === "federation"
+      ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}/reactions/${key}`
+      : apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`;
+  await target.client.delete<unknown>(path);
 }
 
 /**
@@ -227,8 +223,12 @@ export async function editDmMessage(
   opts: Pick<RequestOptions, "timeoutMs"> = {},
 ): Promise<Message> {
   // An edit replaces the fields it carries wholesale → safe to resend after a 503.
+  const path =
+    target.route === "federation"
+      ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}`
+      : apiPath`/api/dms/${dmId}/messages/${messageId}`;
   const res = await target.client.patch<Message>(
-    heldMessagePath(target, dmId, messageId),
+    path,
     { content, mentions },
     { ...opts, idempotent: true },
   );
@@ -242,7 +242,11 @@ export async function deleteDmMessage(
   messageId: string,
   opts: Pick<RequestOptions, "timeoutMs"> = {},
 ): Promise<void> {
-  await target.client.delete<unknown>(heldMessagePath(target, dmId, messageId), opts);
+  const path =
+    target.route === "federation"
+      ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}`
+      : apiPath`/api/dms/${dmId}/messages/${messageId}`;
+  await target.client.delete<unknown>(path, opts);
 }
 
 // Re-export the reaction type so callers can fold the embedded history aggregate.

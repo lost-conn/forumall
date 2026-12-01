@@ -104,7 +104,6 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/outbound-egress.test.ts",
     ],
     status: "covered",
-    note: "No route takes provider signatures; DM edits, deletes and reactions are never forwarded (`dm-direct-mutations.test.ts`). The push-endpoint part: a denied host is refused at subscribe (`canonical-authority.test.ts`) and never contacted when denied later (`push-delivery-egress.test.ts`).",
     context:
       "The `/api/push` exception applies with `ENABLE_WEB_PUSH=false` (`push-not-offered.test.ts`). Every route that serves unsigned callers runs §4.5 only when signed (`optionalSignature`). The verifier (`packages/server/src/http/signature.ts`) answers steps 1–5, then the deny `403`, then `401` for a signer kind the route does not take, and only then the warm-up `503`, key resolution and verification. `provider-signed-routes.test.ts` covers a permitted provider (`401`), this provider's own valid key (`401`, not served) and a denied provider (`403`) on public, anonymous-reader and user-only routes, steps 1–5 first (`401` stale, `400` digest), and the same answers inside the warm-up, with an injected transport and replay store showing no fetch and no recorded nonce.",
   },
