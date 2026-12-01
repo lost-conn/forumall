@@ -1,7 +1,7 @@
 # OFSCP §12 conformance audit
 
 Audit of Forumall `main` at `1b336ef` against the §12 Compliance Checklist of
-OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, ofscp#48, `3f8f0cb`, and ofscp#49, `0cc8314`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
+OFSCP `main` at `598e45d` (updated for ofscp#31, `7f3e0e9`, ofscp#34, `300f6fa`, ofscp#35–#40, `e94447d`, ofscp#41, `31100ef`, ofscp#42, `8ffa97b`, ofscp#44, `da8ccd9`, ofscp#48, `3f8f0cb`, ofscp#49, `0cc8314`, ofscp#50, `4fed36e`, and ofscp#52 and #53, `c86c75d`) (`../ofscp/docs/ofscp_spec.md`). Every checklist line
 was split into its sub-requirements and checked for (a) the behaviour in the
 code and (b) a test that asserts it. The per-item coverage map itself (which
 test files cover which item) lives in `packages/server/test/checklist/` and is
@@ -56,7 +56,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 17 | Re-fetch on unknown `key_id`, `503` when unfetchable | covered | — | — |
 | 18 | Identity mismatch rejected; `403` denied, `401` forbidden fetch | covered | — | — |
 | 19 | Group and channel CRUD with permissions (§5.5) | behaviour | `GET` channel the caller can't read → `403` (must be `404`); `PATCH`/`DELETE` channel never check read access. Channel list of an unreadable group: spec question 4. | U3 |
-| 20 | Membership (§5.7) | met (U12) | Nickname limit (now counted in code points), clearing and `404`, the subset rule against the target's current role, `member.updated` to the member's own connections (local and remote), once per connection however many of the group's channels it subscribes to, its reaching a non-member subscriber only when `GET …/members` would list the member to it (ofscp#46; shared `memberListVisibleTo`), and its absence on join/leave/kick and on a nickname left unchanged are tested. | U12 |
+| 20 | Membership (§5.7) | behaviour | Nickname limit (now counted in code points), clearing and `404`, the subset rule against the target's current role, `member.updated` to the member's own connections (local and remote), once per connection however many of the group's channels it subscribes to, its reaching a non-member subscriber only when `GET …/members` would list the member to it (ofscp#46; shared `memberListVisibleTo`, wired into the fan-out: `member-updated.test.ts`), and its absence on join/leave/kick and on a nickname left unchanged are tested. Superseded by ofscp#52: see L20 in its section. | U12 |
 | 21 | Message create, every type, both transports | tests only | WS create: unreadable channel → `not_found`, `post:<type>` / `replyOnly` / `replyOnlyTo` refusals, `memo` and replies over WS; REST create in a missing group. | U9 |
 | 22 | `clientMessageId` idempotency and echo | tests only | Duplicate returns the message as it now stands (edited/deleted); key is per channel; reply-only retry without `reference` → `403`. | U9 |
 | 23 | Full `Message` in `message.created`/`updated`, `dm.message` | covered | — | — |
@@ -64,11 +64,11 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 25 | Bodies, article fields, `mentions` (§5.3, §10.1) | behaviour | Notifications parse the text and ignore `mentions` (known gap). No server test of `text/markdown` per message type. | U9 |
 | 26 | `POST /api/media`: `target`, metadata, `thumbnail` (§5.8) | covered | Met (U6): `target` recorded canonical (`400` for a bad authority), `thumbnail` part stored as its own upload, `mime` guarded per spec answer 5 (declared part type; an inline type only when a structural check of the bytes confirms it, else `application/octet-stream`). | — |
 | 27 | Capability URLs (§5.8) | tests only | Entropy, unlisted, CORS on the media GET untested. | U5 |
-| 28 | Attachment checks in a stored message (§5.8) | covered | Met (U6): a hosted attachment must be a local upload and is stored with the provider's own thumbnail record; a remote author's non-`https` `thumbnail.url` is rejected (tested across two providers). | — |
+| 28 | Attachment checks in a stored message (§5.8) | partial | Met (U6): a hosted attachment must be a local upload and is stored with the provider's own thumbnail record; a remote author's non-`https` `thumbnail.url` is rejected (tested across two providers). Superseded by ofscp#52: see L44 in its section. | — |
 | 29 | `Content-Disposition` / CSP `sandbox` / `nosniff` | behaviour | `GET /api/media/{id}` sends none of them. | U5 |
-| 30 | Remote uploads stable; short-lived URLs only for local; 24 h pending | met | Stable `url`, no `expiresAt` (U6); remote uploads are never removed and a pending local one is kept 24 h (U7). `media-lifecycle.test.ts`. | U7 |
+| 30 | Remote uploads stable; short-lived URLs only for local; 24 h pending | met | Stable `url`, no `expiresAt` (U6); remote uploads are never removed and a pending local one is kept 24 h (U7). `media-lifecycle.test.ts`. Superseded by ofscp#52: see L46 in its section. | U7 |
 | 31 | `/api/me/groups` + `groups.updated` (§5.7) | behaviour | Not implemented (known gap). | U8 |
-| 32 | `PATCH /api/me/profile` avatar rules (§6.3) | covered | Met (U6): a remote-upload avatar is `400`; the response is a schema-valid `UserProfile` with an advanced `updatedAt` (tested). | — |
+| 32 | `PATCH /api/me/profile` avatar rules (§6.3) | partial | Met (U6): a remote-upload avatar is `400`; the response is a schema-valid `UserProfile` with an advanced `updatedAt` (tested). Superseded by ofscp#52: see L48 in its section. | — |
 | 33 | Users' profile/presence/groups visibility (§6.1–§6.5) | behaviour | Routes require a signature, so anonymous viewers get `401`; `…/groups` lists every membership with no tier filter; `requireParam` decodes twice, so `%25` → `500`; uniform `404` bodies untested. | U4 |
 | 34 | `PUT /api/me/presence`, `PUT /api/me/privacy` | behaviour | Related: privacy lists accept a user URI and convert it (`UserRefSchema`); the ofscp schema takes canonical actors only (known gap). | U4 |
 | 35 | Direct messages (§7.4) | behaviour | A remote participant can't subscribe to a `dmId` (known gap), so no `dm.*` delivery or resume for it. Non-participant subscribe → `not_found`, non-participant read → `404` where the spec says `forbidden`/`403` (spec question 8). Untested: `dm.conversation`, non-local `to`, `with` = caller, remote `PUT /api/me/dms`. | U10 |
@@ -91,7 +91,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
 | 52 | `membership` on `GET` group, never publicly cacheable | behaviour | Never included (known gap). | U8 |
-| 53 | Attachment caching; stop serving unreferenced uploads | met | Done: private caching with an `ETag` (U5); an upload nothing references any more is removed (U7). `media-lifecycle.test.ts`, `media-references.test.ts`. | U5 (headers), U7 (lifecycle) |
+| 53 | Attachment caching; stop serving unreferenced uploads | met | Done: private caching with an `ETag` (U5); an upload nothing references any more is removed (U7). `media-lifecycle.test.ts`, `media-references.test.ts`. Superseded by ofscp#52: see L71 in its section. | U5 (headers), U7 (lifecycle) |
 | 54 | Attachments from another origin than the web client's | behaviour | Same origin by design (one process, one port). Design decision for Joe. | — |
 | 55 | Longer or no edit window for `article` | behaviour | One 900 s window for every type (known gap). | U9 |
 
@@ -100,7 +100,8 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 Five of six (known providers, guest claim/merge, notification
 feed/settings/Web Push, inline DM reactions, read markers) are implemented and
 tested. The discover feed is partial: the item says "local + known providers",
-and only local channels are compiled.
+and only local channels are compiled. Superseded for guest claim/merge by
+ofscp#52: see L79 in its section.
 
 ## Client MUST
 
@@ -110,12 +111,12 @@ and only local channels are compiled.
 | 69 | Handshake before other commands | behaviour | The chat controller's `sendCommand` sends `message.create`, reactions and typing once the socket is open, before `authenticated` (server closes `4001`). | U13 |
 | 70 | `registration_closed` / `invite_required` | behaviour | Not handled; no invite-token input on register or claim. | U13 |
 | 71 | Derive `dmId` | covered | — | — |
-| 72 | Remote channels: WS to the channel's home provider | behaviour | The chat view always uses the home socket, so a remote channel can't be opened or posted to outside the feed. | U15 |
+| 72 | Remote channels: WS to the channel's home provider | behaviour | The chat view always uses the home socket, so a remote channel can't be opened or posted to. | U15 |
 | 73 | Client-side home feed | covered | — | — |
 | 74 | All message types or fallback | tests only | The feed and DM renderers have no unknown-type test. | U14 |
 | 75 | Duplicate-create `message.created` | tests only | No controller-level test of a correlated, cursor-less duplicate; WS client cursor unchanged by a cursor-less event untested. | U13 |
 | 76 | Avatar upload then `PATCH` | covered | — | — |
-| 77 | Attachments to home with `target` | behaviour | `uploadMedia` never sends `target`; no reuse-by-target tracking. | U13 |
+| 77 | Attachments to home with `target` | behaviour | `uploadMedia` never sends `target`; no reuse-by-target tracking. Superseded by ofscp#52: see L103 in its section. | U13 |
 | 78 | Rendering by `mime`, link allow-list | covered | Met by U14 (#44): bodies render by `content.mime` (`lib/content/`), `text/html` through the §5.3 allow-list, only `http`/`https`/`mailto`/`attachment:` links active, scheme-less/relative inactive (spec question 6). | U14 |
 | 79 | `attachment:<id>`, unreferenced attachments, article title | covered | Met by U14 (#44): `attachment:` resolves to the message's own attachments, unreferenced ones follow the body, article title = `title` field, else a first-block level-1 heading, else untitled. | U14 |
 | 80 | Attachments untrusted | covered | Met by U14 (#44): only `http`/`https` URLs, as plain links or media elements; html/svg never framed, no `blob:`/`data:`/`srcdoc` (asserted in the browser, spec question 7). | U14 |
@@ -166,22 +167,22 @@ numbers are in the spec at `e94447d`.
 |---|---|---|---|---|
 | 8 (P MUST) | Signature validation, now also both identity headers → step-1 `401` | met (U19) | Step 1 (`http/signature.ts` `readSigningHeaders`) rejects both identity headers with `401` before the deny check, on every route (`provider-signed-routes.test.ts`). The U11 test gaps (full store over HTTP, replayed provider-signed request, concurrent copies) are closed (`replay-store-http.test.ts`). | U19, U11 |
 | 10 (P MUST) | Federation deny `403`, now also for a provider-signed request to a user-signature-only route | met (U22) | A denied provider gets `403` on user-only routes too (`provider-signed-routes.test.ts`). | U22 |
-| 20 (P MUST) | Owner listed as `owner`, `joinedAt` kept, stable member order | met (U12) | `membership-listing.test.ts`. Found and fixed: a forged member-listing cursor answered `500`; the shared cursor codec (`provider/cursor.ts`) now validates the decoded position for every listing, the DM history, reply and conversation listings included (`dm-cursors.test.ts`). | U12 |
-| 21 (P MUST) | Repeat `join` → `202` with the pending request unchanged; join body checked only under the `request` policy, non-JSON always `400` (ofscp#44), a refused guest's `403` before the schema check (ofscp#48); `leave` by a non-member → `404`, by the owner → `409` | met (U12) | `membership-rules.test.ts`; the join body in `join-body.test.ts` (no provider `message` maximum), the guest's `403` order included. | U12, ofscp#44, ofscp#48 |
+| 20 (P MUST) | Owner listed as `owner`, `joinedAt` kept, stable member order | behaviour | `membership-listing.test.ts`. Found and fixed: a forged member-listing cursor answered `500`; the shared cursor codec (`provider/cursor.ts`) now validates the decoded position for every listing, the DM history, reply and conversation listings included (`dm-cursors.test.ts`). Superseded by ofscp#52: see L21 in its section. | U12 |
+| 21 (P MUST) | Repeat `join` → `202` with the pending request unchanged; join body checked only under the `request` policy, non-JSON always `400` (ofscp#44), a refused guest's `403` before the schema check (ofscp#48); `leave` by a non-member → `404`, by the owner → `409` | tests only | `membership-rules.test.ts`; the join body in `join-body.test.ts` (no provider `message` maximum), the guest's `403` order after the non-JSON `400` included. Since ofscp#50 test gaps remain: see L23 in the ofscp#50 section. | U12, ofscp#44, ofscp#48 |
 | 22 (P MUST) | Paged listing of `pending` requests (ofscp#44); approve/deny on `manage` or `moderate`, no subset rule; approving a member → `200`; a guest approved as `guest`, an expired, differently bound or unbound non-member `403` (ofscp#47, ofscp#48) | tests only | Met (U12, U18): a `moderate`-only approver and the role `403`s in `membership-rules.test.ts`; a guest's approval as `guest` and an expired guest's `403` in `guest-rejoin.test.ts`; a differently bound guest's `403` there too; the already-a-member approval in both (an expired guest still a member gets the already-a-member `200`, ofscp#48); the listing's filter, order and paging in `group-listings.test.ts` (forumall#56). Untested: approving an unbound guest, and denying the request of an unbound or differently bound one. | U12, U18, ofscp#44, U24 |
 | 23 (P MUST) | Pending requests survive policy changes; approve → `409` while invite-only, checked first; deny allowed | covered | Met (U18): approve checks the effective join policy before the already-a-member case (`http/membership.ts`); `join-request-policy.test.ts`. | U18 |
-| 24 (P MUST) | Invite creation: `role`/`channelId` `400`s, subset `403`; `token` in the `201`; ≥128-bit CSPRNG tokens stored as a digest; `Referrer-Policy: no-referrer`; no token logs; paged invite listing (ofscp#44) | covered | Met (U18): field and subset checks in `http/invites.ts`; tokens stored only as SHA-256 `invites.token_digest` (migration 0043 converts plaintext rows); listings omit `token`; `/invite/{token}` served with `no-referrer`; `invite-creation.test.ts`; no token or digest in logs on any invite path, error paths included (`invite-token-logging.test.ts`); the paged listing in `group-listings.test.ts` (forumall#56). | U18, ofscp#44 |
+| 24 (P MUST) | Invite creation: `role`/`channelId` `400`s, subset `403`; `token` in the `201`; ≥128-bit CSPRNG tokens stored as a digest; `Referrer-Policy: no-referrer`; no token logs; paged invite listing (ofscp#44) | tests only | Met (U18): field and subset checks in `http/invites.ts`; tokens stored only as SHA-256 `invites.token_digest` (migration 0043 converts plaintext rows); listings omit `token`; `/invite/{token}` served with `no-referrer`; `invite-creation.test.ts`; no token or digest in logs on any invite path, error paths included (`invite-token-logging.test.ts`); the paged listing in `group-listings.test.ts` (forumall#56). Since ofscp#50 test gaps remain: see L26 in the ofscp#50 section. | U18, ofscp#44 |
 | 25 (P MUST) | Redeem checks the invite first; a member's redeem → `200`, current role, no use consumed | covered | Met (U18): exhausted → `409` before the membership check; a deleted channel's id is omitted; an invite whose custom role the group has since dropped → `403` for a non-member, no use consumed (ofscp#47); an expired guest still a member gets the already-a-member `200`, and a guest rejoining its own group ignores the invite's dead role (ofscp#48; `guest-rejoin.test.ts`); `invite-redemption.test.ts`. | U18, ofscp#48 |
 | 26 (P MUST) | Guest via `/guest` always gets role `guest`; a non-member guest's join into another group, expired or unbound → `403` (ofscp#48) | tests only | Met (U18): `/guest` always grants `guest`; a deleted channel does not block it; a guest is bound to its group (§4.8): another group's redeem, `/join`, channel-join alias or group creation → `403` (`guest-binding.test.ts`); the binding is stored (migration 0044), so a guest that left or was removed rejoins its own group as `guest`, and an expired non-member guest's joins → `403` (an expired guest still a member gets the already-a-member `200`, ofscp#48) (ofscp#47, `guest-rejoin.test.ts`); `invite-redemption.test.ts`. Untested: an unbound guest's redemption and channel-join alias. | U18, U24 |
 | 32 (P MUST) | Edit; delete by author or `moderate` | partial | Delete rule implemented and tested (`message-edit-delete.test.ts:481`); the old "no `editUntil`" gap stays. | U9 |
 | 33 (P MUST) | Tombstone edit → `404`; repeated delete → `204`, no second fan-out | covered | Fixed by U20: `authorizeMessageEdit` checks `deletedAt`; `deleteChannelMessage` (`http/message-delete.ts`) answers a repeat without fan-out. `message-tombstone-rules.test.ts`. | U20 |
 | 34 (P MUST) | Channel reactions: tombstone `404`, repeated add and no-op remove to the requester only | covered | Fixed by U20: tombstone add `404` before the body check; `addChannelReaction`/`removeChannelReaction` (`http/reaction-mutations.ts`) fan out only changes. `message-tombstone-rules.test.ts`. | U20 |
 | 35 (P MUST) | One correlated copy to the requester, subscribed or not | covered | Fixed by U20: `publishToChannel` takes the requesting connection (`provider/ws-hub.ts`). `ws-requester-copy.test.ts`. | U20 |
-| 36 (P MUST) | `typing.start` needs read access and a `post:*` grant; no-op stop sends nothing | covered | Fixed by U20: grant check in `ws/typing.ts`; typing state per actor (`ws/channel-typing.ts`). `typing-permissions.test.ts`. | U20 |
+| 36 (P MUST) | `typing.start` needs read access and a `post:*` grant; no-op stop sends nothing | covered | Fixed by U20: grant check in `ws/typing.ts`; typing state per actor (`ws/typing-registry.ts`). `typing-permissions.test.ts`. | U20 |
 | 48 (P MUST) | DMs: a participant by derivation, a local user's remote conversations too | behaviour | History and reply reads decide from stored rows (`http/dms.ts:78`, `:111`), so a derivation participant with nothing stored gets `404`. Subscribe and typing already derive. | U10 |
 | 53 (P MUST) | Resume: current state, deleted → `message.created` then `message.deleted`; cursors shared with REST, DM too | covered | Fixed by U20: replay emits `message.deleted` after a tombstone (`ws/subscriptions.ts`). `ws-resume.test.ts`, `cursor-interchange.test.ts`. | U20 |
 | 77 (P MAY) | DM reactions: tombstone `404`, no-op remove and repeated add emit no `dm.reaction` | behaviour | Tombstone add stored, and both no-ops fan out `dm.reaction` (`http/dm-reaction-routes.ts:102`, `:104`, `:119`). | U10 |
-| 78 (P MAY) | DM edit/delete author-only; tombstone `PATCH` → `404`; repeated `DELETE` no second `dm.message` | behaviour | Inbox owner may delete others' messages (`http/dm-edit-routes.ts:153`); tombstone editable (`http/dm-events.ts:135`); repeat delete re-fans (`:195`). | U10 |
+| 78 (P MAY) | DM edit/delete author-only; tombstone `PATCH` → `404`; repeated `DELETE` no second `dm.message` | behaviour | Inbox owner may delete others' messages (`http/dm-edit-routes.ts:153`); tombstone editable (`http/dm-events.ts:135`); repeat delete re-fans (`:196`). | U10 |
 | 79 (P MAY) | DM typing for any participant; no-op stop sends nothing | covered | Fixed in #53: the target is `channelId: dm_…` (the non-spec `dmId` field is gone); a non-participant's start and stop are `not_found`; DM typing is the actor's across connections (`ws/typing-registry.ts`), so a stop with no active start sends nothing. `dm-typing.test.ts`. | U10 |
 | 107 (C SHOULD) | Set `mentions`; `@handle@domain` in a DM for users off the recipient's provider | behaviour | Neither is done. | U13 |
 
@@ -208,7 +209,7 @@ are in the spec at `31100ef` (unchanged from `e94447d`).
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
 | 52 (P MUST) | Follow list as pointers, `groupId` derived from the channel | behaviour | The body's `groupId` is stored as given (`http/follows.ts:128`, `:158`); nothing derives it, so a follow without one has none. `follows.test.ts:161` asserts the echo. | U21 |
-| 81 (P MAY) | Read markers by message id; `unreadCount` exact, tombstones counted | tests only | An uncapped `COUNT(*)` with no `deleted_at` filter (`provider/read-markers.ts:164`, `:183`); no test counts a tombstone. | U21 |
+| 81 (P MAY) | Read markers by message id; `unreadCount` exact, tombstones counted | tests only | An uncapped `COUNT(*)` with no `deleted_at` filter (`provider/read-markers.ts:178`, `:197`); no test counts a tombstone. | U21 |
 
 Both items were `covered` before; both are now `partial`. New unit: U21 (derive the `Follow` `groupId` from the channel and
 ignore the body's; a test that a tombstone still counts as unread).
@@ -289,6 +290,52 @@ store capacity and the handshake; the rest of Web Push on the server), U29
 (forumall#66: push body length) and U33 (client re-subscribe). U24 takes the
 remote-guest tests.
 
+## ofscp#50 (`4fed36e`): optional bodies, join and invite bodies, notification marks
+
+ofscp#50 reworded four items and added one (L22): what an absent optional body
+is, join bodies and a missing or unreadable group, invite creation bodies and
+the invite listing, the `private` join's `400`, and `ids` of a notification
+mark. The `L` numbers are in ofscp#50 at `4fed36e`, which
+includes ofscp `main` at `f8024c7` (ofscp#48 and ofscp#49); the new item shifts
+later lines by one. Audited against Forumall `main` at `23be47f`.
+
+| L | Item (short) | Status | Gap | Unit |
+|---|---|---|---|---|
+| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | behaviour | Whitespace counts as absent on the reaction `PUT`s (`http/optional-body.ts`; `reaction-put-body.test.ts` asserts it) and on notification `seen`/`read` (`http/notifications-feed.ts`). Joins are right; whitespace untested there, as are non-JSON and zero-length `seen`/`read` bodies. No `/api/me/groups` (U8). | U32 |
+| 23 (P MUST) | Join: missing group `404` first; non-JSON `400` on any existing group, readable or not; a refused guest's `403` order | tests only | Met (`http/group-join.ts`). The missing-group `404` with a non-JSON body is tested on both routes (`channel-join-alias.test.ts`); a non-JSON body to an unreadable group is not, nor is a guest's join to a missing group (`404` before the guest's `403`). | U32 |
+| 26 (P MUST) | Invite creation: zero-length or non-JSON body → `400`; the listing includes exhausted invites | tests only | Met (`http/invites.ts`, `provider/invites.ts`). Neither is tested. | U32 |
+| 62 (P MUST) | `private` join `403` after the non-JSON `400` | tests only | Met (`http/group-join.ts`). Beside the earlier gaps, the `400` is untested in a `private`-tier group. | U24 |
+| 80 (P MAY) | Notification feed: `ids` not an array of strings → `400`, after the remote-actor `403` | tests only | The `400` is met and tested on both routes (`notifications-mark.test.ts`, forumall#69). The `403` first is met and untested. | U32 |
+
+L23, L26 and L80 were `covered` before; they are now `partial`. New unit: U32
+(optional bodies and the missing body, listing and order tests). U24 takes the
+`private` join's `400` test.
+
+## ofscp#52 and #53 (`c86c75d`): upload references, untargeted uploads, merged guest owners
+
+ofscp#52 and #53 reworded four items (what references an upload, how an upload
+without a recorded target is treated, and the target of a reaction's `image`),
+and ofscp#52 changed what L20, L21, L48 and L79 refer to: §4.8.1 and §5.7 now
+say what a merge does with a guest who owns a group, and §5.8 which untargeted
+uploads are remote. The `L` numbers are in ofscp#53 at `c86c75d`, which
+includes ofscp#52 and ofscp `main` at `c9d75e6`; no line shifts. Audited against
+Forumall `main` at `e142737`; L44, L46, L48 and L71 re-judged with forumall#72 (U7).
+
+| L | Item (short) | Status | Gap | Unit |
+|---|---|---|---|---|
+| 20 (P MUST) | Membership: `member.updated` when a merge makes an existing member the owner | behaviour | The merge leaves the member's role and emits nothing (`provider/merge.ts`). Untested. | U34 |
+| 21 (P MUST) | The owner is listed with role `owner`, `joinedAt` kept, after a merge too | behaviour | After a guest owner is merged into an existing member, no member has role `owner` (`provider/merge.ts`, `mergeGroupMembers`). Untested. | U34 |
+| 44 (P MUST) | Attachment checks: a local upload, or one without a recorded target treated as local | behaviour | The checks of L28 are met and tested (`media-target.test.ts`). Migration 0049 decides which existing uploads are local (U7), but the check does not read the decision: `isLocalUpload` reads a NULL `media.target` as local, so one treated as remote is accepted too. Untested: an edit that carries a remote upload. | U35 |
+| 46 (P MUST) | Remote uploads stable and never unreferenced; an untargeted upload remote, or local by a one-time decision, with `400` for one treated as remote; short-lived URLs never in an image field; 24 h pending | partial | Met and tested (U7): stable `url`s without `expiresAt`; a remote upload is never removed; a pending local one is kept 24 h; migration 0049 decides once which existing uploads are local, on references and mentions, and keeps the others for good (`media.retained`). Left: the `400` for a message, or an edit that resends it, carrying one treated as remote; the one-time decision for every upload without a recorded target as U35 settles it (0049 also keeps one whose `target` was omitted between 0048 and 0049: nothing tells them apart); a test of the stable `url` of a group avatar, the provider icon and a reaction `image` (no short-lived URL is minted); a reaction image's upload target. | U7 (done), U35 |
+| 48 (P MUST) | Avatar: SHOULD reject a remote upload, an untargeted one treated as remote included | behaviour | `http/users.ts` uses `isLocalUpload`, which does not read migration 0049's decision, so an untargeted upload is never refused. Untested. | U35 |
+| 71 (P SHOULD) | Caching; stop serving a local upload no message version, profile or reaction references | met | Private caching (`media-serving.test.ts`); references are tracked and an unreferenced local upload is removed (U7: `media-lifecycle.test.ts`, `media-references.test.ts`). A group role's `icon` is counted as well, as an image field of its own (a MAY, Q56). | U7 |
+| 79 (P MAY) | Guest upgrade: a merged guest owner's ownership goes to the target, also when already a member | behaviour | `groups.owner` is moved, but a target who is already a member keeps their role (`provider/merge.ts`, `mergeGroupMembers`), so no member is `owner`; no `member.updated`. Merging or claiming an owner is otherwise met and untested. | U34 |
+| 103 (C MUST) | Uploads to home with `target`, reaction images included; reuse only on the target | partial | `target` and re-upload are met and tested (`media-upload.test.ts`). The client never sends a reaction `image`. The composers' target is untested for a remote channel or a cross-provider DM, and the chat view cannot post to a remote channel. | U15 |
+
+L20, L21, L44, L48, L79 and L103 were `covered` in the map before; they are now
+`partial`. New units: U34 (merged guest owners; L20, L21 and L79) and U35 (what U7
+leaves of L46, with L44 and L48). U7 takes L46 in part and L71, U15 takes L103.
+
 ## Units of work
 
 Each unit is one pull request to `main`. Each updates its area's entries in
@@ -303,7 +350,7 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U4 | Public routes: anonymous viewers on `/api/users/…`, group-tier filter, single decode, uniform `404`; signed requests to public routes run §4.5 and the federation policy; keys endpoint `500`; canonical-only privacy lists. | 11, 16, 33, 34, 45 |
 | U5 | Media serving: `Content-Disposition`/CSP/`nosniff`, private `Cache-Control` + ETag, capability-URL tests; CORS test suite. | 12, 27, 29, 53 (headers) |
 | U6 | Media upload `target` and `thumbnail`; local-upload check; remote uploads; remote-upload avatar. | 26, 28, 30, 32 |
-| U7 | Upload references and removal: an edit, delete or avatar change unreferences; removal in bounded time after the 24 h pending window. | 30, 53 |
+| U7 | Upload references and removal: an edit, delete or avatar change unreferences; removal in bounded time after the 24 h pending window; migration 0049's decision on the uploads that already exist. | 30, 53; 46 (in part), 71 (at `c86c75d`) |
 | U8 | `/api/me/groups` + `groups.updated`; `membership` on `GET` group. | 31, 52 |
 | U9 | Message semantics: `mentions` drive notifications; edit window per type; create/idempotency/edit test gaps. | 21, 22, 24, 25, 55 |
 | U10 | DM real-time for remote participants (`dmId` subscribe, delivery, resume); DM test gaps; split `http/dms.ts`. | 35 |
@@ -311,19 +358,22 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U12 | Membership, presence and notification-endpoint test gaps; remote direct-WS tests; validated cursor decoding; nickname limit in code points. | 20, 38, 41, 42; 20–22 (at `e94447d`) |
 | U13 | Client protocol: commands wait for `authenticated`; registration-mode errors; upload `target`; `mentions`; duplicate-create and reconnect tests. | 69, 70, 75, 77, 86, 89 |
 | U14 | Client rendering by `mime`, `attachment:` links, article title, untrusted attachments. | 78, 79, 80 |
-| U15 | Client remote channels and groups, cross-provider DM history, remote-author attachments, attachment refresh. | 72, 87, 88, 90, 91 |
+| U15 | Client remote channels and groups, cross-provider DM history, remote-author attachments, attachment refresh. | 72, 87, 88, 90, 91; 103 (at `c86c75d`) |
 | U16 | Server `reference.provider`: shared schema field, §2.2 canonicalization, channel `400`, DM reply checks, DM reply listing `provider` parameter, DM `Reaction.reference` test. | 21, 22, 65 (at `300f6fa`); 29, 81 (at `3f8f0cb`) |
 | U17 | Client keying by (holding provider, `id`), DM reply `provider`, unresolved-parent test. Follows U15. | 74 (at `300f6fa`) |
-| U18 | Server invites and join requests: creation `role`/`channelId` `400`s and subset `403`; token digest and `Referrer-Policy: no-referrer`; redeem checks the invite before membership and omits a deleted `channelId`; `/guest` always `guest`; approve `409` while invite-only; tests. | 23–26 (at `e94447d`) |
+| U18 | Server invites and join requests: creation `role`/`channelId` `400`s and subset `403`; token digest and `Referrer-Policy: no-referrer`; redeem checks the invite before membership and omits a deleted `channelId`; `/guest` always `guest`; approve `409` while invite-only; tests. | 22–26 (at `e94447d`) |
 | U19 | Verifier: a request carrying both `X-OFSCP-Actor` and `X-OFSCP-Provider` → step-1 `401`, before the deny check; tests. | 8 (at `e94447d`) |
 | U20 | Server channel messaging (ofscp#37): tombstone edit `404` and repeat-delete no-op, reaction tombstone and no-op rules, one copy to an unsubscribed requester, typing `post:*` grant and no-op stop, `message.deleted` after a replayed tombstone, cursor interchange tests. | 33–36, 53 (at `e94447d`) |
 | U21 | Server follows and unread counts (ofscp#41): derive the `Follow` `groupId` from the channel, ignore the body's; tests for derivation and a tombstone counted as unread. | 52, 81 (at `31100ef`) |
 | U22 | Verifier (ofscp#42): a provider signature on a route that does not take one → `401` after steps 1–5 and the deny `403`, with no discovery fetch, verification or nonce; the deny check and these answers before the warm-up `503`; tests on public, anonymous-reader and user-only routes. Pairs with U19. | 10, 58 (at `8ffa97b`) |
 | U23 | DM edits, deletes and reactions to a remote counterparty (§7.4, §8.3: no provider forwards them): the web client sends them user-signed straight to the counterparty's provider (`/api/federation/dms/…`); remove `http/dm-forwarding.ts`, the home routes' forwarding branch and provider-signature acceptance (`requireActorOrProviderSignature`) on the federation DM routes, which then answer a permitted provider `401`; tests (server, web, two-provider e2e). Follows U22. | 10 (at `8ffa97b`) |
-| U24 | Guests (ofscp#48): a role change gives a guest no role but `guest` (`403` after the authorization checks, before the known-role check); no transfer to a guest; a guest owner's role changes only by a transfer, which makes it `guest`; reset of non-owner guests holding another role; tests, with the unbound-guest approve, deny, redeem and alias cases and the `private` join cases; a remote guest is any remote actor (tests). | 22, 26, 27, 60 (at `3f8f0cb`); 64 (at `0cc8314`) |
+| U24 | Guests (ofscp#48): a role change gives a guest no role but `guest` (`403` after the authorization checks, before the known-role check); no transfer to a guest; a guest owner's role changes only by a transfer, which makes it `guest`; reset of non-owner guests holding another role; tests, with the unbound-guest approve, deny, redeem and alias cases and the `private` join cases; a remote guest is any remote actor (tests). | 22, 26, 27, 60 (at `3f8f0cb`); 64 (at `0cc8314`); 62 (at `4fed36e`) |
 | U26 | Replay store capacity checked after the warm-up and before any key fetch, and a full store skipped by the WS handshake; Web Push: subscription device key (revoke, claim, merge), takeover `409`, registration time, converted endpoints in `unsubscribe`, re-check before every send, full actor in `title`, HTML preview; tests. | 9, 13, 63, 80–82 (at `0cc8314`) |
 | U29 | Push payload `body` at most 120 Unicode code points (forumall#66). | 82 (at `0cc8314`) |
+| U32 | Optional bodies (ofscp#50): only a zero-length body is absent, so whitespace is `400` on the reaction `PUT`s and notification `seen`/`read`; tests for it on those routes and both joins, for a non-JSON join to an unreadable group, a guest's join to a missing group (`404`), invite creation bodies, an exhausted invite listed, and the remote-actor `403` before a mark's `400`. | 22, 23, 26, 80 (at `4fed36e`) |
 | U33 | Client re-subscribes to Web Push at start (key rotation when the client has one). | 117 (at `0cc8314`) |
+| U34 | Merged guest owners (ofscp#52): a target who is already a member gets role `owner`, keeping `joinedAt` and `displayNameOverride`, with `member.updated` for that member only and the owner listed as `owner`; tests for a member and a non-member target and for a claim by an owner. | 20, 21, 79 (at `c86c75d`) |
+| U35 | Rest of ofscp#52's upload rules: stable `url`s in every image field (tests); a reaction image's upload target is the provider holding the message (client and server); the one-time decision on uploads without a recorded target, with the `400` for one treated as remote, in a message, an edit that resends it, or as an avatar. Follows U7. | 44, 46, 48 (at `c86c75d`) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and
 U14 touch disjoint files and can run in parallel; U6 follows U4 and U5; U7

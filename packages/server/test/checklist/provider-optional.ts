@@ -15,7 +15,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     note: "`GET /api/groups/{groupId}` never includes `membership` and sets no `Cache-Control`; once it does, it must omit it for unsigned/non-members and send `private` or `no-store`.",
   },
   {
-    item: "Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version or profile it holds references it: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)",
+    item: "Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version, profile (a user's or group's avatar, or the provider's icon) or reaction (an `image` its author uploaded) it holds references it, nor any image field of its own that it counts (a **MAY**), a conversation pointer's `lastMessage` not counting: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)",
     level: "provider-should",
     covers: [
       "packages/server/test/media-serving.test.ts",
@@ -26,7 +26,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "An unreferenced local upload is removed (no short-lived URLs). Uploads from before references were kept that cannot be fully accounted for are kept for good (migration 0049).",
+      "An unreferenced local upload is removed (no short-lived URLs). Someone else's upload shown as an avatar or icon counts. Of the image fields of its own, which a provider MAY count, a group role's `icon` is counted; free text and `metadata` are not. Uploads from before references were kept that cannot be fully accounted for are kept for good (migration 0049).",
   },
   {
     item: "Serve attachments from an origin other than the web client's (§5.8)",
@@ -64,19 +64,22 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     level: "provider-may",
     covers: [
       "packages/server/test/guest-claim.test.ts",
+      "packages/server/test/guest-merge-dms.test.ts",
       "packages/server/test/guest-merge-join-requests.test.ts",
       "packages/server/test/guest-merge.test.ts",
       "packages/server/test/ws-access-revocation.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "A merge of a guest owner into a target who is already a member (ofscp#52) is wrong: `mergeGroupMembers` (`provider/merge.ts`) keeps the target's role, so the group's `owner` is the target but no member has role `owner`, and no `member.updated` is sent. A merge of a guest owner into a non-member target moves the membership with its role, and a claim renames it; no test covers either for an owner.",
     context:
       'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially.',
   },
   {
-    item: "Offer a notification feed with mentions, per-scope notification settings, and Web Push (§10.1–§10.3)",
+    item: "Offer a notification feed with mentions (answering `seen` or `read` whose `ids` is present but not an array of strings with `400`, after the remote-actor `403`), per-scope notification settings, and Web Push (§10.1–§10.3)",
     level: "provider-may",
     covers: [
       "packages/server/test/notifications-feed.test.ts",
+      "packages/server/test/notifications-mark.test.ts",
       "packages/server/test/notification-prefs.test.ts",
       "packages/server/test/push.test.ts",
       "packages/server/test/push-body.test.ts",
@@ -85,7 +88,8 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/shared/test/push.test.ts",
       "packages/shared/test/push-preview.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Test gap: the remote-actor `403` before the body's `400` on `seen` and `read` is asserted nowhere (`packages/server/src/http/notifications-feed.ts` does it). The `400` for a bad `ids` is (`notifications-mark.test.ts`).",
   },
   {
     item: "For Web Push subscriptions: reject a denied host with `403` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",
@@ -145,7 +149,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/message-edit-dm.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:153`, asserted as intended by `dm-reactions.test.ts:820`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:195`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
+    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:153`, asserted as intended by `dm-reactions.test.ts:820`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
     context:
       "Edits are author-only within the edit window (`dm-reactions.test.ts:820`, `:851`); a third party gets `404` (`:1043`). There is no `moderate` path.",
   },
