@@ -17,18 +17,12 @@ import { Hono } from "hono";
 
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { isProviderAdmin } from "../provider/admin.ts";
-import { listChannelRows } from "../provider/channels.ts";
-import { publishGroupRemoved, publishMembershipListChange } from "../provider/group-list.ts";
+import { publishMembershipListChange } from "../provider/group-list.ts";
 import { isGroupOwner } from "../provider/group-ownership.ts";
 import { getGroupCreationPolicy } from "../provider/group-policy.ts";
-import {
-  createGroup,
-  deleteGroup,
-  getGroupRow,
-  rowToGroup,
-  updateGroup,
-} from "../provider/groups.ts";
-import { getMemberRow, listMemberActors, rowToMembership } from "../provider/membership.ts";
+import { removeGroup } from "../provider/group-removal.ts";
+import { createGroup, getGroupRow, rowToGroup, updateGroup } from "../provider/groups.ts";
+import { getMemberRow, rowToMembership } from "../provider/membership.ts";
 import { canActor } from "../provider/permissions.ts";
 import { tierReadableBy } from "../provider/tiers.ts";
 import { createChannelsRouter } from "./channels.ts";
@@ -143,7 +137,7 @@ export function createGroupsRouter() {
 
   // -- DELETE /api/groups/{id} (§5.5, signed; owner only) ------------------
   router.delete("/:id", signed, (c) => {
-    const { db, hub } = c.var;
+    const { db } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized(); // unreachable
     const id = c.req.param("id");
@@ -155,12 +149,7 @@ export function createGroupsRouter() {
       throw AppError.forbidden({ detail: "only the group owner may delete it" });
     }
 
-    // Capture the channel ids and members first: they go along with the group.
-    const channelIds = listChannelRows(db, id).map((ch) => ch.id);
-    const members = listMemberActors(db, id);
-    deleteGroup(db, id);
-    publishGroupRemoved(c.var, id, members);
-    revalidateGroupSubscriptions(db, hub, id, channelIds);
+    removeGroup(c.var, id);
     return c.body(null, 204);
   });
 

@@ -84,9 +84,10 @@ export const groupMembers = sqliteTable(
      */
     entryChangedAt: integer("entry_changed_at", { mode: "number" }),
     /**
-     * `due`: held role `owner` beside the group's owner when migration 0055 ran and
-     * is to be demoted (§5.7); `done`: was, by `provider/owner-demotions.ts`. NULL
-     * for everyone else.
+     * `due`: held role `owner` beside the group's owner when migration 0055 ran, or
+     * when the operator settled its disputed ownership
+     * (`provider/ownership-settlement.ts`), and is to be demoted (§5.7); `done`: was,
+     * by `provider/owner-demotions.ts`. NULL for everyone else.
      */
     ownerDemotion: text("owner_demotion"),
   },

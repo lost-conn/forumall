@@ -27,6 +27,8 @@ services:
       PORT: ${PORT:-3000}
       DATA_DIR: /data
       MEDIA_DIR: /data/media
+      # Where the operator's commands reach the server; blank: DATA_DIR/operator.
+      OPERATOR_SOCKET_DIR: ${OPERATOR_SOCKET_DIR:-}
     volumes:
       # Named volume holds the SQLite db + uploaded media across restarts.
       - forumall_data:/data
