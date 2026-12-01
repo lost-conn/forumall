@@ -258,8 +258,10 @@ describe("what is and is not a use", () => {
     const db = freshDb();
     const id = addMedia(db);
     insertRow(db, "users", { ...ROWS.users, avatar: url(id) });
-    migrate(db, { authority: "New.example:443" });
+    migrate(db, { authority: "new.example" });
     migrate(db);
+    // As a version that used DOMAIN as it was written recorded one written so.
+    db.sqlite.exec("INSERT INTO media_authorities (authority) VALUES ('new.example:443')");
     expect(refs(db, id)).toEqual(["user_avatar:r1"]);
     for (const host of ["new.example", "New.example:443"]) {
       insertRow(db, "groups", { ...ROWS.groups, id: host, avatar: url(id, host) });

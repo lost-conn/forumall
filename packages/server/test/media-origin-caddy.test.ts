@@ -249,9 +249,9 @@ test("a control character is refused, and no message has one", () => {
   expect(refusals({ DOMAIN: "localhost", FORMER_MEDIA_ORIGINS: list })).toEqual({
     FORMER_MEDIA_ORIGINS: "must be separated by spaces, on one line: write https://media.localhost",
   });
-  // DOMAIN is quoted too.
-  const { MEDIA_ORIGIN } = refusals({ DOMAIN: "forum\x1b.test", MEDIA_ORIGIN: "https://a.test" });
-  expect(MEDIA_ORIGIN).toContain('DOMAIN ("forum\\u{1b}.test")');
+  // DOMAIN's own refusal quotes it too, and it is the only one.
+  const refused = refusals({ DOMAIN: "forum\x1b.test", MEDIA_ORIGIN: "https://a.test" });
+  expect(refused).toEqual({ DOMAIN: expect.stringContaining("forum\\u{1b}.test") });
 });
 
 describe("where DOMAIN is this machine, Caddy is not used, and what it takes is not asked", () => {

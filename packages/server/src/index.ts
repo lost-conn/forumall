@@ -15,9 +15,11 @@ import { createApp } from "./app.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { openDb } from "./db/index.ts";
 import { migrate, migrationDomain } from "./db/migrate.ts";
+import { respelledNotice } from "./domain.ts";
 import { installShutdown } from "./lib/shutdown.ts";
 import { mediaAuthority } from "./media-origin.ts";
 import { startControlSocket } from "./operator/control-socket.ts";
+import { respellStoredDomain } from "./provider/domain-spellings.ts";
 import { warnOfUnsettledGroups } from "./provider/group-ownership-report.ts";
 import { MediaSweeper } from "./provider/media-sweeper.ts";
 import { settleFurtherOwners } from "./provider/owner-demotions.ts";
@@ -93,6 +95,9 @@ const applied = migrate(db, {
 if (applied.length > 0) {
   console.log(`[server] applied migrations: ${applied.join(", ")}`);
 }
+// What was stored under another spelling of DOMAIN, by versions that did not make it
+// canonical. Ahead of the next step, which compares stored actors.
+respellStoredDomain(db, config.domain);
 // The members who are due to lose role `owner` (§5.7), before anyone can connect.
 settleFurtherOwners(db, migrationDomain(config));
 
@@ -111,6 +116,8 @@ const providerKey = getProviderSigningKey(db);
 const scheme = config.domain.startsWith("localhost") ? "http" : "https";
 console.log("[server] forumall is starting up");
 console.log(`[server]   provider domain : ${config.domain}`);
+const respelled = respelledNotice(process.env.DOMAIN, config.domain);
+if (respelled !== undefined) console.log(respelled);
 console.log(`[server]   listening on    : http://localhost:${config.port}`);
 console.log(`[server]   data dir        : ${config.dataDir}`);
 console.log(`[server]   database        : ${config.dbPath}`);

@@ -112,7 +112,10 @@ describe("MEDIA_ORIGIN at boot", () => {
         why: expect.stringContaining("must differ from the web client's own origin"),
       });
     }
-    expect(refusal("https://media.test", "forum.test/x")).toContain("cannot be compared");
+    // A DOMAIN that is none is refused for itself, and nothing is compared with it.
+    const result = () => load("https://media.test", "forum.test/x");
+    expect(result).toThrow(/"path": \[\s*"DOMAIN"\s*\]/);
+    expect(result).not.toThrow(/MEDIA_ORIGIN/);
   });
 
   test("a localhost origin goes with a localhost DOMAIN, the fallback included, and only with one", () => {
