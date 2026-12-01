@@ -23,7 +23,8 @@ import {
 } from "../../lib/account-upgrade.ts";
 import { OfscpHttpError } from "../../lib/ofscp-client.ts";
 import { registrationRefusalMessage, registrationRefusalOf } from "../../lib/registration.ts";
-import { provider, sessionClient } from "../../stores/session.ts";
+import { provider, sessionClient, storedSession } from "../../stores/session.ts";
+import { holdSignIn } from "../../stores/sign-in-hold.ts";
 import { Icon } from "../Icon.tsx";
 
 type Mode = "claim" | "merge";
@@ -131,8 +132,10 @@ const ClaimForm: Component = () => {
       setError(invalid);
       return;
     }
+    const signIn = holdSignIn();
     const client = sessionClient();
-    if (!client) {
+    const previous = storedSession();
+    if (!client || !previous) {
       setError("Not signed in.");
       return;
     }
@@ -140,6 +143,7 @@ const ClaimForm: Component = () => {
     setError(null);
     const invite = inviteToken().trim();
     try {
+      signIn.assertActive();
       const result = await claimAccount(client, {
         handle: h,
         password: password(),
@@ -147,7 +151,7 @@ const ClaimForm: Component = () => {
         ...(invite ? { inviteToken: invite } : {}),
       });
       // Persist the new identity + reload to re-bootstrap as the new actor.
-      applyUpgradedIdentity(result);
+      applyUpgradedIdentity(result, { previous });
     } catch (err) {
       if (registrationRefusalOf(err) === "invite_required") setShowInvite(true);
       setError(
@@ -269,16 +273,19 @@ const MergeForm: Component = () => {
       setError("Handle and password are required.");
       return;
     }
+    const signIn = holdSignIn();
     const client = sessionClient();
-    if (!client) {
+    const previous = storedSession();
+    if (!client || !previous) {
       setError("Not signed in.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
+      signIn.assertActive();
       const result = await mergeIntoAccount(client, { handle: h, password: password() });
-      applyUpgradedIdentity(result);
+      applyUpgradedIdentity(result, { previous });
     } catch (err) {
       setError(errorMessage(err, "Could not log into that account."));
       setBusy(false);

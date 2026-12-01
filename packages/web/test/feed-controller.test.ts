@@ -64,6 +64,7 @@ function provider(list: Follow[], readable: string[] = [REAL]) {
       homeHost: HOST,
       actor: `me@${HOST}`,
       keyId: "k",
+      signal: new AbortController().signal,
     });
     await Bun.sleep(0);
     const refresh = async () => {

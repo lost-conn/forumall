@@ -46,6 +46,7 @@ import { clearReadMarkers, hydrateReadMarkers, installReadMarkerListener } from 
 import {
   clearSession,
   endSessionWork,
+  onSignInEndedElsewhere,
   sessionClient,
   sessionWs,
   setConnectionState,
@@ -68,16 +69,19 @@ interface MeAccount {
 /**
  * Hydrate the current user's provider-admin + guest status from `GET /api/me`
  * (Forumall extensions / §4.8). Fire-and-forget; a failure leaves both false.
+ * An answer that comes once `client`'s sign-in has ended is nobody's now: the
+ * next account's status is its own sign-in's to hydrate.
  */
 async function hydrateSelfStatus(client: AuthResult["client"]): Promise<void> {
+  let status: MeAccount | null;
   try {
-    const res = await client.get<MeAccount>("/api/me");
-    setIsAdmin(res.data.isAdmin === true);
-    setIsGuest(res.data.profile?.guest === true);
+    status = (await client.get<MeAccount>("/api/me")).data;
   } catch {
-    setIsAdmin(false);
-    setIsGuest(false);
+    status = null;
   }
+  if (sessionClient() !== client) return;
+  setIsAdmin(status?.isAdmin === true);
+  setIsGuest(status?.profile?.guest === true);
 }
 
 /**
@@ -174,8 +178,22 @@ export async function doRestore(opts: { keyStore?: KeyStore } = {}): Promise<boo
   return true;
 }
 
-/** Logout: revoke this device key server-side, wipe local key + session, close WS. */
-export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
+/** The logout under way in this tab, if any. */
+let loggingOut: Promise<boolean> | null = null;
+
+/**
+ * Logout: revoke this device key server-side, wipe local key + session, close WS.
+ * Asked again while it waits for the provider (a second click), it is the same
+ * logout: a second one would end whatever sign-in comes after the first.
+ */
+export function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
+  loggingOut ??= logOut(opts).finally(() => {
+    loggingOut = null;
+  });
+  return loggingOut;
+}
+
+async function logOut(opts: { keyStore?: KeyStore }): Promise<boolean> {
   const store = opts.keyStore ?? defaultKeyStore;
   const client = sessionClient();
   const stored: StoredSession | null = storedSession();
@@ -191,8 +209,30 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   }
   // A page opened before the session was dropped may have subscribed again.
   void releaseSignedOut();
-  // Tear down the live WS + reactive state. The local DM sent-store (localStorage)
-  // is intentionally preserved so re-login restores the sender's own history.
+  clearAccount();
+  return revoked;
+}
+
+/**
+ * Another tab ended this tab's sign-in: logged out of its key, or claimed or
+ * merged the guest it signs as. End it here too, as a logout does (the other tab
+ * revoked or rebound the key), then show what a reload would: the browser's
+ * stored sign-in, if any, else the sign-in screen.
+ */
+async function endedElsewhere(): Promise<void> {
+  if (loggingOut) return;
+  void stopPush();
+  clearAccount();
+  await doRestore();
+}
+onSignInEndedElsewhere(() => void endedElsewhere());
+
+/**
+ * Tear down the live WS and every account store. The local DM sent-store
+ * (localStorage) is intentionally preserved so re-login restores the sender's
+ * own history.
+ */
+function clearAccount(): void {
   clearDms();
   // A failed post kept here would offer the next account to retry it.
   clearChat();
@@ -207,5 +247,4 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   clearNotificationPrefs();
   clearNotifyFx();
   clearSession();
-  return revoked;
 }
