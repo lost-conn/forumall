@@ -19,7 +19,7 @@ import {
   NotificationsMarkResponseSchema,
   NotificationsResponseSchema,
 } from "@forumall/shared";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 
 import { getUserRow } from "../provider/guests.ts";
 import {
@@ -29,6 +29,7 @@ import {
   unreadCounts,
 } from "../provider/notifications-feed.ts";
 import { AppError } from "./errors.ts";
+import { parseOptionalBody, readOptionalBody } from "./json-body.ts";
 import { pageQuery } from "./page-query.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -104,27 +105,17 @@ export function createMeNotificationsRouter() {
 }
 
 /**
- * Parse the optional `{ ids?: string[] }` mark body. An empty/absent body marks
- * ALL of the caller's matching rows (→ `undefined` ids); a malformed body 400s.
+ * Parse the optional `{ ids?: string[] }` mark body (§10.1). An absent body, or
+ * omitted or empty `ids`, marks ALL of the caller's matching rows (→ `undefined`
+ * ids); any other body that is not JSON or does not match is a `400`.
  */
-async function parseMarkIds(c: {
-  req: { text(): Promise<string> };
-}): Promise<string[] | undefined> {
-  const text = await c.req.text();
-  if (text.trim().length === 0) return undefined;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw AppError.badRequest({ detail: "request body must be valid JSON" });
-  }
-  const parsed = NotificationsMarkRequestSchema.safeParse(raw);
-  if (!parsed.success) {
-    throw AppError.badRequest({
-      detail: "invalid notifications mark request",
-      extensions: { errors: parsed.error.flatten() },
-    });
-  }
-  const ids = parsed.data.ids;
+async function parseMarkIds(c: Context<AppBindings>): Promise<string[] | undefined> {
+  const bytes = await readOptionalBody(c);
+  const body = parseOptionalBody(
+    bytes,
+    NotificationsMarkRequestSchema,
+    "notifications mark request",
+  );
+  const ids = body?.ids;
   return ids && ids.length > 0 ? ids : undefined;
 }
