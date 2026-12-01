@@ -202,6 +202,40 @@ describe("OfscpClient signed request (§4.4/§4.5 round-trip)", () => {
     expect(sent).toEqual([]);
   });
 
+  test("a `^` in a path is sent, and signed, as `%5E` (§4.4.2)", async () => {
+    const { privateKey } = generateKeyPair();
+    const publicKey = publicKeyFromPrivate(privateKey);
+    const sent: { url: string; headers: Headers }[] = [];
+    const client = new OfscpClient({
+      baseUrl: BASE,
+      actor: "alice@providera.com",
+      keyId: "key_test_1",
+      privateKey,
+      fetch: Object.assign(
+        async (...[url, init]: Parameters<typeof fetch>) => {
+          sent.push({ url: String(url), headers: new Headers(init?.headers) });
+          return Response.json({});
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    await client.get("/api/users/a^b/profile?x=%5E");
+    expect(sent.map((s) => s.url)).toEqual([`${BASE}/api/users/a%5Eb/profile?x=%5E`]);
+    const header = (name: string) => sent[0]?.headers.get(name) ?? "";
+    const ok = verify({
+      publicKey,
+      authority: HOST,
+      method: "GET",
+      path: "/api/users/a%5Eb/profile",
+      query: "x=%5E",
+      timestamp: header(HEADER.TIMESTAMP),
+      nonce: header(HEADER.NONCE),
+      contentDigest: header(HEADER.CONTENT_DIGEST),
+      signature: header(HEADER.SIGNATURE),
+    });
+    expect(ok).toBe(true);
+  });
+
   test("a non-default port is carried into the signing authority", () => {
     const { privateKey } = generateKeyPair();
     const publicKey = publicKeyFromPrivate(privateKey);

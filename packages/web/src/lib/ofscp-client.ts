@@ -31,6 +31,7 @@ import {
   queryOf,
   rfc3339Timestamp,
   sign,
+  withCaretEncoded,
 } from "@forumall/shared";
 
 /** Identity + target needed to produce signed requests. */
@@ -380,12 +381,16 @@ export class OfscpClient {
   }
 
   /**
-   * The URL of `path` on this provider. Throws `UnsafePathError` when parsing
+   * The URL of `written` on this provider, a `^` in its path written `%5E`
+   * (§4.4.2, *Targets*). Throws `UnsafePathError` when parsing
    * would send any other path (or leave the provider) than the one written, or
    * when a `?` or `#` in a raw value may have cut the path short: there is a
    * fragment, or a query `URLSearchParams` would not have written.
    */
-  private urlOf(path: string): URL {
+  private urlOf(written: string): URL {
+    // A `^` in the path goes out as `%5E` whatever this runtime's parser does
+    // with it: one older than the URL Standard would send it as it is.
+    const path = withCaretEncoded(written);
     const url = new URL(path, this.config.baseUrl);
     assertPathAsWritten(url, path);
     const queryAt = path.indexOf("?");

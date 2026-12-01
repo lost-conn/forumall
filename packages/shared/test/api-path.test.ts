@@ -6,6 +6,7 @@ import {
   assertPathAsWritten,
   isPathSegment,
   isSentAsParsed,
+  withCaretEncoded,
 } from "../src/index.ts";
 
 const ORIGIN = "https://b.test";
@@ -35,6 +36,10 @@ describe("apiPath", () => {
     expect(url.search + url.hash).toBe("");
     expect(url.pathname.split("/").map(decodeURIComponent)).toEqual(["", "api", "x", value, "y"]);
     expect(() => assertPathAsWritten(url, path)).not.toThrow();
+  });
+
+  test("writes a `^` as `%5E`, as no parser respells it", () => {
+    expect(apiPath`/api/x/${"a^b"}`).toBe("/api/x/a%5Eb");
   });
 
   test.each(["", ".", "..", "\ud800"])("%j is refused", (value) => {
@@ -86,4 +91,23 @@ test("a refusal tells people nothing about paths, and logs what was refused", ()
   const err = new UnsafePathError('not usable as a path segment: ".."');
   expect(err.message).toBe("That link or name can't be used here. Please check it and try again.");
   expect(err.detail).toContain("..");
+});
+
+describe("withCaretEncoded", () => {
+  test.each([
+    ["/a^b/^", "/a%5Eb/%5E"],
+    ["/a^b?c=^#^", "/a%5Eb?c=^#^"],
+    ["/a^b#^?^", "/a%5Eb#^?^"],
+    ["/a%5Eb", "/a%5Eb"],
+    ["/plain?x=1", "/plain?x=1"],
+    ["", ""],
+  ])("%j is sent as %j", (target, sent) => {
+    expect(withCaretEncoded(target)).toBe(sent);
+  });
+
+  test("gives the path the URL Standard's parser gives", () => {
+    const written = withCaretEncoded("/a^b/c^");
+    expect(new URL(written, ORIGIN).pathname).toBe(written);
+    expect(() => assertPathAsWritten(new URL(written, ORIGIN), written)).not.toThrow();
+  });
 });
