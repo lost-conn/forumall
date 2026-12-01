@@ -1,57 +1,46 @@
 /**
- * The boot step for actors stored under another spelling of DOMAIN. Until DOMAIN
- * was made canonical (`domain.ts`), a guest's membership was stored under it as it
- * was written (`Example.COM:443`), and until signers had to be spelled canonically
+ * The step for actors stored under another spelling of DOMAIN. Until DOMAIN was
+ * made canonical (`domain.ts`), a guest's membership was stored under it as it was
+ * written (`Example.COM:443`), and until signers had to be spelled canonically
  * anything a user sent could be stored under whatever spelling it was signed with.
  * Nothing finds such a row by the canonical actor. Two spellings of one actor are
  * never two actors (§2.2), so each is rewritten to the one spelling, and rows that
- * become the same are made one.
+ * become the same are made one (`domain-spellings-columns.ts` lists the columns).
  *
  * Only spellings of the DOMAIN there is now, of any handle. A row under a former
- * DOMAIN, or another provider's, stays as it is. It is a step of its own rather
- * than a migration because it depends on DOMAIN: it runs once under each one there
- * ever is, so a wrong one costs nothing. Nor need DOMAIN be trusted, as a migration
- * does: whoever's name it is, its spellings are one authority.
+ * DOMAIN, or another provider's, stays as it is. Nor need DOMAIN be trusted, as a
+ * migration does: whoever's name it is, its spellings are one authority. Where
+ * the data does not say what to do, it is left as it is and reported.
+ *
+ * It runs on every boot, inside `migrate`, before migration 0036 (`db/migrate.ts`):
+ * the pointer hygiene of 0036 deletes a pointer whose id its owner does not make,
+ * and the spellings of the owner must be the canonical one by then. On every boot
+ * because a server of an earlier version may have run on the database meanwhile
+ * (a rollback) and stored more. It is one transaction: killed or failed, it has
+ * changed nothing. A boot with nothing to rewrite reads each column once.
  *
  * Not rewritten, as they work as stored: upload URLs (`media_authorities` has every
  * spelling they were issued under), followed channels and group pointers
  * (`provider/follows.ts` and 0053 compare them canonically), and the uploads' own
- * ids. A direct message is stored under an id made from both actors, and moves with
- * its author (`domain-spellings-dms.ts`).
+ * ids. The decision for every column is in `test/domain-spellings-catalogue.test.ts`.
  */
 import type { Database } from "bun:sqlite";
 
 import { canonicalActor } from "@forumall/shared";
 
-import type { Db } from "../db/index.ts";
 import { canonicalSpelling } from "../domain.ts";
 import { loggableFailure } from "../lib/loggable.ts";
-import { respellDms } from "./domain-spellings-dms.ts";
+import {
+  ACTOR_COLUMNS,
+  LIST_COLUMNS,
+  MESSAGE_COLUMNS,
+  RESPELL,
+  hasColumn,
+  respellColumns,
+  respellJson,
+} from "./domain-spellings-columns.ts";
+import { moveDmThreads } from "./domain-spellings-dms.ts";
 import { respellMemberships } from "./domain-spellings-groups.ts";
-
-/** Columns that hold one actor. */
-const ACTOR_COLUMNS = [
-  ["groups", "owner"],
-  ["group_members", "user"],
-  ["join_requests", "user"],
-  ["invites", "created_by"],
-  ["messages", "author"],
-  ["reactions", "author"],
-  ["media", "owner"],
-  ["notifications", "author"],
-  ["contacts", "user"],
-  ["dm_messages", "author"],
-  ["dm_conversations", "counterparty"],
-  ["dm_reactions", "author"],
-] as const;
-
-/** Columns that hold a JSON array of actors. */
-const LIST_COLUMNS = [
-  ["messages", "mentions"],
-  ["dm_messages", "mentions"],
-  ["privacy_settings", "allow_list"],
-  ["privacy_settings", "deny_list"],
-] as const;
 
 /** An actor as stored, and its canonical spelling, which is another. */
 export interface Respelling {
@@ -69,121 +58,140 @@ export function respelling(stored: string, domain: string): Respelling | null {
   return canonicalActor(actor) === actor ? { stored, actor } : null;
 }
 
-/** `column`, when SQLite can read it as a JSON array. */
-const asArray = (column: string) =>
-  `CASE WHEN json_valid(${column}) AND json_type(${column}) = 'array' THEN ${column} ELSE '[]' END`;
+/** SQL: the JSON text `column`, or NULL when it is not JSON. */
+const json = (column: string) => `CASE WHEN json_valid(${column}) THEN ${column} END`;
 
-/** Every actor of `domain` that is stored in another spelling. */
-function respellings(sqlite: Database, domain: string): Respelling[] {
-  const suffix = `@${domain}`;
-  const columns = ACTOR_COLUMNS.map(
-    ([table, column]) =>
-      `SELECT ${column} AS stored FROM ${table} WHERE substr(${column}, -length(?1)) <> ?1`,
-  );
-  const lists = LIST_COLUMNS.map(
-    ([table, column]) =>
-      `SELECT e.value FROM ${table} AS t, json_each(${asArray(`t.${column}`)}) AS e
-        WHERE t.${column} <> '[]' AND e.type = 'text' AND substr(e.value, -length(?1)) <> ?1`,
-  );
+/** Every stored value, of every column that holds an actor, that is not under `@domain`. */
+function storedActors(sqlite: Database, domain: string): string[] {
+  const outside = (value: string) => `substr(${value}, -length(?1)) <> ?1`;
+  const parts = [
+    ...ACTOR_COLUMNS.map(({ table, column }) => ({
+      table,
+      column,
+      sql: `SELECT ${column} AS v FROM ${table} WHERE ${outside(column)}`,
+    })),
+    ...LIST_COLUMNS.map(([table, column]) => ({
+      table,
+      column,
+      sql: `SELECT e.value FROM ${table} AS t, json_each(${json(`t.${column}`)}) AS e
+        WHERE e.type = 'text' AND ${outside("e.value")}`,
+    })),
+    ...MESSAGE_COLUMNS.flatMap(([table, column]) => [
+      {
+        table,
+        column,
+        sql: `SELECT json_extract(${json(column)}, '$.author') FROM ${table}
+          WHERE ${outside(`json_extract(${json(column)}, '$.author')`)}`,
+      },
+      {
+        table,
+        column,
+        sql: `SELECT e.value FROM ${table} AS t, json_each(${json(`t.${column}`)}, '$.mentions') AS e
+          WHERE e.type = 'text' AND ${outside("e.value")}`,
+      },
+    ]),
+  ].filter(({ table, column }) => hasColumn(sqlite, table, column));
   return sqlite
-    .query<{ stored: string }, [string]>([...columns, ...lists].join(" UNION "))
-    .all(suffix)
-    .flatMap(({ stored }) => respelling(stored, domain) ?? []);
+    .query<{ v: string }, [string]>(parts.map(({ sql }) => sql).join(" UNION "))
+    .all(`@${domain}`)
+    .map(({ v }) => v)
+    .filter((v) => typeof v === "string");
 }
 
-function respellList(sqlite: Database, table: string, column: string, by: Map<string, string>) {
-  const rows = sqlite
-    .query<{ rowid: number; list: string }, [string]>(
-      `SELECT t.rowid, t.${column} AS list FROM ${table} AS t
-        WHERE t.${column} <> '[]' AND EXISTS (
-          SELECT 1 FROM json_each(${asArray(`t.${column}`)}) AS e
-           WHERE e.value IN (SELECT value FROM json_each(?)))`,
-    )
-    .all(JSON.stringify([...by.keys()]));
-  const update = sqlite.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
-  for (const { rowid, list } of rows) {
-    const actors = (JSON.parse(list) as unknown[]).map((actor) =>
-      typeof actor === "string" ? (by.get(actor) ?? actor) : actor,
-    );
-    update.run(JSON.stringify([...new Set(actors)]), rowid);
+/**
+ * Every spelling of `domain` that is known: its own, those in stored actors, those
+ * uploads were issued under (`media_authorities`), and `written`, DOMAIN as it is
+ * written now, as an earlier version used it (lower case, without `:443`, or not).
+ */
+function knownHosts(
+  sqlite: Database,
+  domain: string,
+  found: readonly Respelling[],
+  written?: string,
+) {
+  const hosts = new Set([
+    domain,
+    ...found.map(({ stored }) => stored.slice(stored.lastIndexOf("@") + 1)),
+  ]);
+  if (hasColumn(sqlite, "media_authorities", "authority")) {
+    const issued = sqlite
+      .query<{ a: string }, []>("SELECT authority AS a FROM media_authorities")
+      .all();
+    for (const { a } of issued) hosts.add(a);
   }
-}
-
-/** Rewrites each row of `stored`; of two that become the same, the canonical one stays. */
-function respellRows(sqlite: Database, { stored, actor }: Respelling): void {
-  for (const sql of [
-    "UPDATE invites SET created_by = ?2 WHERE created_by = ?1",
-    "UPDATE media SET owner = ?2 WHERE owner = ?1",
-    "UPDATE notifications SET author = ?2 WHERE author = ?1",
-    // At most one request of a user is pending in a group (§5.7).
-    `DELETE FROM join_requests WHERE user = ?1 AND state = 'pending' AND EXISTS (
-       SELECT 1 FROM join_requests AS o
-        WHERE o.group_id = join_requests.group_id AND o.user = ?2 AND o.state = 'pending')`,
-    "UPDATE join_requests SET user = ?2 WHERE user = ?1",
-    // No message goes: the one sent later loses a key that only its retries need.
-    `UPDATE messages SET client_message_id = NULL
-      WHERE author = ?1 AND client_message_id IS NOT NULL AND EXISTS (
-        SELECT 1 FROM messages AS o WHERE o.author = ?2
-           AND o.channel_id = messages.channel_id
-           AND o.client_message_id = messages.client_message_id)`,
-    "UPDATE messages SET author = ?2 WHERE author = ?1",
-    `DELETE FROM reactions WHERE author = ?1 AND EXISTS (
-       SELECT 1 FROM reactions AS o WHERE o.author = ?2
-          AND o.message_id = reactions.message_id AND o.key = reactions.key)`,
-    "UPDATE reactions SET author = ?2 WHERE author = ?1",
-    `DELETE FROM contacts WHERE user = ?1 AND EXISTS (
-       SELECT 1 FROM contacts AS o WHERE o.user = ?2 AND o.owner = contacts.owner)`,
-    "UPDATE contacts SET user = ?2 WHERE user = ?1",
-  ]) {
-    // A statement that uses only `?1` takes only one value.
-    sqlite.query<null, [string, string]>(sql).run(stored, actor);
+  const text = written?.trim();
+  if (text !== undefined) {
+    for (const host of [text, text.toLowerCase()]) hosts.add(host).add(host.replace(/:0*443$/, ""));
   }
+  // deriveDmId lowercases: a host that differs only in case is the same.
+  const lower = new Set([...hosts].map((h) => h.toLowerCase()));
+  return [...lower].filter((h) => h === domain || canonicalSpelling(h) === domain);
 }
 
-/** Where `app_meta` records that the step has run under `domain`. */
-const ranUnder = (domain: string) => `domainSpellings:${domain}`;
+/** What the step did, and what it left as it was. */
+export interface RespellReport {
+  readonly respelled: readonly Respelling[];
+  readonly movedConversations: number;
+  /** What was left as it is because the data does not say what to do, as text. */
+  readonly kept: readonly string[];
+}
 
 /**
  * Rewrites what is stored under another spelling of `domain` (a canonical
- * authority), in one transaction, unless that has been done. Returns the spellings
- * it rewrote.
+ * authority), in one transaction. `written` is DOMAIN as the operator wrote it.
  */
-export function respellDomain(db: Db, domain: string): readonly Respelling[] {
-  const { sqlite } = db;
-  return sqlite.transaction((): readonly Respelling[] => {
-    const ran = sqlite.query("SELECT 1 FROM app_meta WHERE key = ?").get(ranUnder(domain));
-    if (ran !== null) return [];
-    const found = respellings(sqlite, domain);
+export function respellDomain(sqlite: Database, domain: string, written?: string): RespellReport {
+  return sqlite.transaction((): RespellReport => {
+    const found = [...new Set(storedActors(sqlite, domain))].flatMap(
+      (v) => respelling(v, domain) ?? [],
+    );
+    const hosts = knownHosts(sqlite, domain, found, written);
+    if (found.length === 0 && hosts.length === 1)
+      return { respelled: [], movedConversations: 0, kept: [] };
+
+    sqlite.exec(`DROP TABLE IF EXISTS ${RESPELL};
+      CREATE TABLE ${RESPELL} (stored TEXT PRIMARY KEY, actor TEXT NOT NULL) WITHOUT ROWID;
+      CREATE INDEX ${RESPELL}_actor ON domain_respell (actor);`);
+    const insert = sqlite.prepare<null, [string, string]>(`INSERT INTO ${RESPELL} VALUES (?, ?)`);
+    for (const { stored, actor } of found) insert.run(stored, actor);
+
+    // A local actor in any spelling, canonically (deriveDmId ignores case).
+    const local = (actor: string) => {
+      const canonical = canonicalActor(actor);
+      return canonical?.endsWith(`@${domain}`) === true ? canonical : null;
+    };
+    const dms = moveDmThreads(sqlite, domain, hosts, local);
+    const kept = [...dms.kept, ...(found.length > 0 ? respellMemberships(sqlite) : [])];
     if (found.length > 0) {
-      respellMemberships(sqlite, found);
-      respellDms(db, found, domain);
-      for (const one of found) respellRows(sqlite, one);
-      const by = new Map(found.map(({ stored, actor }) => [stored, actor] as const));
-      for (const [table, column] of LIST_COLUMNS) respellList(sqlite, table, column, by);
+      respellColumns(sqlite);
+      respellJson(sqlite, new Map(found.map(({ stored, actor }) => [stored, actor])));
     }
-    sqlite
-      .query<null, [string, number]>(
-        "INSERT INTO app_meta (key, value, updated_at) VALUES (?, 'done', ?)",
-      )
-      .run(ranUnder(domain), Date.now());
-    return found;
+    sqlite.exec(`DROP TABLE ${RESPELL}`);
+    return { respelled: found, movedConversations: dms.moved, kept };
   })();
 }
 
 /**
- * The boot step. A failure, which changed nothing, does not keep the server from
- * starting: the next boot tries again.
+ * The step at boot. Logs what it did. A failure, which changed nothing, does not
+ * keep the server from starting: it returns `false`, so that migration 0036 waits
+ * (`db/migrate.ts`), and the next boot tries again.
  */
-export function respellStoredDomain(db: Db, domain: string): void {
+export function respellStoredDomain(sqlite: Database, domain: string, written?: string): boolean {
   try {
-    const { length } = respellDomain(db, domain);
-    if (length === 0) return;
-    console.log(
-      `[server] ${length} actor(s) were stored under another spelling of ${domain}: they are stored under that one now`,
-    );
+    const { respelled, movedConversations, kept } = respellDomain(sqlite, domain, written);
+    if (respelled.length > 0 || movedConversations > 0) {
+      console.log(
+        `[server] ${respelled.length} actor(s) were stored under another spelling of ${domain}, and ${movedConversations} direct conversation(s) under an id made from one: they are stored under the canonical spelling now`,
+      );
+    }
+    for (const what of kept) {
+      console.warn(`[server]   ⚠ left as stored, as the data does not say which to keep: ${what}`);
+    }
+    return true;
   } catch (err) {
     console.warn(
       `[server]   ⚠ what is stored under another spelling of ${domain} could not be rewritten; nothing was changed, and the next boot tries again: ${loggableFailure(err)}`,
     );
+    return false;
   }
 }

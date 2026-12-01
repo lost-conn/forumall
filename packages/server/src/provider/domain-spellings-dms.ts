@@ -1,104 +1,220 @@
-/** Direct messages stored under another spelling of DOMAIN (`domain-spellings.ts`). */
-import { deriveDmId } from "@forumall/shared";
+/**
+ * Direct messages stored under another spelling of DOMAIN (`domain-spellings.ts`).
+ *
+ * The id of a conversation is made from both participants (§7.4), as they were
+ * spelled when it was stored: a server before 4ed2123 used the recipient's
+ * spelling of that time (which kept a trailing dot and an international name as
+ * written), and the sender's own. So a stored conversation of a local user may be
+ * under an id that its participants, spelled canonically, no longer make.
+ *
+ * Each conversation row (and each thread of an inbox that has none) is checked:
+ * when its id is not the one its owner and counterparty make, it is tried with
+ * each spelling of DOMAIN that is known (`hosts`) for every local participant,
+ * and with the counterparty as stored. If one of those makes the id with a local
+ * participant spelled otherwise, it is that conversation, and it moves to the id
+ * of the canonical spellings: its messages, reactions, pointer (merged with one
+ * already there) and read marker. An id made by no such pair is left as it is: it
+ * is no conversation of a local spelling (§7.4 pointer hygiene deals with it).
+ */
+import type { Database } from "bun:sqlite";
+import { canonicalActor, deriveDmId } from "@forumall/shared";
 
-import type { Db } from "../db/index.ts";
-import { rekeyCachedMessageAuthor } from "./dms.ts";
-import type { Respelling } from "./domain-spellings.ts";
-import { upsertMergedConversation } from "./merge-dms.ts";
-import { moveReadMarker } from "./read-markers.ts";
+import { loggable } from "../lib/loggable.ts";
+import { RESPELL, involved, respelled } from "./domain-spellings-columns.ts";
 
-interface ConversationRow {
-  readonly updatedAt: number;
-  readonly lastMessageSeq: number;
-  readonly lastSentMessage: string | null;
-  readonly lastSentAt: number | null;
+/** The canonical spelling of `actor`, when it is a local actor in any spelling. */
+type LocalOf = (actor: string) => string | null;
+
+/** A conversation of `owner` and `counterparty` stored under `dmId`. */
+interface Thread {
+  readonly owner: string;
+  readonly dmId: string;
+  readonly counterparty: string;
 }
 
-/** Moves the conversation `from` of `owner`, its pointer and marker, to `to`. */
-function moveConversation(
-  db: Db,
-  owner: string,
-  from: string,
-  to: string,
-  counterparty: string,
-): void {
-  const row = db.sqlite
-    .query<ConversationRow, [string, string]>(
-      `DELETE FROM dm_conversations WHERE owner = ? AND dm_id = ?
-       RETURNING updated_at AS updatedAt, last_message_seq AS lastMessageSeq,
-                 last_sent_message AS lastSentMessage, last_sent_at AS lastSentAt`,
+/** The ids of conversations to move: `owner`'s `from` is `to`. */
+const MOVES = "temp.domain_dm_moves";
+
+/** The id a thread has under the canonical spellings, or `null` when it keeps its own. */
+function movedTo(t: Thread, domain: string, hosts: readonly string[], local: LocalOf) {
+  const owner = `${t.owner}@${domain}`;
+  const localCounterparty = local(t.counterparty);
+  const counterparty = localCounterparty ?? canonicalActor(t.counterparty);
+  if (counterparty === null) return null;
+  const to = deriveDmId(owner, counterparty);
+  if (to === t.dmId) return null;
+  const spellings = (handle: string) => hosts.map((host) => `${handle}@${host}`);
+  const owners = spellings(t.owner);
+  const counterparties =
+    localCounterparty !== null
+      ? [t.counterparty, ...spellings(localCounterparty.slice(0, localCounterparty.indexOf("@")))]
+      : [t.counterparty, counterparty];
+  for (const o of [owner, ...owners]) {
+    for (const c of counterparties) {
+      // A remote counterparty spelled otherwise, with the owner canonical, is not ours.
+      if (o === owner && localCounterparty === null) continue;
+      if (deriveDmId(o, c) === t.dmId) return to;
+    }
+  }
+  return null;
+}
+
+/** The threads to check: conversation rows, and inbox threads without one. */
+function threads(sqlite: Database): Thread[] {
+  return sqlite
+    .query<Thread, []>(
+      `SELECT owner, dm_id AS dmId, counterparty FROM dm_conversations
+       UNION
+       SELECT DISTINCT m.owner, m.dm_id, m.author FROM dm_messages AS m
+        WHERE NOT EXISTS (SELECT 1 FROM dm_conversations AS c
+                           WHERE c.owner = m.owner AND c.dm_id = m.dm_id)`,
     )
-    .get(owner, from);
-  if (row !== null) upsertMergedConversation(db, { owner, dmId: to, counterparty, ...row });
-  moveReadMarker(db, { handle: owner, scopeId: from }, { handle: owner, scopeId: to });
+    .all();
 }
 
 /**
- * Rewrites the authors of messages and reactions, the counterparties of
- * conversations and the authors of their previews. The id of a conversation is made
- * from the spellings of both participants. A message here was stored under the one
- * made from its author's spelling and its recipient's canonical one, so a thread
- * the author sent under another spelling (other than in the case of its letters) is
- * moved to the id the actors have, with both participants' conversation rows and
- * markers. An id that is not made that way is left: it is no conversation of theirs.
+ * Finds the conversations to move and writes them to {@link MOVES}. Returns those
+ * left as they are because their messages are from authors that would move them
+ * to different ids, as text.
  */
-export function respellDms(db: Db, found: readonly Respelling[], domain: string): void {
-  const { sqlite } = db;
-  const threads = sqlite.prepare<{ owner: string; dmId: string }, [string]>(
-    "SELECT DISTINCT owner, dm_id AS dmId FROM dm_messages WHERE author = ?",
-  );
-  // No message goes: the one under the other spelling loses its idempotency key.
-  const freeKeys = sqlite.prepare<null, [string, string, string, string, string]>(
-    `UPDATE dm_messages SET client_message_id = NULL
-      WHERE owner = ?1 AND dm_id = ?2 AND author = ?3 AND client_message_id IS NOT NULL
-        AND EXISTS (SELECT 1 FROM dm_messages AS o
-          WHERE o.owner = ?1 AND o.dm_id = ?4 AND o.author = ?5
-            AND o.client_message_id = dm_messages.client_message_id)`,
-  );
-  const move = sqlite.prepare<null, [string, string, string, string, string]>(
-    "UPDATE dm_messages SET dm_id = ?4, author = ?5 WHERE owner = ?1 AND dm_id = ?2 AND author = ?3",
-  );
-  const moveReactions = [
-    `DELETE FROM dm_reactions WHERE dm_id = ?1 AND EXISTS (
-       SELECT 1 FROM dm_reactions AS o WHERE o.dm_id = ?2 AND o.author = dm_reactions.author
-          AND o.message_id = dm_reactions.message_id AND o.key = dm_reactions.key)`,
-    "UPDATE dm_reactions SET dm_id = ?2 WHERE dm_id = ?1",
-  ].map((sql) => sqlite.prepare<null, [string, string]>(sql));
-  const respellReactions = [
-    `DELETE FROM dm_reactions WHERE author = ?1 AND EXISTS (
-       SELECT 1 FROM dm_reactions AS o WHERE o.author = ?2 AND o.dm_id = dm_reactions.dm_id
-          AND o.message_id = dm_reactions.message_id AND o.key = dm_reactions.key)`,
-    "UPDATE dm_reactions SET author = ?2 WHERE author = ?1",
-  ].map((sql) => sqlite.prepare<null, [string, string]>(sql));
-  const counterparties = sqlite.prepare<null, [string, string]>(
-    "UPDATE dm_conversations SET counterparty = ?2 WHERE counterparty = ?1",
-  );
-  const previews = sqlite.prepare<{ rowid: number; json: string }, [string]>(
-    `SELECT rowid, last_sent_message AS json FROM dm_conversations
-      WHERE owner = ? AND last_sent_message IS NOT NULL`,
-  );
-  const setPreview = sqlite.prepare<null, [string | null, number]>(
-    "UPDATE dm_conversations SET last_sent_message = ? WHERE rowid = ?",
-  );
-
-  for (const { stored, actor } of found) {
-    const handle = actor.slice(0, actor.indexOf("@"));
-    for (const { owner, dmId } of threads.all(stored)) {
-      const recipient = `${owner}@${domain}`;
-      const theirs = deriveDmId(stored, recipient) === dmId;
-      const to = theirs ? deriveDmId(actor, recipient) : dmId;
-      freeKeys.run(owner, dmId, stored, to, actor);
-      move.run(owner, dmId, stored, to, actor);
-      if (to === dmId) continue;
-      for (const statement of moveReactions) statement.run(dmId, to);
-      moveConversation(db, owner, dmId, to, actor);
-      moveConversation(db, handle, dmId, to, recipient);
-    }
-    for (const statement of respellReactions) statement.run(stored, actor);
-    counterparties.run(stored, actor);
-    for (const { rowid, json } of previews.all(handle)) {
-      const respelled = rekeyCachedMessageAuthor(json, stored, actor);
-      if (respelled !== json) setPreview.run(respelled, rowid);
-    }
+function findMoves(sqlite: Database, domain: string, hosts: readonly string[], local: LocalOf) {
+  const to = new Map<string, Set<string | null>>();
+  for (const t of threads(sqlite)) {
+    const key = JSON.stringify([t.owner, t.dmId]);
+    to.set(key, (to.get(key) ?? new Set()).add(movedTo(t, domain, hosts, local)));
   }
+  sqlite.exec(`DROP TABLE IF EXISTS ${MOVES};
+    CREATE TABLE ${MOVES} (owner TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
+      PRIMARY KEY (owner, from_id));
+    CREATE INDEX ${MOVES}_to ON domain_dm_moves (owner, to_id);`);
+  const insert = sqlite.prepare<null, [string, string, string]>(
+    `INSERT INTO ${MOVES} (owner, from_id, to_id) VALUES (?, ?, ?)`,
+  );
+  const kept: string[] = [];
+  for (const [key, targets] of to) {
+    const [owner, from] = JSON.parse(key) as [string, string];
+    const [target, ...others] = [...targets].filter((t): t is string => t !== null);
+    if (target === undefined) continue;
+    if (others.length > 0 || targets.has(null)) {
+      kept.push(
+        `the direct messages of ${loggable(owner)} under ${loggable(from)}: authors of different conversations`,
+      );
+      continue;
+    }
+    insert.run(owner, from, target);
+  }
+  return kept;
+}
+
+/** SQL: the id `owner`'s conversation `dmId` moves to. */
+const movedId = (owner: string, dmId: string) =>
+  `coalesce((SELECT to_id FROM ${MOVES} WHERE owner = ${owner} AND from_id = ${dmId}), ${dmId})`;
+
+/** SQL: whether `owner`'s conversation `dmId` moves, or is one that others move to. */
+const touched = (owner: string, dmId: string) =>
+  `(${moves(owner, dmId)} OR EXISTS (SELECT 1 FROM ${MOVES} WHERE owner = ${owner} AND to_id = ${dmId}))`;
+
+/** SQL: whether `owner`'s conversation `dmId` moves (an index lookup). */
+const moves = (owner: string, dmId: string) =>
+  `EXISTS (SELECT 1 FROM ${MOVES} WHERE owner = ${owner} AND from_id = ${dmId})`;
+
+function moveMessages(sqlite: Database): void {
+  // No message goes: of those that would hold one idempotency key, the one already
+  // where it is (else the first) keeps it.
+  const affected = `(${touched("m.owner", "m.dm_id")} OR ${involved("m.author")})`;
+  sqlite.exec(`UPDATE dm_messages SET client_message_id = NULL WHERE rowid IN (
+    SELECT rid FROM (SELECT m.rowid AS rid, row_number() OVER (
+        PARTITION BY m.owner, ${movedId("m.owner", "m.dm_id")}, ${respelled("m.author")}, m.client_message_id
+        ORDER BY ${movedId("m.owner", "m.dm_id")} = m.dm_id AND ${respelled("m.author")} = m.author DESC,
+                 m.seq, m.rowid) AS n
+      FROM dm_messages AS m WHERE m.client_message_id IS NOT NULL AND ${affected})
+    WHERE n > 1)`);
+  sqlite.exec(`UPDATE dm_messages SET dm_id = mv.to_id FROM ${MOVES} AS mv
+    WHERE dm_messages.owner = mv.owner AND dm_messages.dm_id = mv.from_id`);
+}
+
+/**
+ * A reaction moves with its message; one on a message not stored here, with its
+ * conversation when every inbox moves it to the same id.
+ */
+function moveReactions(sqlite: Database): void {
+  const target = `coalesce(
+    (SELECT dm_id FROM dm_messages WHERE id = r.message_id),
+    (SELECT min(to_id) FROM ${MOVES} WHERE from_id = r.dm_id HAVING count(DISTINCT to_id) = 1),
+    r.dm_id)`;
+  const affected = `(r.dm_id IN (SELECT from_id FROM ${MOVES}) OR r.dm_id IN (SELECT to_id FROM ${MOVES}) OR ${involved("r.author")})`;
+  sqlite.exec(`CREATE TEMP TABLE domain_dm_reactions AS
+    SELECT r.rowid AS rid, ${target} AS dm_id, ${respelled("r.author")} AS author,
+           r.message_id, r.key, r.created_at, r.dm_id = ${target} AND r.author = ${respelled("r.author")} AS still
+      FROM dm_reactions AS r WHERE ${affected}`);
+  sqlite.exec(`DELETE FROM dm_reactions WHERE rowid IN (
+    SELECT rid FROM (SELECT rid, row_number() OVER (
+        PARTITION BY dm_id, message_id, author, key ORDER BY still DESC, created_at, rid) AS n
+      FROM temp.domain_dm_reactions) WHERE n > 1);
+    UPDATE dm_reactions SET dm_id = n.dm_id
+      FROM temp.domain_dm_reactions AS n WHERE dm_reactions.rowid = n.rid AND dm_reactions.dm_id <> n.dm_id;
+    DROP TABLE temp.domain_dm_reactions;`);
+}
+
+/**
+ * The conversation rows and read markers move; where several come to one
+ * (owner, id), they are one: the latest activity and sequence, the preview stored
+ * last (the one already there on a tie), and the furthest read marker.
+ */
+function moveConversations(sqlite: Database): void {
+  sqlite.exec(`CREATE TEMP TABLE domain_dm_conversations AS
+    SELECT c.owner, ${movedId("c.owner", "c.dm_id")} AS dm_id, c.counterparty, c.updated_at,
+           c.last_message_seq, c.last_sent_message, c.last_sent_at,
+           ${movedId("c.owner", "c.dm_id")} = c.dm_id AS here
+      FROM dm_conversations AS c WHERE ${touched("c.owner", "c.dm_id")};
+    DELETE FROM dm_conversations WHERE ${touched("dm_conversations.owner", "dm_conversations.dm_id")};
+    INSERT INTO dm_conversations
+      (owner, dm_id, counterparty, updated_at, last_message_seq, last_sent_message, last_sent_at)
+    SELECT owner, dm_id, counterparty, updated_at, seq, preview, preview_at FROM (
+      SELECT owner, dm_id,
+             first_value(counterparty) OVER w AS counterparty,
+             max(updated_at) OVER p AS updated_at, max(last_message_seq) OVER p AS seq,
+             first_value(last_sent_message) OVER v AS preview,
+             first_value(last_sent_at) OVER v AS preview_at,
+             row_number() OVER w AS n
+        FROM temp.domain_dm_conversations
+      WINDOW p AS (PARTITION BY owner, dm_id),
+             w AS (PARTITION BY owner, dm_id ORDER BY here DESC, updated_at DESC, counterparty),
+             v AS (PARTITION BY owner, dm_id ORDER BY last_sent_message IS NOT NULL DESC,
+                   coalesce(last_sent_at, -1) DESC, here DESC, updated_at DESC))
+     WHERE n = 1;
+    DROP TABLE temp.domain_dm_conversations;
+
+    CREATE TEMP TABLE domain_dm_markers AS
+    SELECT handle, ${movedId("handle", "scope_id")} AS scope_id,
+           max(last_read_seq) AS last_read_seq, max(updated_at) AS updated_at
+      FROM read_markers WHERE ${touched("handle", "scope_id")}
+     GROUP BY 1, 2;
+    DELETE FROM read_markers WHERE ${touched("handle", "scope_id")};
+    INSERT INTO read_markers (handle, scope_id, last_read_seq, updated_at)
+      SELECT handle, scope_id, last_read_seq, updated_at FROM temp.domain_dm_markers;
+    DROP TABLE temp.domain_dm_markers;`);
+}
+
+/**
+ * Moves the conversations stored under an id made from another spelling of
+ * `domain` to the id of the canonical ones. `hosts` are the spellings of `domain`
+ * that are known (it among them). Returns what was left as it is, as text, and
+ * how many conversations moved.
+ */
+export function moveDmThreads(
+  sqlite: Database,
+  domain: string,
+  hosts: readonly string[],
+  local: LocalOf,
+): { readonly moved: number; readonly kept: readonly string[] } {
+  const kept = findMoves(sqlite, domain, hosts, local);
+  const moved = sqlite.query<{ n: number }, []>(`SELECT count(*) AS n FROM ${MOVES}`).get()?.n ?? 0;
+  if (moved > 0 || sqlite.query(`SELECT 1 FROM ${RESPELL} LIMIT 1`).get() !== null) {
+    moveMessages(sqlite);
+    moveReactions(sqlite);
+    if (moved > 0) moveConversations(sqlite);
+  }
+  sqlite.exec(`DROP TABLE ${MOVES}`);
+  return { moved, kept };
 }

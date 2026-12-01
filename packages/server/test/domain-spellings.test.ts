@@ -27,7 +27,7 @@ const BOB = `bob@${DOMAIN}`;
 
 const rows = (db: Db, sql: string) => db.sqlite.query<Record<string, unknown>, []>(sql).all();
 
-/** Every table, but for when a migration ran and the record that the step did. */
+/** Every table, but for when a migration ran. */
 function contents(db: Db): Record<string, unknown[]> {
   return Object.fromEntries(
     rows(
@@ -35,10 +35,10 @@ function contents(db: Db): Record<string, unknown[]> {
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%migrations'",
     ).map(({ name }) => [
       String(name),
-      rows(
-        db,
-        `SELECT * FROM "${name}"${name === "app_meta" ? " WHERE key NOT LIKE 'domainSpellings:%'" : ""}`,
-      ),
+      // In no order: a row that moves is written anew.
+      rows(db, `SELECT * FROM "${name}"`)
+        .map((row) => JSON.stringify(row))
+        .sort(),
     ]),
   );
 }
@@ -96,7 +96,7 @@ describe("which spellings", () => {
       insertRow(db, "dm_conversations", conversation("bob", deriveDmId(user, BOB), user));
     }
     const before = contents(db);
-    expect(respellDomain(db, DOMAIN)).toEqual([]);
+    expect(respellDomain(db.sqlite, DOMAIN).respelled).toEqual([]);
     expect(contents(db)).toEqual(before);
   });
 });
@@ -165,7 +165,7 @@ describe("every column that holds an actor", () => {
       const [old, expected] = [freshDb(), freshDb()];
       populate(old, stored);
       populate(expected, ANN);
-      expect(respellDomain(old, DOMAIN)).toEqual([{ stored, actor: ANN }]);
+      expect(respellDomain(old.sqlite, DOMAIN).respelled).toEqual([{ stored, actor: ANN }]);
       expect(contents(old)).toEqual(contents(expected));
       // No column was forgotten.
       expect(JSON.stringify(contents(old))).not.toContain(stored);
@@ -176,7 +176,7 @@ describe("every column that holds an actor", () => {
     const db = freshDb();
     populate(db, ANN);
     const before = contents(db);
-    expect(respellDomain(db, DOMAIN)).toEqual([]);
+    expect(respellDomain(db.sqlite, DOMAIN).respelled).toEqual([]);
     expect(contents(db)).toEqual(before);
   });
 
@@ -185,7 +185,7 @@ describe("every column that holds an actor", () => {
     addMessage(db, 1, { mentions: `{"a":"${RAW}"}` });
     addMessage(db, 2, { mentions: `[${RAW}` });
     addMessage(db, 3, { mentions: JSON.stringify([ANN, RAW, 7, DOTTED, BOB]) });
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     expect(rows(db, "SELECT author, mentions FROM messages ORDER BY seq")).toEqual([
       { author: ANN, mentions: `{"a":"${RAW}"}` },
       { author: ANN, mentions: `[${RAW}` },
@@ -205,7 +205,7 @@ describe("rows that become the same are one", () => {
     addGroup(db, "two", BOB);
     addMember(db, "two", RAW, { role: "admin", joined_at: 3 });
     addMember(db, "two", ANN, { joined_at: 1, display_name_override: "C" });
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     expect(
       rows(
         db,
@@ -223,7 +223,7 @@ describe("rows that become the same are one", () => {
     const db = freshDb();
     addMember(db, "g", ANN, { display_name_override: "Canonical" });
     addMember(db, "g", RAW, { display_name_override: "Other" });
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     expect(rows(db, "SELECT display_name_override AS name FROM group_members")).toEqual([
       { name: "Canonical" },
     ]);
@@ -249,7 +249,7 @@ describe("rows that become the same are one", () => {
     insertRow(db, "dm_reactions", { ...ROWS.dm_reactions, id: "d", author: ANN, dm_id: "e" });
     insertRow(db, "contacts", contact(RAW));
     insertRow(db, "contacts", contact(ANN, { owner: "cleo" }));
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     const count = (table: string) => rows(db, `SELECT 1 FROM ${table}`).length;
     expect(["join_requests", "reactions", "dm_reactions", "contacts"].map(count)).toEqual([
       4, 3, 4, 2,
@@ -264,7 +264,7 @@ describe("rows that become the same are one", () => {
     addGroup(db, "g", BOB);
     addMember(db, "g", RAW, { joined_at: 3 });
     addMember(db, "g", DOTTED, { joined_at: 2 });
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     expect(rows(db, "SELECT user, joined_at AS joined FROM group_members")).toEqual([
       { user: ANN, joined: 2 },
     ]);
@@ -286,7 +286,7 @@ describe("rows that become the same are one", () => {
       addMessage(db, i + 1, { author, client_message_id: "k" });
       addMessage(db, i + 11, { author, client_message_id: `k${i}` });
     }
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     const ids = (sql: string) => rows(db, sql).map(({ id }) => id);
     expect(ids("SELECT id FROM reactions ORDER BY 1")).toEqual(["r0", "s0", "s1", "s2"]);
     expect(ids("SELECT id FROM dm_reactions")).toEqual(["r0"]);
@@ -315,7 +315,7 @@ describe("the owner of a group (§5.7)", () => {
       addMember(db, "g", member, { role: "owner" });
       addMember(db, "g", BOB, { role: "owner" });
       addMember(db, "g", "cleo@far.test", { role: "admin" });
-      respellDomain(db, DOMAIN);
+      respellDomain(db.sqlite, DOMAIN);
       expect(rows(db, "SELECT owner FROM groups")).toEqual([{ owner: ANN }]);
       expect(members(db)).toEqual([
         { user: ANN, role: "owner", due: null },
@@ -341,7 +341,7 @@ describe("the owner of a group (§5.7)", () => {
       const mark = (which: string) => ({ owner_demotion: due === which ? "due" : null });
       addMember(db, "g", RAW, { role: first, ...mark("other") });
       addMember(db, "g", ANN, { role: second, ...mark("canonical") });
-      respellDomain(db, DOMAIN);
+      respellDomain(db.sqlite, DOMAIN);
       expect(members(db)).toEqual([{ user: ANN, role: "owner", due: null }]);
       expect(demoteFurtherOwners(db, DOMAIN).demoted).toEqual([]);
     }
@@ -353,7 +353,7 @@ describe("the owner of a group (§5.7)", () => {
     addMember(db, "g", RAW, { role: "admin" });
     addMember(db, "g", ANN);
     addMember(db, "g", BOB, { role: "owner" });
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     expect(members(db)).toEqual([
       { user: ANN, role: "member", due: null },
       { user: BOB, role: "owner", due: null },
@@ -369,7 +369,7 @@ describe("the owner of a group (§5.7)", () => {
     addGroup(db, "x", "gone@far.test");
     addMember(db, "x", RAW, { role: "owner" });
     addMember(db, "x", BOB, { role: "owner" });
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     expect(rows(db, "SELECT group_id AS g, user FROM group_members WHERE owner_demotion = 'due'"))
       // Nobody was due in `g` but Ann: the step settles what it settles, and no more.
       .toEqual([{ g: "g", user: ANN }]);
@@ -416,7 +416,7 @@ describe("direct messages (§7.4)", () => {
     ] as const) {
       insertRow(db, "read_markers", { handle, scope_id, last_read_seq, updated_at: 1 });
     }
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     expect(
       rows(db, "SELECT id, author, dm_id, client_message_id AS k FROM dm_messages ORDER BY id"),
     ).toEqual([
@@ -456,7 +456,7 @@ describe("direct messages (§7.4)", () => {
     // An id made from neither spelling is no conversation of theirs: it is kept.
     insertRow(db, "dm_messages", sent("odd", { dm_id: "dm_odd" }));
     insertRow(db, "dm_conversations", conversation("bob", "dm_odd", RAW));
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     expect(rows(db, "SELECT id, author, dm_id AS dm FROM dm_messages ORDER BY id")).toEqual([
       { id: "odd", author: ANN, dm: "dm_odd" },
       { id: "other", author: "cleo@far.test", dm: other },
@@ -485,7 +485,7 @@ describe("uploads (§5.8)", () => {
     insertRow(db, "users", { ...ROWS.users, avatar: url(shown, `${DOMAIN.toUpperCase()}:443`) });
     const attachments = JSON.stringify([{ id: used, url: url(used, "Bücher.example:443") }]);
     addMessage(db, 1, { attachments });
-    respellDomain(db, DOMAIN);
+    respellDomain(db.sqlite, DOMAIN);
     expect(refs(db, used)).toEqual(["message:m1"]);
     expect(rows(db, "SELECT actor FROM media_references WHERE source = 'message'")).toEqual([
       { actor: ANN },
@@ -500,16 +500,18 @@ describe("uploads (§5.8)", () => {
 });
 
 describe("the boot step", () => {
-  test("runs once under each DOMAIN there is", () => {
+  test("runs every time: what an earlier version stored meanwhile is rewritten too", () => {
     const db = freshDb();
     addMessage(db, 1);
-    expect(respellDomain(db, "other.example")).toEqual([]);
-    expect(respellDomain(db, DOMAIN)).toHaveLength(1);
+    expect(respellDomain(db.sqlite, "other.example").respelled).toEqual([]);
+    expect(respellDomain(db.sqlite, DOMAIN).respelled).toHaveLength(1);
+    // As by a version before this one, run on the database after a rollback.
     addMessage(db, 2);
-    expect(respellDomain(db, DOMAIN)).toEqual([]);
+    expect(respellDomain(db.sqlite, DOMAIN).respelled).toEqual([{ stored: RAW, actor: ANN }]);
+    expect(respellDomain(db.sqlite, DOMAIN).respelled).toEqual([]);
     expect(rows(db, "SELECT author FROM messages ORDER BY seq")).toEqual([
       { author: ANN },
-      { author: RAW },
+      { author: ANN },
     ]);
   });
 
@@ -524,15 +526,15 @@ describe("the boot step", () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     const log = spyOn(console, "log").mockImplementation(() => {});
     try {
-      respellStoredDomain(db, DOMAIN);
+      respellStoredDomain(db.sqlite, DOMAIN);
       expect(warn.mock.calls.flat()).toEqual([
         expect.stringMatching(/nothing was changed, and the next boot tries again: no\\u\{a\}way$/),
       ]);
       expect(contents(db)).toEqual(before);
       db.sqlite.exec("DROP TRIGGER no");
-      respellStoredDomain(db, DOMAIN);
+      respellStoredDomain(db.sqlite, DOMAIN);
       expect(log.mock.calls.flat()).toEqual([expect.stringContaining("1 actor(s)")]);
-      respellStoredDomain(db, DOMAIN);
+      respellStoredDomain(db.sqlite, DOMAIN);
       expect([warn.mock.calls.length, log.mock.calls.length]).toEqual([1, 1]);
     } finally {
       warn.mockRestore();

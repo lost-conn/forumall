@@ -160,9 +160,10 @@ Highlights:
 > and refuses a name with a trailing dot.
 >
 > Earlier versions used the spelling as written. What they stored under it (the
-> memberships of guests, and anything signed under it) is rewritten at the first
-> boot under that `DOMAIN`; back up first, as before any upgrade. Where one user has
-> two memberships of a group, the canonical one stays, with its role. Only other
+> memberships of guests, direct conversations, and anything signed under it) is
+> rewritten at boot, every boot; back up first, as before any upgrade. Where one user
+> has two memberships of a group, the canonical one stays, with its role; what the
+> data cannot decide is left as it is and logged. Only other
 > spellings of the current `DOMAIN` are touched, never a former `DOMAIN`.
 
 > **Uploads are recognised by `DOMAIN`.** An image URL set as an avatar or icon,

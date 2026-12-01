@@ -83,6 +83,9 @@ const applied = migrate(db, {
   domain: migrationDomain(config),
   authority: config.domain,
   mediaAuthority: mediaAuthority(config),
+  // What was stored under another spelling of DOMAIN, by versions that did not make
+  // it canonical; ahead of the migrations that compare stored actors.
+  respell: (sqlite) => respellStoredDomain(sqlite, config.domain, process.env.DOMAIN),
   onDeferred: (id, reason) => {
     console.warn(
       [
@@ -95,9 +98,6 @@ const applied = migrate(db, {
 if (applied.length > 0) {
   console.log(`[server] applied migrations: ${applied.join(", ")}`);
 }
-// What was stored under another spelling of DOMAIN, by versions that did not make it
-// canonical. Ahead of the next step, which compares stored actors.
-respellStoredDomain(db, config.domain);
 // The members who are due to lose role `owner` (§5.7), before anyone can connect.
 settleFurtherOwners(db, migrationDomain(config));
 
