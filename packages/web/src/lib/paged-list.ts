@@ -49,17 +49,17 @@ export async function readPage<T>(
  * The pages of the listing at `path`, following `nextCursor` in the default
  * (`backward`) direction. Throws unless every page is read and well formed, so an
  * iteration that ends has seen the complete listing. `T` is the caller's claim
- * about the items, which are not checked.
+ * about the items, which are not checked. `opts` is asked for before each page.
  */
 export async function* pagesOf<T>(
   client: OfscpClient,
   path: string,
-  opts?: RequestOptions,
+  opts?: () => RequestOptions,
 ): AsyncGenerator<T[], void, undefined> {
   const seen = new Set<string>();
   let cursor: string | null = null;
   for (let read = 0; read < MAX_PAGES; read++) {
-    const page: Page<T> = await readPage<T>(client, path, cursor, opts);
+    const page: Page<T> = await readPage<T>(client, path, cursor, opts?.());
     yield page.items;
     if (page.next === null) return;
     if (seen.has(page.next)) break;
@@ -70,12 +70,8 @@ export async function* pagesOf<T>(
 }
 
 /** Every item of the listing at `path`, complete or not at all ({@link pagesOf}). */
-export async function readAllPages<T>(
-  client: OfscpClient,
-  path: string,
-  opts?: RequestOptions,
-): Promise<T[]> {
+export async function readAllPages<T>(client: OfscpClient, path: string): Promise<T[]> {
   const items: T[] = [];
-  for await (const page of pagesOf<T>(client, path, opts)) items.push(...page);
+  for await (const page of pagesOf<T>(client, path)) items.push(...page);
   return items;
 }

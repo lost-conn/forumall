@@ -4,9 +4,11 @@
  * /api/groups/{groupId}`, and a complete, well-formed member list that does not
  * name the user. A `403` (perhaps a federation denial), an unreachable or slow
  * provider, or an answer that is not OFSCP says nothing: a pointer deleted by
- * mistake is lost on every device and can't be rebuilt.
+ * mistake is lost on every device and can't be rebuilt. Every request bypasses the
+ * browser's cache: a stored answer says nothing about now, and a provider may let
+ * its answers be stored (§5.5 asks only for `private` or `no-store`).
  */
-import { type Group, GroupSchema, MemberSchema, canonicalActor } from "@forumall/shared";
+import { type Group, GroupSchema, MemberSchema, apiPath, canonicalActor } from "@forumall/shared";
 import { type OfscpClient, OfscpHttpError, type RequestOptions } from "./ofscp-client.ts";
 import { pagesOf, readPage } from "./paged-list.ts";
 
@@ -55,18 +57,29 @@ function signerOf(client: OfscpClient): string {
 /**
  * Whether a complete, well-formed member list of `group` lacks the client's user.
  * The owner is always a member (§5.7), so a list without the owner is not complete.
+ * `signal` is asked for before each page, so that a session that ended reads no more.
  */
 export async function isUnlisted(
   client: OfscpClient,
   group: Group,
   timeoutMs: number,
+  signal: () => AbortSignal,
 ): Promise<boolean> {
   const actor = signerOf(client);
   const owner = canonicalActor(group.owner);
-  const opts = { signal: AbortSignal.timeout(timeoutMs) };
+  const deadline = performance.now() + timeoutMs;
+  const opts = (): RequestOptions => ({
+    signal: signal(),
+    timeoutMs: deadline - performance.now(), // refused once it is up
+    cache: "no-store",
+  });
   let ownerListed = false;
   try {
-    for await (const page of pagesOf<unknown>(client, `/api/groups/${group.id}/members`, opts)) {
+    for await (const page of pagesOf<unknown>(
+      client,
+      apiPath`/api/groups/${group.id}/members`,
+      opts,
+    )) {
       for (const user of page.map(memberOf)) {
         if (user === actor) return false;
         if (user === owner) ownerListed = true;
@@ -86,7 +99,10 @@ export async function readRemoteGroup(
 ): Promise<RemoteGroupRead> {
   signerOf(client);
   try {
-    const { data } = await client.get(`/api/groups/${groupId}`, opts);
+    const { data } = await client.get(apiPath`/api/groups/${groupId}`, {
+      ...opts,
+      cache: "no-store",
+    });
     const parsed = GroupSchema.safeParse(data);
     if (!parsed.success || parsed.data.id !== groupId) return { group: null, standing: "kept" };
     return { group: parsed.data, standing: parsed.data.membership ? "kept" : "unlisted" };
@@ -102,11 +118,11 @@ export async function readRemoteGroup(
 async function firstPageLacks(
   client: OfscpClient,
   groupId: string,
-  timeoutMs: number,
+  opts: RequestOptions,
 ): Promise<boolean> {
   try {
-    const path = `/api/groups/${groupId}/members`;
-    const { items } = await readPage<unknown>(client, path, null, { once: true, timeoutMs });
+    const path = apiPath`/api/groups/${groupId}/members`;
+    const { items } = await readPage<unknown>(client, path, null, { ...opts, cache: "no-store" });
     return !items.map(memberOf).includes(signerOf(client));
   } catch {
     return false;
@@ -117,15 +133,15 @@ async function firstPageLacks(
  * The last look before a pointer is deleted: the group is gone, or (`unlisted`: its
  * whole member list lacked the user just now) the list's first page still lacks the
  * user and the group, asked last, is still read without `membership`. Anything else
- * keeps the pointer. Nothing is retried.
+ * keeps the pointer. `opts` is asked for before each request.
  */
 export async function confirmDeparture(
   client: OfscpClient,
   groupId: string,
   unlisted: boolean,
-  timeoutMs: number,
+  opts: () => RequestOptions,
 ): Promise<{ readonly group: Group | null; readonly departed: boolean }> {
-  const lacking = unlisted && (await firstPageLacks(client, groupId, timeoutMs));
-  const { group, standing } = await readRemoteGroup(client, groupId, { once: true, timeoutMs });
+  const lacking = unlisted && (await firstPageLacks(client, groupId, opts()));
+  const { group, standing } = await readRemoteGroup(client, groupId, opts());
   return { group, departed: standing === "gone" || (standing === "unlisted" && lacking) };
 }

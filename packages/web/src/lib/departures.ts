@@ -3,9 +3,14 @@
  *
  * The DELETE has no precondition, and another device may rejoin at any time. So the
  * group's provider is asked last, and one DELETE follows at once, for each group by
- * itself. What can't be excluded is a rejoin, with its PUT, between that last answer
- * and the home provider's handling of the DELETE, and one that a provider without
- * `membership` (a SHOULD, §5.5) lists past the first page while the list is read.
+ * itself. No answer is taken from the browser's cache, and a check ends with its
+ * session: at logout, also in another tab of this browser, or an account switch.
+ *
+ * What can't be excluded is a rejoin, with its PUT, between the provider's making
+ * that last answer (a cache between it and the browser could hold an older one) and
+ * the home provider's handling of the DELETE; and, at a provider without
+ * `membership` (a SHOULD, §5.5), one while the member list is read or just after it
+ * that is not on the list's first page, or is between that page and the group read.
  */
 import {
   type GroupListRef,
@@ -53,7 +58,8 @@ export class DepartureChecks {
 
   /** Check the groups the user seems to have left; remove the pointers to those they did. */
   async settle(session: GroupListSession, groups: readonly RemoteGroup[]): Promise<Settle> {
-    const readList: ReadList = async () => (await fetchGroupList(session.home, this.once)).remote;
+    const readList: ReadList = async () =>
+      (await fetchGroupList(session.home, this.once(session))).remote;
     // Groups that answered 404 have no member list to read first: one list does for all.
     let list: ReturnType<ReadList> | undefined;
     const sharedList: ReadList = () => {
@@ -76,9 +82,9 @@ export class DepartureChecks {
       });
   }
 
-  /** Options of a home request: no waiting for a `503`, and a deadline. */
-  private get once() {
-    return { once: true, timeoutMs: this.times.request };
+  /** Options of a request made now: no waiting for a `503`, a deadline, the session's end. */
+  private once(session: GroupListSession) {
+    return { once: true, timeoutMs: this.times.request, signal: session.signal() };
   }
 
   /** The check of `entry`, the one already running if any. Doubt, or a failure, keeps it. */
@@ -112,7 +118,8 @@ export class DepartureChecks {
     if (group) {
       const start = this.now();
       if (start < (this.pausedUntil.get(key) ?? start)) return kept;
-      const unlisted = await isUnlisted(client, group, memberList);
+      const unlisted = await isUnlisted(client, group, memberList, session.signal);
+      session.signal().throwIfAborted(); // a list cut short is not one that was slow
       if (this.now() - start > request) this.pausedUntil.set(key, start + pause);
       else this.pausedUntil.delete(key);
       if (!unlisted) return kept;
@@ -124,15 +131,18 @@ export class DepartureChecks {
 
     // From here to the DELETE, nothing but this group's provider is waited for.
     const asked = this.now();
-    const read = await confirmDeparture(client, ref.groupId, group !== null, request);
+    const read = await confirmDeparture(client, ref.groupId, group !== null, () =>
+      this.once(session),
+    );
     const age = this.now() - asked;
     // Too old after a suspended tab; unknown after the clock was set back.
     const fresh = age >= 0 && age <= request;
-    if (!read.departed || !fresh || session.changes.count() !== changes) {
+    const ended = session.signal().aborted;
+    if (!read.departed || !fresh || ended || session.changes.count() !== changes) {
       return { ref, group: read.group, standing: "kept" };
     }
     // Best effort: a departure whose removal failed is found again on the next read.
-    await forgetGroup(session, ref, this.once).catch(() => undefined);
+    await forgetGroup(session, ref, this.once(session)).catch(() => undefined);
     return "removed";
   }
 }

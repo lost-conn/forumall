@@ -139,8 +139,10 @@ export interface RequestOptions {
   anonymous?: boolean;
   /** Bearer token to attach (e.g. the bootstrap token for device-key registration). */
   bearer?: string;
-  /** AbortSignal forwarded to fetch. */
+  /** Forwarded to fetch; once it aborts, no (further) attempt is signed or sent. */
   signal?: AbortSignal;
+  /** How fetch uses the browser's HTTP cache; `no-store` always asks the provider. */
+  cache?: RequestCache;
   /**
    * Bound on the whole request, in ms: every attempt, every `Retry-After` wait
    * and reading the response body. When it passes, the request is aborted with
@@ -394,6 +396,7 @@ export class OfscpClient {
   ): Promise<OfscpResponse<T>> {
     const { text } = serializeBody(body);
     const send = (): Promise<Response> => {
+      signal?.throwIfAborted();
       // Re-built (and so RE-SIGNED, with a fresh timestamp + nonce) per attempt:
       // a resent signed request can never pass the server's replay check (§4.5).
       const { url, headers } = this.buildRequest(method, path, body, opts);
@@ -402,6 +405,7 @@ export class OfscpClient {
         headers,
         // Only send a body for methods that carry one.
         ...(method !== "GET" && method !== "HEAD" && text !== "" ? { body: text } : {}),
+        ...(opts.cache ? { cache: opts.cache } : {}),
         ...(signal ? { signal } : {}),
       });
     };

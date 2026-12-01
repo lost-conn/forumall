@@ -8,6 +8,7 @@ import {
   type GroupObjectRef,
   type GroupPointer,
   type GroupPointersResponse,
+  apiPath,
   parseGroupObjectUri,
 } from "@forumall/shared";
 import { domainOf } from "./federation.ts";
@@ -42,6 +43,8 @@ export interface GroupListSession {
   readonly clientFor: ClientForHost;
   readonly ownRemovals: OwnRemovals;
   readonly changes: ListChanges;
+  /** Aborted once the sign-in is over: asking looks whether another tab ended it. */
+  readonly signal: () => AbortSignal;
 }
 
 /** A group in the list, and when its entry last changed. */
@@ -75,13 +78,16 @@ export function splitGroupList(entries: readonly GroupPointer[], homeHost: strin
   };
 }
 
-/** Read the group list of `home`'s signed-in user. */
+/** Read the group list of `home`'s signed-in user, never from the browser's cache. */
 export async function fetchGroupList(
   home: OfscpClient,
   opts?: RequestOptions,
 ): Promise<GroupListRefs> {
   if (!home.actor) throw new Error("not authenticated");
-  const res = await home.get<GroupPointersResponse>("/api/me/groups", opts);
+  const res = await home.get<GroupPointersResponse>("/api/me/groups", {
+    ...opts,
+    cache: "no-store",
+  });
   return splitGroupList(res.data.groups, domainOf(home.actor));
 }
 
@@ -93,7 +99,7 @@ export async function forgetGroup(
 ): Promise<void> {
   ownRemovals.expect(ref.uri);
   try {
-    await home.delete(`/api/me/groups/${encodeURIComponent(ref.uri)}`, opts);
+    await home.delete(apiPath`/api/me/groups/${ref.uri}`, opts);
   } catch (err) {
     ownRemovals.forget(ref.uri);
     throw err;
@@ -103,19 +109,24 @@ export async function forgetGroup(
 /**
  * Read every remote group from its own provider, each within `timeoutMs`. A group
  * that can't be read stays in the list. Nothing is removed: what looks like a group
- * the user has left is for `DepartureChecks` (`departures.ts`) to settle.
+ * the user has left is for `DepartureChecks` (`departures.ts`) to settle. Throws
+ * when the session ended meanwhile.
  */
 export async function fetchRemoteGroups(
   session: GroupListSession,
   timeoutMs = REMOTE_GROUP_TIMEOUT_MS,
 ): Promise<RemoteGroup[]> {
-  const { remote } = await fetchGroupList(session.home);
-  return Promise.all(
+  const { remote } = await fetchGroupList(session.home, { signal: session.signal() });
+  const groups = await Promise.all(
     remote.map(async (ref) => {
       const client = await session.clientFor(ref.authority);
-      return { ref, ...(await readRemoteGroup(client, ref.groupId, { timeoutMs })) };
+      const opts = { timeoutMs, signal: session.signal() };
+      return { ref, ...(await readRemoteGroup(client, ref.groupId, opts)) };
     }),
   );
+  // What was read while signing out is neither an answer nor the next user's.
+  session.signal().throwIfAborted();
+  return groups;
 }
 
 /** Leave at the group's provider; resolves once the user is not a member there. */
@@ -125,7 +136,7 @@ async function leaveAtProvider(
   timeoutMs: number,
 ): Promise<void> {
   try {
-    await client.post(`/api/groups/${ref.groupId}/leave`, {}, { timeoutMs });
+    await client.post(apiPath`/api/groups/${ref.groupId}/leave`, {}, { timeoutMs });
   } catch (err) {
     // The provider's 404: not a member (any more), so only the pointer is left.
     if (!isProviderNotFound(err)) throw err;

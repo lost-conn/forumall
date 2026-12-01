@@ -43,6 +43,7 @@ import { clearProfiles } from "./profiles.ts";
 import { clearReadMarkers, hydrateReadMarkers, installReadMarkerListener } from "./read-markers.ts";
 import {
   clearSession,
+  endSessionWork,
   sessionClient,
   setConnectionState,
   setIsAdmin,
@@ -170,6 +171,8 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   const client = sessionClient();
   const stored: StoredSession | null = storedSession();
   let revoked = false;
+  // First: revoking waits for the provider, and nothing may act for the user meanwhile.
+  endSessionWork();
   if (client && stored) {
     revoked = await authLogout(client, stored, { keyStore: store });
   }

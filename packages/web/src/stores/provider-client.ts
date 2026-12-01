@@ -3,7 +3,7 @@ import { clientForHost } from "../lib/federation.ts";
 import { keyStore } from "../lib/key-store.ts";
 import type { GroupListSession } from "../lib/my-groups.ts";
 import { listChanges, ownRemovals } from "./group-list.ts";
-import { session, sessionClient } from "./session.ts";
+import { session, sessionClient, sessionSignal } from "./session.ts";
 
 /**
  * The signed-in user's {@link GroupListSession}. The identity is taken once, here:
@@ -17,6 +17,7 @@ export function groupListSession(): GroupListSession {
     home,
     ownRemovals,
     changes: listChanges,
+    signal: sessionSignal(),
     clientFor: async (host) => {
       const privateKey = await keyStore.getKey(keyId);
       if (!privateKey) throw new Error("not authenticated");

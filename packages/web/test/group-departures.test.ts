@@ -155,10 +155,11 @@ describe("whether a remote group was left", () => {
         keyId: "key_1",
         privateKey,
       });
+    const live = () => new AbortController().signal;
     const owned = GroupSchema.parse(group("g", { owner: `owner@${HOST}:443` }));
-    expect(await isUnlisted(client(), owned, 1000)).toBe(false);
+    expect(await isUnlisted(client(), owned, 1000, live)).toBe(false);
     script({ [members("g")]: OTHERS });
-    expect(await isUnlisted(client(), owned, 1000)).toBe(true);
+    expect(await isUnlisted(client(), owned, 1000, live)).toBe(true);
   });
 
   const badLists: [string, Record<string, Answer>][] = [

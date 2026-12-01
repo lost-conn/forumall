@@ -19,12 +19,19 @@ export const clientFor = async (host: string) =>
     privateKey,
   });
 
+/** The sign-in the sessions belong to; replaced by {@link resetScript}. */
+export const signIn = { end: new AbortController() };
+
+/** What each scripted request was made with, in order. */
+export const inits: (RequestInit | undefined)[] = [];
+
 /** What the session was told about its own removals; `changes` is told to it. */
 export const told: string[] = [];
 export const changes = { seen: 0 };
 
-export const sessionOf = async (): Promise<GroupListSession> => ({
+export const sessionOf = async ({ signal } = signIn.end): Promise<GroupListSession> => ({
   home: await clientFor(HOME),
+  signal: () => signal,
   clientFor,
   ownRemovals: {
     expect: (uri) => told.push(`expect ${uri}`),
@@ -38,6 +45,8 @@ export function resetScript(): void {
   globalThis.fetch = realFetch;
   told.length = 0;
   changes.seen = 0;
+  inits.length = 0;
+  signIn.end = new AbortController();
 }
 
 /**
@@ -117,6 +126,7 @@ export function script(routes: Record<string, Answer>): string[] {
   const fake = async (input: string | URL | Request, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${input instanceof Request ? input.url : input}`;
     sent.push(key);
+    inits.push(init);
     const route = routes[key];
     if (route === undefined) throw new TypeError(`unreachable: ${key}`);
     const n = sent.filter((s) => s === key).length;
