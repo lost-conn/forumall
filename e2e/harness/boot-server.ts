@@ -21,6 +21,7 @@ import { createApp } from "../../packages/server/src/app.ts";
 import { loadConfig } from "../../packages/server/src/config.ts";
 import { openDb } from "../../packages/server/src/db/index.ts";
 import { migrate } from "../../packages/server/src/db/migrate.ts";
+import { mediaAuthority } from "../../packages/server/src/media-origin.ts";
 import { getProviderSigningKey } from "../../packages/server/src/provider/signing-key.ts";
 
 /** Find a free TCP port by binding to 0 and reading the assigned port. */
@@ -66,6 +67,11 @@ const config = loadConfig({
   ...(process.env.FEDERATION_INSECURE_LOCALHOST !== undefined
     ? { FEDERATION_INSECURE_LOCALHOST: process.env.FEDERATION_INSECURE_LOCALHOST }
     : {}),
+  // A second origin for uploads on the same port (§5.8), given by host name:
+  // `*.localhost` is this machine in a browser, with no DNS.
+  ...(process.env.MEDIA_HOST !== undefined
+    ? { MEDIA_ORIGIN: `https://${process.env.MEDIA_HOST}:${port}` }
+    : {}),
   // Auth rate limiting (§4.1.5) is OFF by default for the e2e harness: unlike
   // the unit/integration suite (one fresh app per test, so per-app call counts
   // stay low), some specs drive several `newUser`/`registerUser` calls against
@@ -79,7 +85,7 @@ const config = loadConfig({
 });
 
 const db = openDb(config.dbPath);
-migrate(db, { domain, authority: domain });
+migrate(db, { domain, authority: domain, mediaAuthority: mediaAuthority(config) });
 getProviderSigningKey(db); // ensure §8.1 provider identity exists
 
 // Optional short WS heartbeat/idle timings (§7.1) so the presence e2e can observe

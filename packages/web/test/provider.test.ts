@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPair } from "@forumall/shared";
-import { defaultProviderHost, probeProvider } from "../src/lib/provider.ts";
+import { defaultProviderHost, probeProvider, resolveFileUrl } from "../src/lib/provider.ts";
 
 // `defaultProviderHost()` reads `import.meta.env.VITE_PROVIDER_HOST` (Vite inlines
 // it at build time; here it's read dynamically) and falls back to the origin.
@@ -23,6 +23,50 @@ describe("defaultProviderHost", () => {
     // No `location` in the Bun runtime → empty-string origin fallback.
     const expected = typeof location !== "undefined" ? location.host : "";
     expect(defaultProviderHost()).toBe(expected);
+  });
+});
+
+describe("resolveFileUrl: where a hosted file is loaded from", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "location");
+  afterEach(() => {
+    if (original) Object.defineProperty(globalThis, "location", original);
+    else Reflect.deleteProperty(globalThis, "location");
+  });
+  const from = (page: string, url: string) => {
+    const value = new URL(page);
+    Object.defineProperty(globalThis, "location", { value, configurable: true });
+    return resolveFileUrl(url);
+  };
+  const path = "/api/media/att_1";
+
+  test("on the page's own host, at the page's scheme", () => {
+    expect(from("http://localhost:3000/x", `https://localhost:3000${path}`)).toBe(
+      `http://localhost:3000${path}`,
+    );
+    expect(from("https://a.example", `https://a.example${path}?v=1`)).toBe(
+      `https://a.example${path}?v=1`,
+    );
+  });
+
+  test("a media origin on this machine, from a page on this machine, over plain http", () => {
+    for (const host of ["media.localhost:3000", "localhost:3001", "127.0.0.1:1", "[::1]:1"]) {
+      expect(from("http://localhost:3000", `https://${host}${path}`)).toBe(`http://${host}${path}`);
+    }
+  });
+
+  test("any other URL is loaded as it is", () => {
+    for (const [page, url] of [
+      ["https://a.example", `https://media.a.example${path}`],
+      ["http://localhost:3000", `https://media.a.example${path}`],
+      ["http://localhost:3000", `https://localhost.a.example${path}`],
+      ["http://localhost:3000", `https://127.0.0.1.a.example${path}`],
+      ["http://a.example", `https://media.localhost${path}`],
+      ["https://localhost:3000", `https://media.localhost:3000${path}`],
+      ["http://localhost:3000", path],
+      ["http://localhost:3000", "blob:https://media.localhost/x"],
+    ] as const) {
+      expect({ page, url: from(page, url) }).toEqual({ page, url });
+    }
   });
 });
 

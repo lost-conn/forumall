@@ -34,9 +34,14 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "Serve attachments from an origin other than the web client's (§5.8)",
     level: "provider-should",
-    covers: [],
-    status: "missing",
-    note: "Attachment URLs are on the web client's own origin (`https://{domain}/api/media/{id}`); there is no setting for a separate media origin.",
+    covers: [
+      "packages/server/test/media-origin.test.ts",
+      "packages/server/test/media-origin-config.test.ts",
+      "packages/server/test/media-origin-references.test.ts",
+      "e2e/tests/media-origin.spec.ts",
+    ],
+    status: "covered",
+    note: "Opt-in: with `MEDIA_ORIGIN` set, attachments are issued under and served from that origin only, and nothing else is served there. Unset (the default), they are on the web client's own origin.",
   },
   {
     item: "Give `article` messages a longer edit window than chat, or none (§7.1)",

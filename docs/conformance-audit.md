@@ -409,8 +409,9 @@ today; folded into U4.
 ## Design decisions for Joe
 
 
-- L54 (SHOULD): serve attachments from a separate origin. It conflicts with
-  the one-process, one-port self-host goal; an optional `MEDIA_ORIGIN` could
-  serve the same process under a second host name.
+- L54 (SHOULD): serve attachments from a separate origin. Decided: an optional
+  `MEDIA_ORIGIN`, served by the same process and port under a second host name.
+  Met when it is set (U25; `media-origin.test.ts`); unset, the default,
+  attachments are on the web client's origin.
 - L84 (SHOULD): metadata rendering has nothing to render until the client
   knows an extension schema.

@@ -136,6 +136,7 @@ Highlights:
 | `PORT` | `3000` | In-container listen port (Caddy proxies to it). |
 | `DATA_DIR` | `./data` (`/data` in Docker) | Root of all state (DB + media). |
 | `SERVE_STATIC` | `true` | Serve the web client (combined mode); `false` = provider-only. See [Deployment modes](#deployment-modes). |
+| `MEDIA_ORIGIN` | _(unset)_ | Optional second origin that serves attachments and nothing else. See [below](#a-separate-origin-for-attachments-optional). |
 | `MAX_UPLOAD_BYTES` | `26214400` (25 MiB) | Max attachment size (advertised + enforced). |
 | `MEDIA_PENDING_SECONDS` | `86400` (24 h) | How long an upload nothing has used yet is kept before it is removed (at least 24 h). |
 | `MEDIA_RELEASE_GRACE_SECONDS` | `3600` | How long an upload outlives the last message or profile that used it. |
@@ -146,13 +147,39 @@ Highlights:
 
 > **Uploads are recognised by `DOMAIN`.** An image URL set as an avatar or icon,
 > or used in a reaction, keeps its file only if it is under this provider's
-> `DOMAIN`, now or in the past. One written by hand under another name of the same
-> host that was never `DOMAIN` (`https://www.…`, a LAN address) works, but does not
+> `DOMAIN` or `MEDIA_ORIGIN`, now or in the past. One written by hand under another name of the same
+> host that was never either (`https://www.…`, a LAN address) works, but does not
 > keep the file: it is removed like any upload nothing uses.
 
 A bad value fails fast at boot with a clear, per-variable message (e.g. an
 out-of-range `PORT` or a non-numeric `MAX_UPLOAD_BYTES`) — the server won't start
 silently misconfigured.
+
+### A separate origin for attachments (optional)
+
+Attachments are served with headers that stop a browser from running them, but by
+default from the same origin as the web client. To keep them apart entirely, point
+a second name at this server and set it in `.env`:
+
+```sh
+MEDIA_ORIGIN=https://media.forum.example.com
+```
+
+- It is still one process on one port. The server tells the two names apart by the
+  `Host` header, so a proxy of your own must pass it on unchanged and route both
+  names here. The bundled Caddy does, and gets a certificate for the second name.
+- The media host answers `GET /api/media/{id}` and nothing else. `DOMAIN` remains
+  the provider's identity; nothing changes for other providers or for clients.
+- It must be `https://host[:port]`, not `DOMAIN` itself. A name outside `DOMAIN`'s
+  own domain is safest. For local testing, with `DOMAIN` on `localhost`, use
+  `https://media.localhost:<PORT>`.
+- If you host the web client separately (`SERVE_STATIC=false`), do not use the
+  client's origin.
+- It can be set on an existing server: attachment URLs issued earlier keep working,
+  as a redirect (`307`) from `DOMAIN`. Browsers follow it. A program or another
+  provider that does not follow redirects cannot read those older URLs.
+- It can be changed or removed again without losing a file. URLs issued on a former
+  media host work for as long as that name still points at this server.
 
 ---
 

@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { canonicalAuthority } from "@forumall/shared";
 import { z } from "zod";
 
+import { parseMediaOrigin } from "./media-origin.ts";
+
 /** Coerce a possibly-undefined env string into a positive int port. */
 const PortSchema = z.coerce.number().int().min(1).max(65535);
 
@@ -43,6 +45,12 @@ const RawEnvFields = z.object({
    * doesn't silently sign under a fake domain.
    */
   DOMAIN: z.string().min(1).optional(),
+  /**
+   * Optional second origin (`https://host[:port]`) on which this process serves
+   * uploads and nothing else, told apart by `Host` (§5.8; `media-origin.ts`).
+   * Unset or blank → uploads are served under DOMAIN.
+   */
+  MEDIA_ORIGIN: blankAsUnset(z.string().optional()),
   /** Root directory for all server-owned state (db + media). */
   DATA_DIR: z.string().min(1).default("./data"),
   /** Override for the media directory; defaults to `${DATA_DIR}/media`. */
@@ -309,8 +317,31 @@ const RawEnvFields = z.object({
   PUSH_PROXY: z.string().url().optional(),
 });
 
+/**
+ * The provider's authority. A DOMAIN left at the .env.example placeholder is
+ * treated as unset: it is not a real authority and signing under it would be
+ * wrong. This keeps zero-config local boot working (falls back to localhost)
+ * while still flagging that the operator hasn't picked a real domain yet.
+ */
+function resolveDomain(raw: { DOMAIN?: string | undefined; PORT: number }): {
+  domain: string;
+  domainIsDefault: boolean;
+} {
+  const supplied = raw.DOMAIN !== "forum.example.com" ? raw.DOMAIN : undefined;
+  return {
+    domain: supplied ?? `localhost:${raw.PORT}`,
+    domainIsDefault: supplied === undefined,
+  };
+}
+
 /** {@link RawEnvFields} plus the checks that span more than one variable. */
 const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
+  if (raw.MEDIA_ORIGIN !== undefined) {
+    const { error } = parseMediaOrigin(raw.MEDIA_ORIGIN, resolveDomain(raw).domain);
+    if (error !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MEDIA_ORIGIN"], message: error });
+    }
+  }
   // §7.1: articles SHOULD get a longer edit window than chat, or none. A set
   // article window shorter than the chat window would break that, so refuse it.
   if (
@@ -396,6 +427,11 @@ export interface Config {
    * {@link loadConfig}.
    */
   readonly domainIsDefault: boolean;
+  /**
+   * The origin uploads are issued and served on (`https://host[:port]`, §5.8),
+   * absent when that is DOMAIN's. See `media-origin.ts`.
+   */
+  readonly mediaOrigin?: string;
   readonly dataDir: string;
   readonly mediaDir: string;
   readonly dbPath: string;
@@ -508,14 +544,9 @@ export function loadConfig(env: Env = process.env): Config {
   const dataDir = raw.DATA_DIR;
   const mediaDir = raw.MEDIA_DIR ?? join(dataDir, "media");
   const dbPath = raw.DB_PATH ?? join(dataDir, "forumall.sqlite");
-  // A DOMAIN left at the .env.example placeholder is treated as unset: it is not
-  // a real authority and signing under it would be wrong. This keeps zero-config
-  // local boot working (falls back to localhost) while still flagging that the
-  // operator hasn't picked a real domain yet.
-  const suppliedDomain =
-    raw.DOMAIN !== undefined && raw.DOMAIN !== "forum.example.com" ? raw.DOMAIN : undefined;
-  const domain = suppliedDomain ?? `localhost:${raw.PORT}`;
-  const domainIsDefault = suppliedDomain === undefined;
+  const { domain, domainIsDefault } = resolveDomain(raw);
+  const mediaOrigin =
+    raw.MEDIA_ORIGIN !== undefined ? parseMediaOrigin(raw.MEDIA_ORIGIN, domain).origin : undefined;
   // The web build lives next to the server package; resolved relative to the
   // monorepo's `packages/` so it works regardless of CWD.
   const webDir = env.WEB_DIR ?? join(import.meta.dir, "..", "..", "web", "dist");
@@ -524,6 +555,7 @@ export function loadConfig(env: Env = process.env): Config {
     port: raw.PORT,
     domain,
     domainIsDefault,
+    ...(mediaOrigin !== undefined ? { mediaOrigin } : {}),
     dataDir,
     mediaDir,
     dbPath,

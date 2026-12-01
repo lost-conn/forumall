@@ -16,6 +16,7 @@ import { type Config, loadConfig } from "./config.ts";
 import { openDb } from "./db/index.ts";
 import { migrate, migrationDomain } from "./db/migrate.ts";
 import { installShutdown } from "./lib/shutdown.ts";
+import { mediaAuthority } from "./media-origin.ts";
 import { warnOfUnsettledGroups } from "./provider/group-ownership-report.ts";
 import { MediaSweeper } from "./provider/media-sweeper.ts";
 import { getProviderSigningKey } from "./provider/signing-key.ts";
@@ -77,6 +78,7 @@ const db = openDb(config.dbPath);
 const applied = migrate(db, {
   domain: migrationDomain(config),
   authority: config.domain,
+  mediaAuthority: mediaAuthority(config),
   onDeferred: (id, reason) => {
     console.warn(
       [
@@ -109,6 +111,9 @@ console.log(`[server]   listening on    : http://localhost:${config.port}`);
 console.log(`[server]   data dir        : ${config.dataDir}`);
 console.log(`[server]   database        : ${config.dbPath}`);
 console.log(`[server]   media dir       : ${config.mediaDir}`);
+if (config.mediaOrigin !== undefined) {
+  console.log(`[server]   media origin    : ${config.mediaOrigin}`);
+}
 console.log(`[server]   provider key id : ${providerKey.keyId}`);
 
 if (config.domainIsDefault) {
