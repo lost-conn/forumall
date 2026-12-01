@@ -109,6 +109,8 @@ interface Route {
   readonly params: Readonly<Record<string, string>>;
   /** The status of the request with each parameter given once. */
   readonly ok: number;
+  /** Parameters the spec defines for other endpoints but not this one: ignored, repeated or not. */
+  readonly notDefined?: readonly string[];
 }
 
 const paging = { cursor: "", direction: "forward", limit: "5" } as const;
@@ -161,6 +163,8 @@ const ROUTES: Route[] = [
     as: () => null,
     params: paging,
     ok: 200,
+    // The DM reply listing's `provider` (§7.4) is not the channel one's.
+    notDefined: ["provider"],
   },
   {
     name: "message reactions",
@@ -211,6 +215,7 @@ const ROUTES: Route[] = [
     // §10.1 names the feed's parameters; it pages newest first, with no `direction`.
     params: { type: "mention", limit: "5", cursor: "" },
     ok: 200,
+    notDefined: ["direction"],
   },
   {
     name: "notification setting delete",
@@ -258,6 +263,10 @@ describe.each(ROUTES)("$name", (route) => {
     expect((await send(w.app, route, queryOf(once(route)))).status).toBe(route.ok);
     const unknown = queryOf([...once(route), ["foo", "1"], ["foo", "2"], ["foo", null]]);
     expect((await send(w.app, route, unknown)).status).toBe(route.ok);
+    for (const name of route.notDefined ?? []) {
+      const other = queryOf([...once(route), [name, "forward"], [name, "backward"]]);
+      expect((await send(w.app, route, other)).status).toBe(route.ok);
+    }
   });
 
   for (const name of Object.keys(route.params)) {
