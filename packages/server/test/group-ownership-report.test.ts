@@ -110,7 +110,7 @@ describe("group ownership report", () => {
     ]);
   });
 
-  test("an owner beside whom others hold the role (while migration 0055 is deferred)", () => {
+  test("an owner beside whom others hold the role (while their demotion is due)", () => {
     const db = freshDb("beside");
     addGroup(db, "g", ALICE, [ALICE, "owner", LATER], [BOB, "owner", CREATED + 1]);
     expect(report(db)).toEqual([
@@ -166,6 +166,43 @@ describe("group ownership report", () => {
     const stderr = await bootOutput(join(tmp, "quiet.sqlite"));
     expect(stderr).not.toContain("unsettled");
     expect(stderr).not.toContain("nothing was changed");
+  }, 60_000);
+
+  test("the server demotes on boot, with its DOMAIN, the members who are due", async () => {
+    const db = freshDb("demotes");
+    const addGuest = db.sqlite.prepare(
+      "INSERT INTO users (handle, guest, guest_group_id, created_at) VALUES (?, 1, ?, ?)",
+    );
+    addGuest.run("guest_a", "g", CREATED);
+    addGuest.run("guest_b", "h", CREATED);
+    addGroup(
+      db,
+      "g",
+      ALICE,
+      [ALICE, "owner"],
+      [BOB, "owner"],
+      [GUEST, "owner", CREATED],
+      ["guest_b@evil.test", "owner"],
+    );
+    addGroup(db, "h", ALICE, [ALICE, "owner"], ["guest_b@evil.test", "guest", CREATED]);
+    db.sqlite.exec(
+      `UPDATE group_members SET owner_demotion = 'due' WHERE role = 'owner' AND user <> '${ALICE}'`,
+    );
+    const stderr = await bootOutput(join(tmp, "demotes.sqlite"));
+    expect(
+      db.sqlite.query("SELECT user, role FROM group_members WHERE group_id = 'g'").values(),
+    ).toEqual([
+      [ALICE, "owner"],
+      [BOB, "admin"],
+      [GUEST, "guest"],
+      ["guest_b@evil.test", "owner"],
+    ]);
+    // Who waits is named, and the group reported, as its owner can act on it.
+    expect(stderr).toContain("g: guest_b@evil.test (a member under its authority joined");
+    expect(stderr).toContain(
+      "g: owner alice@p.test (has role owner); other members with role owner: guest_b@evil.test\n",
+    );
+    expect(stderr).not.toContain(BOB);
   }, 60_000);
 
   test("names that are not valid UTF-8 still find the group's members", () => {

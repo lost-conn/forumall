@@ -19,6 +19,7 @@ import { installShutdown } from "./lib/shutdown.ts";
 import { mediaAuthority } from "./media-origin.ts";
 import { warnOfUnsettledGroups } from "./provider/group-ownership-report.ts";
 import { MediaSweeper } from "./provider/media-sweeper.ts";
+import { settleFurtherOwners } from "./provider/owner-demotions.ts";
 import { getProviderSigningKey } from "./provider/signing-key.ts";
 import { FsStorage } from "./provider/storage.ts";
 
@@ -91,6 +92,8 @@ const applied = migrate(db, {
 if (applied.length > 0) {
   console.log(`[server] applied migrations: ${applied.join(", ")}`);
 }
+// The members who are due to lose role `owner` (§5.7), before anyone can connect.
+settleFurtherOwners(db, migrationDomain(config));
 
 // Create the media directory up front so a fresh install's first upload (and any
 // backup script) finds it already present. FsStorage also creates it lazily, but

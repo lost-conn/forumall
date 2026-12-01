@@ -1,6 +1,7 @@
 /**
- * Telling this provider's guests from remote members of the same handle, for the
- * data migrations that change guests' roles (0050, 0055).
+ * Telling this provider's guests from remote members of the same handle: all or
+ * none for migration 0050 ({@link localGuests}), one by one for the demotion of
+ * further owners ({@link guestJudge}, `provider/owner-demotions.ts`).
  */
 import type { Database } from "bun:sqlite";
 import { canonicalAuthority } from "@forumall/shared";
@@ -35,7 +36,7 @@ export function localGuests<T extends { readonly user: string; readonly handle: 
   const otherHome = [...homes.values()].find((home) => home !== domain);
   if (otherHome !== undefined) {
     throw new MigrationDeferred(
-      `a guest account was created under "${loggable(otherHome)}", not "${domain}"; ${meanwhile} until DOMAIN is corrected`,
+      `the stored guest accounts are not all shown to have been created under "${domain}", as when this provider had another DOMAIN or a remote member took a guest's handle. Change DOMAIN only if it is not this provider's public hostname; ${meanwhile} meanwhile`,
     );
   }
   const isLocal = ({ user }: { readonly user: string }) => authorityOf(user) === domain;
@@ -48,19 +49,67 @@ export function localGuests<T extends { readonly user: string; readonly handle: 
   return members.filter(isLocal);
 }
 
+/**
+ * The authority this provider had when it created each guest, by handle. A guest
+ * without a founding membership, or with two under different authorities, is
+ * absent.
+ */
+function guestHomes(sqlite: Database): Map<string, string> {
+  const homes = new Map<string, string>();
+  for (const [handle, [home, ...others]] of foundingAuthorities(sqlite)) {
+    if (home != null && others.length === 0) homes.set(handle, home);
+  }
+  return homes;
+}
+
+/** Whether a member is this provider's guest; a text when that cannot be told. */
+export type GuestVerdict = "guest" | "remote" | { readonly unknown: string };
+
+/**
+ * Judges members one by one, each by the handle that a guest account has too: is
+ * it that guest, or a remote namesake? `domain` counts only once the founding
+ * membership of any guest shows it.
+ *  - A member under that domain is the guest: nobody else can be that actor.
+ *  - Another is remote when its guest was itself created under the domain, or when
+ *    no guest has a founding membership under the member's authority.
+ *  - The rest may be guests from before this provider was renamed, or namesakes
+ *    who joined right after the guest on purpose: unknown.
+ * A founding membership under another authority proves nothing (anyone can make
+ * one), so it is neither taken for this provider's nor suggested as its DOMAIN; it
+ * only leaves unknown the members under that same authority.
+ */
+export function guestJudge(
+  sqlite: Database,
+  domain: string | undefined,
+): (handle: string, user: string) => GuestVerdict {
+  if (domain === undefined) return () => ({ unknown: "DOMAIN is not configured" });
+  const founding = foundingAuthorities(sqlite);
+  const anyGuest = new Set([...founding.values()].flatMap((authorities) => [...authorities]));
+  if (!anyGuest.has(domain)) {
+    return () => ({ unknown: `no stored guest is shown to have been created under ${domain}` });
+  }
+  return (handle, user) => {
+    const authority = authorityOf(user);
+    if (authority === domain) return "guest";
+    const own = founding.get(handle);
+    if (own?.has(domain) && !own.has(authority)) return "remote";
+    if (!anyGuest.has(authority)) return "remote";
+    return { unknown: "a member under its authority joined when a guest was created" };
+  };
+}
+
 function authorityOf(actor: string): string | null {
   return canonicalAuthority(actor.slice(actor.indexOf("@") + 1));
 }
 
 /**
- * The authority this provider had when it created each guest, by handle. A
- * guest's account and its membership of the group it is bound to are written in
- * one request, so a membership of that group which began within a second of the
- * account names the actor it was created as. (A remote namesake cannot join so
- * early except on purpose.) A guest with no such membership left, or with two
- * under different authorities, is absent.
+ * The authorities of each guest's founding memberships, by handle (null: none that
+ * is valid). A guest's account and its membership of the group it is bound to are
+ * written in one request, so a membership of that group which began within a
+ * second of the account names the actor it was created as. (A remote namesake
+ * cannot join so early except on purpose.) The guest's own can be gone since.
  */
-function guestHomes(sqlite: Database): Map<string, string> {
+function foundingAuthorities(sqlite: Database): Map<string, Set<string | null>> {
   const rows = sqlite
     .query<{ handle: string; user: string }, []>(
       `SELECT u.handle, m.user FROM users u
@@ -74,9 +123,5 @@ function guestHomes(sqlite: Database): Map<string, string> {
     const seen = authorities.get(handle) ?? new Set();
     authorities.set(handle, seen.add(authorityOf(user)));
   }
-  const homes = new Map<string, string>();
-  for (const [handle, [home, ...others]] of authorities) {
-    if (home != null && others.length === 0) homes.set(handle, home);
-  }
-  return homes;
+  return authorities;
 }

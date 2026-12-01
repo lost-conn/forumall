@@ -26,3 +26,9 @@ export function loggable(text: string, options: { readonly spaces?: boolean } = 
   }
   return out;
 }
+
+/** What the log may show of an error, which can quote the database. Never throws. */
+export function loggableFailure(err: unknown): string {
+  const message: unknown = err instanceof Error ? err.message : err;
+  return typeof message === "string" ? loggable(message, { spaces: true }) : "unknown error";
+}

@@ -8,8 +8,8 @@
  *    dropped the role.
  *
  * A stored owner who holds role `owner` beside others is the owner (§5.7), and
- * migration 0055 demotes the others: such a group is reported only while that
- * migration is deferred. The ownership of any other group here is disputed
+ * the others are demoted on boot (`owner-demotions.ts`): such a group is reported
+ * only while one of them cannot be judged. The ownership of any other group here is disputed
  * (`group-ownership.ts`). Nothing is repaired, because its rows do not tell who
  * the owner is:
  *  - A sole `owner` membership does not show a transfer by the stored owner. The
@@ -27,7 +27,7 @@
  * owner is unsettled").
  */
 import type { Db } from "../db/index.ts";
-import { loggable } from "../lib/loggable.ts";
+import { loggable, loggableFailure } from "../lib/loggable.ts";
 
 /** How many groups, and how many members of each, a report names. */
 const MAX_GROUPS = 20;
@@ -104,13 +104,7 @@ export function warnOfUnsettledGroups(db: Db): void {
     );
   } catch (err) {
     console.warn(
-      `[server]   ⚠ the check for groups whose owner is unsettled failed; starting without it: ${failure(err)}`,
+      `[server]   ⚠ the check for groups whose owner is unsettled failed; starting without it: ${loggableFailure(err)}`,
     );
   }
-}
-
-/** What the log may show of an error, which can quote the database. Never throws. */
-function failure(err: unknown): string {
-  const message: unknown = err instanceof Error ? err.message : err;
-  return typeof message === "string" ? loggable(message, { spaces: true }) : "unknown error";
 }

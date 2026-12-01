@@ -26,15 +26,18 @@ export function isGroupOwner(db: Db, group: Ownership, user: string): boolean {
 
 /**
  * Whether the ownership rules hold `member` in place: no leave, kick or role
- * change (other than a transfer by the owner). That is every member with role
- * `owner`, and the user in the `owner` field, who while the ownership is disputed
- * is a member with another role.
+ * change (other than a transfer by the owner). That is the user in the `owner`
+ * field and, only while the ownership is disputed, every member with role `owner`.
+ * A further `owner` of a group that has its owner may leave, and the subset rule
+ * alone decides who may remove it or change its role.
  */
 export function isHeldByOwnership(
+  db: Db,
   group: Ownership,
   member: Pick<GroupMemberRow, "user" | "role">,
 ): boolean {
-  return member.role === "owner" || member.user === group.owner;
+  if (member.user === group.owner) return true;
+  return member.role === "owner" && !isGroupOwner(db, group, group.owner);
 }
 
 /** SQL on `groups AS g`: the ownership is not disputed. */
@@ -68,9 +71,9 @@ export interface RoleChange {
 /**
  * Demote the guest account `guest` of this provider to `guest` wherever it holds
  * role `owner` beside the group's owner (never where the ownership is disputed).
- * Migration 0055 does this for every member; it is repeated before a claim or
- * merge, in the same transaction, so that no ownership is carried over even while
- * the migration is deferred.
+ * `owner-demotions.ts` does this on boot for every member it can judge; here it
+ * is done before a claim or merge, in the same transaction, so that a guest whose
+ * demotion is still due carries no ownership over.
  */
 export function demoteGuestBesideOwner(db: Db, host: string, guest: string): RoleChange[] {
   const beside = db.drizzle.all<{ id: string }>(sql`SELECT g.id FROM groups AS g

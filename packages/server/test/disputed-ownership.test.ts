@@ -2,7 +2,7 @@
  * What is refused while a group's ownership is disputed (spec §5.7 "The group's
  * owner"): the user in the `owner` field does not hold role `owner`, whether other
  * members do or nobody does. Also who may delete a group that has several members
- * with the role. Merging and claiming are in `guest-owner-upgrade.test.ts`.
+ * with the role, and that a further one is held only while it is disputed. Merging and claiming are in `guest-owner-upgrade.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
 import type { Member, ProblemDetails } from "@forumall/shared";
@@ -176,4 +176,67 @@ test("not disputed: the owner cannot leave (409), be kicked or be given another 
   expect((await b.send(b.alice, "POST", "/leave")).status).toBe(409);
   await expectForbidden(await b.send(b.mallory, "DELETE", memberPath(b.alice)));
   await expectForbidden(await b.send(b.mallory, "PATCH", memberPath(b.alice), { role: "member" }));
+});
+
+describe("not disputed: a further `owner`, not demoted yet, is held by nothing (§5.7)", () => {
+  const roleOf = (b: Setup, s: Signer) =>
+    b.state().members.find((m) => m.user === s.actor)?.role ?? null;
+
+  test("the owner can remove it", async () => {
+    const b = await setup("further-kick", "settled");
+    expect((await b.send(b.alice, "DELETE", memberPath(b.xavier))).status).toBe(204);
+    expect(roleOf(b, b.xavier)).toBeNull();
+  });
+
+  for (const role of ["admin", "member", "guest"]) {
+    test(`the owner can make it a \`${role}\``, async () => {
+      const b = await setup(`further-${role}`, "settled");
+      const res = await b.send(b.alice, "PATCH", memberPath(b.xavier), { role });
+      expect(res.status).toBe(200);
+      expect(roleOf(b, b.xavier)).toBe(role);
+      expect(roleOf(b, b.alice)).toBe("owner");
+    });
+  }
+
+  test("the owner can transfer the group to it", async () => {
+    const b = await setup("further-transfer", "settled");
+    const res = await b.send(b.alice, "PATCH", memberPath(b.xavier), { role: "owner" });
+    expect(res.status).toBe(200);
+    expect([roleOf(b, b.alice), roleOf(b, b.xavier)]).toEqual(["admin", "owner"]);
+    expect(b.state().groups).toMatchObject([{ owner: b.xavier.actor }]);
+  });
+
+  test("it can leave, or give the role up itself", async () => {
+    const b = await setup("further-leave", "settled");
+    expect((await b.send(b.xavier, "POST", "/leave")).status).toBe(204);
+    expect(roleOf(b, b.xavier)).toBeNull();
+    const c = await setup("further-resign", "settled");
+    const res = await c.send(c.xavier, "PATCH", memberPath(c.xavier), { role: "member" });
+    expect(res.status).toBe(200);
+    expect(roleOf(c, c.xavier)).toBe("member");
+  });
+
+  test("the subset rule still protects it from a role below `owner` → 403", async () => {
+    const b = await setup("further-subset", "settled");
+    await expectForbidden(await b.send(b.mallory, "DELETE", memberPath(b.xavier)));
+    await expectForbidden(
+      await b.send(b.mallory, "PATCH", memberPath(b.xavier), { role: "member" }),
+    );
+    expect(roleOf(b, b.xavier)).toBe("owner");
+  });
+
+  test("its permissions follow role `owner`, but not over the owner or the ownership", async () => {
+    const b = await setup("further-powers", "settled");
+    const before = b.state();
+    expect((await b.send(b.xavier, "PATCH", "", { name: "H" })).status).toBe(200);
+    for (const role of ["admin", "member"]) {
+      await expectForbidden(await b.send(b.xavier, "PATCH", memberPath(b.alice), { role }));
+    }
+    await expectForbidden(await b.send(b.xavier, "DELETE", memberPath(b.alice)));
+    for (const target of [b.xavier, b.bob]) {
+      await expectForbidden(await b.send(b.xavier, "PATCH", memberPath(target), { role: "owner" }));
+    }
+    await expectForbidden(await b.send(b.xavier, "DELETE"));
+    expect(b.state().members).toEqual(before.members);
+  });
 });

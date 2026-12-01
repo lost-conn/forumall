@@ -140,7 +140,7 @@ export function createMembershipRouter() {
 
     // The owner must transfer ownership before leaving (§5.7). While the ownership
     // is disputed, neither the user in the `owner` field nor any `owner` can leave.
-    if (isHeldByOwnership(group, membership)) {
+    if (isHeldByOwnership(db, group, membership)) {
       throw AppError.conflict({
         detail: "the owner must transfer ownership before leaving",
       });
@@ -239,7 +239,7 @@ export function createMembershipRouter() {
     // Demoting the current owner via a non-`owner` role change would leave the
     // group ownerless — reject (ownership leaves only via an owner transfer). So is
     // any role change of a member whom a disputed ownership holds in place.
-    if (isHeldByOwnership(groupRow, targetRow)) {
+    if (isHeldByOwnership(db, groupRow, targetRow)) {
       throw AppError.forbidden({
         detail: "the owner's role can only change by transferring ownership to another member",
       });
@@ -374,7 +374,7 @@ export function createMembershipRouter() {
     if (!targetRow) throw AppError.notFound({ detail: "no such member" });
 
     // The owner can never be kicked, nor a member whom a disputed ownership holds.
-    if (isHeldByOwnership(groupRow, targetRow)) {
+    if (isHeldByOwnership(db, groupRow, targetRow)) {
       throw AppError.forbidden({ detail: "the owner cannot be removed" });
     }
 

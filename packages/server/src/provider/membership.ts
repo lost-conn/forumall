@@ -248,6 +248,7 @@ export function addMember(db: Db, groupId: string, user: string, role = "member"
     displayNameOverride: null,
     joinedAt: Date.now(),
     entryChangedAt: null,
+    ownerDemotion: null,
   };
   db.drizzle.insert(groupMembers).values(row).run();
   return rowToMember(row);

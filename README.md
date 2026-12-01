@@ -288,22 +288,50 @@ did not update the field, and invites could grant role `owner`. Merging a guest
 owner into an account that was already a member also dropped the role.
 
 **The user in the field has role `owner`, others do too.** The user in the field is
-the owner. The first boot of a version with this rule demotes the others, once, to
-`admin` (guest accounts of this provider to `guest`) and logs up to 50 of them. It
-changes nothing else. If it cannot tell whether one of them is a guest of this
-provider or a remote member of the same name (`DOMAIN` is unset or not the one the
-guests were created under, say), it demotes nobody, logs why, and tries again on
-every boot.
+the owner. The first boot of a version with this rule (migration
+`0055_further_group_owners`) demotes the others, each once, to `admin` (guest
+accounts of this provider to `guest`), and changes nothing else. It cannot be undone
+by itself, so **take a backup before this upgrade**. The log names every one of them;
+in the database their `group_members.owner_demotion` is `done`.
 
 ```
-[migrate] demoted 1 further owner(s) of groups, which have one owner:
-[migrate]   grp_def: dan@forum.example.com is now admin
+[server] demoted 1 further owner(s) of groups, which have one owner:
+[server]   grp_def: dan@forum.example.com is now admin
 ```
+
+Someone with the handle of a guest account may be that guest or a remote user of the
+same name. Such a member is told by the address under which guests were created, as
+their memberships show it. If that does not tell, this member alone keeps the role,
+and every boot tries again and warns, naming them and the reason:
+
+- *DOMAIN is not configured*.
+- *no stored guest is shown to have been created under* your `DOMAIN`: all such guests
+  have left, or this provider was renamed and has had no new guest since. It ends when
+  one is created.
+- *a member under its authority joined when a guest was created*: that address may be
+  a former `DOMAIN`, or that user joined right after the guest on purpose. It may
+  never end by itself.
+
+None of these is a reason to change a `DOMAIN` that is this provider's public
+hostname, and an address in such a warning is not one to set it to. The remedy is the
+group's owner's: they can **remove the member or change their role**, as with any
+other member (and the member can leave). Until then the member has every permission
+of role `owner`, but cannot transfer or delete the group, nor remove or demote its
+owner. A guest is demoted before it becomes a full account.
+
+If the demotion fails, the server logs that, demotes nobody, starts anyway and tries
+again on the next boot.
+
+A database on which an unreleased version of this migration
+(`0055_group_owners_demoted`) ran is told so in the log once. What that version did
+is kept and nobody is demoted again; if it ran with a wrong `DOMAIN`, some of the
+members in its log may have `guest` for `admin` or the reverse, which the group's
+owner can correct by changing their role. Where it was deferred, it changed nothing.
 
 **The user in the field does not have role `owner`.** The ownership is *disputed*,
 whether other members have the role or nobody does. The stored data cannot show
 which of the above happened, so Forumall changes nothing. On **every boot** it warns
-about such groups (at most 20 by name), and about any whose demotion is put off:
+about such groups (at most 20 by name), and about any with a member still to demote:
 
 ```
 [server]   ⚠ 2 group(s) have ownership data that does not match (nothing was changed).
