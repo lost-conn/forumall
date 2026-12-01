@@ -366,11 +366,19 @@ export class OfscpClient {
 
   /**
    * The URL of `path` on this provider. Throws `UnsafePathError` when parsing
-   * would send any other path (or leave the provider) than the one written.
+   * would send any other path (or leave the provider) than the one written, or
+   * when a `?` or `#` in a raw value may have cut the path short: there is a
+   * fragment, or a query `URLSearchParams` would not have written.
    */
   private urlOf(path: string): URL {
     const url = new URL(path, this.config.baseUrl);
     assertPathAsWritten(url, path);
+    const queryAt = path.indexOf("?");
+    const query = path.slice(queryAt + 1);
+    const builtQuery = query !== "" && new URLSearchParams(query).toString() === query;
+    if (path.includes("#") || (queryAt >= 0 && !builtQuery)) {
+      throw new UnsafePathError("the path has a `?` or `#` that does not start a built query");
+    }
     return url;
   }
 

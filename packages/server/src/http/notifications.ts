@@ -13,7 +13,7 @@
  * `signature` (see `provider/notifications.ts`); it is fired from the event flow
  * (the WS `message.create` fan-out), not from this router.
  */
-import { NotificationsWebhookRegistrationSchema } from "@forumall/shared";
+import { NotificationsWebhookRegistrationSchema, isSentAsParsed } from "@forumall/shared";
 import { type Context, Hono } from "hono";
 
 import { isProviderAllowed } from "../provider/federation/policy.ts";
@@ -55,6 +55,13 @@ export function createNotificationsRouter() {
     // POST to — reject a non-canonical spelling, then apply allow/deny, before
     // storing it. (Delivery re-checks policy at the outbound door, `app.ts`.)
     const targetHost = assertCanonicalUriAuthority(parsed.data.target, "target");
+    // Deliveries are signed over the path (§4.4.2), so a target whose path
+    // would be sent differently could never be verified.
+    if (!isSentAsParsed(new URL(parsed.data.target))) {
+      throw AppError.badRequest({
+        detail: "`target` must not have a path that starts with `//`",
+      });
+    }
     if (!isProviderAllowed(c.var.config, targetHost)) {
       throw AppError.forbidden({ detail: "federation with that provider is not allowed" });
     }

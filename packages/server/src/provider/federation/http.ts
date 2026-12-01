@@ -159,7 +159,8 @@ export interface SignedProviderFetchInit {
   readonly method: string;
   /**
    * Absolute target URL, `https://{domain}{path}?{query}`. Its path must be one
-   * URL parsing leaves unchanged (else `UnsafePathError`): build it with `apiPath`.
+   * URL parsing and `fetch` leave unchanged (else `UnsafePathError`): build it
+   * with `apiPath`.
    */
   readonly url: string;
   /** Optional request body (string or bytes). Empty when omitted. */

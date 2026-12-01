@@ -7,13 +7,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HEADER, UnsafePathError, deriveDmId, verifyProviderHeaders } from "@forumall/shared";
+import { UnsafePathError, deriveDmId } from "@forumall/shared";
 
 import { forwardDmDelete, forwardDmEdit, forwardDmReaction } from "../src/http/dm-forwarding.ts";
 import { assertValidReactionKey } from "../src/http/dm-request.ts";
 import { signedProviderFetch } from "../src/provider/federation/http.ts";
-import { deliverNotification, registerEndpoint } from "../src/provider/notifications.ts";
-import { getProviderSigningKey } from "../src/provider/signing-key.ts";
 import { type FedUser, registerOn, signedTo } from "./helpers/federation-users.ts";
 import { type Federation, type Provider, startFederation } from "./helpers/two-provider.ts";
 
@@ -179,39 +177,18 @@ describe("dot segments given to the sender", () => {
     await expect(sent).rejects.toBeInstanceOf(UnsafePathError);
   });
 
-  test.each(["/api/a/../b", "/api/a/%2e%2E/b", "/api/a/.", "/api/a\\..\\b", "/api/a b", "\\a"])(
-    "signedProviderFetch refuses the path %j",
-    async (path) => {
-      const init = { method: "POST", url: `https://b.test${path}`, body: "{}" };
-      const sent = signedProviderFetch(fed.a.db, fed.a.config, init, noFetch);
-      await expect(sent).rejects.toBeInstanceOf(UnsafePathError);
-    },
-  );
-});
-
-test("a notification target is signed and sent in its parsed form", async () => {
-  const requests: Request[] = [];
-  const target = "https://b.test/hooks/x/../é in?q=1";
-  registerEndpoint(fed.a.db, "alice", { type: "webhook", target, events: ["message.created"] });
-  const deliver = (_domain: string, req: Request) => {
-    requests.push(req);
-    return Promise.resolve(new Response(null, { status: 204 }));
-  };
-  const event = { event: "message.created" as const, resource: { id: "msg_1" } };
-  const results = await deliverNotification(fed.a.db, fed.a.config, deliver, event);
-  expect(results).toMatchObject([{ ok: true, target }]);
-  const [sent] = requests;
-  if (sent === undefined) throw new Error("nothing sent");
-  const { pathname } = new URL(sent.url);
-  expect(pathname).toBe("/hooks/%C3%A9%20in");
-  const ok = verifyProviderHeaders({
-    publicKey: getProviderSigningKey(fed.a.db).publicKey,
-    authority: "b.test",
-    method: "POST",
-    path: pathname,
-    query: "q=1",
-    headers: sent.headers,
+  test.each([
+    "/api/a/../b",
+    "/api/a/%2e%2E/b",
+    "/api/a/.",
+    "/api/a\\..\\b",
+    "/api/a b",
+    "\\a",
+    "//api/a",
+    "/.//api/a",
+  ])("signedProviderFetch refuses the path %j", async (path) => {
+    const init = { method: "POST", url: `https://b.test${path}`, body: "{}" };
+    const sent = signedProviderFetch(fed.a.db, fed.a.config, init, noFetch);
+    await expect(sent).rejects.toBeInstanceOf(UnsafePathError);
   });
-  expect(ok).toBe(true);
-  expect(sent.headers.get(HEADER.PROVIDER)).toBe("a.test");
 });

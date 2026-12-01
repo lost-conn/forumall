@@ -23,21 +23,31 @@ beforeEach(() => {
   sent = [];
 });
 
-test.each(["/api/a/../b", "/api/a/%2e%2e/b", "//other.test/api", "https://other.test/api"])(
-  "the client refuses %j before anything is sent, as a definitive rejection",
-  async (path) => {
-    for (const request of [
-      () => client.get(path),
-      () => client.delete(path),
-      () => client.postBinary(path, new Uint8Array(1), "text/plain"),
-    ]) {
-      const err = await request().catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(UnsafePathError);
-      expect(isDefinitiveRejection(err)).toBe(true);
-    }
-    expect(sent).toEqual([]);
-  },
-);
+test.each([
+  "/api/a/../b",
+  "/api/a/%2e%2e/b",
+  "//other.test/api",
+  "https://other.test/api",
+  "/api/a#f",
+  "/api/a#",
+  "/api/a?",
+  "/api/a?x",
+  "/api/a?x/leave",
+  "/api/a?x=1#f",
+  "/api/a?x=1?y=2",
+  "/api/a?q=a b",
+])("the client refuses %j before anything is sent, as a definitive rejection", async (path) => {
+  for (const request of [
+    () => client.get(path),
+    () => client.delete(path),
+    () => client.postBinary(path, new Uint8Array(1), "text/plain"),
+  ]) {
+    const err = await request().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnsafePathError);
+    expect(isDefinitiveRejection(err)).toBe(true);
+  }
+  expect(sent).toEqual([]);
+});
 
 /** API wrappers, called with one value in every variable path position. */
 const CALLS: [string, (v: string) => Promise<unknown>][] = [
@@ -76,4 +86,9 @@ describe.each(CALLS)("%s", (_name, call) => {
     await expect(call(v)).rejects.toBeInstanceOf(UnsafePathError);
     expect(sent).toEqual([]);
   });
+});
+
+test.each(["/api/a", "/api/a?x=1", "/api/a?x=&y=%2F%3F+b"])("the client sends %j", async (path) => {
+  await client.get(path);
+  expect(sent).toEqual([`https://providera.com${path}`]);
 });

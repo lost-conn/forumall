@@ -1,6 +1,12 @@
 /** Request paths built from values the sender does not control (`api-path.ts`). */
 import { describe, expect, test } from "bun:test";
-import { UnsafePathError, apiPath, assertPathAsWritten, isPathSegment } from "../src/index.ts";
+import {
+  UnsafePathError,
+  apiPath,
+  assertPathAsWritten,
+  isPathSegment,
+  isSentAsParsed,
+} from "../src/index.ts";
 
 const ORIGIN = "https://b.test";
 const VALUES = [
@@ -54,10 +60,30 @@ describe("assertPathAsWritten", () => {
     "/a/.\t./b",
     "/a b",
     "/é",
+    "//a",
+    "/.//a",
     "//other.test/a",
     "https://other.test/a",
     "a",
   ])("%j is refused", (path) => {
     expect(() => check(path)).toThrow(UnsafePathError);
   });
+});
+
+describe("isSentAsParsed", () => {
+  const sent = (path: string) => isSentAsParsed(new URL(`${ORIGIN}${path}`));
+
+  test.each(["", "/", "/a", "/a//b", "/a//", "/%2F/a", "/?//a"])("%j is", (path) => {
+    expect(sent(path)).toBe(true);
+  });
+
+  test.each(["//", "//a", "///a", "/.//a", "/%2e//a", "/a/..//b", "/\\a"])("%j is not", (path) => {
+    expect(sent(path)).toBe(false);
+  });
+});
+
+test("a refusal tells people nothing about paths, and logs what was refused", () => {
+  const err = new UnsafePathError('not usable as a path segment: ".."');
+  expect(err.message).toBe("That link or name can't be used here. Please check it and try again.");
+  expect(err.detail).toContain("..");
 });

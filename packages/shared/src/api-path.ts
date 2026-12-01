@@ -6,13 +6,16 @@
  * one percent-encoded segment and refuses those that cannot be one: `.` and `..`
  * have no encoded spelling (the URL parser resolves `%2e%2e` like `..`).
  * {@link assertPathAsWritten} is the sender's check that URL parsing left the
- * path it was given alone.
+ * path it was given alone, and {@link isSentAsParsed} that the transport will too.
  */
 
-/** A value or path that cannot be sent as written. Thrown before any request. */
+/**
+ * A value or path that cannot be sent as written. Thrown before any request.
+ * `message` is for people (the client shows it as it is); `detail` is for logs.
+ */
 export class UnsafePathError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(readonly detail: string) {
+    super("That link or name can't be used here. Please check it and try again.");
     this.name = "UnsafePathError";
   }
 }
@@ -46,13 +49,24 @@ export function apiPath(literals: TemplateStringsArray, ...values: string[]): st
 }
 
 /**
+ * Whether `fetch` sends the path of `url` as it is. Bun's collapses leading
+ * slashes (`//hook` goes out as `POST /hook`), so a path starting with an empty
+ * segment would be signed as one path and sent as another. Later empty segments
+ * (`/a//b`) are sent unchanged.
+ */
+export function isSentAsParsed(url: URL): boolean {
+  return !url.pathname.startsWith("//");
+}
+
+/**
  * Throw {@link UnsafePathError} unless the parsed `url` has the very path that
  * was `written` (its query and fragment aside): no dot segment resolved, no
- * character re-encoded, and nothing taken for another host. An empty path is `/`.
+ * character re-encoded, nothing taken for another host, and nothing the
+ * transport would change ({@link isSentAsParsed}). An empty path is `/`.
  */
 export function assertPathAsWritten(url: URL, written: string): void {
   const path = written.split(/[?#]/, 1)[0] || "/";
-  if (path !== url.pathname) {
+  if (path !== url.pathname || !isSentAsParsed(url)) {
     throw new UnsafePathError("the path written is not the path that would be sent");
   }
 }
