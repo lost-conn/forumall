@@ -7,6 +7,8 @@ export {};
 
 const serve = Bun.serve;
 Bun.serve = ((options: Parameters<typeof serve>[0]) => {
+  // A Unix socket (the operator's) has no port.
+  if ("unix" in options) return serve(options);
   const server = serve({ ...options, port: 0 } as typeof options);
   process.send?.({ port: server.port });
   return server;

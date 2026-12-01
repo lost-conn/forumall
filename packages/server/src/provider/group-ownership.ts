@@ -3,7 +3,8 @@
  * its only owner while they are a member with role `owner`. While they are not,
  * the ownership is DISPUTED, whether other members hold the role or nobody does:
  * no rule picks an owner (the stored data cannot tell, `group-ownership-report.ts`),
- * nobody is promoted or demoted, and only the provider's operator can settle it.
+ * nobody is promoted or demoted, and only the provider's operator can settle it
+ * (`ownership-settlement.ts`).
  */
 import type { GroupPointer, Member } from "@forumall/shared";
 import { and, eq, sql } from "drizzle-orm";
@@ -41,8 +42,9 @@ export function isHeldByOwnership(
 }
 
 /** SQL on `groups AS g`: the ownership is not disputed. */
-const SETTLED = sql.raw(`EXISTS (SELECT 1 FROM group_members AS s
-  WHERE s.group_id = g.id AND s.user = g.owner AND s.role = 'owner')`);
+export const SETTLED_SQL = `EXISTS (SELECT 1 FROM group_members AS s
+  WHERE s.group_id = g.id AND s.user = g.owner AND s.role = 'owner')`;
+const SETTLED = sql.raw(SETTLED_SQL);
 
 /** SQL on `groups AS g`: `user` is a member with role `owner`. */
 const holdsOwnerRole = (user: string) => sql`EXISTS (SELECT 1 FROM group_members AS m

@@ -63,6 +63,11 @@ const RawEnvFields = z.object({
   /** Override for the sqlite file; defaults to `${DATA_DIR}/forumall.sqlite`. */
   DB_PATH: z.string().min(1).optional(),
   /**
+   * Directory of the operator's control socket (`operator/control-socket.ts`),
+   * accessible to the server's user only; defaults to `${DATA_DIR}/operator`.
+   */
+  OPERATOR_SOCKET_DIR: blankAsUnset(z.string().min(1).optional()),
+  /**
    * Maximum attachment upload size in bytes, advertised in discovery as
    * `capabilities.limits.maxUploadBytes` (§3.1, §6) and enforced on upload.
    * Defaults to 25 MiB. It also sets the request body limits, applied before
@@ -460,6 +465,8 @@ export interface Config {
   /** Origins uploads were issued on before; still media hosts. See `media-origin.ts`. */
   readonly formerMediaOrigins: readonly string[];
   readonly dataDir: string;
+  /** Directory of the operator's control socket (`operator/control-socket.ts`). */
+  readonly operatorSocketDir: string;
   readonly mediaDir: string;
   readonly dbPath: string;
   /**
@@ -573,6 +580,7 @@ export function loadConfig(env: Env = process.env): Config {
   const dataDir = raw.DATA_DIR;
   const mediaDir = raw.MEDIA_DIR ?? join(dataDir, "media");
   const dbPath = raw.DB_PATH ?? join(dataDir, "forumall.sqlite");
+  const operatorSocketDir = raw.OPERATOR_SOCKET_DIR ?? join(dataDir, "operator");
   const { domain, domainIsDefault } = resolveDomain(raw);
   const mediaOrigin =
     raw.MEDIA_ORIGIN !== undefined ? parseMediaOrigin(raw.MEDIA_ORIGIN, domain).origin : undefined;
@@ -590,6 +598,7 @@ export function loadConfig(env: Env = process.env): Config {
         []),
     ]),
     dataDir,
+    operatorSocketDir,
     mediaDir,
     dbPath,
     webDir,
