@@ -15,6 +15,7 @@ import {
   bootOutput,
   bootTestTimeout,
   spawnServer,
+  within,
 } from "./helpers/server-process.ts";
 
 let tmp = "";
@@ -135,13 +136,25 @@ test(
   UNANSWERED,
 );
 
-/** A process that runs `source`, which can boot `entry` with the helper's functions. */
-function booter(entry: string, source: string) {
+/** A process that runs `source`, which can boot `entry` with the helper's functions, once it has started. */
+async function booter(entry: string, source: string) {
   const helper = JSON.stringify(join(import.meta.dir, "helpers/server-process.ts"));
   const path = script(
-    `import { bootOutput, spawnServer } from ${helper};\nconst entry = ${JSON.stringify(entry)};\n${source}`,
+    `import { bootOutput, spawnServer, within } from ${helper};\nconst entry = ${JSON.stringify(entry)};\nprocess.send("started"); process.disconnect();\n${source}`,
   );
-  return Bun.spawn([process.execPath, path], { stdout: "pipe", stderr: "inherit" });
+  const started = Promise.withResolvers<void>();
+  const proc = Bun.spawn([process.execPath, path], {
+    stdout: "pipe",
+    stderr: "inherit",
+    ipc: () => started.resolve(),
+  });
+  try {
+    await within(started.promise, "the process did not start");
+  } catch (err) {
+    proc.kill("SIGKILL");
+    throw err;
+  }
+  return proc;
 }
 
 test(
@@ -151,7 +164,7 @@ test(
     const entry = script(
       `${DEAF} console.error("pid " + process.pid); Bun.serve({ port: 1, fetch: () => new Response() });`,
     );
-    const proc = booter(
+    const proc = await booter(
       entry,
       `const ended = bootOutput({}, { entry, stopLimitMs: 500 });
        console.log(await Promise.race([ended, Bun.sleep(${BOOT_LIMIT_MS + STOP_LIMIT_MS}).then(() => "still waiting")]));
@@ -169,7 +182,7 @@ test(
   "its limits do not hold the process up once it is done",
   async () => {
     const entry = script("Bun.serve({ port: 1, fetch: () => new Response() });");
-    const proc = booter(entry, `await bootOutput({}, { entry }); console.log("done");`);
+    const proc = await booter(entry, `await bootOutput({}, { entry }); console.log("done");`);
     try {
       const { value } = await proc.stdout.getReader().read();
       expect(new TextDecoder().decode(value)).toBe("done\n");
@@ -198,7 +211,7 @@ test(
   async () => {
     const { proc, port } = spawned("process.exit(3);");
     const state = port.then(String, (err: Error) => err.message);
-    await proc.exited;
+    await within(proc.exited, "the process did not exit");
     // At once, not at its limit.
     const late = Bun.sleep(2_000).then(() => "pending");
     expect(await Promise.race([state, late])).toBe("exited with 3 before it listened");
@@ -226,11 +239,11 @@ test(
   "a port that nobody asked for rejects unnoticed",
   async () => {
     // In a process of its own, which an unhandled rejection would end.
-    const proc = booter(
+    const proc = await booter(
       script("process.exit(3);"),
       `const options = { env: process.env, stdout: "ignore", stderr: "ignore", entry };
        const { proc } = spawnServer(options);
-       console.log(await proc.exited);
+       console.log(await within(proc.exited, "the process did not exit"));
        await Bun.sleep(100);
        console.log("done");`,
     );
@@ -263,7 +276,7 @@ for (const [when, rest] of [
          socket.write(String(process.pid)); socket.flush();
          ${rest}`,
       );
-      const proc = booter(entry, "await bootOutput({}, { entry });");
+      const proc = await booter(entry, "await bootOutput({}, { entry });");
       proc.exited.then((code) => connected.reject(new Error(`the test run ended: ${code}`)));
       try {
         const { socket, pid } = await connected.promise;
