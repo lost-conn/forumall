@@ -28,6 +28,7 @@ import {
   contentDigest,
   generateNonce,
   parseRetryAfterMs,
+  queryOf,
   rfc3339Timestamp,
   sign,
 } from "@forumall/shared";
@@ -336,7 +337,7 @@ export class OfscpClient {
         authority: this.config.authority ?? authorityOf(url),
         method: "POST",
         path: url.pathname,
-        query: url.search,
+        query: queryOf(url.search),
         timestamp: rfc3339Timestamp(),
         nonce: generateNonce(),
         // Pass the exact bytes so `sign` digests them verbatim (no decode).
@@ -466,7 +467,6 @@ export class OfscpClient {
     if (!signable) return { url, headers };
 
     // Sign over the EXACT path + raw query of the URL and the EXACT body bytes.
-    // `url.search` includes the leading `?`; the shared canonicalizer strips it.
     const { headers: signed, canonicalString } = sign({
       actor: this.config.actor as string,
       keyId: this.config.keyId as string,
@@ -474,7 +474,7 @@ export class OfscpClient {
       authority: this.config.authority ?? authorityOf(url),
       method: method.toUpperCase(),
       path: url.pathname,
-      query: url.search,
+      query: queryOf(url.search),
       body: text,
     });
     return { url, headers: { ...headers, ...signed }, canonicalString };

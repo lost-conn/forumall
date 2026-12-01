@@ -31,6 +31,7 @@ import {
   assertPathAsWritten,
   contentDigest,
   parseRetryAfterMs,
+  queryOf,
   signProvider,
 } from "@forumall/shared";
 
@@ -149,8 +150,7 @@ function targetParts(url: string): {
   // `u.host` includes a non-default port; `u.hostname` omits it. The canonical
   // authority (built by signProvider) strips :443, so passing host is correct.
   const path = u.pathname === "" ? "/" : u.pathname;
-  const query = u.search.startsWith("?") ? u.search.slice(1) : u.search;
-  return { domain: u.hostname, authority: u.host, path, query };
+  return { domain: u.hostname, authority: u.host, path, query: queryOf(u.search) };
 }
 
 /** A single outbound provider-signed request. */

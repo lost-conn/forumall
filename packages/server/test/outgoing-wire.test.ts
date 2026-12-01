@@ -104,6 +104,9 @@ describe("a notification target", () => {
     ["/%2f%41/hook", "/%2f%41/hook"],
     ["/hook?a=//b&c='|%20", "/hook?a=//b&c=%27|%20"],
     ["/hook?", "/hook?"],
+    ["/hook??", "/hook??"],
+    ["/hook??a=1&b=2", "/hook??a=1&b=2"],
+    ["/hook?b=2&?a=1", "/hook?b=2&?a=1"],
     ["/hook#f", "/hook"],
     ["/a;b:@!$&()*+,=~'[]|/\"<>`{}", "/a;b:@!$&()*+,=~'[]|/%22%3C%3E%60%7B%7D"],
   ])("%j is delivered to %j as signed", async (path, sent) => {

@@ -37,7 +37,7 @@ import { createProblemHandlers } from "./http/errors.ts";
 import { mediaHostOnly } from "./http/media-host.ts";
 import { createProblemsRouter } from "./http/problems.ts";
 import { webPushNotOffered } from "./http/push.ts";
-import { withParseableUrl } from "./http/request-url.ts";
+import { refuseFragment, withOneUrl } from "./http/request-url.ts";
 import { createStaticHandler } from "./http/static.ts";
 import type { AppBindings } from "./http/types.ts";
 import { createUserKeysRouter } from "./http/user-keys.ts";
@@ -212,6 +212,9 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
   // preflight, answered above, by Bun's parser).
   app.use("*", validContentLength());
 
+  // So is one with a part that no signature would cover (§4.4.2).
+  app.use("*", refuseFragment());
+
   // The media host (`MEDIA_ORIGIN`, §5.8) serves uploads and nothing else.
   app.use("*", mediaHostOnly());
 
@@ -295,8 +298,7 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
   // `maxPayloadLength` with 1009, the WebSocket counterpart of the REST 413.
   const route = app.fetch;
   return Object.assign(app, {
-    fetch: (...[request, ...rest]: Parameters<typeof route>) =>
-      route(withParseableUrl(request), ...rest),
+    fetch: (...[request, ...rest]: Parameters<typeof route>) => route(withOneUrl(request), ...rest),
     __websocket: { ...websocket, maxPayloadLength: config.wsMaxFrameBytes },
     __closeWebSockets: (reason = "server shutting down") =>
       wsHandlers.closeAll(WS_CLOSE_GOING_AWAY, reason),
