@@ -385,17 +385,17 @@ The `L` numbers are in the spec at `7dc5aad`, with both. Audited against Forumal
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 11 (P MUST) | As a client: no body on a `GET` or `HEAD`, no signature on an attachment `GET` | tests only | Met: `federationGet` (key, discovery and known-providers fetches) and the push egress probe send neither, and the provider fetches no attachment. Untested. | U44 |
+| 11 (P MUST) | As a client: no body on a `GET` or `HEAD`, no signature on an attachment `GET` | covered | Tested in U44 (`client-requests.test.ts`): the key, discovery and known-providers `GET`s as read off a socket, the push egress probe, and that a remote attachment, thumbnail or reaction image is never fetched. | — |
 | 12 (P MUST) | Every federation-policy refusal, and no other, carries `federation_denied` | behaviour | The code is in the registry (`http/errors.ts`) but no refusal carries it: all are `forbidden` (signed requests, `authenticate`, group and conversation pointers, follows, notification targets, push endpoints; a forwarded DM mutation relays a bodiless `403`). Seven test files assert `forbidden`. Also the gap of L11 at `0cc8314` (U23). | U45, U23 |
 | 14 (P MUST) | WS handshake: `403` `federation_denied` | behaviour | `forbidden`. The gap of L13 at `0cc8314` is fixed (U26). | U45 |
 | 19 (P MUST) | Denied signer: `403` `federation_denied` | behaviour | `forbidden`; the rest is met and tested. | U45 |
-| 21 (P MUST) | Nickname trimming by Unicode `White_Space` | behaviour | `trim()` removes U+FEFF and keeps U+0085 (`http/membership.ts`). Untested. Otherwise L20 at ofscp#54. | U44, U34, U39 |
+| 21 (P MUST) | Nickname trimming by Unicode `White_Space` | behaviour | Trimming done in U44 (`trimWhiteSpace` in `packages/shared/src/names.ts`; `name-characters.test.ts`). Left: L20 at ofscp#54. | U34, U39 |
 | 23 (P MUST) | A `GET` or `HEAD` body may be treated as empty | behaviour | Met for `GET` and `HEAD` (Bun discards the body; the digest is compared with the empty one). Tested with a body over a socket in every signature mode (`undefined-get-body.test.ts`; U38). Left: L22's provider-signed `DELETE`s (ofscp#54). | U23 |
 | 31 (P MUST) | The owner that can be told is not a guest without role `owner` | behaviour | The new clause holds: no owner is ever identified. Otherwise L30 at ofscp#54. | U39 |
 | 32 (P MUST) | That guest case is a dispute; the refusals do not bind the operator's acts | behaviour | The guest case is disputed like any other; untested. Otherwise L31 at ofscp#54. | U39, U36 |
-| 46 (P MUST) | A host other than the own authority ignores `X-OFSCP-*` headers | behaviour | `GET /api/media/{id}` runs §4.5 and the policy on every host: on the media host a signature for that host is `401` and a denied provider's is `403`, both asserted (`media-origin.test.ts`). | U44 |
-| 50 (P MUST) | A pointer `PUT` without `role` keeps the hint; what a cap refuses | tests only | Met (`my-groups.test.ts`); no cap (a MAY). Untested: an empty `role` in the `PUT` (`400`, nothing recorded). Its federation `403` is L12's. | U44 |
-| 52 (P MUST) | Control characters in names → `400` | behaviour | No check anywhere: profile, guest creation, claim, `displayNameOverride`. The rest (stored names served unchanged, remote names left alone) holds. Untested. | U44 |
+| 46 (P MUST) | A host other than the own authority ignores `X-OFSCP-*` headers | covered | Done in U44: on the `MEDIA_ORIGIN` host and former ones `GET` and `HEAD /api/media/{id}` give the unsigned answer, with no §4.5, policy, key fetch or recorded nonce (`media-host-unsigned.test.ts`). Any other `Host` counts as the own authority. | — |
+| 50 (P MUST) | A pointer `PUT` without `role` keeps the hint; what a cap refuses | covered | Met; no cap (a MAY). An empty `role` is tested since U44 (`my-groups.test.ts`). The code of its federation `403` is L12's. | — |
+| 52 (P MUST) | Control characters in names → `400` | covered | Done in U44 (`refuseControlCharacters` in `http/names.ts`): profile, guest creation, claim and `displayNameOverride` after trimming; stored names served unchanged (`name-characters.test.ts`, `packages/shared/test/names.test.ts`). Registration takes no name. | — |
 | 76 (P SHOULD) | Attachment origin other than that of the served or configured web client | covered | Met when `MEDIA_ORIGIN` is set (U25); the item changed in wording only, for Forumall. | — |
 | 85 (P MAY) | Push subscriptions: denied host → `403` `federation_denied` | behaviour | `forbidden`. Otherwise L80 at `0cc8314` (met). | U45 |
 | 98 (C MUST) | No body on a `GET` or `HEAD` | tests only | Met (`lib/ofscp-client.ts`). Untested: only the signed digest is asserted. | U44 |
@@ -405,7 +405,8 @@ The `L` numbers are in the spec at `7dc5aad`, with both. Audited against Forumal
 | 124 (C SHOULD) | A `403` `forbidden` from a provider known to send `federation_denied` is a removal | behaviour | The client does not record which providers have sent it, so it keeps the pointer (the rest: U15). | U44 |
 
 L19, L46, L50 and L85 were `covered` in the map before; they are now `partial`.
-L11, L52, L98, L110 and L118 are `missing`, L101 is `partial`. New units: U44
+L11, L52, L98, L110 and L118 were `missing`; L101 is `partial`. U44's provider
+side has since covered L11, L46, L50 and L52. New units: U44
 (names, attachment signing, client rules) and U45 (`federation_denied`). U38
 took L23's tests (done), and U39 takes the guest case of L32.
 
@@ -452,7 +453,7 @@ Each unit is one pull request to `main`. Each updates its area's entries in
 | U37 | A notification mark with more `ids` than SQLite has variables: a maximum of at least 100 (`400`, nothing changed) or batches; tests (ofscp#55). Done, with neither: the ids are one SQL variable. | 82 (at ofscp#55) |
 | U38 | Tests that a body is ignored on every request that defines none (ofscp#54), one on a `GET` or `HEAD` to the real server included (ofscp#58). Done. | 22 (at ofscp#54); 23 (at ofscp#58) |
 | U39 | Group ownership (ofscp#54): deletion `403` while disputed; other holders of `owner` demoted once, with `member.updated`, when adopting it and before a claim or merge; the other refusals while disputed, merge `409` after the `401` included; tests, the guest case of ofscp#57 included. | 19–21, 30, 31, 81 (at ofscp#54); 32 (at ofscp#58) |
-| U44 | The rest of ofscp#57 and #58: control characters in names (`400`) and a nickname's trimming by `White_Space`; `X-OFSCP-*` headers ignored on a host that is not the provider's own authority; the client shows control characters as nothing or a replacement, isolates names, and takes a `403` `forbidden` as a removal from a provider known to send `federation_denied`; tests, also of no body on a `GET` or `HEAD` and no signature on an attachment `GET` (client, and provider as a client), of the kept pointers and of an empty `role` in a pointer `PUT`. | 11, 21, 46, 50, 52, 98, 101, 110, 118, 124 (at ofscp#58) |
+| U44 | The rest of ofscp#57 and #58. Provider side done: control characters in names (`400`), a nickname's trimming by `White_Space`, `X-OFSCP-*` headers ignored on media hosts; tests, also of the provider's own requests as a client and of an empty `role` in a pointer `PUT`. Left, all in the client: it shows control characters as nothing or a replacement, isolates names, and takes a `403` `forbidden` as a removal from a provider known to send `federation_denied`; tests, also of no body on a `GET` or `HEAD`, no signature on an attachment `GET`, and the kept pointers. | Done: 11, 21 (its trimming), 46, 50, 52. Left: 98, 101, 110, 118, 124 (at ofscp#58) |
 | U45 | The code `federation_denied` (ofscp#57) on every refusal by the federation policy, REST and WebSocket, and on no other, with its problem page (ofscp#57's map added the code to the registry, so the page exists; `forbidden`'s text there still mentions federation policy); tests. | 12, 14, 19, 85 (at ofscp#58) |
 
 Order: U0 first (every unit edits the map). U3, U4, U5, U9, U10, U11, U13 and

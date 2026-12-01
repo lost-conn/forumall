@@ -40,7 +40,7 @@
  */
 import { type Context, Hono } from "hono";
 
-import { JoinRequestsPageSchema, type Member } from "@forumall/shared";
+import { JoinRequestsPageSchema, type Member, trimWhiteSpace } from "@forumall/shared";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { listChannelRows } from "../provider/channels.ts";
 import { publishMembershipListChange } from "../provider/group-list.ts";
@@ -73,6 +73,7 @@ import {
   refuseGuestRoleChange,
 } from "./guest-binding.ts";
 import { readJsonBody } from "./json-body.ts";
+import { refuseControlCharacters } from "./names.ts";
 import { pageQuery } from "./page-query.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -319,7 +320,8 @@ export function createMembershipRouter() {
     const target = decodeUserRef(requireParam(c, "userRef"));
 
     const raw = await readJsonBody(c);
-    // `displayNameOverride`: a non-empty string sets it; null/absent/empty clears it.
+    // `displayNameOverride`: a string sets it, trimmed; null, absent, empty or
+    // only whitespace clears it. The trimmed value is the one checked (§5.7).
     const value =
       raw && typeof raw === "object"
         ? (raw as { displayNameOverride?: unknown }).displayNameOverride
@@ -328,7 +330,7 @@ export function createMembershipRouter() {
     if (value == null || value === "") {
       nickname = null;
     } else if (typeof value === "string") {
-      const trimmed = value.trim();
+      const trimmed = trimWhiteSpace(value);
       if (trimmed.length === 0) {
         nickname = null;
       } else if ([...trimmed].length > MAX_DISPLAY_NAME_OVERRIDE) {
@@ -336,6 +338,7 @@ export function createMembershipRouter() {
           detail: `displayNameOverride must be ${MAX_DISPLAY_NAME_OVERRIDE} characters or fewer`,
         });
       } else {
+        refuseControlCharacters("displayNameOverride", trimmed);
         nickname = trimmed;
       }
     } else {

@@ -91,9 +91,10 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
   {
     item: "When acting as a client, never send a body on a `GET` or `HEAD` (§2.5), and never sign an attachment `GET`, or the `GET` of a URL it redirects to, for a user or as itself (§5.8)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "No test asserts it (ofscp#58, unit U44). Behaviour is met: the provider's only `GET`s are the key, discovery and known-providers fetches (`federationGet`, `packages/server/src/provider/federation/http.ts`), which are unsigned and take no body; its only `HEAD` is the push egress probe (`packages/server/src/provider/push-egress-check.ts`), without a body or signature. It never fetches an attachment, for a user or as itself, and signs only `POST`, `PATCH`, `PUT` and `DELETE` requests (`signedProviderFetch`).",
+    covers: ["packages/server/test/client-requests.test.ts"],
+    status: "covered",
+    context:
+      "The provider's only `GET`s are the key, discovery and known-providers fetches (`federationGet`), unsigned and without a body, as read off a socket; its only `HEAD` is the push egress probe. It never fetches an attachment (or its thumbnail, or a reaction's image), for a user or as itself, so there is none to sign, nor a redirect to follow.",
   },
   {
     item: "Apply federation allow/deny policy to every outbound request (including to the host of a push endpoint, §10.3) and to every signed inbound request (except to a `/api/push` route when not offering Web Push, §10.3; `403` at the start of §4.5 step 6 or §8.1 step 2, before any key or discovery fetch, including for a provider-signed request to a route that defines only user signatures, which, from a permitted provider, then gets `401` without a discovery fetch or signature check; WebSocket `4001`), answering every refusal by this policy, and no other, with `errorCode` `federation_denied`; answer unsigned requests to public endpoints regardless (§8)",

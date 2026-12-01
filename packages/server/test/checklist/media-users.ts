@@ -26,12 +26,12 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/media.test.ts",
       "packages/server/test/media-serving.test.ts",
       "packages/server/test/media-origin.test.ts",
+      "packages/server/test/media-host-unsigned.test.ts",
       "packages/server/test/cors.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap (ofscp#58, unit U44): `X-OFSCP-*` headers are not ignored on a host that is not the provider's own authority. `GET /api/media/{id}` runs `optionalSignature()` on every host (`packages/server/src/http/media.ts`), so on the `MEDIA_ORIGIN` host a signed `GET` whose authority is that host is `401` and a denied provider's is `403`, where an unsigned one is served; `media-origin.test.ts` asserts both. The same holds on a `FORMER_MEDIA_ORIGINS` host and, without `MEDIA_ORIGIN`, on any other host. Everything else is met and tested.",
+    status: "covered",
     context:
-      "Served from the provider's own host (`https://{domain}/api/media/{id}`), or from `MEDIA_ORIGIN` when set; the id is `att_` + 16 bytes from `crypto.getRandomValues`.",
+      "Served from the provider's own host (`https://{domain}/api/media/{id}`), or from `MEDIA_ORIGIN` when set; the id is `att_` + 16 bytes from `crypto.getRandomValues`. The hosts that are not the provider's own authority are the `MEDIA_ORIGIN` host and those of `FORMER_MEDIA_ORIGINS`: there `X-OFSCP-*` headers are ignored (`exceptOnMediaHost`, `packages/server/src/http/media-host.ts`). A request for any other `Host`, or none, is taken as one to the own authority, where §4.5 and §8 apply, since a proxy may rewrite the header (the signed authority is `DOMAIN` whatever the `Host`).",
   },
   {
     item: "Check each attachment in a stored message: for one it hosts (from `POST /api/media` or a completed `POST /api/media/uploads`), that the `id` exists, was uploaded by the author, is a local upload (or one without a recorded target treated as local), and matches in `mime`, `size` and `hash`; reject any it does not host from a local author; for a remote author's, that `url` and `thumbnail.url` are `https` and the `thumbnail` has no `thumbnail`, dropping the author's `expiresAt` and fetching only under the §8 outbound rules (§5.8)",
@@ -86,8 +86,7 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "packages/server/test/my-groups.test.ts",
       "packages/shared/test/edits-media-groups.test.ts",
     ],
-    status: "partial",
-    note: "Test gap (ofscp#57, unit U44): no test sends an empty `role` to the `PUT` (`400`, nothing recorded). Behaviour is met.",
+    status: "covered",
     context:
       "A `PUT` without `role` keeps the stored hint (`my-groups.test.ts`). Pointers are not capped (a MAY), so the clauses on a cap do not apply. The code of the federation `403` is the federation-policy item's.",
   },
@@ -108,9 +107,10 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
   {
     item: "Refuse with `400` `bad_request` a C0, DEL or C1 control character wherever a local user's `displayName` is set (profile update, registration however the account is made, guest creation and claim) and in every `displayNameOverride` after trimming, one set for or by a remote member included, serving names already stored unchanged and neither refusing nor rewriting the `displayName` of a remote provider's user (§5.1.1, §5.7)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "Not implemented (ofscp#58, unit U44): no name is checked for control characters. `PATCH /api/me/profile` (`packages/server/src/http/users.ts`), guest creation (`packages/server/src/http/invites.ts`) and the guest claim (`packages/server/src/provider/claim.ts`) store any string as `displayName`; registration takes none. `PATCH …/members/{userRef}/display-name` (`packages/server/src/http/membership.ts`) stores any string, for and by remote members too, and trims with JavaScript's `trim()`, which differs from Unicode `White_Space` (§5.7): it removes U+FEFF and leaves U+0085. The rest holds, untested: stored names are served unchanged, and a remote provider's user's `displayName` is neither stored nor served.",
+    covers: ["packages/server/test/name-characters.test.ts", "packages/shared/test/names.test.ts"],
+    status: "covered",
+    context:
+      "Registration takes no `displayName` (any is a `400`), and there is no other way to make a full account but the claim. The names of remote providers' users are neither stored nor served, so there is nothing to refuse or rewrite. A guest merge moves the guest's nickname as stored.",
   },
   {
     item: "Serve `GET /api/users/{userRef}/profile`, `…/presence` and `…/groups` to signed and anonymous viewers, evaluating visibility per §6.1 (subject always; `denyList`, then `allowList`, then the setting); answer a viewer not permitted with the uniform `200` responses (base profile, `offline`, empty groups), never `403`, and every non-hosted, unknown, disabled or invalid subject with the same `404`; list only hosted groups the viewer may read (§6.1–§6.5)",
