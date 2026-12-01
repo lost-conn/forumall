@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sign } from "@forumall/shared";
 
-import { withParseableUrl } from "../src/http/request-url.ts";
+import { withOneUrl } from "../src/http/request-url.ts";
 import {
   type Booted,
   DOMAIN,
@@ -136,7 +136,7 @@ describe("a request whose Host gives no usable URL", () => {
     for (const url of ["a:443", "127.0.0.1:443", "x:12345/api/health", "http:443/api/health"]) {
       const request = new Request("http://x.test");
       Object.defineProperty(request, "url", { value: url, configurable: true });
-      expect(withParseableUrl(request).url).toBe(`http://localhost/${url}`);
+      expect(withOneUrl(request).url).toBe(`http://localhost/${url}`);
     }
   });
 
@@ -151,7 +151,7 @@ describe("a request whose Host gives no usable URL", () => {
     ] as const) {
       const request = new Request("http://x.test");
       Object.defineProperty(request, "url", { value: url, configurable: true });
-      expect(withParseableUrl(request).url).toBe(`http://localhost${seen}`);
+      expect(withOneUrl(request).url).toBe(`http://localhost${seen}`);
     }
   });
 

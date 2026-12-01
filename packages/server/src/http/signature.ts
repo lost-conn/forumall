@@ -59,6 +59,7 @@ import {
   contentDigest,
   isCanonicalActor,
   isCanonicalAuthority,
+  queryOf,
   verify,
 } from "@forumall/shared";
 import type { Context, MiddlewareHandler } from "hono";
@@ -102,9 +103,10 @@ export interface RequireSignatureOptions {
 }
 
 /**
- * Extract the raw path and raw query (exactly as sent, before percent-decoding)
- * from the request. The canonical string (§4.4.2) is byte-exact, so we parse the
- * URL line ourselves rather than use Hono's decoded `c.req.path`.
+ * The path and query of the request, before percent-decoding: the canonical string
+ * (§4.4.2) is byte-exact, so this is not Hono's decoded `c.req.path`. They are the
+ * ones the request is routed by, and as sent but for what Bun's URL parser changes
+ * before any handler sees the request (`request-url.ts`).
  */
 function rawTarget(c: Context): { path: string; query: string } {
   const url = c.req.url;
@@ -114,8 +116,7 @@ function rawTarget(c: Context): { path: string; query: string } {
   const slash = afterScheme.indexOf("/");
   const target = slash === -1 ? "/" : afterScheme.slice(slash);
   const q = target.indexOf("?");
-  if (q === -1) return { path: target, query: "" };
-  return { path: target.slice(0, q), query: target.slice(q + 1) };
+  return { path: q === -1 ? target : target.slice(0, q), query: queryOf(target) };
 }
 
 /**

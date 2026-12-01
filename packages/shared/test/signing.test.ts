@@ -9,6 +9,7 @@ import {
   generateNonce,
   isCanonicalAuthority,
   publicKeyFromPrivate,
+  queryOf,
   rfc3339Timestamp,
   sign,
   signProvider,
@@ -104,9 +105,53 @@ describe("content digest", () => {
 describe("canonical query", () => {
   test("multiple params are sorted ascending by byte order", () => {
     expect(canonicalQuery("foo=1&bar=2&baz=3")).toBe("bar=2&baz=3&foo=1");
-    // Out-of-order array form, with leading '?' stripped from string form.
+    // Out-of-order array form.
     expect(canonicalQuery(["z=1", "a=2", "m=3"])).toBe("a=2&m=3&z=1");
-    expect(canonicalQuery("?b=2&a=1")).toBe("a=1&b=2");
+    expect(canonicalQuery(queryOf("?b=2&a=1"))).toBe("a=1&b=2");
+  });
+
+  test("a query is what follows the first `?`, and keeps any other", () => {
+    for (const [query, line] of [
+      ["", ""],
+      ["?", ""],
+      ["?&", ""],
+      ["?a=1&b=2", "a=1&b=2"],
+      ["??", "?"],
+      ["???", "??"],
+      ["??a=1", "?a=1"],
+      ["??a=1&b=2", "?a=1&b=2"],
+      ["?b=2&?a=1", "?a=1&b=2"],
+      ["?=", "="],
+      ["?&?", "?"],
+      ["?a=?", "a=?"],
+    ] as const) {
+      // Of a `URL.search`, and of a whole request-target.
+      for (const from of [query, `/t${query}`]) {
+        expect({ from, line: canonicalQuery(queryOf(from)) }).toEqual({ from, line });
+      }
+    }
+    expect(queryOf("/t")).toBe("");
+    expect(canonicalQuery(["b=2", "?a=1"])).toBe("?a=1&b=2");
+  });
+
+  test("a signature over `?a=1` is none over `a=1`, nor the reverse, for either signer", () => {
+    const request = { authority: "a.com", method: "GET", path: "/t" };
+    const key = { privateKey: SEED_HEX, keyId: "k" };
+    const publicKey = publicKeyFromPrivate(SEED_HEX);
+    const queries = ["?a=1", "a=1", "??a=1", "?a=1&b=2", "a=1&b=2", "b=2", "?", ""];
+    for (const query of queries) {
+      const user = sign({ ...key, ...request, query, actor: "x@a.com" });
+      const provider = signProvider({ ...key, ...request, query, provider: "a.com" });
+      for (const over of queries) {
+        const presented = { publicKey, ...request, query: over };
+        const verified = [
+          verifyHeaders({ ...presented, headers: user.headers }),
+          verifyProviderHeaders({ ...presented, headers: provider.headers }),
+        ];
+        const same = query === over;
+        expect({ query, over, verified }).toEqual({ query, over, verified: [same, same] });
+      }
+    }
   });
 
   test("byte-order sort distinguishes case and value", () => {
