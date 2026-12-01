@@ -197,9 +197,9 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
   {
     item: "When not offering Web Push, answer `404` to every request other than a CORS preflight (§3.4) on the three `/api/push` routes, signed or not, without verifying it (§4.5, §8, §10.3)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "Not applicable as built: Forumall always offers Web Push and has no switch to turn it off, so the case cannot arise; there is no `404` path and no test. A switch would have to add both (unit U26).",
+    covers: ["packages/server/test/push-not-offered.test.ts"],
+    status: "covered",
+    context: "Offered unless `ENABLE_WEB_PUSH=false`.",
   },
   {
     item: "Apply the guest rules only to accounts the provider itself holds; treat an accepted remote guest as any remote actor, and its claimed or merged actor as another user (§4.8, §4.8.1)",

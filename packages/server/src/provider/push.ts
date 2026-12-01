@@ -9,13 +9,17 @@
  *  2. **Subscriptions** — {@link addSubscription} / {@link listSubscriptions} /
  *     {@link removeSubscription} / {@link deleteSubscriptionByEndpoint} /
  *     {@link markDelivered} own the `push_subscriptions` row lifecycle. A
- *     subscription binds a LOCAL `recipient` (handle) to a browser
- *     `PushSubscription` ({endpoint, p256dh, auth}).
+ *     subscription binds a LOCAL `recipient` (handle), and the device key that
+ *     signed its latest registration, to a browser `PushSubscription`
+ *     ({endpoint, p256dh, auth}). Revoking the key deletes it
+ *     (`revokeDeviceKey`); a claim or merge moves it with the key.
  *
  * Delivery itself lives in `provider/push-send.ts` (fire-and-forget) so the HTTP
  * layer can register/unregister without pulling in the crypto/fetch path.
  */
-import { eq } from "drizzle-orm";
+import { timingSafeEqual } from "node:crypto";
+import { canonicalAuthority } from "@forumall/shared";
+import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../db/index.ts";
 import {
@@ -25,6 +29,7 @@ import {
   pushSubscriptions,
 } from "../db/schema.ts";
 import { type VapidKeys, generateVapidKeys } from "../lib/web-push.ts";
+import { isActiveDeviceKey } from "./device-keys.ts";
 
 /** `psh_` id prefix + entropy for a push subscription. */
 const SUBSCRIPTION_ID_PREFIX = "psh_";
@@ -107,39 +112,112 @@ export interface SubscriptionInput {
 }
 
 /**
- * Upsert a subscription for `recipient`, keyed on the unique `endpoint`. A
- * re-subscribe (same endpoint, e.g. after the browser refreshed its keys or the
- * user re-enabled on another account) updates the keys + recipient in place and
- * keeps the same row. Returns the row's id.
+ * `endpoint` in converted form (§2.2): its host as a canonical authority, so
+ * two spellings of one endpoint compare equal. Not an `https:` URI → as it is,
+ * which matches no stored endpoint.
  */
-export function addSubscription(db: Db, recipient: string, sub: SubscriptionInput): string {
-  const existing = db.drizzle
-    .select()
-    .from(pushSubscriptions)
-    .where(eq(pushSubscriptions.endpoint, sub.endpoint))
-    .limit(1)
-    .all()[0];
+export function convertedEndpoint(endpoint: string): string {
+  const m = /^https:\/\/([^/?#]*)(.*)$/is.exec(endpoint);
+  if (!m) return endpoint;
+  const [, authority = "", rest = ""] = m;
+  return `https://${canonicalAuthority(authority)}${rest}`;
+}
 
-  if (existing) {
+/** The bytes a subscription's base64url `auth` secret stands for, or `null`. */
+function authBytes(auth: string): Buffer | null {
+  // Padding and the standard alphabet are accepted: the secret is the bytes.
+  // Anything else `Buffer.from` would skip, so unlike secrets could match.
+  return /^[A-Za-z0-9_+/-]+={0,2}$/.test(auth) ? Buffer.from(auth, "base64url") : null;
+}
+
+/** Whether two `auth` secrets are the same bytes (and any bytes at all). */
+function sameAuth(a: string, b: string): boolean {
+  const x = authBytes(a);
+  const y = authBytes(b);
+  if (x === null || y === null || x.length === 0 || x.length !== y.length) return false;
+  return timingSafeEqual(x, y);
+}
+
+/** Who registers a subscription: a local handle and the device key that signed. */
+export interface Registrant {
+  readonly handle: string;
+  readonly keyId: string;
+}
+
+export type AddSubscriptionOutcome =
+  | { readonly kind: "registered"; readonly id: string }
+  /** The endpoint is another user's, and `auth` does not prove it is this browser's. */
+  | { readonly kind: "conflict" }
+  /** The key is no longer an active one of this user (revoked or re-bound meanwhile). */
+  | { readonly kind: "key_gone" };
+
+/**
+ * Register a subscription (§10.3), keyed by its `endpoint` in converted form.
+ * A known endpoint keeps its row and is registered anew: its encryption keys,
+ * owner, device key and registration time become those of this registration.
+ * One bound to another user moves only to a browser that knows its `auth`.
+ */
+export function addSubscription(
+  db: Db,
+  registrant: Registrant,
+  sub: SubscriptionInput,
+): AddSubscriptionOutcome {
+  const endpoint = convertedEndpoint(sub.endpoint);
+  return db.sqlite.transaction((): AddSubscriptionOutcome => {
+    // The key signed this request, but the body was read since.
+    if (!isActiveDeviceKey(db, registrant.handle, registrant.keyId)) return { kind: "key_gone" };
+
+    const registration = {
+      recipient: registrant.handle,
+      deviceKeyId: registrant.keyId,
+      p256dh: sub.keys.p256dh,
+      auth: sub.keys.auth,
+      createdAt: Date.now(),
+    };
+    const existing = db.drizzle
+      .select()
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.endpoint, endpoint))
+      .limit(1)
+      .all()[0];
+    if (!existing) {
+      const row: PushSubscriptionRow = {
+        id: mintSubscriptionId(),
+        endpoint,
+        lastDeliveredAt: null,
+        ...registration,
+      };
+      db.drizzle.insert(pushSubscriptions).values(row).run();
+      return { kind: "registered", id: row.id };
+    }
+    if (existing.recipient !== registrant.handle && !sameAuth(existing.auth, sub.keys.auth)) {
+      return { kind: "conflict" };
+    }
     db.drizzle
       .update(pushSubscriptions)
-      .set({ recipient, p256dh: sub.keys.p256dh, auth: sub.keys.auth })
-      .where(eq(pushSubscriptions.endpoint, sub.endpoint))
+      .set(registration)
+      .where(eq(pushSubscriptions.id, existing.id))
       .run();
-    return existing.id;
-  }
+    return { kind: "registered", id: existing.id };
+  })();
+}
 
-  const row: PushSubscriptionRow = {
-    id: mintSubscriptionId(),
-    recipient,
-    endpoint: sub.endpoint,
-    p256dh: sub.keys.p256dh,
-    auth: sub.keys.auth,
-    createdAt: Date.now(),
-    lastDeliveredAt: null,
-  };
-  db.drizzle.insert(pushSubscriptions).values(row).run();
-  return row.id;
+/**
+ * Subscription `id` if it may be sent to as `recipient`'s: it exists, is theirs,
+ * and the device key it belongs to is still an active one of theirs.
+ */
+export function getUsableSubscription(
+  db: Db,
+  recipient: string,
+  id: string,
+): PushSubscriptionRow | null {
+  const row = db.drizzle
+    .select()
+    .from(pushSubscriptions)
+    .where(and(eq(pushSubscriptions.id, id), eq(pushSubscriptions.recipient, recipient)))
+    .limit(1)
+    .all()[0];
+  return row && isActiveDeviceKey(db, recipient, row.deviceKeyId) ? row : null;
 }
 
 /** All subscriptions for a LOCAL recipient (oldest-first). */
@@ -153,20 +231,14 @@ export function listSubscriptions(db: Db, recipient: string): PushSubscriptionRo
 }
 
 /**
- * Remove a subscription owned by `recipient`, addressed either by its `endpoint`
- * or its `psh_…` id. Returns true iff a matching row owned by `recipient` was
- * deleted. A caller can only remove their own subscriptions.
+ * Remove `recipient`'s subscription to `endpoint` (compared in converted form).
+ * Returns whether there was one. A caller can only remove their own.
  */
-export function removeSubscription(db: Db, recipient: string, endpointOrId: string): boolean {
-  const match = db.drizzle
-    .select()
-    .from(pushSubscriptions)
-    .where(eq(pushSubscriptions.recipient, recipient))
-    .all()
-    .find((r) => r.endpoint === endpointOrId || r.id === endpointOrId);
-  if (!match) return false;
-  db.drizzle.delete(pushSubscriptions).where(eq(pushSubscriptions.id, match.id)).run();
-  return true;
+export function removeSubscription(db: Db, recipient: string, endpoint: string): boolean {
+  const result = db.sqlite
+    .prepare("DELETE FROM push_subscriptions WHERE recipient = ? AND endpoint = ?")
+    .run(recipient, convertedEndpoint(endpoint));
+  return result.changes > 0;
 }
 
 /**

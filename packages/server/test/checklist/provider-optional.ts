@@ -87,36 +87,39 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     item: "For Web Push subscriptions: reject a denied host with `403` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",
     level: "provider-may",
     covers: [
+      "packages/server/test/push-subscriptions.test.ts",
+      "packages/server/test/push-recheck.test.ts",
       "packages/server/test/canonical-authority.test.ts",
       "packages/server/test/push.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gaps (unit U26): `addSubscription` (`packages/server/src/provider/push.ts`) moves another user's endpoint to the caller with no `keys.auth` check, so there is no `409`; a subscription records no device key, so a revoke (logout included) deletes none and later pushes still go to it, and existing rows with no key are still sent to; a re-subscribe does not renew the registration time. `unsubscribe` compares the endpoint as sent, unconverted. Met but untested: a claim or merge moves the subscriptions to the new actor (by user, `claim.ts`, `merge.ts`). Asserted: the non-canonical `400` and denied-host `403`, and a re-subscribe by the same user keeping one row.",
+    status: "covered",
     context:
-      "A non-canonical endpoint host is rejected rather than converted at subscribe (§2.2 allows either). There is no per-user bound (a MAY), so nothing is evicted.",
+      "A non-canonical endpoint host is rejected rather than converted at subscribe (§2.2 allows either). There is no per-user bound (a MAY), so nothing is evicted. Migration `0052_push_subscriptions_device_key` deletes the subscriptions registered before device keys were recorded; a row without a key cannot be stored since. Sends to a revoked key are stopped in `push-recheck.test.ts`.",
   },
   {
     item: "For Web Push sends: before every send attempt, retries included, re-check the federation policy, that the user has no live WebSocket connection, that the subscription exists and still belongs to the user, that its device key is not revoked, that the account is active (a guest past its `expiresAt` is not), that the message (or DM copy) exists and is not deleted and, for channel activity, that the channel is still readable and the mode still allows it, and otherwise send nothing; build the payload after the re-check, encrypted to the subscription's current keys (§10.3)",
     level: "provider-may",
-    covers: ["packages/server/test/push-delivery-egress.test.ts"],
-    status: "partial",
-    note: "Behaviour gap (unit U26): only the federation policy is checked by the sender (`sendPushToRecipient`, `packages/server/src/provider/push-send.ts`; tested). The live-connection check, and for channel activity read access and the mode, are made by the caller when the notification or DM is created, not before the send; the payload is built before the sender runs. Never checked: the device key (none is recorded), that the account is active (an expired guest is still pushed to), and that the message or DM copy still exists. Untested: every re-check except the federation policy.",
+    covers: [
+      "packages/server/test/push-recheck.test.ts",
+      "packages/server/test/push-delivery-egress.test.ts",
+    ],
+    status: "covered",
     context:
-      "Each subscription gets one attempt: there is no queue and no retry. Its keys are read from the database when the sender runs.",
+      "Each subscription gets one attempt: there is no queue and no retry. Every condition is checked at the start of the attempt and again after the push host is resolved, right before the request; `push-recheck.test.ts` breaks each at both points.",
   },
   {
     item: "For Web Push payloads: show a remote author as the full actor in `title`; limit `body` to 120 Unicode code points; preview `text/html` with its markup removed (SHOULD) (§10.3)",
     level: "provider-may",
     covers: [
       "packages/server/test/push-body.test.ts",
+      "packages/server/test/push-preview.test.ts",
       "packages/shared/test/push-preview.test.ts",
       "packages/shared/test/push.test.ts",
       "packages/shared/test/schemas.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gaps: `title` shows a remote author as a bare handle, for channel activity (`channelPushPayload`, `packages/server/src/provider/message-notifications.ts`) and DMs (`packages/server/src/http/dms-federation.ts`) (unit U26); `text/html` is previewed with its markup (SHOULD, U26). Untested: the title of a remote author, and an HTML body. The `body` limit is met and tested.",
+    status: "covered",
     context:
-      "`push-body.test.ts` decrypts the push a real request makes for a mention, reply, message and DM: at most 120 code points, the ellipsis included, an astral character never split.",
+      "`push-body.test.ts` decrypts the push a real request makes for a mention, reply, message and DM: at most 120 code points, the ellipsis included, an astral character never split. A remote author's push is made by the sender directly. Markdown is previewed as written (§10.3 leaves it to the provider).",
   },
   {
     item: "Embed DM reactions inline in DM history (§7.4)",

@@ -25,12 +25,12 @@ import { migrate } from "../src/db/migrate.ts";
 import type { Resolver } from "../src/provider/federation/egress-guard.ts";
 import {
   type PushFetch,
-  type PushPayload,
   guardedPushFetch,
   sendPushToRecipient,
 } from "../src/provider/push-send.ts";
 import { addSubscription, listSubscriptions } from "../src/provider/push.ts";
 import { withRecordingGlobalFetch } from "./helpers/global-fetch-recorder.ts";
+import { insertRegistrant, offlineDeps, storeDmSource } from "./helpers/push-fixture.ts";
 
 const DOMAIN = "providera.test";
 const RECIPIENT = `alice@${DOMAIN}`;
@@ -39,13 +39,6 @@ const KEYS = {
   p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
   auth: "BTBZMqHH6r4Tts7J_aSIgg",
 };
-const PAYLOAD: PushPayload = {
-  title: "t",
-  body: "b",
-  tag: "x",
-  data: { type: "dm", targetUrl: "/dms/x" },
-};
-
 let tmp: string;
 let n = 0;
 beforeAll(() => {
@@ -67,8 +60,9 @@ function withSubscription(endpoint: string, env: Record<string, string> = {}) {
   });
   const db: Db = openDb(config.dbPath);
   migrate(db);
-  addSubscription(db, "alice", { endpoint, keys: KEYS });
-  return { config, db };
+  addSubscription(db, insertRegistrant(db, "alice"), { endpoint, keys: KEYS });
+  const source = storeDmSource(db, config, "alice");
+  return { db, deps: offlineDeps(db, config), source };
 }
 
 /** An underlying fetch that records what reached it and answers `status`. */
@@ -92,13 +86,13 @@ const resolvesTo =
 
 describe("push delivery runs through the egress guard", () => {
   test("a public https endpoint is delivered, without following redirects, under one deadline", async () => {
-    const { config, db } = withSubscription("https://push.example.net/sub/1");
+    const { deps, source } = withSubscription("https://push.example.net/sub/1");
     const r = recorder(201);
     const sent = await sendPushToRecipient(
-      db,
-      config,
+      deps,
       RECIPIENT,
-      PAYLOAD,
+      source,
+      {},
       guardedPushFetch({ resolve: resolvesTo("93.184.216.34"), fetch: r.fetch }),
     );
     expect(sent).toBe(1);
@@ -126,13 +120,13 @@ describe("push delivery runs through the egress guard", () => {
   ];
   for (const [name, endpoint, resolve] of refused) {
     test(`${name} is never contacted (and the subscription is kept)`, async () => {
-      const { config, db } = withSubscription(endpoint);
+      const { db, deps, source } = withSubscription(endpoint);
       const r = recorder(201);
       const sent = await sendPushToRecipient(
-        db,
-        config,
+        deps,
         RECIPIENT,
-        PAYLOAD,
+        source,
+        {},
         guardedPushFetch({ resolve, fetch: r.fetch }),
       );
       expect(sent).toBe(0);
@@ -142,13 +136,13 @@ describe("push delivery runs through the egress guard", () => {
   }
 
   test("a redirecting endpoint: the 3xx is not followed and counts as a failed delivery", async () => {
-    const { config, db } = withSubscription("https://push.example.net/sub/1");
+    const { db, deps, source } = withSubscription("https://push.example.net/sub/1");
     const r = recorder(307, { location: "https://169.254.169.254/latest/meta-data" });
     const sent = await sendPushToRecipient(
-      db,
-      config,
+      deps,
       RECIPIENT,
-      PAYLOAD,
+      source,
+      {},
       guardedPushFetch({ resolve: resolvesTo("93.184.216.34"), fetch: r.fetch }),
     );
     expect(sent).toBe(0);
@@ -159,7 +153,7 @@ describe("push delivery runs through the egress guard", () => {
 
 describe("push delivery follows the federation policy (§8)", () => {
   test("a push host denied after the subscription was stored is never contacted", async () => {
-    const { config, db } = withSubscription("https://push.example.net/sub/1", {
+    const { deps, source } = withSubscription("https://push.example.net/sub/1", {
       FEDERATION_DENY: "push.example.net",
     });
     let calls = 0;
@@ -167,12 +161,12 @@ describe("push delivery follows the federation policy (§8)", () => {
       calls += 1;
       return { status: 201 };
     };
-    expect(await sendPushToRecipient(db, config, RECIPIENT, PAYLOAD, counting)).toBe(0);
+    expect(await sendPushToRecipient(deps, RECIPIENT, source, {}, counting)).toBe(0);
     expect(calls).toBe(0);
   });
 
   test("a push host outside an allow list is never contacted", async () => {
-    const { config, db } = withSubscription("https://push.example.net/sub/1", {
+    const { deps, source } = withSubscription("https://push.example.net/sub/1", {
       FEDERATION_ALLOW: "other.example",
     });
     let calls = 0;
@@ -180,7 +174,7 @@ describe("push delivery follows the federation policy (§8)", () => {
       calls += 1;
       return { status: 201 };
     };
-    expect(await sendPushToRecipient(db, config, RECIPIENT, PAYLOAD, counting)).toBe(0);
+    expect(await sendPushToRecipient(deps, RECIPIENT, source, {}, counting)).toBe(0);
     expect(calls).toBe(0);
   });
 });
@@ -190,10 +184,10 @@ describe("the production default transport is the guarded one", () => {
   // mark the subscription delivered); the guard refuses before calling it.
   for (const endpoint of ["http://push.example.net/sub/1", "https://127.0.0.1:1/sub/1"]) {
     test(`${endpoint} is refused before any network access`, async () => {
-      const { config, db } = withSubscription(endpoint);
+      const { db, deps, source } = withSubscription(endpoint);
       const { result, urls } = await withRecordingGlobalFetch(
         () => new Response(null, { status: 201 }),
-        () => sendPushToRecipient(db, config, RECIPIENT, PAYLOAD),
+        () => sendPushToRecipient(deps, RECIPIENT, source),
       );
       expect(result).toBe(0);
       expect(urls).toEqual([]);

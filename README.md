@@ -140,6 +140,7 @@ Highlights:
 | `CONTACT` | _(unset)_ | Admin contact published in discovery. |
 | `FEDERATION_ALLOW` / `FEDERATION_DENY` | empty (open) | Federation allow/deny lists. |
 | `ENABLE_KNOWN_PROVIDERS` / `ENABLE_DISCOVER_FEED` | `false` | Optional discovery features. |
+| `ENABLE_WEB_PUSH` | `true` | Web Push; `false` = `404` on `/api/push/*` and nothing pushed. |
 
 A bad value fails fast at boot with a clear, per-variable message (e.g. an
 out-of-range `PORT` or a non-numeric `MAX_UPLOAD_BYTES`) — the server won't start

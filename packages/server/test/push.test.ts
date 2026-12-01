@@ -5,8 +5,8 @@
  *  - subscribe → list reflects it → unsubscribe removes it (signed CRUD).
  *  - the 410-cleanup path: `sendPushToRecipient` with an injected fetch that
  *    returns 410 deletes the dead subscription; a 201 stamps `lastDeliveredAt`.
- *  - the remote-recipient no-op + the disconnected-gate are exercised at the
- *    `sendPushToRecipient` level (no real push service required).
+ *  - the remote-recipient no-op is exercised at the `sendPushToRecipient` level
+ *    (no real push service required; `push-recheck.test.ts` has the other gates).
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -20,6 +20,7 @@ import { type Db, openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { type PushFetch, sendPushToRecipient } from "../src/provider/push-send.ts";
 import { listSubscriptions } from "../src/provider/push.ts";
+import { offlineDeps, storeDmSource } from "./helpers/push-fixture.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 const DOMAIN = "providera.test";
@@ -193,10 +194,10 @@ describe("sendPushToRecipient delivery + cleanup", () => {
     });
 
     const accepted = await sendPushToRecipient(
-      b.db,
-      b.config,
+      offlineDeps(b.db, b.config),
       `alice@${DOMAIN}`,
-      { title: "Hi", body: "there", tag: "t", data: { type: "dm", targetUrl: "/dms/x" } },
+      storeDmSource(b.db, b.config, "alice"),
+      {},
       fakeFetch,
     );
     expect(accepted).toBe(1); // the ok endpoint
@@ -218,10 +219,10 @@ describe("sendPushToRecipient delivery + cleanup", () => {
       return { status: 201 };
     };
     const accepted = await sendPushToRecipient(
-      b.db,
-      b.config,
-      "bob@other.test", // remote domain
-      { title: "x", body: "y", tag: "t", data: { type: "dm", targetUrl: "/x" } },
+      offlineDeps(b.db, b.config),
+      "alice@other.test", // a local handle, at a remote domain
+      storeDmSource(b.db, b.config, "alice"),
+      {},
       fakeFetch,
     );
     expect(accepted).toBe(0);

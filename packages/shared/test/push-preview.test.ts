@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { PUSH_BODY_MAX_CODE_POINTS, hasAtMostCodePoints, previewText } from "../src/index.ts";
+import {
+  PUSH_BODY_MAX_CODE_POINTS,
+  PreviewBuilder,
+  hasAtMostCodePoints,
+  previewText,
+} from "../src/index.ts";
 
 const EMOJI = "😀"; // one code point, two UTF-16 code units
 const LONE_HIGH = "\ud83d";
@@ -51,58 +56,110 @@ describe("previewText (§10.3)", () => {
   });
 });
 
-/**
- * `text` as a string whose only operation is iteration, and a count of the code
- * points read. Any other use (a whole-text method or a coercion) throws.
- */
-function countedText(text: string): { text: string; read: () => number } {
-  let read = 0;
-  function* codePoints() {
-    for (const codePoint of text) {
-      read += 1;
-      yield codePoint;
-    }
-  }
-  const counted: unknown = new Proxy(
-    {},
-    {
-      get(_target, key) {
-        if (key === Symbol.iterator) return codePoints;
-        throw new Error(`previewText used the whole text: ${String(key)}`);
-      },
-    },
-  );
-  return { text: counted as string, read: () => read };
-}
+const ZERO_WIDTH_SPACE = "\u200b"; // ZERO WIDTH SPACE is not White_Space
+/** Every character `\s` and `trim` treat as whitespace, the non-ASCII ones included. */
+const WHITESPACE = [
+  ..."\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008",
+  ..."\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff",
+];
 
-describe("previewText reads no more of the text than the preview needs", () => {
-  const LONG = 10_000;
-
-  for (const unit of ["x", EMOJI, LONE_HIGH]) {
-    test(`stops at the code point that decides the cut (${JSON.stringify(unit)})`, () => {
-      const { text, read } = countedText(unit.repeat(LONG));
-      expect(previewText(text)).toBe(`${unit.toWellFormed().repeat(119)}…`);
-      expect(read()).toBe(121);
+describe("previewText whitespace", () => {
+  for (const space of WHITESPACE) {
+    const name = `U+${space.codePointAt(0)?.toString(16).padStart(4, "0")}`;
+    test(`${name} is collapsed, alone and in a run, and trimmed`, () => {
+      expect(space.trim()).toBe("");
+      expect(previewText(`${space}a${space}b ${space}\n${space}c${space}`)).toBe("a b c");
+      expect(previewText(space.repeat(500))).toBe("");
+      // A run counts as one code point, and a trailing one does not cut.
+      expect(previewText(`${"x ".repeat(59)}xx${space.repeat(9)}`)).toBe(`${"x ".repeat(59)}xx`);
     });
   }
 
-  test("counts a whitespace run as the one space it becomes", () => {
-    const { text, read } = countedText("x \n".repeat(LONG));
-    expect(previewText(text)).toBe(`${"x ".repeat(59)}x…`);
-    // 61 characters and the 60 two-character runs between them.
-    expect(read()).toBe(61 + 60 * 2);
+  test("a zero width space is not whitespace", () => {
+    const text = `a${ZERO_WIDTH_SPACE}b`;
+    expect(previewText(text)).toBe(text);
+  });
+});
+
+describe("PreviewBuilder: a text in pieces", () => {
+  const build = (...pieces: (string | null)[]): string => {
+    const preview = new PreviewBuilder(6);
+    for (const piece of pieces) {
+      if (piece === null) preview.separate();
+      else preview.add(piece);
+    }
+    return preview.toString();
+  };
+
+  test("pieces join without a gap unless there is whitespace or a separation", () => {
+    expect(build("ab", "cd")).toBe("abcd");
+    expect(build("ab ", "cd")).toBe("ab cd");
+    expect(build("ab", " cd")).toBe("ab cd");
+    expect(build("ab ", null, "\n", null, " cd")).toBe("ab cd");
+    expect(build("ab", "", "cd")).toBe("abcd");
   });
 
-  test("reads a long whitespace run once, and nothing after the cut", () => {
-    const run = " ".repeat(LONG);
-    const { text, read } = countedText(`${run}a${run}${"x".repeat(LONG)}`);
-    expect(previewText(text)).toBe(`a ${"x".repeat(117)}…`);
-    expect(read()).toBe(LONG + 1 + LONG + 119);
+  test("a leading or trailing separation adds nothing", () => {
+    expect(build(null, "ab", null)).toBe("ab");
+    expect(build(null, " ", null)).toBe("");
   });
 
-  test("reads a trailing whitespace run once, and does not cut for it", () => {
-    const { text, read } = countedText("x".repeat(120) + " ".repeat(LONG));
-    expect(previewText(text)).toBe("x".repeat(120));
-    expect(read()).toBe(120 + LONG);
+  test("the limit is over all pieces", () => {
+    expect(build("abc", "def")).toBe("abcdef");
+    expect(build("abc", "def", " ")).toBe("abcdef");
+    expect(build("abc", "def", "g")).toBe("abcde…");
+    expect(build("abcde", null, "f")).toBe("abcde…");
   });
+
+  test("it is full exactly when it is cut, and ignores the rest", () => {
+    const preview = new PreviewBuilder(2);
+    preview.add("ab ");
+    expect(preview.full).toBe(false);
+    preview.add("c");
+    expect(preview.full).toBe(true);
+    preview.add("d");
+    expect(preview.toString()).toBe("a…");
+  });
+
+  test("a run longer than the limit, split over matches, gains no space", () => {
+    const text = "x".repeat(50);
+    expect(previewText(text, 50)).toBe(text);
+    expect(previewText(`${text} y`, 52)).toBe(`${text} y`);
+  });
+});
+
+/** The fastest of several timed runs of `work`, which is the least disturbed by load. */
+function fastest(work: () => unknown): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < 7; i += 1) {
+    const start = performance.now();
+    work();
+    best = Math.min(best, performance.now() - start);
+  }
+  return best;
+}
+
+/** What previews cost before: a step per code point read. */
+function perCodePoint(text: string): number {
+  let spaces = 0;
+  for (const codePoint of text) if (codePoint.trim() === "") spaces += 1;
+  return spaces;
+}
+
+describe("previewText is quick on a body of the largest size", () => {
+  const SIZE = 1 << 20;
+  const bodies: [string, string][] = [
+    ["spaces", " ".repeat(SIZE)],
+    ["no-break spaces", "\u00a0".repeat(SIZE)],
+    ["spaces, then text", `${" ".repeat(SIZE)}a`],
+    ["text, then spaces", `${"x".repeat(120)}${" ".repeat(SIZE)}`],
+    ["one long word", "x".repeat(SIZE)],
+    ["short words", "x ".repeat(SIZE / 2)],
+  ];
+  for (const [name, text] of bodies) {
+    test(`${name}: well under a step per code point`, () => {
+      const baseline = fastest(() => perCodePoint(text));
+      expect(fastest(() => previewText(text))).toBeLessThan(baseline / 2);
+    });
+  }
 });

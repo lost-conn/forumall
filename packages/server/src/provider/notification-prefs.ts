@@ -17,6 +17,7 @@
  * per-account, and never federated (it syncs across the owner's own devices via
  * the signed `/api/me/notification-settings` routes).
  */
+import type { Notification } from "@forumall/shared";
 import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../db/index.ts";
@@ -190,4 +191,9 @@ export function getEffectiveMode(
     if (mode) return mode;
   }
   return DEFAULT_NOTIFICATION_MODE;
+}
+
+/** Whether a scope set to `mode` notifies of an entry of `type` (§10.2). */
+export function modeAllows(mode: NotificationMode, type: Notification["type"]): boolean {
+  return type === "message" ? mode === "all" : mode !== "none";
 }

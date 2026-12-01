@@ -69,6 +69,7 @@ import {
   m0029Notifications,
   m0030Push,
   m0031NotificationPreferences,
+  m0052PushSubscriptionsDeviceKey,
 } from "./migrations/notifications.ts";
 import {
   m0015Contacts,
@@ -143,6 +144,7 @@ export const migrations: readonly Migration[] = [
   m0044UsersGuestGroup,
   m0045MessageReferences,
   m0048MediaTargetThumbnail,
+  m0052PushSubscriptionsDeviceKey,
 ];
 
 const LEDGER_DDL = `
