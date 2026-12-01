@@ -16,6 +16,7 @@ import {
 import { fetchDmReplies } from "../../lib/dm-api.ts";
 import { dmHolder } from "../../lib/dm-reference.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
+import { isStoredId } from "../../lib/optimistic-id.ts";
 import { formatFullTime, formatTime } from "../../lib/time.ts";
 import { type DmMessage, dmReactionsFor, upsertDmMessage } from "../../stores/dms.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
@@ -51,6 +52,8 @@ export const DmMessageRow: Component<{
   const mine = () => m().mine === true || m().author === session.actor;
   const isDeleted = () => m().deletedAt !== undefined;
   const body = useParsedBody(m);
+  // A pending or failed send has no id yet that a request could name.
+  const stored = () => isStoredId(m().id);
   const [editing, setEditing] = createSignal(false);
   const [editText, setEditText] = createSignal("");
   const [editError, setEditError] = createSignal<string | null>(null);
@@ -336,7 +339,7 @@ export const DmMessageRow: Component<{
           <Show when={!isDeleted() && !editing()}>
             <span class="flex items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover/dm:opacity-100">
               {/* An unsent message has no provider id to reply to yet. */}
-              <Show when={!m().pending && !m().failed}>
+              <Show when={stored()}>
                 <button
                   type="button"
                   class="btn-action"
@@ -346,7 +349,7 @@ export const DmMessageRow: Component<{
                   Reply
                 </button>
               </Show>
-              <ReactionPicker onPick={toggleReaction} />
+              <ReactionPicker disabled={!stored()} onPick={toggleReaction} />
               <Show when={loadedReplies().length > 0}>
                 <button
                   type="button"
@@ -362,6 +365,7 @@ export const DmMessageRow: Component<{
                   type="button"
                   class="btn-action"
                   data-testid="dm-edit-message"
+                  disabled={!stored()}
                   onClick={startEdit}
                 >
                   Edit
@@ -370,6 +374,7 @@ export const DmMessageRow: Component<{
                   type="button"
                   class="btn-action-danger"
                   data-testid="dm-delete-message"
+                  disabled={!stored()}
                   onClick={doDelete}
                 >
                   Delete

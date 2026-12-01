@@ -14,6 +14,7 @@ import type { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
 import { mentionedActors } from "../../lib/mentions.ts";
 import { type OfscpClient, isDefinitiveRejection } from "../../lib/ofscp-client.ts";
+import { optimisticId } from "../../lib/optimistic-id.ts";
 import {
   type DmMessage,
   addDmOptimistic,
@@ -90,7 +91,7 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
   // passes the original one through so the server dedupes rather than duplicates.
   const clientMessageId = args.clientMessageId ?? newClientMessageId();
   addDmOptimistic(dmId, {
-    id: `optimistic:${clientMessageId}`,
+    id: optimisticId(clientMessageId),
     author: me,
     content,
     ...(attachments.length > 0 ? { attachments } : {}),

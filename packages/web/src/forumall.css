@@ -521,6 +521,10 @@ body.fa {
   color: var(--ink-3);
   border-style: dashed;
 }
+.fa-rx__add:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 /* ----------------------------------------------------------- message rows (chat / article / memo) */
 .fa-msg {
