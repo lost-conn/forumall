@@ -45,18 +45,13 @@ import {
 import { getUserRow } from "../provider/guests.ts";
 import { assertCanonicalActorField } from "./canonical-fields.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
-import { parseJsonText } from "./optional-body.ts";
+import { readJsonBody } from "./json-body.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
 /** Read a path param guaranteed present by the mounted route. */
 function requireParam(c: Context<AppBindings>, name: string): string {
   return c.req.param(name) ?? "";
-}
-
-/** Read a required JSON body; one that is not JSON, zero-length included, is `400`. */
-async function readJsonBody(c: Context<AppBindings>): Promise<unknown> {
-  return parseJsonText(await c.req.text(), "request body");
 }
 
 /**

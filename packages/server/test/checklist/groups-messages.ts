@@ -60,6 +60,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: [
       "packages/server/test/channel-join-alias.test.ts",
+      "packages/server/test/dm-reaction-order.test.ts",
       "packages/server/test/guest-rejoin.test.ts",
       "packages/server/test/join-body.test.ts",
       "packages/server/test/notifications-mark.test.ts",
@@ -67,7 +68,9 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "packages/server/test/reaction-put-body.test.ts",
     ],
     status: "partial",
-    note: "Met on every route with an optional body that exists. `PUT /api/me/groups/{groupRef}` is not implemented.",
+    note: "`PUT /api/me/groups/{groupRef}` is not implemented. Met on every other route with an optional body.",
+    context:
+      "JSON is strict UTF-8: invalid UTF-8 anywhere, inside a string included, or a leading BOM is not JSON (`http/json-body.ts`, which reads every JSON body; required ones: `json-body.test.ts`). The `400` comes where the route checks its body: last on the reaction `PUT`s (`reaction-put-body.test.ts`, `dm-reaction-order.test.ts`).",
   },
   {
     item: "Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; under the `request` policy, check a JSON `join` body against `join-create-request.json` (absent and `{}` valid; a `null` `message` invalid) and answer a mismatch, or a `message` over any provider maximum, with `400` `bad_request`, and ignore a JSON body on any other join; answer a join to a missing group with `404`, whether or not the body is JSON, and a non-JSON `join` body with `400` on every join to a group that exists, readable by the caller or not; refuse a guest's join with `403` (§4.8) before the schema and length checks, but after the missing-group `404`, the non-JSON `400` and the already-a-member `200`; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)",
@@ -151,7 +154,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     level: "provider-must",
     covers: ["packages/server/test/guest-binding.test.ts"],
     status: "partial",
-    note: "Behaviour gap: only the refusal of group creation by a guest is implemented and asserted (`refuseGuestGroupCreation`, `packages/server/src/http/guest-binding.ts`). The role change (`PATCH …/members/{userRef}`, `packages/server/src/http/membership.ts:197`) never looks at whether the member is a guest: a guest can be given any role the subset rule allows, an ownership transfer to a guest succeeds, and a role the group does not define answers a guest's role change `400`, checked before the subset rule, rather than `403`. `transferOwnership` (`packages/server/src/provider/membership.ts:292`) always makes the former owner `admin`, a guest included, and no migration resets non-owner guests that hold another role. A role change of a guest owner to a role other than `owner` already answers `403` (the single-owner guard, for any owner), but no test has a guest owner; a guest owner naming `owner` for itself gets `200`, unchanged.",
+    note: "Behaviour gap: only the refusal of group creation by a guest is implemented and asserted (`refuseGuestGroupCreation`, `packages/server/src/http/guest-binding.ts`). The role change (`PATCH …/members/{userRef}`, `packages/server/src/http/membership.ts:198`) never looks at whether the member is a guest: a guest can be given any role the subset rule allows, an ownership transfer to a guest succeeds, and a role the group does not define answers a guest's role change `400`, checked before the subset rule, rather than `403`. `transferOwnership` (`packages/server/src/provider/membership.ts:292`) always makes the former owner `admin`, a guest included, and no migration resets non-owner guests that hold another role. A role change of a guest owner to a role other than `owner` already answers `403` (the single-owner guard, for any owner), but no test has a guest owner; a guest owner naming `owner` for itself gets `200`, unchanged.",
   },
   {
     item: 'Support message creation of every type (`message`, `memo`, `article`) with `attachments`, `reference`, `tags` and `metadata`, over both `message.create` and `POST …/messages`, gated by `post:<type>` and by `replyOnly` / `replyOnlyTo` (which only a valid reply, `reference.type` `"reply"` naming an existing message in the channel, satisfies), answering `404` for a channel the actor cannot read (§5.2.1, §7.1)',

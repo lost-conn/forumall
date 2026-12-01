@@ -181,6 +181,38 @@ describe("PUT /api/groups/{g}/channels/{c}/messages/{m}/reactions/{key} body", (
     const list = await signedReq(b, alice, "GET", base);
     expect(((await list.json()) as { items: Reaction[] }).items).toEqual([]);
   });
+
+  test("the body is judged after the 404s and the `react` 403 (§7.1 order of checks)", async () => {
+    const b = bootOne("group-order");
+    const alice = await registerUserWithKey(b, "alice");
+    const outsider = await registerUserWithKey(b, "outsider");
+    const { groupId, channelId } = await makeGroupChannel(b, alice);
+    const messages = `/api/groups/${groupId}/channels/${channelId}/messages`;
+    const send = async () => {
+      const content = { mime: "text/plain", text: "hi" };
+      const res = await signedReq(b, alice, "POST", messages, { content });
+      expect(res.status).toBe(201);
+      return `${messages}/${((await res.json()) as { id: string }).id}`;
+    };
+    const live = await send();
+    const tombstone = await send();
+    expect((await signedReq(b, alice, "DELETE", tombstone)).status).toBe(204);
+
+    const cases: [string, Signer, string, number][] = [
+      ["missing group", alice, live.replace(groupId, "none"), 404],
+      ["missing channel", alice, live.replace(channelId, "none"), 404],
+      ["missing message", alice, `${messages}/none`, 404],
+      ["tombstone", alice, tombstone, 404],
+      ["non-member", outsider, live, 403],
+      ["live message", alice, live, 400],
+    ];
+    for (const [what, signer, path, status] of cases) {
+      for (const c of REJECTED) {
+        const res = await put(b, signer, `${path}/reactions/heart`, c.body);
+        expect({ what, body: c.name, status: res.status }).toEqual({ what, body: c.name, status });
+      }
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

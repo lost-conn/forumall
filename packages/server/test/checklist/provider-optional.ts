@@ -128,11 +128,14 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "Support DM reactions with the §7.1 checks and no-op rules: `404` for a non-participant or an add to a tombstone, a remove on a tombstone handled as on a live message, `204` with no `dm.reaction` for one that removes nothing, and the existing `Reaction` with no `dm.reaction` for a repeated add (§7.1, §7.4)",
     level: "provider-may",
-    covers: ["packages/server/test/dm-reactions.test.ts"],
+    covers: [
+      "packages/server/test/dm-reaction-order.test.ts",
+      "packages/server/test/dm-reactions.test.ts",
+    ],
     status: "partial",
-    note: "Behaviour gap: an add to a tombstone is stored (no `deletedAt` check in `applyHere`, `packages/server/src/http/dm-reaction-routes.ts:102`); a remove that removes nothing still fans out `dm.reaction` (`:104`), and so does a repeated add (`:119`). Untested: all three, and a remove on a tombstone.",
+    note: "Behaviour gap: a remove that removes nothing still fans out `dm.reaction`, and so does a repeated add (`applyHere`, `packages/server/src/http/dm-reaction-routes.ts`; `handleFederationDmReaction`, `packages/server/src/http/dms-federation.ts`). Untested: both, and a remove of a held reaction on a tombstone.",
     context:
-      "A non-participant gets `404` on add and remove (`dm-reactions.test.ts:396`, `:1394`); a repeated add returns the existing `Reaction` with `200` (`dm-reaction-routes.ts:130`).",
+      "An add answers `401`, the non-participant's or unknown `dmId`'s `404`, the missing message's or tombstone's `404`, then the body's `400`, on both routes and through the forward (`dm-reaction-order.test.ts`); only Forumall's provider-signed deviation (unit U23) needs a readable `actor` in the body first. A non-participant's remove is `404` (`dm-reactions.test.ts`). A repeated add returns the existing `Reaction` with `200` (`dm-reaction-routes.ts`).",
   },
   {
     item: "Support DM edits and deletes by the original author only (no `moderate`): `404` for a `PATCH` of a tombstone, `204` with no second `dm.message` for a repeated `DELETE` (§7.1, §7.4)",
@@ -142,7 +145,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/message-edit-dm.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:153`, asserted as intended by `dm-reactions.test.ts:820`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
+    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:154`, asserted as intended by `dm-reactions.test.ts:820`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
     context:
       "Edits are author-only within the edit window (`dm-reactions.test.ts:820`, `:851`); a third party gets `404` (`:1043`). There is no `moderate` path.",
   },

@@ -27,7 +27,7 @@ import { addMember, getMemberRow, requestToJoin, rowToMember } from "../provider
 import { effectiveJoinPolicy } from "../provider/tiers.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
 import { joinPolicyRole } from "./guest-binding.ts";
-import { parseJsonText, readOptionalBody } from "./optional-body.ts";
+import { parseJsonBytes, readOptionalBody } from "./json-body.ts";
 import type { AppBindings } from "./types.ts";
 
 /** How a join body is named in its `400` details. */
@@ -39,8 +39,8 @@ export async function joinGroup(c: Context<AppBindings>, group: GroupRow): Promi
   const actor = c.var.actor;
   if (!actor) throw AppError.unauthorized(); // unreachable: the routes require a signature
 
-  const text = await readOptionalBody(c);
-  const raw = text === undefined ? undefined : parseJsonText(text, JOIN_BODY);
+  const bytes = await readOptionalBody(c);
+  const raw = bytes === undefined ? undefined : parseJsonBytes(bytes, JOIN_BODY);
 
   const existing = getMemberRow(db, group.id, actor.actor);
   if (existing) return c.json(rowToMember(existing), 200);

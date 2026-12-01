@@ -30,11 +30,11 @@ import { listMessages, listReplies } from "../provider/messages.ts";
 import { listReactions } from "../provider/reactions.ts";
 import { requireReadableChannel } from "./channel-access.ts";
 import { AppError, slugForErrorCode } from "./errors.ts";
+import { readJsonBody, readJsonBodyOrUndefined, readOptionalBody } from "./json-body.ts";
 import { createChannelMessage } from "./message-create.ts";
 import { deleteChannelMessage } from "./message-delete.ts";
 import { editChannelMessage } from "./message-edit.ts";
 import type { MutationError } from "./message-mutations.ts";
-import { readOptionalBody } from "./optional-body.ts";
 import { pageQuery } from "./page-query.ts";
 import { parseReactionPutBody, reactionExtras } from "./reaction-body.ts";
 import {
@@ -120,9 +120,7 @@ export function createMessagesRouter() {
     const { config, db, hub, federationFetch } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
-    const body = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const body = await readJsonBody(c);
     const outcome = createChannelMessage(
       { config, db, hub, federationFetch },
       {
@@ -152,7 +150,7 @@ export function createMessagesRouter() {
 
     // A body that is not JSON (→ undefined) or not an object is 400 first;
     // the rest of the body is judged after 404 / 403: see `editChannelMessage`.
-    const body: unknown = await c.req.json().catch(() => undefined);
+    const body: unknown = await readJsonBodyOrUndefined(c);
     const outcome = editChannelMessage(db, config, {
       groupId,
       channelId,
@@ -231,9 +229,9 @@ export function createMessagesRouter() {
     const { db, hub } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
-    const text = await readOptionalBody(c);
+    const bytes = await readOptionalBody(c);
     const outcome = addChannelReaction(db, hub, reactionTarget(c, actor.actor), () =>
-      reactionExtras(parseReactionPutBody(text)),
+      reactionExtras(parseReactionPutBody(bytes)),
     );
     if (outcome.kind === "rejected") throw toAppError(outcome.error);
     return c.json(ReactionSchema.parse(outcome.reaction), outcome.kind === "added" ? 201 : 200);

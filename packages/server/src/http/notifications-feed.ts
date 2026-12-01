@@ -29,7 +29,7 @@ import {
   unreadCounts,
 } from "../provider/notifications-feed.ts";
 import { AppError } from "./errors.ts";
-import { parseOptionalBody, readOptionalBody } from "./optional-body.ts";
+import { parseOptionalBody, readOptionalBody } from "./json-body.ts";
 import { pageQuery } from "./page-query.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -110,9 +110,9 @@ export function createMeNotificationsRouter() {
  * ids); any other body that is not JSON or does not match is a `400`.
  */
 async function parseMarkIds(c: Context<AppBindings>): Promise<string[] | undefined> {
-  const text = await readOptionalBody(c);
+  const bytes = await readOptionalBody(c);
   const body = parseOptionalBody(
-    text,
+    bytes,
     NotificationsMarkRequestSchema,
     "notifications mark request",
   );

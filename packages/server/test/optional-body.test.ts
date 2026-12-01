@@ -3,8 +3,9 @@
  * absent only when the request has none or a zero-length one; any other body
  * that is not JSON, one of only whitespace included, is `400 bad_request` and
  * changes nothing. Also what is next to it: the remote-actor `403` of the
- * notification marks, which comes before their body's `400` (§10.1), and
- * required bodies, where a zero-length one is `400`.
+ * notification marks, which comes before their body's `400` (§10.1), and the
+ * requests that define no body, which ignore one. Required bodies are in
+ * `json-body.test.ts`.
  *
  * The other body rules of each route are in `reaction-put-body.test.ts`,
  * `join-body.test.ts` and `notifications-mark.test.ts`.
@@ -13,21 +14,13 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deriveDmId } from "@forumall/shared";
+import { deriveDmId, sign } from "@forumall/shared";
 
 import { groupMembers } from "../src/db/schema.ts";
+import { maxJsonBodyBytes } from "../src/http/body-limits.ts";
+import { NOT_JSON } from "./helpers/bad-bodies.ts";
 import { type FedUser, registerOn, signedRawTo, signedTo } from "./helpers/federation-users.ts";
 import { type Federation, startFederation } from "./helpers/two-provider.ts";
-
-/** Not absent and not JSON. `BOM` decodes to "" but is three bytes long. */
-const NOT_JSON: Record<string, string> = {
-  "a space": " ",
-  "whitespace JSON allows": " \t\r\n",
-  "whitespace JSON does not allow": "\u00a0",
-  BOM: "\ufeff",
-  text: "abc",
-  "truncated JSON": "{",
-};
 
 let tmp: string;
 let fed: Federation;
@@ -44,8 +37,12 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const raw = (user: FedUser, method: string, path: string, body?: string) =>
-  signedRawTo(fed.b, user, method, path, body);
+const raw = (
+  user: FedUser,
+  method: string,
+  path: string,
+  body?: string | Uint8Array<ArrayBuffer>,
+) => signedRawTo(fed.b, user, method, path, body);
 
 /** Create something as `alice` on b and return its id. */
 async function create(path: string, body: unknown): Promise<string> {
@@ -168,38 +165,40 @@ describe.each(["seen", "read"])("notifications %s: the remote-actor 403 (§10.1)
   test("comes before the body's 400", async () => {
     const remote = await registerOn(fed.a, "remote");
     const path = `/api/me/notifications/${which}`;
-    for (const body of [...Object.values(NOT_JSON), "[]", '{"ids":null}', '{"ids":[5]}']) {
+    const mismatches = ["[]", '{"ids":null}', '{"ids":[5]}'].map((b) => [b, b] as const);
+    for (const [label, body] of [...Object.entries(NOT_JSON), ...mismatches]) {
       const res = await raw(remote, "POST", path, body);
       const { errorCode } = (await res.json()) as { errorCode?: string };
-      expect({ body, status: res.status, errorCode }).toEqual({
-        body,
+      expect({ label, status: res.status, errorCode }).toEqual({
+        label,
         status: 403,
         errorCode: "forbidden",
       });
       // The same body from a local user is the 400 the 403 came before.
-      await expectBadRequest(body, await raw(bob, "POST", path, body));
+      await expectBadRequest(label, await raw(bob, "POST", path, body));
     }
   });
 });
 
-describe("a required body", () => {
-  test.each([
-    ["contact request", "POST", "/api/me/contacts"],
-    ["federated contact event", "POST", "/api/federation/contacts"],
-    ["notification settings", "PUT", "/api/me/notification-settings"],
-  ])("%s: absent, not JSON or `null` is 400", async (_route, method, path) => {
-    for (const body of [undefined, "", "null", ...Object.values(NOT_JSON)]) {
-      await expectBadRequest(String(body), await raw(bob, method, path, body));
-    }
-  });
-});
+describe("a request that defines no body ignores one (accepted ruling Q72, lost-conn/ofscp#54)", () => {
+  test.each([...Object.entries(NOT_JSON), ["JSON null", "null"] as const])(
+    "federation DM delete and reaction removal: %s",
+    async (_label, body) => {
+      const message = `/api/federation/dms/${await dmMessage()}`;
+      const reaction = `${message}/reactions/k`;
+      expect((await raw(alice, "PUT", reaction)).status).toBe(200);
+      expect((await raw(alice, "DELETE", reaction, body)).status).toBe(204);
+      expect((await raw(alice, "DELETE", message, body)).status).toBe(204);
+    },
+  );
 
-describe("federation DM delete and reaction removal, whose body may only name an actor (§8.3)", () => {
-  test("a `null` body names none, so the signing user's request is carried out", async () => {
-    const message = `/api/federation/dms/${await dmMessage()}`;
-    const reaction = `${message}/reactions/k`;
-    expect((await raw(alice, "PUT", reaction)).status).toBe(200);
-    expect((await raw(alice, "DELETE", reaction, "null")).status).toBe(204);
-    expect((await raw(alice, "DELETE", message, "null")).status).toBe(204);
+  test("its digest and the payload limit still apply", async () => {
+    const path = `/api/federation/dms/${await dmMessage()}/reactions/k`;
+    const { headers } = sign({ ...alice, authority: fed.b.domain, method: "DELETE", path });
+    const url = `${fed.b.base}${path}`;
+    const undigested = await fetch(url, { method: "DELETE", headers, body: "null" });
+    await expectBadRequest("a body the digest does not cover", undigested);
+    const tooLarge = "x".repeat(maxJsonBodyBytes(fed.b.config) + 1);
+    expect((await raw(alice, "DELETE", path, tooLarge)).status).toBe(413);
   });
 });

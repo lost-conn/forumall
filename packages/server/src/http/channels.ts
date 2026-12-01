@@ -48,6 +48,7 @@ import { tierReadableBy } from "../provider/tiers.ts";
 import { requireReadableChannel } from "./channel-access.ts";
 import { AppError } from "./errors.ts";
 import { joinGroup } from "./group-join.ts";
+import { readJsonBody } from "./json-body.ts";
 import { createMessagesRouter } from "./messages.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -99,9 +100,7 @@ export function createChannelsRouter() {
     if (!actor) throw AppError.unauthorized(); // unreachable: middleware sets it
     const groupId = requireParam(c, "groupId");
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = ChannelCreateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -139,9 +138,7 @@ export function createChannelsRouter() {
     const groupId = requireParam(c, "groupId");
     const channelId = requireParam(c, "channelId");
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
 
     // `type` is immutable (§5.2): reject any attempt to change it up front, even
     // before schema validation (the update schema has no `type` field).
