@@ -19,6 +19,7 @@ import { type AppWithWebSocket, createApp } from "../../src/app.ts";
 import { type Argon2Params, type Config, loadConfig } from "../../src/config.ts";
 import { migrate } from "../../src/db/migrate.ts";
 import { groupMembers } from "../../src/db/schema.ts";
+import { mediaAuthority } from "../../src/media-origin.ts";
 import { openTestDb } from "./test-db.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
@@ -52,7 +53,7 @@ export function boot(dir: string, name: string, env: Record<string, string> = {}
   });
   const config: Config = Object.freeze({ ...base, argon2: FAST_ARGON2 });
   const db = openTestDb(config.dbPath);
-  migrate(db, { authority: config.domain });
+  migrate(db, { authority: config.domain, mediaAuthority: mediaAuthority(config) });
   const app = createApp(config, { testOnlySkipReplayWarmup: true, db, wsTimings: FAST_TIMINGS });
   const server = Bun.serve({
     port: 0,

@@ -19,6 +19,11 @@ export interface MigrationContext {
    * so, unlike {@link domain}, it need not be trusted (`db/media-references.ts`).
    */
   readonly authority?: string;
+  /**
+   * The authority of MEDIA_ORIGIN, when it is set: upload URLs are issued under
+   * it. Like {@link authority} it is only ever added.
+   */
+  readonly mediaAuthority?: string | undefined;
   /** Progress lines from data migrations (default `console.log`). */
   readonly log?: (line: string) => void;
   /**

@@ -184,7 +184,7 @@ export function migrate(
   try {
     return runMigrations(db, list, ctx);
   } finally {
-    syncMediaReferences(db.sqlite, ctx.authority ?? ctx.domain);
+    syncMediaReferences(db.sqlite, ctx.authority ?? ctx.domain, ctx.mediaAuthority);
   }
 }
 

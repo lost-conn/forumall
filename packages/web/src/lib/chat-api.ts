@@ -10,7 +10,7 @@
 import type { Attachment, Message, Reaction } from "@forumall/shared";
 import { apiPath, canonicalAuthority } from "@forumall/shared";
 import { type OfscpClient, type RequestOptions, ofscpRequestMeta } from "./ofscp-client.ts";
-import { baseUrlForHost } from "./provider.ts";
+import { baseUrlForHost, resolveFileUrl } from "./provider.ts";
 
 /**
  * One page of channel history or replies (§7.2 messages-page). Its items are
@@ -191,24 +191,11 @@ export async function buildMediaMultipart(
 // ---------------------------------------------------------------------------
 
 /**
- * Resolve an attachment URL for use in `<img src>` / a link. The server hosts
- * media at `https://{domain}/api/media/{id}`, but in dev/test the page is served
- * over the SAME host on plain `http` — so a literal `https://localhost:PORT/…`
- * `<img>` would fail. When the attachment host matches the page origin's host we
- * rewrite to the page origin's scheme (mirrors {@link baseUrlForHost}); otherwise
- * the canonical absolute URL is returned unchanged.
+ * Resolve an attachment URL for use in `<img src>` / a link: an `https` URL, on
+ * the provider's domain or on a media origin of its own (the client takes it
+ * from the URL and need not know which). See {@link resolveFileUrl}.
  */
-export function resolveAttachmentUrl(url: string): string {
-  try {
-    const u = new URL(url);
-    if (typeof location !== "undefined" && u.host === location.host) {
-      return `${location.origin}${u.pathname}${u.search}`;
-    }
-    return url;
-  } catch {
-    return url;
-  }
-}
+export const resolveAttachmentUrl = resolveFileUrl;
 
 /**
  * Attachment rendering kind, derived solely from the `mime` prefix (ignoring any
