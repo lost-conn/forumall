@@ -17,6 +17,11 @@
  *    is read, and a body without one (chunked) is counted as it streams in and
  *    refused as soon as it passes the limit. Each file part is then held to the exact
  *    `MAX_UPLOAD_BYTES` (§5.8) once parsed.
+ *
+ * The limits hold whether or not the request defines a body (§2.5 "Undefined
+ * request bodies"). Bun discards the body of a `GET` or `HEAD` and hands over a
+ * request without one, so there only a declared length can be held to the limit;
+ * the bytes themselves are never buffered, nor seen by the §4.5 digest check.
  */
 import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -70,15 +75,17 @@ export function bodyLimits(): MiddlewareHandler<AppBindings> {
   return (c, next) => {
     const { config } = c.var;
     const isUpload = c.req.method === "POST" && c.req.path === "/api/media";
-    return bodyLimit({
-      maxSize: isUpload ? maxUploadBodyBytes(config) : maxJsonBodyBytes(config),
-      onError: () => {
-        throw AppError.payloadTooLarge({
-          detail: isUpload
-            ? `upload exceeds the ${config.maxUploadBytes}-byte limit`
-            : `request body exceeds the ${maxJsonBodyBytes(config)}-byte limit`,
-        });
-      },
-    })(c, next);
+    const maxSize = isUpload ? maxUploadBodyBytes(config) : maxJsonBodyBytes(config);
+    const onError = (): never => {
+      throw AppError.payloadTooLarge({
+        detail: isUpload
+          ? `upload exceeds the ${config.maxUploadBytes}-byte limit`
+          : `request body exceeds the ${maxJsonBodyBytes(config)}-byte limit`,
+      });
+    };
+    // `bodyLimit` lets a request without a body through, as Bun presents every
+    // `GET` and `HEAD`, so what those declare is checked here.
+    if (c.req.raw.body === null && Number(c.req.header("content-length")) > maxSize) onError();
+    return bodyLimit({ maxSize, onError })(c, next);
   };
 }
