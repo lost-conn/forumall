@@ -7,7 +7,7 @@
  */
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import type { StoredSession } from "../lib/auth.ts";
+import { type StoredSession, isStoredSession } from "../lib/auth.ts";
 import type { OfscpClient } from "../lib/ofscp-client.ts";
 import type { OfscpWsClient, WsConnectionState } from "../lib/ofscp-ws.ts";
 import type { ProviderInfo } from "../lib/provider.ts";
@@ -78,6 +78,42 @@ let activeClient: OfscpClient | null = null;
 let activeWs: OfscpWsClient | null = null;
 let activeStored: StoredSession | null = null;
 
+/** One sign-in, from its adoption until logout or the next one. */
+interface SignIn {
+  readonly end: AbortController;
+  readonly stored: StoredSession;
+  /** Whether storage held it when adopted: only then does its absence mean anything. */
+  readonly persisted: boolean;
+}
+let signIn: SignIn | null = null;
+
+/** The sign-in's signal, aborted if another tab ended the sign-in they share. */
+function signalOf({ end, stored, persisted }: SignIn): AbortSignal {
+  if (persisted && !end.signal.aborted && !isStoredSession(stored)) end.abort();
+  return end.signal;
+}
+
+/**
+ * A look at the current sign-in's signal, aborted when it ends: at logout, at
+ * another sign-in, or when another tab of this browser logs out. Each look reads
+ * the storage the tabs share, so it needs no `storage` event to have come first.
+ */
+export function sessionSignal(): () => AbortSignal {
+  const current = signIn;
+  if (!current) throw new Error("not authenticated");
+  return () => signalOf(current);
+}
+
+/** Abort the current sign-in's signal: whatever runs on its behalf stops. */
+export function endSessionWork(): void {
+  signIn?.end.abort();
+}
+
+// Another tab's logout also stops what is waiting for an answer.
+globalThis.addEventListener?.("storage", () => {
+  if (signIn) signalOf(signIn);
+});
+
 /** The current signing-capable client, or null when logged out. */
 export function sessionClient(): OfscpClient | null {
   return activeClient;
@@ -99,6 +135,12 @@ export function setSessionAuth(args: {
   stored: StoredSession;
   ws?: OfscpWsClient;
 }): void {
+  endSessionWork();
+  signIn = {
+    end: new AbortController(),
+    stored: args.stored,
+    persisted: isStoredSession(args.stored),
+  };
   activeClient = args.client;
   activeStored = args.stored;
   if (args.ws) activeWs = args.ws;
@@ -126,6 +168,8 @@ export function setConnectionState(connection: WsConnectionState): void {
 
 /** Clear the session (logout): closes the live WS and resets reactive state. */
 export function clearSession(): void {
+  endSessionWork();
+  signIn = null;
   activeWs?.close();
   activeClient = null;
   activeWs = null;

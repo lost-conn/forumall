@@ -77,6 +77,7 @@ const NOT_SOURCES: Record<string, readonly string[]> = {
     "device_keys.key_id device_keys.user_handle device_keys.public_key device_keys.algorithm",
     "device_keys.device_name groups.id groups.name groups.owner groups.join_policy groups.tier",
     "groups.permissions group_members.group_id group_members.user group_members.role",
+    "group_pointers.owner group_pointers.group_uri group_pointers.role",
     "group_members.display_name_override channels.id channels.group_id channels.name",
     "channels.type channels.tier channels.tags channels.permissions join_requests.id",
     "join_requests.group_id join_requests.user join_requests.state users.handle",

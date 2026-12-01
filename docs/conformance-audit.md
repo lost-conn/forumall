@@ -67,7 +67,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 | 28 | Attachment checks in a stored message (§5.8) | partial | Met (U6): a hosted attachment must be a local upload and is stored with the provider's own thumbnail record; a remote author's non-`https` `thumbnail.url` is rejected (tested across two providers). Superseded by ofscp#52: see L44 in its section. | — |
 | 29 | `Content-Disposition` / CSP `sandbox` / `nosniff` | behaviour | `GET /api/media/{id}` sends none of them. | U5 |
 | 30 | Remote uploads stable; short-lived URLs only for local; 24 h pending | met | Stable `url`, no `expiresAt` (U6); remote uploads are never removed and a pending local one is kept 24 h (U7). `media-lifecycle.test.ts`. Superseded by ofscp#52: see L46 in its section. | U7 |
-| 31 | `/api/me/groups` + `groups.updated` (§5.7) | behaviour | Not implemented (known gap). | U8 |
+| 31 | `/api/me/groups` + `groups.updated` (§5.7) | met | Done (U8): `http/my-groups.ts`, `provider/group-list.ts`; `my-groups.test.ts`, `my-groups-federation.test.ts`. | U8 |
 | 32 | `PATCH /api/me/profile` avatar rules (§6.3) | partial | Met (U6): a remote-upload avatar is `400`; the response is a schema-valid `UserProfile` with an advanced `updatedAt` (tested). Superseded by ofscp#52: see L48 in its section. | — |
 | 33 | Users' profile/presence/groups visibility (§6.1–§6.5) | behaviour | Routes require a signature, so anonymous viewers get `401`; `…/groups` lists every membership with no tier filter; `requireParam` decodes twice, so `%25` → `500`; uniform `404` bodies untested. | U4 |
 | 34 | `PUT /api/me/presence`, `PUT /api/me/privacy` | behaviour | Related: privacy lists accept a user URI and convert it (`UserRefSchema`); the ofscp schema takes canonical actors only (known gap). | U4 |
@@ -90,7 +90,7 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 52 | `membership` on `GET` group, never publicly cacheable | behaviour | Never included (known gap). | U8 |
+| 52 | `membership` on `GET` group, never publicly cacheable | met | Done (U8): `no-store` on every answer; `group-membership-field.test.ts`. | U8 |
 | 53 | Attachment caching; stop serving unreferenced uploads | met | Done: private caching with an `ETag` (U5); an upload nothing references any more is removed (U7). `media-lifecycle.test.ts`, `media-references.test.ts`. Superseded by ofscp#52: see L71 in its section. | U5 (headers), U7 (lifecycle) |
 | 54 | Attachments from another origin than the web client's | behaviour | Same origin by design (one process, one port). Design decision for Joe. | — |
 | 55 | Longer or no edit window for `article` | behaviour | One 900 s window for every type (known gap). | U9 |
@@ -131,7 +131,7 @@ ofscp#52: see L79 in its section.
 | 87 | DM `to`, pointer after cross-provider send, sent history from counterparty | partial | Sent history never read from the counterparty's provider; `to` and the pointer untested. | U15 |
 | 88 | Don't auto-load remote content | behaviour | Attachments of authors on other providers load automatically. | U15 |
 | 89 | Set `mentions` | behaviour | Never set. | U13 |
-| 90 | Membership pointer after remote join/leave | behaviour | No remote-group join, no pointer. | U15 |
+| 90 | Membership pointer after remote join/leave | partial | Pointers are listed, and removed after leaving, on the provider's own `404`, when the complete member list no longer names the user, or by the user's "Remove from list"; by decision never on a `403`, which may be a federation denial (U8, `my-groups.test.ts` and `group-departures.test.ts` in `packages/web`, `remote-groups.spec.ts`). No remote-group join, so none is recorded. | U15 |
 | 91 | Refresh a failing attachment `url` | behaviour | Not handled. | U15 |
 
 ## ofscp#34 (`300f6fa`): `reference.provider`
@@ -301,7 +301,7 @@ later lines by one. Audited against Forumall `main` at `23be47f`.
 
 | L | Item (short) | Status | Gap | Unit |
 |---|---|---|---|---|
-| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | partial | Met by U32 on every route with an optional body that exists: the reaction `PUT`s, notification `seen`/`read` and both joins (`http/json-body.ts`; `optional-body.test.ts`). Every JSON body, required ones too, is strict UTF-8 with no BOM (`json-body.test.ts`). No `/api/me/groups` (U8). | U32 |
+| 22 (P MUST) | Optional body absent only when zero-length; any other non-JSON body, whitespace included → `400` | covered | Met by U32 on every route with an optional body: the reaction `PUT`s, notification `seen`/`read` and both joins (`http/json-body.ts`; `optional-body.test.ts`). `PUT /api/me/groups/{groupRef}` by U8 (`my-groups.test.ts`). Every JSON body, required ones too, is strict UTF-8 with no BOM (`json-body.test.ts`). | U32 |
 | 23 (P MUST) | Join: missing group `404` first; non-JSON `400` on any existing group, readable or not; a refused guest's `403` order | covered | Met (`http/group-join.ts`). U32 tests a non-JSON body to a group the caller cannot read and a guest's join to a missing group, on both routes (`join-body.test.ts`). | U32 |
 | 26 (P MUST) | Invite creation: zero-length or non-JSON body → `400`; the listing includes exhausted invites | covered | Met (`http/invites.ts`, `provider/invites.ts`). U32 tests the bodies (`invite-creation.test.ts`) and the exhausted invite (`group-listings.test.ts`). | U32 |
 | 62 (P MUST) | `private` join `403` after the non-JSON `400` | met | `http/group-join.ts`; the `400` first, on both routes, for every stored `joinPolicy`: `channel-join-alias.test.ts`. | U24 |

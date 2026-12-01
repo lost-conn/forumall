@@ -52,12 +52,12 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 | Level | Items | Covered | Partial | Missing |
 |---|---|---|---|---|
-| Provider MUST | 62 | 47 | 13 | 2 |
-| Provider SHOULD | 4 | 2 | 0 | 2 |
+| Provider MUST | 62 | 49 | 12 | 1 |
+| Provider SHOULD | 4 | 3 | 0 | 1 |
 | Provider MAY (optional) | 13 | 6 | 7 | 0 |
 | Client MUST | 14 | 10 | 4 | 0 |
-| Client SHOULD | 9 | 3 | 2 | 4 |
-| **Total** | 102 | 68 | 26 | 8 |
+| Client SHOULD | 9 | 3 | 3 | 3 |
+| **Total** | 102 | 71 | 26 | 5 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -117,9 +117,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `packages/server/test/membership-listing.test.ts`, `packages/server/test/membership.test.ts`, `packages/server/test/groups.test.ts`
     - Note: After a merge of a guest owner into an existing member (§4.8.1, ofscp#52) no member is listed with role `owner`: `groups.owner` becomes the target, but `mergeGroupMembers` (`packages/server/src/provider/merge.ts`) keeps the target's old role. Untested, as is `joinedAt` across such a merge (unit U34).
     - Context: The listing pages by the total order (`joinedAt`, `user`); `membership-listing.test.ts` pages through it while members join, leave and change role between pages. A forged cursor reads as the first page (`provider/cursor.ts` validates the decoded position).
-18. **partial**: Treat an optional request body as absent only when it is zero-length, and answer any other non-JSON body, one of only whitespace included, with `400` `bad_request` (§2.5)
-    - Tests: `packages/server/test/channel-join-alias.test.ts`, `packages/server/test/dm-reaction-order.test.ts`, `packages/server/test/guest-rejoin.test.ts`, `packages/server/test/join-body.test.ts`, `packages/server/test/notifications-mark.test.ts`, `packages/server/test/optional-body.test.ts`, `packages/server/test/reaction-put-body.test.ts`
-    - Note: `PUT /api/me/groups/{groupRef}` is not implemented. Met on every other route with an optional body.
+18. **covered**: Treat an optional request body as absent only when it is zero-length, and answer any other non-JSON body, one of only whitespace included, with `400` `bad_request` (§2.5)
+    - Tests: `packages/server/test/channel-join-alias.test.ts`, `packages/server/test/dm-reaction-order.test.ts`, `packages/server/test/guest-rejoin.test.ts`, `packages/server/test/join-body.test.ts`, `packages/server/test/my-groups.test.ts`, `packages/server/test/notifications-mark.test.ts`, `packages/server/test/optional-body.test.ts`, `packages/server/test/reaction-put-body.test.ts`
     - Context: JSON is strict UTF-8: invalid UTF-8 anywhere, inside a string included, or a leading BOM is not JSON (`http/json-body.ts`, which reads every JSON body; required ones: `json-body.test.ts`). The `400` comes where the route checks its body: last on the reaction `PUT`s (`reaction-put-body.test.ts`, `dm-reaction-order.test.ts`), but before the holder's `404`s on a forwarded DM reaction (unit U23).
 19. **covered**: Answer a repeat `join` under the `request` policy with `202` and the caller's existing pending `JoinRequest`, unchanged; under the `request` policy, check a JSON `join` body against `join-create-request.json` (absent and `{}` valid; a `null` `message` invalid) and answer a mismatch, or a `message` over any provider maximum, with `400` `bad_request`, and ignore a JSON body on any other join; answer a join to a missing group with `404`, whether or not the body is JSON, and a non-JSON `join` body with `400` on every join to a group that exists, readable by the caller or not; refuse a guest's join with `403` (§4.8) before the schema and length checks, but after the missing-group `404`, the non-JSON `400` and the already-a-member `200`; answer `leave` from a non-member with `404` (and from the owner with `409`) (§5.7)
     - Tests: `packages/server/test/channel-join-alias.test.ts`, `packages/server/test/guest-rejoin.test.ts`, `packages/server/test/join-body.test.ts`, `packages/server/test/membership.test.ts`, `packages/server/test/membership-rules.test.ts`, `packages/server/test/optional-body.test.ts`
@@ -191,8 +190,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `packages/server/test/media-target.test.ts`, `packages/server/test/media-target-federation.test.ts`, `packages/server/test/media.test.ts`, `packages/server/test/media-lifecycle.test.ts`, `packages/server/test/media-references.test.ts`, `packages/server/test/media-migration.test.ts`, `packages/server/test/media-boot.test.ts`, `packages/server/test/media-url.test.ts`
     - Note: Left for unit U35. Uploads without a recorded target: migration 0049 decides once which existing ones are local (a message or profile uses it and nothing else mentions it) and keeps the others for good (`media.retained`), but a message, or an edit that resends it, carrying one treated as remote is not `400` (`isLocalUpload` reads its NULL `media.target` as local), and one whose `target` was omitted between migrations 0048 and 0049 is kept as if unrecorded. Stable `url`s: that a group avatar, the provider icon or a reaction `image` keeps one holds because no short-lived URL is minted, and is untested; a user's avatar is tested (`media.test.ts`, `media-target.test.ts`). Nothing makes a reaction image's upload name the provider holding the message as its target.
     - Context: Every upload, remote or local, has the one stable `url` its upload returned and never an `expiresAt`: Forumall mints no short-lived URLs (tested).
-43. **missing**: Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated` (§5.7)
-    - Note: Not implemented: no `/api/me/groups` route, pointer storage or `groups.updated` emission in the server; only the shared schemas exist (`packages/shared/test/edits-media-groups.test.ts`).
+43. **covered**: Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated` (§5.7)
+    - Tests: `packages/server/test/my-groups-federation.test.ts`, `packages/server/test/my-groups.test.ts`, `packages/shared/test/edits-media-groups.test.ts`
 44. **partial**: Answer `PATCH /api/me/profile` with the updated `UserProfile`, clear the avatar on `"avatar": null`, reject a non-`https` `avatar` (SHOULD also reject one it does not host, one whose `mime` is not `image/*`, and a remote upload), and keep a hosted avatar's `url` stable, never short-lived (§6.3)
     - Tests: `packages/server/test/media.test.ts`, `packages/server/test/privacy.test.ts`, `packages/server/test/media-target.test.ts`
     - Note: The SHOULD on remote uploads: an upload without a recorded target is never refused as an avatar, even one the spec treats as remote (§5.8, ofscp#52), because `isLocalUpload` reads its NULL `media.target` as local (`packages/server/src/http/users.ts:272`). Untested (unit U35).
@@ -245,8 +244,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 ### Provider SHOULD (4 items)
 
-1. **missing**: Include the caller's `membership` in `GET /api/groups/{groupId}` for a signed member, never marking that answer publicly cacheable (§5.5)
-    - Note: `GET /api/groups/{groupId}` never includes `membership` and sets no `Cache-Control`; once it does, it must omit it for unsigned/non-members and send `private` or `no-store`.
+1. **covered**: Include the caller's `membership` in `GET /api/groups/{groupId}` for a signed member, never marking that answer publicly cacheable (§5.5)
+    - Tests: `packages/server/test/group-membership-field.test.ts`, `packages/server/test/my-groups-federation.test.ts`
 2. **covered**: Not mark attachments publicly cacheable unless all their messages are public, and stop serving a local upload once no current message version, profile (a user's or group's avatar, or the provider's icon) or reaction (an `image` its author uploaded) it holds references it, nor any image field of its own that it counts (a **MAY**), a conversation pointer's `lastMessage` not counting: remove it within a bounded time, or serve it through short-lived URLs with `expiresAt` (§5.8)
     - Tests: `packages/server/test/media-serving.test.ts`, `packages/server/test/media-lifecycle.test.ts`, `packages/server/test/media-references.test.ts`, `packages/server/test/media-migration.test.ts`, `packages/server/test/media-boot.test.ts`, `packages/server/test/media-url.test.ts`
     - Context: An unreferenced local upload is removed (no short-lived URLs). Someone else's upload shown as an avatar or icon counts. Of the image fields of its own, which a provider MAY count, a group role's `icon` is counted; free text and `metadata` are not. Uploads from before references were kept that cannot be fully accounted for are kept for good (migration 0049).
@@ -361,8 +360,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 6. **covered**: Set `mentions` on messages that mention users (§5.3), and in a DM write `@handle@domain` (or set `mentions`) for a user who is not on the recipient's home provider, since a bare `@handle` there names a user of that provider (§10.1)
     - Tests: `packages/web/test/mentions.test.ts`, `packages/web/test/chat-controller.test.ts`, `packages/web/test/dm-send.test.ts`, `packages/web/test/dm-mutations.test.ts`
     - Context: Channel and DM creates and edits set `mentions` from the text (an edit resends them, `[]` when none remain, since §7.1 keeps a field an edit omits). A bare `@handle` names a user of the provider hosting the message (§10.1); for a DM this client takes that to be the recipient's provider, which holds the message.
-7. **missing**: Record a membership pointer at the home provider after joining a remote group, and remove it after leaving (§5.7)
-    - Note: Not implemented: the web client never calls the home membership-pointer API and has no remote-group join UI.
+7. **partial**: Record a membership pointer at the home provider after joining a remote group, and remove it after leaving (§5.7)
+    - Tests: `e2e/tests/remote-groups.spec.ts`, `packages/web/test/departure-session.test.ts`, `packages/web/test/group-departures.test.ts`, `packages/web/test/my-groups.test.ts`, `packages/web/test/remote-groups-query.test.ts`
+    - Note: The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. A `403` does not remove it: it may be a federation denial, and a lost pointer can't be rebuilt. It never records one: it has no remote-group join (U15).
 8. **missing**: Refresh an expired or failing attachment `url` by re-reading its message (§5.8)
     - Note: Not implemented: no `expiresAt` handling and no refetch of the message on an attachment load error.
 9. **missing**: Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)

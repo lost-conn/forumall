@@ -9,7 +9,6 @@ import { join } from "node:path";
 
 import { type Db, openDb } from "../src/db/index.ts";
 import { migrate, migrations, runMigrations } from "../src/db/migrate.ts";
-import { groupMembers } from "../src/db/schema.ts";
 
 const RESET = "0050_guest_roles_reset";
 const DOMAIN = "p.test";
@@ -45,12 +44,19 @@ function addUser(db: Db, handle: string, guest: boolean, guestGroup: string | nu
 const LATER = 2000;
 
 function addMember(db: Db, groupId: string, user: string, role: string, joinedAt = 1): void {
-  db.drizzle.insert(groupMembers).values({ groupId, user, role, joinedAt }).run();
+  // Plain SQL: the table has the columns of its time, not of today's schema.
+  db.sqlite
+    .prepare("INSERT INTO group_members (group_id, user, role, joined_at) VALUES (?, ?, ?, ?)")
+    .run(groupId, user, role, joinedAt);
 }
 
 /** `{ "group user": role }` of every membership. */
 function roles(db: Db): Record<string, string> {
-  const rows = db.drizzle.select().from(groupMembers).all();
+  const rows = db.sqlite
+    .query<{ groupId: string; user: string; role: string }, []>(
+      "SELECT group_id AS groupId, user, role FROM group_members",
+    )
+    .all();
   return Object.fromEntries(rows.map((m) => [`${m.groupId} ${m.user}`, m.role]));
 }
 
@@ -62,7 +68,8 @@ function run(db: Db, domain?: string) {
     onDeferred: (id) => deferred.push(id),
     log: (line) => log.push(line),
   });
-  return { applied, deferred, log };
+  // The migrations after it run in the same upgrade, whether or not it defers.
+  return { applied: applied.filter((id) => id === RESET), deferred, log };
 }
 
 describe("migration 0050_guest_roles_reset (§4.8)", () => {
@@ -129,6 +136,9 @@ describe("migration 0050_guest_roles_reset (§4.8)", () => {
 
     expect(run(db)).toEqual({ applied: [], deferred: [RESET], log: [] });
     expect(roles(db)).toEqual(before);
+    const ledger = db.sqlite.query<{ id: string }, []>("SELECT id FROM _migrations").all();
+    const others = migrations.map((m) => m.id).filter((id) => id !== RESET);
+    expect(ledger.map((row) => row.id)).toEqual(others);
     expect(run(db, "wrong.test")).toEqual({ applied: [], deferred: [RESET], log: [] });
     expect(roles(db)).toEqual(before);
     expect(run(db, DOMAIN).applied).toEqual([RESET]);

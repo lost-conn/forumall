@@ -1,5 +1,5 @@
 import { A, useLocation } from "@solidjs/router";
-import { useQuery } from "@tanstack/solid-query";
+import { useQuery, useQueryClient } from "@tanstack/solid-query";
 import {
   type Component,
   For,
@@ -8,15 +8,17 @@ import {
   Show,
   createEffect,
   createSignal,
+  on,
 } from "solid-js";
 import { groupPath } from "../lib/app-paths.ts";
 import { resolveAttachmentUrl } from "../lib/chat-api";
 import { brandIconUrl, brandName } from "../stores/branding";
+import { groupListRevision } from "../stores/group-list";
 import { displayNameFor, warmProfile } from "../stores/profiles";
 import { unreadForGroup } from "../stores/read-markers";
 import { session } from "../stores/session";
 import { Icon, type IconName } from "./Icon";
-import { myGroupsQuery } from "./groups/queries";
+import { myGroupsQuery, refetchGroupLists } from "./groups/queries";
 import { UnreadBadge } from "./shared/UnreadBadge";
 import { Avatar } from "./social/Avatar";
 import { GuestUpgradeBanner } from "./social/GuestUpgradeBanner";
@@ -45,6 +47,10 @@ export const AppShell: ParentComponent = (props) => {
     href === "/" ? location.pathname === "/" : location.pathname.startsWith(href);
 
   const groups = useQuery(myGroupsQuery);
+
+  // The group list changed on another device, or on the provider (§5.7).
+  const queryClient = useQueryClient();
+  createEffect(on(groupListRevision, () => refetchGroupLists(queryClient), { defer: true }));
 
   // Warm the signed-in user's own profile so their avatar (settings entries,
   // etc.) resolves — nothing else fetches self at startup.
