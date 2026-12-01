@@ -86,13 +86,15 @@ function declaredLength(value: string): string | undefined {
  * believed, something in front of this server may believe another, so it is
  * refused rather than read with one of them.
  *
- * Bun refuses nearly all of these itself, but 1.3.9 (the Docker image's) hands
- * over differing fields joined (`1048577, 3`, the body framed by the first) and
- * an empty one. That version also keeps the connection open despite the header;
- * a reverse proxy and Bun 1.4.5 act on it.
+ * The pinned Bun (`.tool-versions`) refuses nearly all of these itself and acts
+ * on the header. Older ones may do neither: 1.3.9 hands over differing fields
+ * joined (`1048577, 3`, the body framed by the first) and an empty one, and keeps
+ * the connection open despite the header, though a reverse proxy acts on it.
  *
  * Mount it ahead of everything that answers, but for CORS, whose headers the
- * `400` carries too and whose preflights read no body.
+ * `400` carries too. CORS answers a preflight itself, so this never sees one, and
+ * a preflight can carry a body like any request: only Bun refuses its uncertain
+ * length (1.3.9 did not, and could run what followed as a second request).
  */
 export function validContentLength(): MiddlewareHandler<AppBindings> {
   return async (c, next) => {
