@@ -49,6 +49,7 @@ import {
   mediaUrl,
   remoteUploadReason,
 } from "../provider/media.ts";
+import { fanOutMemberUpdated, publishDemotions } from "../provider/member-updated.ts";
 import { groupIdsReadableBy } from "../provider/membership.ts";
 import { mergeGuestIntoAccount } from "../provider/merge.ts";
 import {
@@ -189,6 +190,8 @@ export function createMeUserRouter() {
       ...(parsed.data.displayName !== undefined ? { displayName: parsed.data.displayName } : {}),
     });
 
+    publishDemotions(c.var.hub, db, result.demoted);
+
     // Sockets authenticated as the guest actor now name an identity that no
     // longer exists; close them (4003) so the client re-authenticates as the
     // new actor (the web client reloads after a claim anyway).
@@ -228,11 +231,16 @@ export function createMeUserRouter() {
       targetHandle: parsed.data.handle,
       password: parsed.data.password,
     });
+    publishDemotions(c.var.hub, db, result.demoted);
     // The guest account is deleted: end its sockets (4003), as for a claim.
     terminateHandleSessions(c.var.hub, guestHandle, "account merged");
     // The target's group list gained what the guest brought (§5.7 My groups).
     const host = canonicalAuthority(config.domain);
     const groupList = listGroupList(db, host, result.handle);
+    // Where the target became the owner: for that member only (§5.7).
+    for (const { groupId, member } of result.promoted) {
+      fanOutMemberUpdated(c.var.hub, db, groupId, member);
+    }
     publishGroupListDiff(c.var.hub, result.actor, result.groupListBefore, groupList);
 
     const profile = buildUserProfile(db, canonicalAuthority(config.domain), result.handle);

@@ -248,6 +248,7 @@ export function addMember(db: Db, groupId: string, user: string, role = "member"
     displayNameOverride: null,
     joinedAt: Date.now(),
     entryChangedAt: null,
+    ownerDemotion: null,
   };
   db.drizzle.insert(groupMembers).values(row).run();
   return rowToMember(row);
@@ -291,22 +292,12 @@ export function setMemberDisplayName(
 }
 
 /**
- * Whether `user` is the owner of `group` (§5.7): the member `groups.owner` names,
- * holding role `owner`. The role is not enough: an old database can hold further
- * `owner` memberships (from invites that granted it before that was refused).
- * Where `groups.owner` names no `owner` member, nobody is.
- */
-export function isGroupOwner(db: Db, group: Pick<GroupRow, "id" | "owner">, user: string): boolean {
-  return group.owner === user && getMemberRow(db, group.id, user)?.role === "owner";
-}
-
-/**
  * Transfer the ownership of `groupId` from `owner` to `newOwner`: `owner` is
  * demoted to `formerOwnerRole` (`guest` for a guest account, §5.7), `newOwner`
  * is promoted to `owner` and becomes the group's `owner` (who may delete it), in
  * one transaction. No other membership changes, one that holds role `owner`
  * included. Caller guarantees that `owner` is the group's owner
- * ({@link isGroupOwner}) and `newOwner` another member. Returns both members.
+ * (`isGroupOwner`, `group-ownership.ts`) and `newOwner` another member. Returns both members.
  */
 export function transferOwnership(
   db: Db,
