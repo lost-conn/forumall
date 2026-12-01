@@ -89,6 +89,12 @@ export function loadSession(): StoredSession | null {
   }
 }
 
+/** Whether the persisted session is `session`: no other tab signed out of it or replaced it. */
+export function isStoredSession(session: StoredSession): boolean {
+  const stored = loadSession();
+  return stored?.keyId === session.keyId && stored.actor === session.actor;
+}
+
 /**
  * Re-point the persisted session at a NEW actor/handle while keeping the SAME
  * device keyId + host (the guest → full-account upgrade case, §4.8). The device

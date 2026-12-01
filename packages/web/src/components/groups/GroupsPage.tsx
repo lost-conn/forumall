@@ -12,6 +12,7 @@ import { canCreateGroups } from "../../stores/branding.ts";
 import { Icon } from "../Icon.tsx";
 import { CreateGroupModal } from "./CreateGroupModal.tsx";
 import { GroupView } from "./GroupView.tsx";
+import { RemoteGroups } from "./RemoteGroups.tsx";
 import { myGroupsQuery } from "./queries.ts";
 
 export const GroupsPage: Component = () => {
@@ -102,6 +103,7 @@ export const GroupsPage: Component = () => {
                 </ul>
               </Show>
             </Show>
+            <RemoteGroups />
           </div>
         </div>
       </Show>
