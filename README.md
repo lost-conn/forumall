@@ -317,7 +317,16 @@ hostname, and an address in such a warning is not one to set it to. The remedy i
 group's owner's: they can **remove the member or change their role**, as with any
 other member (and the member can leave). Until then the member has every permission
 of role `owner`, but cannot transfer or delete the group, nor remove or demote its
-owner. A guest is demoted before it becomes a full account.
+owner. A guest under the current `DOMAIN` is demoted before it becomes a full account.
+
+That does not hold for a guest's membership under a **former `DOMAIN`**. A claim or
+merge leaves it as it is, and carries no ownership over from it. But once no guest
+account has its handle (after a claim or merge, or when the account is deleted), the
+next boot takes the member for a remote user and demotes it to `admin`, not `guest`.
+The same happens to a guest of a former `DOMAIN` who is still there, when that
+guest's own first membership is gone and the others show guests created under the
+current `DOMAIN` but none under the former. The log names them like the others, and
+the group's owner can correct it.
 
 If the demotion fails, the server logs that, demotes nobody, starts anyway and tries
 again on the next boot.

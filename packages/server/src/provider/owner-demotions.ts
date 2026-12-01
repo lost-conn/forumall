@@ -9,7 +9,9 @@
  *    permissions follow role `owner` (§5.7), but nothing holds it in place: the
  *    owner may remove it or change its role, and it may leave
  *    (`isHeldByOwnership`). A guest is also demoted before its claim or merge
- *    (`demoteGuestBesideOwner`).
+ *    (`demoteGuestBesideOwner`), but only as the actor under the current DOMAIN: a
+ *    membership under a former one stays due, and is taken for a remote user's
+ *    once no guest account has its handle.
  *  - A disputed group is never touched, nor the user in the `owner` field.
  *  - The demotions and their record commit together, before the log names them.
  * `member.updated` goes to live connections, and there are none before the server

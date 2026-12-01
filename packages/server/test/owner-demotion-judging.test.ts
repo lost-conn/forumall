@@ -239,14 +239,23 @@ describe("a further owner with a guest's handle", () => {
     expect(boot(db, DOMAIN)).toEqual({ applied: false, log: [], warnings: [] });
   });
 
-  test("the warning names 20 of those who wait, escaped, and counts the rest", () => {
-    const db = oldDb("many");
-    addGuest(db, "gina", null);
-    const many = Array.from({ length: 21 }, (_, i): Row => [`gina@h${10 + i}.test`, "owner"]);
-    furtherOwners(db, ["gina@\x1b[31m", "owner"], ...many);
-    const { warnings } = boot(db, DOMAIN);
-    expect(warnings).toHaveLength(3 + 20 + 1);
-    expect(warnings[3]).toBe(`[server]     g: gina@\\u{1b}[31m (${UNPROVEN})`);
-    expect(warnings[23]).toBe("[server]     and 2 more");
-  });
+  for (const [rest, counted] of [
+    [0, []],
+    [1, ["[server]     and 1 more"]],
+    [2, ["[server]     and 2 more"]],
+  ] as const) {
+    test(`the warning names 20 of those who wait, escaped, and counts ${rest} more`, () => {
+      const db = oldDb(`many-${rest}`);
+      addGuest(db, "gina", null);
+      const many = Array.from(
+        { length: 19 + rest },
+        (_, i): Row => [`gina@h${10 + i}.test`, "owner"],
+      );
+      furtherOwners(db, ["gina@\x1b[31m", "owner"], ...many);
+      const { warnings } = boot(db, DOMAIN);
+      expect(warnings[3]).toBe(`[server]     g: gina@\\u{1b}[31m (${UNPROVEN})`);
+      expect(warnings[22]).toBe(`[server]     g: gina@h28.test (${UNPROVEN})`);
+      expect(warnings.slice(23)).toEqual([...counted]);
+    });
+  }
 });

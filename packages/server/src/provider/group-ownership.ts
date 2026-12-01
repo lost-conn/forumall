@@ -73,7 +73,8 @@ export interface RoleChange {
  * role `owner` beside the group's owner (never where the ownership is disputed).
  * `owner-demotions.ts` does this on boot for every member it can judge; here it
  * is done before a claim or merge, in the same transaction, so that a guest whose
- * demotion is still due carries no ownership over.
+ * demotion is still due carries no ownership over. `guest` is the actor under the
+ * current DOMAIN: a membership under a former one is neither demoted nor moved.
  */
 export function demoteGuestBesideOwner(db: Db, host: string, guest: string): RoleChange[] {
   const beside = db.drizzle.all<{ id: string }>(sql`SELECT g.id FROM groups AS g
