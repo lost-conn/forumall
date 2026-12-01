@@ -64,6 +64,7 @@ import { canView } from "../provider/visibility.ts";
 import { assertCanonicalActorField } from "./canonical-fields.ts";
 import { AppError } from "./errors.ts";
 import { readJsonBody } from "./json-body.ts";
+import { refuseControlCharacters } from "./names.ts";
 import {
   optionalSignature,
   requireLocalActor,
@@ -183,6 +184,8 @@ export function createMeUserRouter() {
       });
     }
 
+    refuseControlCharacters("displayName", parsed.data.displayName);
+
     const guestHandle = requireLocalHandle(c);
     const result = claimGuestAccount(db, config, guestHandle, {
       newHandle: parsed.data.handle,
@@ -268,6 +271,8 @@ export function createMeUserRouter() {
         extensions: { errors: parsed.error.flatten() },
       });
     }
+
+    refuseControlCharacters("displayName", parsed.data.displayName);
 
     // §6.3: `null` removes the avatar; a NEW URL must be an image this provider
     // hosts (one its own `POST /api/media` returned) as a local upload (a

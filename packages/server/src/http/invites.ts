@@ -68,6 +68,7 @@ import { canActor, getMembership, isKnownRole, roleHoldsAll } from "../provider/
 import { AppError } from "./errors.ts";
 import { admitJoiner } from "./guest-binding.ts";
 import { readJsonBody } from "./json-body.ts";
+import { refuseControlCharacters } from "./names.ts";
 import { pageQuery } from "./page-query.ts";
 import { optionalSignature, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -302,6 +303,8 @@ export function createInvitesRouter() {
         extensions: { errors: parsed.error.flatten() },
       });
     }
+
+    refuseControlCharacters("displayName", parsed.data.displayName);
 
     // Algorithm must be Ed25519 (§4.3.3). The enum already rejects other values,
     // but the field is optional in the schema — be explicit.
