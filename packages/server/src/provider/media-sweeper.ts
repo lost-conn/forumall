@@ -12,7 +12,8 @@
  * Never removed: a **remote** upload (`target` set: its uses are on another
  * provider and cannot be seen), a **retained** one (from before references were
  * kept, see migration 0049), and anything referenced now (the foreign key of
- * `media_references` refuses that too). A thumbnail shares its parent's fate:
+ * `media_references` refuses that too). Nothing at all is removed while no
+ * authority of this provider is recorded (`media_authorities`). A thumbnail shares its parent's fate:
  * it is never removed on its own while the parent exists, and goes with it,
  * unless something uses the thumbnail itself.
  *
@@ -76,6 +77,7 @@ export class MediaSweeper {
   /** Sweep now and then every `intervalMs`, until {@link stop}. */
   start(intervalMs: number): void {
     if (this.#timer !== undefined) return;
+    this.#assertAuthority();
     const run = () => {
       this.sweep().catch((err) => this.#onError("[media] sweep failed:", err));
     };
@@ -89,7 +91,18 @@ export class MediaSweeper {
     this.#timer = undefined;
   }
 
+  /**
+   * With no authority recorded, no image URL counts as a use, so every avatar
+   * and icon would be removed: refuse. (`migrate` records it, if it is given.)
+   */
+  #assertAuthority(): void {
+    if (this.#db.sqlite.query("SELECT 1 FROM media_authorities").get() === null) {
+      throw new Error("[media] no authority is recorded for this provider: no upload is removed");
+    }
+  }
+
   async #sweep(): Promise<string[]> {
+    this.#assertAuthority();
     const removed: string[] = [];
     this.#stampReleased();
     for (;;) {

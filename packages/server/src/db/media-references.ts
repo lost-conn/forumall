@@ -14,8 +14,10 @@
  *
  * What counts as a use ({@link MEDIA_SOURCES}): an upload in the `attachments`
  * of a message or DM that is not a tombstone, and a stored field that shows an
- * upload as an image: a user's or group's avatar, the provider's icon, a role's
- * icon, and the image of a reaction. Deliberately not a use: text and metadata
+ * upload as an image: a user's or group's avatar, the provider's icon, and the
+ * image of a reaction. A role's icon is counted as well: an image field of our
+ * own, which the spec lets a provider count but does not ask it to (§5.8).
+ * Someone else's upload counts in a profile. Deliberately not a use: text and metadata
  * that mention a URL (bio, description, topic, message text, `metadata`), and
  * the cached `lastMessage` of a DM pointer, which must not outlive the message
  * (§7.4).
@@ -151,6 +153,7 @@ export const MEDIA_SOURCES: readonly MediaSource[] = [
   attachmentsSource("dm", "dm_messages"),
   urlSource("user_avatar", "users", "handle", "avatar", { actor: localActor }),
   urlSource("group_avatar", "groups", "id", "avatar"),
+  // An extension field of ours, which a provider MAY count (§5.8, Q56).
   {
     ...urlSource("role_icon", "groups", "id", "roles"),
     ids: (r) => {

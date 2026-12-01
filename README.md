@@ -144,6 +144,12 @@ Highlights:
 | `FEDERATION_ALLOW` / `FEDERATION_DENY` | empty (open) | Federation allow/deny lists. |
 | `ENABLE_KNOWN_PROVIDERS` / `ENABLE_DISCOVER_FEED` | `false` | Optional discovery features. |
 
+> **Uploads are recognised by `DOMAIN`.** An image URL set as an avatar or icon,
+> or used in a reaction, keeps its file only if it is under this provider's
+> `DOMAIN`, now or in the past. One written by hand under another name of the same
+> host that was never `DOMAIN` (`https://www.…`, a LAN address) works, but does not
+> keep the file: it is removed like any upload nothing uses.
+
 A bad value fails fast at boot with a clear, per-variable message (e.g. an
 out-of-range `PORT` or a non-numeric `MAX_UPLOAD_BYTES`) — the server won't start
 silently misconfigured.

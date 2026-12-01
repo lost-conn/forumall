@@ -8,7 +8,6 @@ import { getPath } from "hono/utils/url";
 
 import type { Db } from "../db/index.ts";
 import { AppError } from "../http/errors.ts";
-import { getMediaRow } from "./media.ts";
 
 const MEDIA_PATH = "/api/media/";
 /** Stands for this provider when a value is only a path. */
@@ -21,11 +20,19 @@ interface HostedUrl {
   readonly url: string;
 }
 
-/** Whether `authority` is, or has been, this provider's (`media_authorities`). */
-function isOwnAuthority(db: Db, authority: string): boolean {
-  return (
-    db.sqlite.query("SELECT 1 FROM media_authorities WHERE authority = ?").get(authority) !== null
-  );
+/** The path of an upload as issued: a minted id, nothing encoded. */
+const ISSUED_PATH = /^\/api\/media\/att_[A-Za-z0-9_-]{22}$/;
+
+/** The authorities this provider has, or has had (`media_authorities`). */
+function ownAuthorities(db: Db): ReadonlySet<string> {
+  const rows = db.sqlite
+    .query<{ authority: string }, []>("SELECT authority FROM media_authorities")
+    .all();
+  return new Set(rows.map((r) => r.authority));
+}
+
+function isStored(db: Db, id: string): boolean {
+  return db.sqlite.query("SELECT 1 FROM media WHERE id = ?").get(id) !== null;
 }
 
 /**
@@ -34,7 +41,11 @@ function isOwnAuthority(db: Db, authority: string): boolean {
  * it: the URL parser (dot segments, case and default port of the host, stray
  * whitespace), then the router's own path decoding.
  */
-export function hostedUrl(db: Db, value: string): HostedUrl | null {
+export function hostedUrl(
+  db: Db,
+  value: string,
+  own: ReadonlySet<string> = ownAuthorities(db),
+): HostedUrl | null {
   const isPath = !URL.canParse(value);
   if (isPath && !URL.canParse(value, SELF)) return null;
   const url = isPath ? new URL(value, SELF) : new URL(value);
@@ -43,14 +54,16 @@ export function hostedUrl(db: Db, value: string): HostedUrl | null {
   const authority = url.port === "" ? host : `${host}:${url.port}`;
   // A `//host/…` value parses only against a base, yet names its own host.
   const onSelf = isPath && url.origin === SELF;
-  if (!onSelf && !isOwnAuthority(db, authority)) return null;
+  if (!onSelf && !own.has(authority)) return null;
 
-  const path = getPath(new Request(`${url.origin}${url.pathname}`));
+  const path = ISSUED_PATH.test(url.pathname)
+    ? url.pathname // Nothing to decode, and building a `Request` is slow.
+    : getPath(new Request(`${url.origin}${url.pathname}`));
   if (!path.startsWith(MEDIA_PATH)) return null;
   // The router decodes a parameter once more, but an id has only characters
   // that `getPath` has decoded already.
   const id = path.slice(MEDIA_PATH.length);
-  if (getMediaRow(db, id) === null) return null;
+  if (!isStored(db, id)) return null;
   const origin = onSelf ? "" : `${url.protocol}//${authority}`;
   return { id, url: `${origin}${MEDIA_PATH}${id}${url.search}${url.hash}` };
 }
@@ -62,9 +75,13 @@ export function issuedUrl(db: Db, value: string): string {
 
 /** A group's role catalogue as stored, each `icon` in issued form. */
 export function rolesJson(db: Db, roles: readonly Record<string, unknown>[]): string {
+  // A catalogue can hold thousands of icons: read the authorities once.
+  const own = ownAuthorities(db);
   const json = JSON.stringify(
     roles.map((role) =>
-      typeof role.icon === "string" ? { ...role, icon: issuedUrl(db, role.icon) } : role,
+      typeof role.icon === "string"
+        ? { ...role, icon: hostedUrl(db, role.icon, own)?.url ?? role.icon }
+        : role,
     ),
   );
   if (!isStorableJson(db, json)) throw AppError.badRequest({ detail: "roles: nested too deeply" });

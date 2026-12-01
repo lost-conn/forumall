@@ -4,7 +4,7 @@
  * field that shows an upload as an image keeps its file in all of them (spec
  * §5.8 *Revocation*). Real uploads and writes over HTTP.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,8 @@ import { type Attachment, AttachmentSchema } from "@forumall/shared";
 import { setBranding } from "../src/provider/branding.ts";
 import { addDmReaction } from "../src/provider/dm-reactions.ts";
 import { MediaSweeper } from "../src/provider/media-sweeper.ts";
-import { hostedUrl } from "../src/provider/media-url.ts";
+import { hostedUrl, rolesJson } from "../src/provider/media-url.ts";
+import { mintMediaId } from "../src/provider/media.ts";
 import { checkMessageAttachments } from "../src/provider/message-attachments.ts";
 import { FsStorage } from "../src/provider/storage.ts";
 import { refs } from "./helpers/media-rows.ts";
@@ -85,6 +86,23 @@ async function served(url: string): Promise<boolean> {
   const { pathname, search } = new URL(url);
   return (await b.app.request(`https://${DOMAIN}${pathname}${search}`)).status === 200;
 }
+
+test("a catalogue of thousands of role icons does not cost a lookup of the authorities each", () => {
+  const roles = Array.from({ length: 2000 }, (_, i) => ({
+    name: String(i),
+    icon: `https://${DOMAIN}/api/media/${mintMediaId()}`,
+  }));
+  const query = b.db.sqlite.query.bind(b.db.sqlite);
+  let authorities = 0;
+  const spy = spyOn(b.db.sqlite, "query").mockImplementation(((sql: string) => {
+    if (sql.includes("media_authorities")) authorities++;
+    return query(sql);
+  }) as typeof query);
+  const json = rolesJson(b.db, roles);
+  spy.mockRestore();
+  expect(JSON.parse(json)).toEqual(roles);
+  expect(authorities).toBe(1);
+});
 
 describe("hostedUrl", () => {
   test("agrees with what the server serves", async () => {

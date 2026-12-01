@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deriveDmId } from "@forumall/shared";
 
+import { openDb } from "../src/db/index.ts";
 import { MEDIA_SOURCES, dropMediaTriggers } from "../src/db/media-references.ts";
 import { type Migration, migrate, migrations } from "../src/db/migrate.ts";
 import { setBranding } from "../src/provider/branding.ts";
@@ -390,6 +391,24 @@ describe("other users", () => {
     const id = addMedia(db, "alice@elsewhere.example");
     insertRow(db, "users", { ...ROWS.users, handle: "alice", avatar: url(id) });
     expect(getMediaRow(db, id)).toMatchObject({ released: false, ownerUsed: false });
+    db.sqlite.close();
+  });
+});
+
+describe("a provider with no authority recorded", () => {
+  test("removes nothing: no image URL would count as a use", async () => {
+    const db = openDb(":memory:");
+    migrate(db);
+    const id = addMedia(db);
+    insertRow(db, "users", { ...ROWS.users, avatar: url(id) });
+    await expect(sweepAfterAYear(db)).rejects.toThrow("no authority");
+    const sweeper = new MediaSweeper(db, NO_STORAGE, { pendingMs: 0, releaseGraceMs: 0 });
+    expect(() => sweeper.start(DAY)).toThrow("no authority");
+    expect(getMediaRow(db, id)).not.toBeNull();
+    migrate(db, { authority: DOMAIN });
+    expect(await sweepAfterAYear(db)).toEqual([]);
+    db.sqlite.exec("DELETE FROM users");
+    expect(await sweepAfterAYear(db)).toEqual([id]);
     db.sqlite.close();
   });
 });

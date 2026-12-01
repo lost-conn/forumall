@@ -15,45 +15,65 @@ function idInUrl0049(url: unknown, domain: string | undefined): string | undefin
   return url.startsWith(prefix) ? url.slice(prefix.length) : undefined;
 }
 
-/** The media ids an `attachments` column names by `id`, as SQLite can read it. */
-function attachmentIds0049(sqlite: Database, json: unknown): string[] {
-  return sqlite
-    .query<{ id: unknown }, [string]>(
-      `SELECT CASE e.type WHEN 'object' THEN json_extract(e.value, '$.id') END AS id
-         FROM json_each(CASE WHEN json_valid(?1) THEN ?1 ELSE '[]' END) AS e`,
-    )
-    .all(String(json))
-    .flatMap(({ id }) => (typeof id === "string" ? [id] : []));
+/** A text of a row, and the upload that it is a use of, if any. */
+interface Text0049 {
+  readonly text: unknown;
+  readonly uses: string | undefined;
 }
 
 /**
- * The media ids row `row` of `table` uses: a message not deleted, or a
- * profile. Never more than `db/media-references.ts` counts, so whatever is
- * managed is also referenced.
+ * The elements of an `attachments` column, each a text of its own; the whole
+ * column as one text that uses nothing when it is not an array SQLite can read.
+ */
+function attachments0049(sqlite: Database, json: unknown): Text0049[] {
+  const array = sqlite
+    .query<{ yes: number }, [string]>(
+      "SELECT CASE WHEN json_valid(?1) THEN json_type(?1) = 'array' ELSE 0 END AS yes",
+    )
+    .get(String(json));
+  if (array?.yes !== 1) return [{ text: json, uses: undefined }];
+  return sqlite
+    .query<{ value: unknown; id: unknown }, [string]>(
+      `SELECT e.value AS value,
+              CASE e.type WHEN 'object' THEN json_extract(e.value, '$.id') END AS id
+         FROM json_each(?) AS e`,
+    )
+    .all(String(json))
+    .map(({ value, id }) => ({ text: value, uses: typeof id === "string" ? id : undefined }));
+}
+
+/**
+ * The column of row `row` of `table` that uses uploads (a message not deleted,
+ * or a profile) and its texts. Never more uses than `db/media-references.ts`
+ * counts, so whatever is managed is also referenced.
  */
 function usedBy0049(
   sqlite: Database,
   table: string,
   row: Record<string, unknown>,
   domain: string | undefined,
-): (string | undefined)[] {
+): { column: string; texts: Text0049[] } | undefined {
   switch (table) {
     case "messages":
     case "dm_messages":
       return row.deleted_at === null && row.attachments !== "[]"
-        ? attachmentIds0049(sqlite, row.attachments)
-        : [];
+        ? { column: "attachments", texts: attachments0049(sqlite, row.attachments) }
+        : undefined;
     case "users":
     case "groups":
-      return [idInUrl0049(row.avatar, domain)];
+      return {
+        column: "avatar",
+        texts: [{ text: row.avatar, uses: idInUrl0049(row.avatar, domain) }],
+      };
     case "app_meta": {
-      if (row.key !== "branding.iconUrl" || typeof row.value !== "string") return [];
+      if (row.key !== "branding.iconUrl" || typeof row.value !== "string") return undefined;
       // An icon may be a path on this provider, too.
       const { value } = row;
-      return [idInUrl0049(value.startsWith("/") ? `https://${domain}${value}` : value, domain)];
+      const url = value.startsWith("/") ? `https://${domain}${value}` : value;
+      return { column: "value", texts: [{ text: value, uses: idInUrl0049(url, domain) }] };
     }
     default:
-      return [];
+      return undefined;
   }
 }
 
@@ -62,8 +82,10 @@ function usedBy0049(
  * manage and those it must keep for good. Uploads had no target until shortly
  * before, so a message on another provider may use any of them unseen. One is
  * managed only if a message or profile here uses it now and nothing else in
- * the database (any text column of any table) so much as mentions it. Its
- * thumbnail follows it. A message's use must be of its author's own upload, and
+ * the database (any text column of any table, the other columns and the other
+ * attachments of the row that uses it included) so much as mentions it: only
+ * the avatar, the icon or the one attachment that is the use goes when the use
+ * ends. Its thumbnail follows it. A message's use must be of its author's own upload, and
  * a profile's must be under `domain`; any other is a mention, so without a
  * trusted domain every upload a profile uses is kept for good.
  */
@@ -87,23 +109,26 @@ function retainUnaccounted0049(sqlite: Database, domain: string | undefined): vo
          AND name NOT LIKE 'sqlite_%'`,
     )
     .all();
+  const mention = (text: unknown, except: readonly (string | null | undefined)[] = []) => {
+    if (typeof text !== "string" || !text.includes("att_")) return;
+    for (const [, id] of text.matchAll(MEDIA_ID_0049)) {
+      if (id !== undefined && !except.includes(id)) mentioned.add(id);
+    }
+  };
   for (const { name } of tables) {
     const rows = sqlite.query<Record<string, unknown>, []>(`SELECT * FROM "${name}"`).iterate();
     for (const row of rows) {
-      const own = new Set<string>();
-      for (const id of usedBy0049(sqlite, name, row, domain)) {
-        if (id === undefined || !thumbnails.has(id)) continue;
-        if (typeof row.author === "string" && owners.get(id) !== row.author) continue;
-        managed.add(id);
-        own.add(id);
-        const thumbnail = thumbnails.get(id);
-        if (thumbnail) own.add(thumbnail);
+      const used = usedBy0049(sqlite, name, row, domain);
+      for (const { text, uses: id } of used?.texts ?? []) {
+        const isUse =
+          id !== undefined &&
+          thumbnails.has(id) &&
+          (typeof row.author !== "string" || owners.get(id) === row.author);
+        if (isUse) managed.add(id);
+        mention(text, isUse ? [id, thumbnails.get(id)] : []);
       }
-      for (const value of Object.values(row)) {
-        if (typeof value !== "string" || !value.includes("att_")) continue;
-        for (const [, id] of value.matchAll(MEDIA_ID_0049)) {
-          if (id !== undefined && !own.has(id)) mentioned.add(id);
-        }
+      for (const [column, value] of Object.entries(row)) {
+        if (column !== used?.column) mention(value);
       }
     }
   }

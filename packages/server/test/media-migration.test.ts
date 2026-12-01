@@ -115,6 +115,26 @@ describe("migration 0049_media_lifecycle: uploads that already exist", () => {
     }
   });
 
+  test("attachments that are not a use are a mention of an upload used elsewhere", () => {
+    const deep = `${"[".repeat(1500)}${"]".repeat(1500)}`;
+    const cases: [string, (id: string) => string, string][] = [
+      ["another author's", (id) => JSON.stringify([{ id }]), "bob@b.example"],
+      ["nested too deeply to read", (id) => `[{"id":"${id}"},${deep}]`, ALICE],
+      ["not an array", (id) => JSON.stringify({ id }), ALICE],
+      ["a plain string", (id) => JSON.stringify([url(id)]), ALICE],
+    ];
+    for (const [name, attachments, author] of cases) {
+      let id = "";
+      const db = upgraded((d, media) => {
+        id = media();
+        insertRow(d, "users", { ...ROWS.users, avatar: url(id) });
+        insertRow(d, "messages", { ...ROWS.messages, author, attachments: attachments(id) });
+      });
+      expect({ name, retained: retained(db, id) }).toEqual({ name, retained: true });
+      db.sqlite.close();
+    }
+  });
+
   test("without a trusted domain, every upload a profile uses is kept for good", () => {
     for (const host of [DOMAIN, "undefined"]) {
       let id = "";
@@ -221,19 +241,91 @@ describe("migration 0049_media_lifecycle: uploads that already exist", () => {
     }
   });
 
-  test("a message's own mentions of its attachment (an inline image, a cover) do not retain it", () => {
-    let id = "";
-    const db = upgraded((d, media) => {
-      id = media();
-      insertRow(d, "messages", {
-        ...(ROWS.messages as Record<string, string | number>),
-        content: `![](attachment:${id})`,
-        cover: id,
-        attachments: JSON.stringify([{ id, url: url(id) }]),
+  describe("a mention elsewhere in the row that uses it keeps it for good", () => {
+    /** The row's table and columns, by upload (`id`) and its thumbnail, and how the use ends. */
+    const rows: Record<
+      string,
+      [string, (id: string, thumb: string) => Record<string, string>, string]
+    > = {
+      "a user's bio links the avatar": [
+        "users",
+        (id) => ({ avatar: url(id), bio: `see ${url(id)}` }),
+        "UPDATE users SET avatar = NULL",
+      ],
+      "a user's bio links the avatar's thumbnail": [
+        "users",
+        (id, thumb) => ({ avatar: url(id), bio: `see ${url(thumb)}` }),
+        "UPDATE users SET avatar = NULL",
+      ],
+      "a group's description links the avatar": [
+        "groups",
+        (id) => ({ avatar: url(id), description: url(id) }),
+        "UPDATE groups SET avatar = NULL",
+      ],
+      "a role's icon shows the group's avatar under a former DOMAIN": [
+        "groups",
+        (id) => ({
+          avatar: url(id),
+          roles: JSON.stringify([{ name: "vip", icon: url(id, "old.example") }]),
+        }),
+        "UPDATE groups SET avatar = NULL",
+      ],
+      "a message's text links its attachment": [
+        "messages",
+        (id) => ({ attachments: JSON.stringify([{ id, url: url(id) }]), content: url(id) }),
+        "UPDATE messages SET attachments = '[]'",
+      ],
+      "a DM's text shows its attachment inline": [
+        "dm_messages",
+        (id) => ({ attachments: JSON.stringify([{ id }]), content: `![](attachment:${id})` }),
+        "UPDATE dm_messages SET attachments = '[]'",
+      ],
+      "another attachment of the message links it": [
+        "messages",
+        (id) => ({ attachments: JSON.stringify([{ id }, { id: "x", url: url(id) }]) }),
+        `UPDATE messages SET attachments = '[{"id":"x"}]'`,
+      ],
+      "another attachment of the message shows its thumbnail": [
+        "messages",
+        (id, thumb) => ({
+          attachments: JSON.stringify([{ id }, { id: "x", thumbnail: { url: url(thumb) } }]),
+        }),
+        `UPDATE messages SET attachments = '[{"id":"x"}]'`,
+      ],
+      "the attachments are not an array": [
+        "messages",
+        (id) => ({ attachments: JSON.stringify({ [id]: { id } }) }),
+        "UPDATE messages SET attachments = '[]'",
+      ],
+    };
+    for (const [name, [table, columns, end]] of Object.entries(rows)) {
+      test(name, async () => {
+        const ids: string[] = [];
+        const db = upgraded((d, media) => {
+          const thumb = media();
+          const id = media(thumb);
+          ids.push(id, thumb);
+          insertRow(d, table, { ...ROWS[table], ...columns(id, thumb) });
+        });
+        expect(ids.map((id) => retained(db, id))).toEqual([true, true]);
+        db.sqlite.exec(end);
+        expect(await sweepAfterAYear(db)).toEqual([]);
+        db.sqlite.close();
       });
+    }
+
+    test("the use's own text is not such a mention", () => {
+      let [id, thumb] = ["", ""];
+      const db = upgraded((d, media) => {
+        thumb = media();
+        id = media(thumb);
+        const attachment = { id, url: url(id), thumbnail: { id: thumb, url: url(thumb) } };
+        const attachments = JSON.stringify([{ id: "x" }, attachment]);
+        insertRow(d, "messages", { ...ROWS.messages, attachments });
+      });
+      expect([id, thumb].map((x) => retained(db, x))).toEqual([false, false]);
+      db.sqlite.close();
     });
-    expect(retained(db, id)).toBe(false);
-    db.sqlite.close();
   });
 
   test("a thumbnail follows its parent, and one mentioned elsewhere keeps both", async () => {
