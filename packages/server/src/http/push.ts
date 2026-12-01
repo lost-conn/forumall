@@ -22,6 +22,7 @@ import { egressCheck } from "../provider/push-egress-check.ts";
 import { addSubscription, getVapidKey, removeSubscription } from "../provider/push.ts";
 import { assertCanonicalUriAuthority } from "./canonical-fields.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import {
   optionalSignature,
   requireLocalActor,
@@ -68,9 +69,7 @@ export function createPushRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = PushSubscribeRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
@@ -104,9 +103,7 @@ export function createPushRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = PushUnsubscribeRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({ detail: "invalid unsubscribe request" });

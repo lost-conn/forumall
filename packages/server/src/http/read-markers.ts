@@ -25,6 +25,7 @@ import { Hono } from "hono";
 import { getUserRow } from "../provider/guests.ts";
 import { applyReadMarkerUpdates, getUnreadSummary } from "../provider/read-markers.ts";
 import { AppError } from "./errors.ts";
+import { readJsonBody } from "./json-body.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -57,9 +58,7 @@ export function createMeReadMarkersRouter() {
     const handle = requireLocalHandle(c);
     if (!getUserRow(db, handle)) throw AppError.notFound({ detail: "no such user" });
 
-    const raw = await c.req.json().catch(() => {
-      throw AppError.badRequest({ detail: "request body must be valid JSON" });
-    });
+    const raw = await readJsonBody(c);
     const parsed = ReadMarkersUpdateRequestSchema.safeParse(raw);
     if (!parsed.success) {
       throw AppError.badRequest({
