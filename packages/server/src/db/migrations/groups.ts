@@ -311,3 +311,31 @@ function guestHomes(sqlite: Database): Map<string, string> {
   }
   return homes;
 }
+
+export const m0053GroupPointers: Migration = {
+  // The user's group list (§5.7 My groups): pointers to remote groups, and when
+  // a hosted membership's entry last changed. NULL `entry_changed_at` means "not
+  // since the join", so existing rows need no backfill. The trigger keeps it true
+  // whichever statement changes a role.
+  id: "0053_group_pointers",
+  up: (sqlite) => {
+    sqlite.exec(`
+      CREATE TABLE group_pointers (
+        owner      TEXT NOT NULL,
+        group_uri  TEXT NOT NULL,
+        role       TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (owner, group_uri)
+      ) STRICT;
+      ALTER TABLE group_members ADD COLUMN entry_changed_at INTEGER;
+      CREATE TRIGGER group_members_role_changed
+      AFTER UPDATE OF role ON group_members
+      WHEN NEW.role IS NOT OLD.role
+      BEGIN
+        UPDATE group_members
+        SET entry_changed_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+        WHERE group_id = NEW.group_id AND user = NEW.user;
+      END;
+    `);
+  },
+};

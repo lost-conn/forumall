@@ -53,7 +53,7 @@
  * privacy) are NEVER touched — a merge only MOVES the guest's data in. All of the
  * above runs inside a single `db.sqlite.transaction(...)`.
  */
-import { canonicalAuthority } from "@forumall/shared";
+import { type GroupPointer, canonicalAuthority } from "@forumall/shared";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 
 import type { Config } from "../config.ts";
@@ -81,6 +81,7 @@ import {
   users,
 } from "../db/schema.ts";
 import { AppError } from "../http/errors.ts";
+import { listGroupList, mergeGroupPointers } from "./group-list.ts";
 import { getPendingJoinRequest } from "./membership.ts";
 import {
   dropGuestTargetConversation,
@@ -118,6 +119,8 @@ export interface MergeGuestResult {
   readonly actor: string;
   /** The target's bare handle. */
   readonly handle: string;
+  /** The target's group list (§5.7 My groups) as it was before the merge. */
+  readonly groupListBefore: readonly GroupPointer[];
 }
 
 /**
@@ -191,6 +194,8 @@ export function mergeGuestIntoAccount(
   const guestActor = `${guestHandle}@${domain}`;
   const targetActor = `${targetHandle}@${domain}`;
 
+  const groupListBefore = listGroupList(db, domain, targetHandle);
+
   db.sqlite.transaction(() => {
     mergeDeviceKeys(db, guestHandle, targetHandle);
     mergeGroupMembers(db, guestActor, targetActor);
@@ -201,6 +206,7 @@ export function mergeGuestIntoAccount(
     mergeNotificationPreferences(db, guestHandle, targetHandle);
     mergeContacts(db, guestHandle, guestActor, targetHandle, targetActor);
     mergeFollows(db, guestHandle, targetHandle);
+    mergeGroupPointers(db, guestHandle, targetHandle);
     mergeJoinRequests(db, guestActor, targetActor);
 
     // DM re-keying + thread merge (recompute dm_id from the target actor). The
@@ -217,7 +223,7 @@ export function mergeGuestIntoAccount(
     db.drizzle.delete(users).where(eq(users.handle, guestHandle)).run();
   })();
 
-  return { actor: targetActor, handle: targetHandle };
+  return { actor: targetActor, handle: targetHandle, groupListBefore };
 }
 
 // ===========================================================================
@@ -265,7 +271,8 @@ function mergeGroupMembers(db: Db, guestActor: string, targetActor: string): voi
     } else {
       db.drizzle
         .update(groupMembers)
-        .set({ user: targetActor })
+        // An entry new to the target's group list (§5.7 My groups).
+        .set({ user: targetActor, entryChangedAt: Date.now() })
         .where(and(eq(groupMembers.groupId, m.groupId), eq(groupMembers.user, guestActor)))
         .run();
     }

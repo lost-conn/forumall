@@ -171,7 +171,7 @@ export function signedRawReq(
   signer: Signer,
   method: string,
   path: string,
-  body?: string,
+  body?: string | Uint8Array<ArrayBuffer>,
 ): Promise<Response> {
   // The query string is a distinct signed line (§4.4.2); split it off the path.
   const qIdx = path.indexOf("?");

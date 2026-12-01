@@ -24,6 +24,7 @@ import { createMeFollowsRouter } from "./follows.ts";
 import { createGroupsRouter } from "./groups.ts";
 import { createInvitesRouter } from "./invites.ts";
 import { createMediaRouter } from "./media.ts";
+import { createMeGroupsRouter } from "./my-groups.ts";
 import { createMeNotificationSettingsRouter } from "./notification-settings.ts";
 import { createMeNotificationsRouter } from "./notifications-feed.ts";
 import { createNotificationsRouter } from "./notifications.ts";
@@ -86,6 +87,9 @@ export function createApiRouter() {
 
   /** Follow list (pointers only, §7.6): `/api/me/follows`. No feed is stored. */
   api.route("/me/follows", createMeFollowsRouter());
+
+  /** The caller's group list (§5.7 My groups): `/api/me/groups`. */
+  api.route("/me/groups", createMeGroupsRouter());
 
   /** Read/unread tracking (provider-local): `/api/me/read-markers`. */
   api.route("/me", createMeReadMarkersRouter());

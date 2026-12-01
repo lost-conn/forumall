@@ -22,6 +22,8 @@ import {
   JoinRequestSchema,
   type Member,
   MemberSchema,
+  type Membership,
+  MembershipSchema,
   rfc3339Timestamp,
 } from "@forumall/shared";
 import { and, eq, or, sql } from "drizzle-orm";
@@ -78,6 +80,22 @@ export function rowToMember(row: GroupMemberRow): Member {
     // Emit the per-group nickname only when set (NULL → use the global name).
     ...(row.displayNameOverride != null ? { displayNameOverride: row.displayNameOverride } : {}),
   });
+}
+
+/** Map a stored membership row to the caller's own `Membership` (§5.5). */
+export function rowToMembership(row: GroupMemberRow): Membership {
+  const { user: _user, ...membership } = rowToMember(row);
+  return MembershipSchema.parse(membership);
+}
+
+/** Every member actor of `groupId`. */
+export function listMemberActors(db: Db, groupId: string): string[] {
+  return db.drizzle
+    .select({ user: groupMembers.user })
+    .from(groupMembers)
+    .where(eq(groupMembers.groupId, groupId))
+    .all()
+    .map((row) => row.user);
 }
 
 /** The raw membership row for (groupId, user), or `null` if not a member. */
@@ -229,6 +247,7 @@ export function addMember(db: Db, groupId: string, user: string, role = "member"
     role,
     displayNameOverride: null,
     joinedAt: Date.now(),
+    entryChangedAt: null,
   };
   db.drizzle.insert(groupMembers).values(row).run();
   return rowToMember(row);

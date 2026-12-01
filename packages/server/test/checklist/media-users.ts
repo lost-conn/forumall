@@ -71,9 +71,12 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
   {
     item: "Keep each user's group list at `GET`/`PUT`/`DELETE /api/me/groups` (its own memberships plus unchecked pointers to remote groups) and emit `groups.updated` (§5.7)",
     level: "provider-must",
-    covers: [],
-    status: "missing",
-    note: "Not implemented: no `/api/me/groups` route, pointer storage or `groups.updated` emission in the server; only the shared schemas exist (`packages/shared/test/edits-media-groups.test.ts`).",
+    covers: [
+      "packages/server/test/my-groups-federation.test.ts",
+      "packages/server/test/my-groups.test.ts",
+      "packages/shared/test/edits-media-groups.test.ts",
+    ],
+    status: "covered",
   },
   {
     item: 'Answer `PATCH /api/me/profile` with the updated `UserProfile`, clear the avatar on `"avatar": null`, reject a non-`https` `avatar` (SHOULD also reject one it does not host, one whose `mime` is not `image/*`, and a remote upload), and keep a hosted avatar\'s `url` stable, never short-lived (§6.3)',
