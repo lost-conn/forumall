@@ -216,7 +216,8 @@ describe("a hung request is bounded", () => {
     await until(() => requests.length === 2);
     expect(requests[1]?.body?.content?.text).toBe("two");
     requests[1]?.answer(200, stored("two", E1));
-    expect(await next).toBeUndefined();
+    // The hung one may still land over it, which the user is told.
+    expect(await next).toEqual({ mayBeReplaced: true });
     expect(shown().content.text).toBe("two");
   });
 

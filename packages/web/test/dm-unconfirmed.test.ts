@@ -1,0 +1,320 @@
+/**
+ * Edits and deletes of unknown outcome (`dm-mutations.ts`): one attempt of
+ * unknown outcome makes the whole operation unknown, an unconfirmed delete can be
+ * sent again (after a reload too), and a later edit says when an earlier one may
+ * still replace it.
+ */
+import { beforeEach, describe, expect, test } from "bun:test";
+import { openConversation } from "../src/components/dms/dm-controller.ts";
+import {
+  DM_UNCONFIRMED_NOTICE,
+  DM_UNCONFIRMED_SEND_NOTICE,
+  DmUnconfirmedError,
+  dmChangeNotice,
+} from "../src/components/dms/dm-errors.ts";
+import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
+import { sendDm } from "../src/components/dms/dm-send.ts";
+import { DmSentStore } from "../src/lib/dm-store.ts";
+import {
+  OfscpClient,
+  OfscpHttpError,
+  isDefinitiveRejection,
+  wasNotApplied,
+} from "../src/lib/ofscp-client.ts";
+import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
+import {
+  clearDms,
+  dmThread,
+  markDmFailed,
+  tombstoneDmMessage,
+  upsertDmMessage,
+} from "../src/stores/dms.ts";
+import { DM, memBackend, sent } from "./helpers/dm-fixtures.ts";
+import {
+  CREATED,
+  E1,
+  type Held,
+  ME,
+  heldClient,
+  retained,
+  shown,
+  stored,
+  until,
+} from "./helpers/dm-held.ts";
+
+const proxy503 = () =>
+  new Response("upstream reset", { status: 503, headers: { "retry-after": "1" } });
+const problem = (status: number, errorCode: string, retryAfter?: string) =>
+  new Response(JSON.stringify({ errorCode, detail: "because" }), {
+    status,
+    headers: {
+      "content-type": "application/problem+json",
+      ...(retryAfter === undefined ? {} : { "retry-after": retryAfter }),
+    },
+  });
+
+/** A client answering each attempt with the next response. */
+function scripted(...answers: Response[]) {
+  let attempts = 0;
+  const client = new OfscpClient({
+    baseUrl: "https://b.test",
+    sleep: async () => {},
+    fetch: (async () => answers[attempts++]) as unknown as typeof fetch,
+  });
+  return { client, attempts: () => attempts };
+}
+
+let backend: ReturnType<typeof memBackend>;
+let sentStore: DmSentStore;
+beforeEach(() => {
+  clearDms();
+  backend = memBackend();
+  sentStore = new DmSentStore(ME, backend);
+  const message = { id: "m1", author: ME, content: { text: "original" }, createdAt: CREATED };
+  upsertDmMessage(DM, { ...message, mine: true, clientMessageId: "c1" });
+  sentStore.append(DM, sent({ ...message, clientMessageId: "c1" }));
+});
+
+const args = (client: OfscpClient) => ({ client, dmId: DM, message: shown(), me: ME, sentStore });
+const edit = (client: OfscpClient, text = "new") =>
+  editDm({ ...args(client), text }).catch((e: unknown) => e);
+const del = (client: OfscpClient) => deleteDm(args(client)).catch((e: unknown) => e);
+
+describe("an attempt of unknown outcome makes the whole operation unknown", () => {
+  const LATER: [string, () => Response][] = [
+    ["503 service_unavailable", () => problem(503, "service_unavailable")],
+    ["401", () => problem(401, "unauthorized")],
+    ["403", () => problem(403, "forbidden")],
+    ["404", () => problem(404, "not_found")],
+  ];
+  test.each(LATER)("a bare 503, then %s: the edit is kept", async (_name, later) => {
+    const { client, attempts } = scripted(proxy503(), later());
+    const err = await edit(client);
+    expect(attempts()).toBe(2);
+    expect(err).toBeInstanceOf(DmUnconfirmedError);
+    expect(shown().content.text).toBe("new");
+    expect(retained(sentStore).content.text).toBe("new");
+  });
+
+  test("unknown first, declined second, refused third: still unknown", async () => {
+    const declined = () => problem(503, "service_unavailable", "1");
+    const { client, attempts } = scripted(proxy503(), declined(), problem(403, "forbidden"));
+    expect(await edit(client)).toBeInstanceOf(DmUnconfirmedError);
+    expect(attempts()).toBe(3);
+  });
+
+  test.each(LATER)("declined, then %s: never applied, so it is rewound", async (_name, later) => {
+    const { client, attempts } = scripted(problem(503, "service_unavailable", "1"), later());
+    const err = await edit(client);
+    expect(attempts()).toBe(2);
+    expect(err).toBeInstanceOf(OfscpHttpError);
+    expect(wasNotApplied(err)).toBe(true);
+    expect(shown().content.text).toBe("original");
+    expect(retained(sentStore).content.text).toBe("original");
+  });
+
+  test("a 503 retried to success is confirmed, whatever the first one was", async () => {
+    const ok = new Response(JSON.stringify(stored("new", E1)), {
+      headers: { "content-type": "application/json" },
+    });
+    const { client, attempts } = scripted(proxy503(), ok);
+    expect(await edit(client)).toBeUndefined();
+    expect(attempts()).toBe(2);
+    expect(shown().editedAt).toBe(E1);
+  });
+
+  test("a send: the echo stays pending, not failed", async () => {
+    const { client } = scripted(proxy503(), problem(403, "forbidden"));
+    const err = await sendDm({
+      client,
+      dmId: DM,
+      me: ME,
+      counterparty: "bob@b.test",
+      text: "hi",
+      sentStore,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DmUnconfirmedError);
+    expect(isDefinitiveRejection((err as Error).cause)).toBe(false);
+    const echo = dmThread(DM).find((m) => m.content.text === "hi");
+    expect(echo?.failed).toBeFalsy();
+    markDmFailed(DM, echo?.clientMessageId ?? "");
+  });
+});
+
+/** Show the conversation as a reload does: an empty thread, filled from `store`. */
+async function reload(store: DmSentStore) {
+  clearDms();
+  const ws = {
+    on: () => () => {},
+    subscribe() {},
+    unsubscribe() {},
+    send() {},
+  } as unknown as OfscpWsClient;
+  const client = new OfscpClient({
+    baseUrl: "https://h",
+    fetch: (async () => Response.json({ items: [], page: {} })) as unknown as typeof fetch,
+  });
+  return openConversation({
+    client,
+    ws,
+    dmId: DM,
+    me: ME,
+    counterparty: "bob@b.test",
+    sentStore: store,
+  });
+}
+
+const gone = () => new Response(null, { status: 204 });
+
+describe("an unconfirmed delete", () => {
+  test("is marked in both copies, survives a reload and is confirmed by a repeat", async () => {
+    expect(await del(scripted(new Response("", { status: 502 })).client)).toBeInstanceOf(
+      DmUnconfirmedError,
+    );
+    for (const copy of [shown(), retained(sentStore)]) {
+      expect(copy).toMatchObject({ unconfirmedDelete: true, clientMessageId: "c1" });
+      expect(copy.deletedAt).toBeString();
+      expect(copy.content.text).toBe("");
+    }
+    sentStore = new DmSentStore(ME, backend);
+    await reload(sentStore);
+    expect(shown()).toMatchObject({ unconfirmedDelete: true, mine: true });
+
+    const { client, attempts } = scripted(gone());
+    const repeated = del(client);
+    // The repeat is under way: not offered again meanwhile, but still retained.
+    expect(shown().unconfirmedDelete).toBeUndefined();
+    expect(retained(sentStore).unconfirmedDelete).toBe(true);
+    expect(await repeated).toBeUndefined();
+    expect(attempts()).toBe(1);
+    for (const copy of [shown(), retained(sentStore)]) {
+      expect(copy.deletedAt).toBeString();
+      expect(copy.unconfirmedDelete).toBeUndefined();
+    }
+    await reload(sentStore);
+    expect(shown().unconfirmedDelete).toBeUndefined();
+  });
+
+  test("a confirmed delete is not marked; a reload while it is out is", async () => {
+    const { client, requests } = heldClient();
+    const pending = del(client);
+    await until(() => requests.length === 1);
+    expect(new DmSentStore(ME, backend).list(DM)[0]?.unconfirmedDelete).toBe(true);
+    requests[0]?.answer(204);
+    expect(await pending).toBeUndefined();
+    expect(shown().unconfirmedDelete).toBeUndefined();
+    expect(retained(sentStore).unconfirmedDelete).toBeUndefined();
+  });
+
+  test("is another account's to see nothing of", async () => {
+    await del(scripted(new Response("", { status: 502 })).client);
+    expect(new DmSentStore("other@h.example", backend).list(DM)).toEqual([]);
+  });
+
+  const unconfirm = () => del(scripted(new Response("", { status: 502 })).client);
+  test.each([
+    ["403", () => problem(403, "forbidden")],
+    ["declined", () => problem(503, "service_unavailable")],
+    ["a proxy's 404", () => new Response("<html>", { status: 404 })],
+  ])("a repeat refused (%s) stays deleted and unconfirmed", async (_name, answer) => {
+    await unconfirm();
+    expect(await del(scripted(answer()).client)).toBeInstanceOf(OfscpHttpError);
+    for (const copy of [shown(), retained(sentStore)]) {
+      expect(copy.deletedAt).toBeString();
+      expect(copy.unconfirmedDelete).toBe(true);
+    }
+  });
+
+  test("a repeat answered not_found is confirmed; a first delete's is a refusal", async () => {
+    await unconfirm();
+    expect(await del(scripted(problem(404, "not_found")).client)).toBeUndefined();
+    expect(shown().unconfirmedDelete).toBeUndefined();
+    expect(retained(sentStore).unconfirmedDelete).toBeUndefined();
+
+    upsertDmMessage(DM, {
+      id: "m2",
+      author: ME,
+      content: { text: "two" },
+      createdAt: CREATED,
+      mine: true,
+    });
+    const message = dmThread(DM).find((m) => m.id === "m2");
+    if (!message) throw new Error("no m2");
+    const { client } = scripted(problem(404, "not_found"));
+    await expect(deleteDm({ ...args(client), message })).rejects.toBeInstanceOf(OfscpHttpError);
+    expect(message.deletedAt).toBeUndefined();
+  });
+
+  test("the provider's tombstone confirms it", async () => {
+    await unconfirm();
+    tombstoneDmMessage(DM, "m1", E1);
+    expect(shown().unconfirmedDelete).toBeUndefined();
+    const copy = { id: "m1", author: ME, createdAt: CREATED, content: {}, deletedAt: E1 };
+    sentStore.mergeCopy(DM, copy);
+    expect(retained(sentStore).unconfirmedDelete).toBeUndefined();
+  });
+
+  test("showing the retained copies again while it is out does not decide it", async () => {
+    const { client, requests } = heldClient();
+    const pending = del(client);
+    await until(() => requests.length === 1);
+    const ws = { on: () => () => {}, subscribe() {}, unsubscribe() {} } as unknown as OfscpWsClient;
+    await openConversation({
+      client: new OfscpClient({
+        baseUrl: "https://h",
+        fetch: (async () => Response.json({ items: [], page: {} })) as unknown as typeof fetch,
+      }),
+      ws,
+      dmId: DM,
+      me: ME,
+      counterparty: "bob@b.test",
+      sentStore,
+    });
+    requests[0]?.answer(403, { errorCode: "forbidden" });
+    expect(await pending).toBeInstanceOf(OfscpHttpError);
+    expect(shown().deletedAt).toBeUndefined();
+    expect(shown().content.text).toBe("original");
+  });
+});
+
+test("the notices say what is true of the holder", () => {
+  const unconfirmed = new DmUnconfirmedError(new TypeError("x"));
+  for (const holder of ["b.test", null]) {
+    const notice = dmChangeNotice(unconfirmed, "delete", holder);
+    expect(notice).toContain("The recipient may still see the message");
+    expect(notice).toContain("send the delete again");
+    expect(notice.includes("with b.test")).toBe(holder !== null);
+  }
+  expect(dmChangeNotice(unconfirmed, "edit", null)).toBe(DM_UNCONFIRMED_NOTICE);
+  expect(DM_UNCONFIRMED_SEND_NOTICE).not.toContain("eopen");
+});
+
+describe("a confirmed edit after one of unknown outcome", () => {
+  const ok = (text: string) =>
+    new Response(JSON.stringify(stored(text, E1)), {
+      headers: { "content-type": "application/json" },
+    });
+  const lost = () => edit(scripted(new Response("", { status: 502 })).client, "B");
+
+  test("may be replaced by it", async () => {
+    await lost();
+    expect(await edit(scripted(ok("C")).client, "C")).toEqual({ mayBeReplaced: true });
+  });
+  test("the same text again may not", async () => {
+    await lost();
+    expect(await edit(scripted(ok("B")).client, "B")).toBeUndefined();
+  });
+  test("queued behind it: told too", async () => {
+    const { client, requests } = heldClient();
+    const answer = (held: Held | undefined, status: number, body?: unknown) =>
+      held?.answer(status, body);
+    const first = edit(client, "B");
+    const second = edit(client, "C");
+    await until(() => requests.length === 1);
+    answer(requests[0], 500);
+    await until(() => requests.length === 2);
+    answer(requests[1], 200, stored("C", E1));
+    expect(await first).toBeInstanceOf(DmUnconfirmedError);
+    expect(await second).toEqual({ mayBeReplaced: true });
+  });
+});

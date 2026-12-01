@@ -44,6 +44,12 @@ export interface SentDmMessage {
   localVersion?: LocalVersion;
   /** Set when the sender deleted (tombstoned) this own message (local-only). */
   deletedAt?: string;
+  /**
+   * Set with `deletedAt` from the moment a delete is made until the provider
+   * confirms it: the recipient may still see the message. Persisted, so the
+   * delete can be sent again after a reload (`components/dms/dm-mutations.ts`).
+   */
+  unconfirmedDelete?: true;
   /** Echoed so a live `dm.message` (foreign tab) can de-dupe against the local copy. */
   clientMessageId?: string;
 }
@@ -54,6 +60,7 @@ const SENT_VERSION_KEYS = [
   "attachments",
   "reference",
   "editedAt",
+  "unconfirmedDelete",
 ] as const satisfies readonly (keyof SentDmMessage)[];
 
 /** The synchronous persistence surface every backend implements. */

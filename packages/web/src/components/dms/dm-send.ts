@@ -153,8 +153,8 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
     // in the recipient's inbox already, so DON'T claim it failed. The echo is left
     // exactly as it is — "sending…", the honest reading of "we never heard back" —
     // rather than flipped to "failed — retry", which would assert a delivery
-    // failure we cannot observe. §7.4 reads return the caller's own sent rows, so
-    // the provider's copy is what a reload of the conversation renders.
+    // failure we cannot observe. A home-held message's own row is in the §7.4
+    // history, so a reload of the conversation shows it; a remote holder's is not.
     if (!isDefinitiveRejection(err)) throw new DmUnconfirmedError(err);
     // Definitive 4xx: the provider refused, so nothing was stored — mark the echo
     // failed and offer the retry, which re-sends under this same id.

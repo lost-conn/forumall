@@ -1,5 +1,5 @@
-import { dmHolder } from "../../lib/dm-reference.ts";
 /** Which provider a DM is delivered through (§7.4). */
+import { dmHolder } from "../../lib/dm-reference.ts";
 import { clientForHost, domainOf, isLocalActor } from "../../lib/federation.ts";
 import { keyStore } from "../../lib/key-store.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
@@ -21,9 +21,14 @@ export function remoteHolderOf(
  * recipient's domain for a CROSS-PROVIDER DM (signed by the home key; the
  * recipient's provider resolves it via §4.6). Returns `null` for a same-provider
  * recipient only: without a signing identity it throws, since the home provider
- * neither holds the message nor forwards the request (§7.4).
+ * neither holds the message nor forwards the request (§7.4). The identity is the
+ * session's when it is called. Reading its key is bounded by `timeoutMs`: a send,
+ * edit, delete or reaction waits for it, and IndexedDB may never answer.
  */
-export async function resolveDeliveryClient(counterparty: string): Promise<OfscpClient | null> {
+export async function resolveDeliveryClient(
+  counterparty: string,
+  timeoutMs: number = DM_KEY_LOOKUP_TIMEOUT_MS,
+): Promise<OfscpClient | null> {
   const home = session.host;
   const actor = session.actor;
   const keyId = session.keyId;
@@ -31,9 +36,24 @@ export async function resolveDeliveryClient(counterparty: string): Promise<Ofscp
   if (isLocalActor(counterparty, home)) return null; // same provider → home client
   const targetHost = domainOf(counterparty);
   if (!targetHost) throw new Error(`${counterparty} names no provider.`);
-  const privateKey = await keyStore.getKey(keyId);
+  const privateKey = await inTime(keyStore.getKey(keyId), timeoutMs);
   if (!privateKey) {
     throw new Error("This device's signing key is missing. Sign in again and retry.");
   }
   return clientForHost(targetHost, { actor, keyId, privateKey });
+}
+
+/** How long reading the device's signing key may take. */
+export const DM_KEY_LOOKUP_TIMEOUT_MS = 10_000;
+
+/** `lookup`, or a rejection once `timeoutMs` has passed. */
+function inTime<T>(lookup: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Could not read this device's signing key in time. Try again.")),
+      timeoutMs,
+    );
+  });
+  return Promise.race([lookup, limit]).finally(() => clearTimeout(timer));
 }

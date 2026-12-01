@@ -28,8 +28,15 @@ import { ReactionBar, ReactionPicker } from "../shared/Reactions.tsx";
 import { ReplyQuote } from "../shared/ReplyQuote.tsx";
 import { Avatar } from "../social/Avatar.tsx";
 import { remoteHolderOf, resolveDeliveryClient } from "./dm-delivery.ts";
-import { DM_UNCONFIRMED_SEND_NOTICE, DmUnconfirmedError, dmChangeNotice } from "./dm-errors.ts";
-import { deleteDm, editDm, toggleDmReaction } from "./dm-mutations.ts";
+import {
+  DM_MAY_BE_REPLACED_NOTICE,
+  DM_UNCONFIRMED_DELETE_STATUS,
+  DM_UNCONFIRMED_SEND_NOTICE,
+  DmUnconfirmedError,
+  dmChangeNotice,
+} from "./dm-errors.ts";
+import { deleteDm, editDm } from "./dm-mutations.ts";
+import { toggleDmReaction } from "./dm-reactions.ts";
 import { resendOf, retrySendDm } from "./dm-send.ts";
 import { retainServerCopy } from "./dm-sent-copies.ts";
 import { isRemoteActor } from "./remote-actor.ts";
@@ -119,23 +126,20 @@ export const DmMessageRow: Component<{
     // but keyed on WHO WROTE this message, since either participant may react to
     // either side's: a message the caller SENT lives on the RECIPIENT's provider,
     // one they RECEIVED lives in their own inbox on the home provider.
+    // Called NOW, as `editDm` is below: toggles are ordered as they are made.
     const mine = m().author === me;
     const remote = remoteHolderOf(m(), me, props.counterparty);
-    void (mine ? resolveDeliveryClient(props.counterparty) : Promise.resolve(null))
-      .then((deliveryClient) =>
-        toggleDmReaction({
-          client,
-          ...(deliveryClient ? { deliveryClient } : {}),
-          dmId: props.dmId,
-          messageId: m().id,
-          messageAuthor: m().author,
-          me,
-          key,
-          unicode,
-          has: myReactionKeys().has(key),
-        }),
-      )
-      .catch((err) => setActionError(dmChangeNotice(err, "reaction", remote)));
+    void toggleDmReaction({
+      client,
+      deliveryClient: mine ? resolveDeliveryClient(props.counterparty) : null,
+      dmId: props.dmId,
+      messageId: m().id,
+      messageAuthor: m().author,
+      me,
+      key,
+      unicode,
+      has: myReactionKeys().has(key),
+    }).catch((err) => setActionError(dmChangeNotice(err, "reaction", remote)));
   };
 
   const startEdit = (): void => {
@@ -165,7 +169,10 @@ export const DmMessageRow: Component<{
       text,
       sentStore: store,
     })
-      .then(() => setEditing(false))
+      .then((result) => {
+        setEditing(false);
+        setActionError(result?.mayBeReplaced ? DM_MAY_BE_REPLACED_NOTICE : null);
+      })
       .catch((err) => {
         // An unconfirmed outcome is NOT a failure: the optimistic edit is kept.
         // Stay in the editor (that's where `editError` renders) so the distinct
@@ -174,11 +181,14 @@ export const DmMessageRow: Component<{
       });
   };
   const doDelete = (): void => {
+    if (confirm("Delete this message?")) sendDelete();
+  };
+  /** Send the delete, or send one that was never confirmed again. */
+  const sendDelete = (): void => {
     const client = sessionClient();
     const store = props.sentStore();
     const me = session.actor;
     if (!client || !store || !me) return;
-    if (!confirm("Delete this message?")) return;
     setActionError(null);
     const remote = remoteHolderOf(m(), me, props.counterparty);
     // Same §8.3 routing as the edit above (`deleteDm` keeps a received message's
@@ -312,6 +322,20 @@ export const DmMessageRow: Component<{
               </div>
             </Match>
           </Switch>
+
+          <Show when={mine() && m().unconfirmedDelete}>
+            <p class="text-[10px] text-danger" data-testid="dm-delete-unconfirmed">
+              {DM_UNCONFIRMED_DELETE_STATUS}{" "}
+              <button
+                type="button"
+                class="underline"
+                data-testid="dm-delete-again"
+                onClick={sendDelete}
+              >
+                Delete again
+              </button>
+            </p>
+          </Show>
 
           <Show when={!isDeleted()}>
             <TrailingAttachments message={m()} body={body()} testid="dm-attachments" />

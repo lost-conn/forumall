@@ -154,7 +154,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     status: "partial",
     note: "Behaviour gaps: a remove that removes nothing still fans out `dm.reaction`, and so does a repeated add (`applyHere`, `packages/server/src/http/dm-reaction-routes.ts`; `handleFederationDmReaction`, `packages/server/src/http/dms-federation.ts`). Untested: both, and a remove of a held reaction on a tombstone.",
     context:
-      "An add answers `401`, the non-participant's or unknown `dmId`'s `404`, the missing message's or tombstone's `404`, then the body's `400`, on both routes, for every message this provider holds (`dm-reaction-order.test.ts`). A provider-signed request (unit U23) needs a readable `actor` in the body first. A `key` over 64 characters is `400` before the `404`s. A non-participant's remove is `404` (`dm-reactions.test.ts`). A repeated add returns the existing `Reaction` with `200` (`dm-reaction-routes.ts`).",
+      "An add answers `401`, the non-participant's or unknown `dmId`'s `404`, the missing message's or tombstone's `404`, then the body's `400`, on both routes, for every message this provider holds (`dm-reaction-order.test.ts`). A `key` over 64 characters is `400` before the `404`s. A non-participant's remove is `404` (`dm-reactions.test.ts`). A repeated add returns the existing `Reaction` with `200` (`dm-reaction-routes.ts`).",
   },
   {
     item: "Support DM edits and deletes by the original author only (no `moderate`): `404` for a `PATCH` of a tombstone, `204` with no second `dm.message` for a repeated `DELETE` (§7.1, §7.4)",

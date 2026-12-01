@@ -187,12 +187,13 @@ export async function addDmReaction(
   dmId: string,
   messageId: string,
   key: string,
+  opts: Pick<RequestOptions, "timeoutMs"> = {},
 ): Promise<void> {
   const path =
     target.route === "federation"
       ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}/reactions/${key}`
       : apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`;
-  await target.client.put<unknown>(path, {});
+  await target.client.put<unknown>(path, {}, opts);
 }
 
 /** Remove the caller's reaction `key` from a DM message (`DELETE …`; 204). */
@@ -201,12 +202,13 @@ export async function removeDmReaction(
   dmId: string,
   messageId: string,
   key: string,
+  opts: Pick<RequestOptions, "timeoutMs"> = {},
 ): Promise<void> {
   const path =
     target.route === "federation"
       ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}/reactions/${key}`
       : apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`;
-  await target.client.delete<unknown>(path);
+  await target.client.delete<unknown>(path, opts);
 }
 
 /**

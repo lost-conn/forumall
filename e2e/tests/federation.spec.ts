@@ -207,7 +207,22 @@ test("cross-provider DM: alice@A edits and deletes her message at bob's provider
   const bob = await userOn(browser, B);
   const dmId = await startDm(alice.page, bob.actor);
   const text = `held-at-b-${Date.now().toString(36)}`;
-  await sendDm(alice.page, text);
+  // Two submits while the signing key is read, and text written meanwhile: one
+  // message, and the text is still there.
+  const composer = alice.page.getByTestId("dm-composer-input");
+  await composer.fill(text);
+  await composer.evaluate(async (el) => {
+    const input = el as HTMLTextAreaElement;
+    const enter = () =>
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    enter();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    input.value += "draft";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    enter();
+  });
   const sent = alice.page.locator('[data-testid="dm-message"]').filter({ hasText: text });
   await expect
     .poll(() => sent.first().getAttribute("data-message-id"), { timeout: 15_000 })
@@ -216,6 +231,9 @@ test("cross-provider DM: alice@A edits and deletes her message at bob's provider
   const row = (page: Page) => page.locator(`[data-testid="dm-message"][data-message-id="${id}"]`);
   await openConversationWith(bob.page, alice.actor);
   await expect(row(bob.page)).toContainText(text, { timeout: 15_000 });
+  await expect(composer).toHaveValue("draft");
+  expect((await inboxTextsFor(bob.page, dmId)).filter((t) => t.includes(text))).toEqual([text]);
+  await composer.fill("");
 
   // §7.4: every operation goes to the provider holding the message, and no other.
   const requests: string[] = [];
@@ -258,11 +276,23 @@ test("cross-provider DM: alice@A edits and deletes her message at bob's provider
   await expect(row(alice.page)).toContainText(`${text}-edited`);
   await alice.page.unroute(`**/api/federation/dms/${dmId}/messages/${id}`);
 
-  requests.length = 0;
+  // A delete that never reaches B: kept, said to be unconfirmed, and offered
+  // again, after a reload too.
+  await alice.page.route(`**/api/federation/dms/${dmId}/messages/${id}`, (r) => r.abort());
   alice.page.once("dialog", (d) => void d.accept());
   await row(alice.page).hover();
   await row(alice.page).getByTestId("dm-delete-message").click();
+  await expect(row(alice.page).getByTestId("dm-action-error")).toContainText(
+    "The recipient may still see the message",
+    { timeout: 15_000 },
+  );
+  await alice.page.unroute(`**/api/federation/dms/${dmId}/messages/${id}`);
+  await alice.page.reload();
+  await expect(row(bob.page)).toContainText(`${text}-edited`);
+  requests.length = 0;
+  await row(alice.page).getByTestId("dm-delete-again").click();
   await expect(row(bob.page).getByTestId("dm-message-tombstone")).toBeVisible({ timeout: 15_000 });
+  await expect(row(alice.page).getByTestId("dm-delete-unconfirmed")).toHaveCount(0);
   expect(requests).toEqual([`DELETE ${held}`]);
 
   await alice.page.context().close();

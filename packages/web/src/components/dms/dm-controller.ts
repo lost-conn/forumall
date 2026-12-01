@@ -61,6 +61,8 @@ import {
   timelineHeadFor,
 } from "../../stores/timeline-heads.ts";
 import { closedError, closedReason } from "../shared/open-session.ts";
+import { hasUnsettledDmMutation } from "./dm-mutation-chain.ts";
+import { hasUnsettledDmReaction, noteDmReactionEvent } from "./dm-reactions.ts";
 import { retainServerCopy } from "./dm-sent-copies.ts";
 
 /** History page size for the inbox backfill + each "load older" page. */
@@ -225,6 +227,12 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     });
     sentHasMore = window.length < all.length;
     for (const sent of window) {
+      // A message in the middle of an edit or delete is already as the user left
+      // it; its settle installs the outcome, which the retained copy of that
+      // same mutation must not decide.
+      if (hasUnsettledDmMutation(dmId, sent.id) && dmThread(dmId).some((m) => m.id === sent.id)) {
+        continue;
+      }
       if (sent.deletedAt) {
         upsertDmMessage(dmId, {
           id: sent.id,
@@ -233,7 +241,9 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
           createdAt: sent.createdAt,
           mine: true,
         });
-        tombstoneDmMessage(dmId, sent.id, sent.deletedAt);
+        tombstoneDmMessage(dmId, sent.id, sent.deletedAt, {
+          unconfirmed: sent.unconfirmedDelete === true,
+        });
         continue;
       }
       upsertDmMessage(dmId, {
@@ -327,6 +337,8 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       retainServerCopy(sentStore, dmId, me, m);
       // Fold the reactions the server embeds onto each inbox message.
       for (const r of (m as { reactions?: Reaction[] }).reactions ?? []) {
+        // A page has no order among the caller's own unsettled toggles.
+        if (r.author === me && hasUnsettledDmReaction(dmId, m.id, r.key)) continue;
         addDmReactionAgg(dmId, r);
       }
     }
@@ -427,6 +439,16 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   const offReaction = ws.on("dm.reaction", (e: WsEnvelope) => {
     const data = (e as WsDmReaction).data;
     if (data.dmId !== dmId) return;
+    const author = data.reaction?.author ?? data.author;
+    const key = data.reaction?.key ?? data.key;
+    // The caller's own, while toggles of it are unsettled: their settle decides.
+    if (
+      author === me &&
+      key &&
+      noteDmReactionEvent(dmId, data.messageId, key, data.state === "added")
+    ) {
+      return;
+    }
     if (data.state === "added" && data.reaction) {
       addDmReactionAgg(dmId, data.reaction as Reaction);
     } else if (data.state === "removed" && data.author && data.key) {

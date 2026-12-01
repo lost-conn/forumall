@@ -53,6 +53,8 @@ export interface DmMessage {
   localVersion?: LocalVersion;
   /** Set when the message was tombstoned (deleted). */
   deletedAt?: string;
+  /** The tombstone is the caller's own delete, which no answer has confirmed. */
+  unconfirmedDelete?: true;
   /**
    * The newest server copy that arrived while this copy was an UNSETTLED local
    * mutation (`localVersion.unsettled`), which outranks it: kept aside so the
@@ -162,6 +164,7 @@ const VERSION_KEYS = [
   "attachments",
   "reference",
   "editedAt",
+  "unconfirmedDelete",
 ] as const satisfies readonly (keyof DmMessage)[];
 
 /**
@@ -193,6 +196,7 @@ export function dmVersionOf(m: DmVersion): DmVersion {
     ...(m.editedAt !== undefined ? { editedAt: m.editedAt } : {}),
     ...(m.localVersion !== undefined ? { localVersion: localVersionOf(m) } : {}),
     ...(m.deletedAt !== undefined ? { deletedAt: m.deletedAt } : {}),
+    ...(m.unconfirmedDelete ? { unconfirmedDelete: true as const } : {}),
   };
 }
 
@@ -319,6 +323,8 @@ export interface DmVersion {
   /** Set when the version is an edit the server has not confirmed. */
   localVersion?: LocalVersion;
   deletedAt?: string;
+  /** Set when the version is a delete the provider has not confirmed. */
+  unconfirmedDelete?: true;
 }
 
 /** The optional fields a {@link DmVersion} owns (`content` is always present). */
@@ -328,6 +334,7 @@ const OPTIONAL_VERSION_KEYS = [
   "editedAt",
   "localVersion",
   "deletedAt",
+  "unconfirmedDelete",
 ] as const satisfies readonly (keyof DmVersion)[];
 
 /** Assign one version field, typed by its key. */
@@ -398,13 +405,15 @@ export function settleDmMessage(
  * `tombstoneMessage`. A delete arrives as a `dm.message` event with `deletedAt`.
  * `local` marks the caller's own optimistic delete, unsettled until its request
  * is answered; a server tombstone for a message under an unsettled mutation is
- * kept as its {@link DmMessage.serverCopy} instead.
+ * kept as its {@link DmMessage.serverCopy} instead. `unconfirmed` marks a
+ * retained delete of the caller's own that the provider has not confirmed; any
+ * other tombstone clears that marker.
  */
 export function tombstoneDmMessage(
   dmId: string,
   messageId: string,
   deletedAt: string,
-  opts: { local?: boolean } = {},
+  opts: { local?: boolean; unconfirmed?: boolean } = {},
 ): void {
   setDms(
     produce((s) => {
@@ -420,6 +429,8 @@ export function tombstoneDmMessage(
         keepServerCopy(msg, { content: { mime: "text/plain", text: "" }, deletedAt });
         return;
       }
+      if (opts.unconfirmed) msg.unconfirmedDelete = true;
+      else Reflect.deleteProperty(msg, "unconfirmedDelete");
       msg.deletedAt = deletedAt;
       msg.content = { mime: "text/plain", text: "" };
       msg.attachments = [];

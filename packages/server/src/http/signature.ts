@@ -426,7 +426,6 @@ async function verifyAndSetActor(c: Context, vctx: VerifyContext): Promise<void>
     // handle at all, so no handler can accidentally key local storage on a
     // foreign namespace's handle. See {@link AuthenticatedActor}.
     c.set("actor", signer.actor);
-    // Record WHICH identity verified, for routes that accept either (§8.1).
   }
 }
 

@@ -30,7 +30,10 @@ import { sessionClient } from "../../stores/session.ts";
  */
 export function useComposerUpload(target: () => string | null) {
   const [pending, setPending] = createSignal<readonly PendingUpload[]>([]);
-  const [uploading, setUploading] = createSignal(false);
+  /** Uploads running now: a pick can overlap a send's re-upload. */
+  const [running, setRunning] = createSignal(0);
+  const uploading = (): boolean => running() > 0;
+  const setUploading = (on: boolean) => setRunning((n) => n + (on ? 1 : -1));
   const [error, setError] = createSignal<string | null>(null);
   let fileInput: HTMLInputElement | undefined;
   const pendingAttachments = createMemo<Attachment[]>(() => pending().map((p) => p.attachment));
@@ -79,7 +82,37 @@ export function useComposerUpload(target: () => string | null) {
     }
   };
 
+  /**
+   * Take the pending attachments out of the composer for one message, for the
+   * target current now: what is attached while they are made ready belongs to the
+   * next message. `putBack` returns them in front of it, when nothing was sent.
+   */
+  const takeAttachments = () => {
+    let taken = pending();
+    const to = target();
+    const upload = uploader();
+    setPending([]);
+    return {
+      count: taken.length,
+      ready: async (): Promise<Attachment[]> => {
+        if (taken.length === 0) return [];
+        if (!to || !upload) throw new Error("Cannot attach files to this message.");
+        setUploading(true);
+        try {
+          taken = await retargetUploads(taken, to, upload);
+          return taken.map((p) => p.attachment);
+        } finally {
+          setUploading(false);
+        }
+      },
+      putBack: (): void => {
+        setPending((since) => [...taken, ...since]);
+      },
+    };
+  };
+
   return {
+    takeAttachments,
     pendingAttachments,
     attachmentsForSend,
     uploading,

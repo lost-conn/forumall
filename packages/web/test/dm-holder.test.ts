@@ -10,12 +10,19 @@ import {
   DmUnconfirmedError,
   dmChangeNotice,
 } from "../src/components/dms/dm-errors.ts";
-import { deleteDm, editDm, toggleDmReaction } from "../src/components/dms/dm-mutations.ts";
+import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
+import { toggleDmReaction } from "../src/components/dms/dm-reactions.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
 import { OfscpClient } from "../src/lib/ofscp-client.ts";
-import { clearDms, dmReactionsFor, dmThread, upsertDmMessage } from "../src/stores/dms.ts";
+import {
+  addDmReactionAgg,
+  clearDms,
+  dmReactionsFor,
+  dmThread,
+  upsertDmMessage,
+} from "../src/stores/dms.ts";
 import { clearSession, setSessionAuth } from "../src/stores/session.ts";
-import { memBackend } from "./helpers/dm-fixtures.ts";
+import { memBackend, reaction } from "./helpers/dm-fixtures.ts";
 
 const DM = "dm_holder";
 const me = "me@h.test";
@@ -63,6 +70,7 @@ async function run(
   answer: Answer,
 ) {
   const { sentStore, message } = seed(author);
+  if (change === "unreact") addDmReactionAgg(DM, reaction({ author: me, key: "heart" }));
   const args = { client: clientFor("h.test", answer), deliveryClient, dmId: DM, me };
   const request =
     change === "edit"
@@ -135,6 +143,12 @@ describe.each(REFUSALS)("the remote provider %s", (_name, answer, notice) => {
     expect(dmChangeNotice(error, "reaction", "b.test")).toContain(notice);
     expect(dmReactionsFor(DM, "m1")).toEqual([]);
   });
+  test("a refused removal puts the reaction back", async () => {
+    const { error } = await run("unreact", me, clientFor("b.test", answer), done);
+    expect(error).not.toBeInstanceOf(DmUnconfirmedError);
+    expect(dmChangeNotice(error, "reaction", "b.test")).toContain(notice);
+    expect(dmReactionsFor(DM, "m1").map((g) => g.authors)).toEqual([[me]]);
+  });
 });
 
 describe.each(UNKNOWN)("the remote provider %s: the outcome is unknown", (_name, answer) => {
@@ -154,22 +168,30 @@ describe.each(UNKNOWN)("the remote provider %s: the outcome is unknown", (_name,
     expect(dmChangeNotice(error, "reaction", "b.test")).toContain("with b.test. Please try again");
     expect(dmReactionsFor(DM, "m1")).toEqual([]);
   });
+  test("a removal is taken back as unconfirmed", async () => {
+    const { error } = await run("unreact", me, clientFor("b.test", answer), done);
+    expect(error).toBeInstanceOf(DmUnconfirmedError);
+    expect(dmReactionsFor(DM, "m1").map((g) => g.authors)).toEqual([[me]]);
+  });
 });
 
-test("a short Retry-After is waited out with a new attempt at the same provider", async () => {
-  let attempts = 0;
-  const sleeps: number[] = [];
-  const client = new OfscpClient({
-    baseUrl: "https://b.test",
-    sleep: async (ms) => void sleeps.push(ms),
-    fetch: (() =>
-      ++attempts === 1
-        ? problem(503, "service_unavailable", "3")()
-        : done()) as unknown as typeof fetch,
-  });
-  const { error } = await run("delete", me, client, done);
-  expect({ error, attempts, sleeps }).toEqual({ error: undefined, attempts: 2, sleeps: [3000] });
-});
+test.each([...CHANGES])(
+  "%s: a short Retry-After is waited out with a new attempt at the same provider",
+  async (change) => {
+    let attempts = 0;
+    const sleeps: number[] = [];
+    const client = new OfscpClient({
+      baseUrl: "https://b.test",
+      sleep: async (ms) => void sleeps.push(ms),
+      fetch: (() =>
+        ++attempts === 1
+          ? problem(503, "service_unavailable", "3")()
+          : done()) as unknown as typeof fetch,
+    });
+    const { error } = await run(change, me, client, done);
+    expect({ error, attempts, sleeps }).toEqual({ error: undefined, attempts: 2, sleeps: [3000] });
+  },
+);
 
 test("a delivery client that never resolves: rejected in time, unsent", async () => {
   const { sentStore, message } = seed(me);
@@ -203,6 +225,7 @@ test("without a signing key, a remote counterparty has no fallback to the home p
   });
   expect(await resolveDeliveryClient("bob@h.test")).toBeNull();
   await expect(resolveDeliveryClient("bob@b.test")).rejects.toThrow("signing key is missing");
+  await expect(resolveDeliveryClient("bob")).rejects.toThrow("bob names no provider");
   clearSession();
   await expect(resolveDeliveryClient("bob@b.test")).rejects.toThrow("signed out");
 });

@@ -3,7 +3,7 @@
  * the recipient's provider, §5.8), reply context and typing signals. A send is
  * delivered to the recipient's provider through {@link sendDm}.
  */
-import { type Accessor, type Component, Show, createSignal } from "solid-js";
+import { type Accessor, type Component, Show, createEffect, createSignal, on } from "solid-js";
 import { COMPOSED_MIME } from "../../lib/content/body.ts";
 import { dmReplyReference } from "../../lib/dm-reference.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
@@ -15,8 +15,8 @@ import { Icon } from "../Icon.tsx";
 import { AttachmentChips } from "../shared/AttachmentChips.tsx";
 import { ReplyContextPill } from "../shared/ReplyContextPill.tsx";
 import { useComposerTyping, useComposerUpload } from "../shared/composer.ts";
+import { createDmCompose } from "./dm-compose.ts";
 import { resolveDeliveryClient } from "./dm-delivery.ts";
-import { DM_UNCONFIRMED_SEND_NOTICE, DmUnconfirmedError } from "./dm-errors.ts";
 import { sendDm } from "./dm-send.ts";
 import {
   DM_TYPING_IDLE_MS,
@@ -38,8 +38,7 @@ export const DmComposer: Component<{
   // (to the home provider) with that provider as their target.
   const {
     pendingAttachments,
-    attachmentsForSend,
-    clearAttachments,
+    takeAttachments,
     uploading,
     error: sendError,
     setError: setSendError,
@@ -48,8 +47,6 @@ export const DmComposer: Component<{
     setFileInput,
     openFilePicker,
   } = useComposerUpload(() => domainOf(props.counterparty) || null);
-  /** A send is preparing its attachments; a second Enter must not send twice. */
-  let preparing = false;
 
   const { notifyTyping, stopTyping } = useComposerTyping({
     start: () => {
@@ -69,57 +66,55 @@ export const DmComposer: Component<{
     notifyTyping();
   };
 
-  const doSend = (): void => {
-    const client = sessionClient();
-    const store = props.sentStore();
-    const me = session.actor;
-    const body = text().trim();
-    if (preparing || !client || !store || !me || !props.counterparty) return;
-    if (body.length === 0 && pendingAttachments().length === 0) return;
-    setSendError(null);
-    // Capture the conversation now: the composer outlives a switch of
-    // conversation, and the attachments may need uploading again first.
-    const dmId = props.dmId;
-    const counterparty = props.counterparty;
-    const target = props.replyTarget();
-    preparing = true;
-    void attachmentsForSend()
-      .finally(() => {
-        preparing = false;
-      })
-      .then(async (atts) => {
-        const deliveryClient = await resolveDeliveryClient(counterparty);
-        // The attachments and the recipient's client are ready: the message
-        // is now on its way, so the composer can be cleared.
-        setText("");
-        clearAttachments();
-        props.onClearReply();
-        stopTyping();
-        return sendDm({
-          client,
-          ...(deliveryClient ? { deliveryClient } : {}),
-          dmId,
-          me,
-          counterparty,
-          text: body,
-          mime: COMPOSED_MIME,
-          ...(atts.length > 0 ? { attachments: atts } : {}),
-          ...(target ? { reference: dmReplyReference(target, me, counterparty) } : {}),
-          sentStore: store,
-        });
-      })
-      .then(() => props.onSent())
-      .catch((err) => {
-        // An unconfirmed send is NOT a failure: the echo stays pending and the
-        // message may already have landed, so say "couldn't confirm" rather than
-        // "couldn't send" (mirrors the edit/delete notice).
-        if (err instanceof DmUnconfirmedError) {
-          setSendError(DM_UNCONFIRMED_SEND_NOTICE);
-          return;
-        }
-        setSendError(err instanceof Error ? err.message : "Could not send the message.");
+  const compose = createDmCompose({
+    conversation: () => ({ dmId: props.dmId, counterparty: props.counterparty }),
+    text,
+    setText,
+    replyTarget: () => props.replyTarget(),
+    clearReply: () => props.onClearReply(),
+    takeAttachments,
+    setError: setSendError,
+    stopTyping,
+    async resolveClient(counterparty) {
+      // Read at the submit, before any wait: who sends, with which client and store.
+      const client = sessionClient();
+      const sentStore = props.sentStore();
+      const me = session.actor;
+      if (!client || !sentStore || !me) {
+        throw new Error("You are signed out. Sign in and try again.");
+      }
+      const deliveryClient = await resolveDeliveryClient(counterparty);
+      return { client, sentStore, me, deliveryClient };
+    },
+    async send({ dmId, counterparty, text, replyTo }, sender, attachments) {
+      const { client, sentStore, me, deliveryClient } = sender;
+      if (session.actor !== me) throw new Error("You signed out before the message was sent.");
+      return sendDm({
+        client,
+        ...(deliveryClient ? { deliveryClient } : {}),
+        dmId,
+        me,
+        counterparty,
+        text,
+        mime: COMPOSED_MIME,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(replyTo ? { reference: dmReplyReference(replyTo, me, counterparty) } : {}),
+        sentStore,
       });
-  };
+    },
+    onSent: () => props.onSent(),
+  });
+  const doSend = compose.submit;
+  // The composer outlives a switch of conversation.
+  createEffect(
+    on(
+      () => props.dmId,
+      (dmId) => {
+        setSendError(null);
+        compose.reopen(dmId);
+      },
+    ),
+  );
 
   return (
     <div class="border-t border-border px-6 py-3" data-testid="dm-composer">
