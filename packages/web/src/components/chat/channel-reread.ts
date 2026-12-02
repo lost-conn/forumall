@@ -10,7 +10,7 @@
  */
 import type { Message } from "@forumall/shared";
 import { fetchHistory, fetchReplies } from "../../lib/chat-api.ts";
-import type { MessageListing, ReadListingPage } from "../../lib/message-reread.ts";
+import type { MessageListing, ReadListingPage, RereadOptions } from "../../lib/message-reread.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import { channelRereads } from "../../stores/message-rereads.ts";
 
@@ -41,7 +41,12 @@ export function channelListingReader(
  * it into the store. Resolves the copy read (a tombstone when it was deleted),
  * or `null` when it was not found or the channel closed meanwhile. Rejects
  * when the channel is not open (nothing can read it) or the read fails.
+ * `options.fresh` (a reader's retry) takes no page read before it started.
  */
-export function rereadChannelMessage(storeKey: string, messageId: string): Promise<Message | null> {
-  return channelRereads.reread(storeKey, messageId);
+export function rereadChannelMessage(
+  storeKey: string,
+  messageId: string,
+  options: RereadOptions = {},
+): Promise<Message | null> {
+  return channelRereads.reread(storeKey, messageId, options);
 }

@@ -233,7 +233,7 @@ describe("MessageRereads", () => {
     expect(r.asked.length).toBe(2);
   });
 
-  test("a page that failed (a 429) fails the re-reads sharing it, without more requests", async () => {
+  test("a page that failed (a 429) fails the re-reads sharing it while it ran, without more requests", async () => {
     const rereads = new MessageRereads();
     let calls = 0;
     rereads.register("chan", {
@@ -248,8 +248,77 @@ describe("MessageRereads", () => {
       ["m1", "m2", "m3"].map((id) => rereads.reread("chan", id)),
     );
     expect(all.map((r) => r.status)).toEqual(["rejected", "rejected", "rejected"]);
-    await expect(rereads.reread("chan", "m4")).rejects.toThrow("429");
     expect(calls).toBe(1);
+  });
+
+  test("a failed page answers no later re-read: it asks again, and may succeed", async () => {
+    const rereads = new MessageRereads({ now: () => 0 });
+    let calls = 0;
+    rereads.register("chan", {
+      read: async () => {
+        calls++;
+        if (calls === 1) throw new Error("429");
+        return { messages: [message("m1", "fresh")], nextCursor: null };
+      },
+      apply: () => {},
+      signal: new AbortController().signal,
+    });
+    await expect(rereads.reread("chan", "m1")).rejects.toThrow("429");
+    // Same moment on the clock, well within the reuse window.
+    expect((await rereads.reread("chan", "m1"))?.content.text).toBe("fresh");
+    expect(calls).toBe(2);
+  });
+
+  test("a fresh re-read (a retry) takes no page read before it, even a moment ago", async () => {
+    const rereads = new MessageRereads({ now: () => 0 });
+    // The head page as first read lacks m2, which arrived live after it.
+    const heads = [
+      { messages: [message("m1")], nextCursor: null },
+      { messages: [message("m2"), message("m1")], nextCursor: null },
+    ];
+    let calls = 0;
+    const applied: Message[] = [];
+    rereads.register("chan", {
+      read: async () => heads[Math.min(calls++, heads.length - 1)] as ListingPage,
+      apply: (m) => applied.push(m),
+      signal: new AbortController().signal,
+    });
+    await rereads.reread("chan", "m1");
+    // Not fresh: the cached head answers, and m2 is not on it.
+    expect(await rereads.reread("chan", "m2")).toBeNull();
+    expect(calls).toBe(1);
+    // Fresh: the head is read again, and m2 is found.
+    expect((await rereads.reread("chan", "m2", { fresh: true }))?.id).toBe("m2");
+    expect(calls).toBe(2);
+    // The page the fresh re-read read is shared as usual afterwards.
+    expect((await rereads.reread("chan", "m2"))?.id).toBe("m2");
+    expect(calls).toBe(2);
+  });
+
+  test("a fresh re-read does not join a read asked before it; later re-reads join its own", async () => {
+    const rereads = new MessageRereads();
+    const settles: (() => void)[] = [];
+    let calls = 0;
+    rereads.register("chan", {
+      read: () => {
+        calls++;
+        return new Promise<ListingPage>((resolve) => {
+          settles.push(() => resolve({ messages: [message("m1")], nextCursor: null }));
+        });
+      },
+      apply: () => {},
+      signal: new AbortController().signal,
+    });
+    const before = rereads.reread("chan", "m1");
+    const fresh = rereads.reread("chan", "m1", { fresh: true });
+    const after = rereads.reread("chan", "m1");
+    expect(calls).toBe(2);
+    for (const settle of settles) settle();
+    expect((await Promise.all([before, fresh, after])).map((m) => m?.id)).toEqual([
+      "m1",
+      "m1",
+      "m1",
+    ]);
   });
 
   test("pages are shared per reader: a timeline opened again reads afresh", async () => {

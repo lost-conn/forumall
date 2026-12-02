@@ -13,7 +13,8 @@
  *   shows that it is refreshing. One whose `url` fails to load asks for one
  *   too. An element re-reads at most once per attempt (an attempt ends when a
  *   `url` loads, or the reader retries), so nothing loops; the rule is
- *   `lib/attachment-source-state.ts`. A `url` that fails after the re-read is
+ *   `lib/attachment-source-state.ts`. The re-read after a retry is fresh: it
+ *   takes no listing page read before it. A `url` that fails after the re-read is
  *   not concluded gone: a failed load cannot tell a revoked `url` from a file
  *   the browser cannot decode or a network that failed for a moment. It is
  *   shown as a link to the file, with a retry ({@link AttachmentStatus}). Only
@@ -35,7 +36,7 @@ import {
   type ElementRefresh,
   type MediaSourceFacts,
   mediaSourceState,
-  mustAskRefresh,
+  refreshToAsk,
 } from "../../lib/attachment-source-state.ts";
 import { attachmentUrl } from "../../lib/attachment-url.ts";
 import { useAttachmentLoading } from "./attachment-load-scope.tsx";
@@ -75,6 +76,8 @@ export function useMediaSource(attachment: () => Attachment): MediaSource {
   // This attempt's re-read. Each is a fresh object, so the answer of one the
   // reader's retry replaced is told apart and dropped.
   const [refresh, setRefresh] = createSignal<{ readonly found: ElementRefresh } | null>(null);
+  // Whether this attempt began with the reader's retry (its re-read is fresh).
+  const [retried, setRetried] = createSignal(false);
   const facts = createMemo<MediaSourceFacts>(() => {
     const att = attachment();
     const url = attachmentUrl(att);
@@ -83,15 +86,17 @@ export function useMediaSource(attachment: () => Attachment): MediaSource {
       removed: loading.removed(att),
       expired: expired(),
       failedHere: url !== null && failedUrl() === url,
+      retried: retried(),
       refresh: refresh()?.found ?? null,
     };
   });
   const state = createMemo(() => mediaSourceState(facts()));
   createEffect(() => {
-    if (!mustAskRefresh(facts())) return;
+    const options = refreshToAsk(facts());
+    if (options === null) return;
     const asked = { found: "pending" as ElementRefresh };
     setRefresh(asked);
-    void loading.refresh(attachment()).then((found) => {
+    void loading.refresh(attachment(), options).then((found) => {
       if (refresh() === asked) setRefresh({ found });
     });
   });
@@ -103,11 +108,13 @@ export function useMediaSource(attachment: () => Attachment): MediaSource {
       if (url !== null) setFailedUrl(url);
     },
     loaded: () => {
+      setRetried(false);
       loading.confirm(attachment());
       // A later failure (the `url` expiring under a long video) may re-read again.
       setRefresh(null);
     },
     retry: () => {
+      setRetried(true);
       setFailedUrl(null);
       setRefresh(null);
     },

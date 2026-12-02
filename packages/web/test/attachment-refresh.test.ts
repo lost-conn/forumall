@@ -12,7 +12,7 @@ import { attachmentExpired } from "../src/lib/attachment-expiry.ts";
 import {
   type MediaSourceFacts,
   mediaSourceState,
-  mustAskRefresh,
+  refreshToAsk,
 } from "../src/lib/attachment-source-state.ts";
 import {
   type RefreshTarget,
@@ -141,6 +141,32 @@ describe("refreshAttachmentUrl", () => {
     expect(calls).toBe(3);
   });
 
+  test("a refresh is not fresh unless asked; a fresh one asks its re-read to be fresh", async () => {
+    const asked: (boolean | undefined)[] = [];
+    const reread = async (o: { fresh?: boolean }) => {
+      asked.push(o.fresh);
+      return null;
+    };
+    await refreshAttachmentUrl(target, ATT, reread);
+    await refreshAttachmentUrl(target, ATT, reread, { fresh: true });
+    expect(asked).toEqual([false, true]);
+  });
+
+  test("a fresh refresh (a retry) waits for no re-read started before it", async () => {
+    const old = pendingReread(null);
+    const first = refreshAttachmentUrl(target, ATT, old.reread);
+    const fresh = pendingReread();
+    const retried = refreshAttachmentUrl(target, "att_b", fresh.reread, { fresh: true });
+    expect([old.calls(), fresh.calls()]).toEqual([1, 1]);
+    // A refresh after the retry shares the retry's re-read.
+    const later = refreshAttachmentUrl(target, ATT, fresh.reread);
+    expect(fresh.calls()).toBe(1);
+    old.settle(true);
+    fresh.settle(true);
+    expect(await first).toBe("unread");
+    expect(await Promise.all([retried, later])).toEqual(["removed", "reread"]);
+  });
+
   test("attachments of one message failing together share one re-read", async () => {
     const r = pendingReread(copy([attachment("att_a", 2), attachment("att_b", 2)]));
     const a = refreshAttachmentUrl(target, "att_a", r.reread);
@@ -210,23 +236,24 @@ describe("mediaSourceState", () => {
     removed: false,
     expired: false,
     failedHere: false,
+    retried: false,
     refresh: null,
     ...over,
   });
 
   test("a url that neither expired nor failed loads, and asks nothing", () => {
     expect(mediaSourceState(facts())).toBe("ready");
-    expect(mustAskRefresh(facts())).toBe(false);
+    expect(refreshToAsk(facts())).toBeNull();
   });
 
   test("an expired or failed url asks for one re-read", () => {
     for (const f of [facts({ expired: true }), facts({ failedHere: true })]) {
       expect(mediaSourceState(f)).toBe("refreshing");
-      expect(mustAskRefresh(f)).toBe(true);
+      expect(refreshToAsk(f)).toEqual({ fresh: false });
     }
     const asked = facts({ failedHere: true, refresh: "pending" });
     expect(mediaSourceState(asked)).toBe("refreshing");
-    expect(mustAskRefresh(asked)).toBe(false);
+    expect(refreshToAsk(asked)).toBeNull();
   });
 
   test("a url that fails after the re-read is not shown here, never gone", () => {
@@ -235,7 +262,7 @@ describe("mediaSourceState", () => {
     for (const refresh of ["reread", "unread"] as const) {
       const f = facts({ failedHere: true, refresh });
       expect(mediaSourceState(f)).toBe("failed");
-      expect(mustAskRefresh(f)).toBe(false);
+      expect(refreshToAsk(f)).toBeNull();
     }
   });
 
@@ -247,7 +274,19 @@ describe("mediaSourceState", () => {
 
   test("a retry (no re-read in the new attempt, no failure) loads again", () => {
     // `retry` clears the failure and the attempt's re-read.
-    expect(mediaSourceState(facts({ refresh: null, failedHere: false }))).toBe("ready");
+    expect(mediaSourceState(facts({ refresh: null, failedHere: false, retried: true }))).toBe(
+      "ready",
+    );
+  });
+
+  test("the re-read of an attempt a retry began is fresh", () => {
+    for (const f of [
+      facts({ retried: true, failedHere: true }),
+      facts({ retried: true, expired: true }),
+    ]) {
+      expect(refreshToAsk(f)).toEqual({ fresh: true });
+    }
+    expect(refreshToAsk(facts({ retried: true, failedHere: true, refresh: "unread" }))).toBeNull();
   });
 
   test("only the holder's word is removed", () => {

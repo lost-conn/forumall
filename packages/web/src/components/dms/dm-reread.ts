@@ -13,7 +13,7 @@
  */
 import type { Message } from "@forumall/shared";
 import { fetchDmMessages, fetchDmReplies } from "../../lib/dm-api.ts";
-import type { ReadListingPage } from "../../lib/message-reread.ts";
+import type { ReadListingPage, RereadOptions } from "../../lib/message-reread.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import { dmRereadScope, dmRereads } from "../../stores/message-rereads.ts";
 
@@ -53,7 +53,13 @@ export function dmListingReader(
  * it into the thread. Resolves the copy read (a tombstone when it was
  * deleted), or `null` when it was not found or the conversation closed
  * meanwhile. Rejects when the conversation is not open or the read fails.
+ * `options.fresh` (a reader's retry) takes no page read before it started.
  */
-export function rereadDmMessage(dmId: string, holder: string, id: string): Promise<Message | null> {
-  return dmRereads.reread(dmRereadScope(dmId, holder), id);
+export function rereadDmMessage(
+  dmId: string,
+  holder: string,
+  id: string,
+  options: RereadOptions = {},
+): Promise<Message | null> {
+  return dmRereads.reread(dmRereadScope(dmId, holder), id, options);
 }

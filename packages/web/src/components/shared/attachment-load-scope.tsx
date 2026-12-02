@@ -19,7 +19,7 @@
  * (`stores/attachment-refresh.ts`); the elements showing a file ask for it
  * through `attachment-source.tsx`.
  */
-import type { Attachment, Message } from "@forumall/shared";
+import type { Attachment } from "@forumall/shared";
 import {
   type Component,
   type JSX,
@@ -36,8 +36,10 @@ import {
 import { attachmentUrl } from "../../lib/attachment-url.ts";
 import { grantAttachmentConsent, hasAttachmentConsent } from "../../stores/attachment-consent.ts";
 import {
+  type RefreshOptions,
   type RefreshOutcome,
   type RefreshTarget,
+  type RereadMessage,
   attachmentRemoved,
   confirmAttachment,
   refreshAttachmentUrl,
@@ -57,10 +59,10 @@ export interface AttachmentLoading {
   removed(attachment: Attachment): boolean;
   /**
    * Re-read the message for a fresh `url` of `attachment`, its current one
-   * having expired or failed to load. Resolves what the re-read found; never
-   * rejects.
+   * having expired or failed to load (`options.fresh`: after the reader's
+   * retry, re-read afresh). Resolves what the re-read found; never rejects.
    */
-  refresh(attachment: Attachment): Promise<RefreshOutcome>;
+  refresh(attachment: Attachment, options?: RefreshOptions): Promise<RefreshOutcome>;
   /**
    * `attachment`'s current `url` worked (it loaded, or a link opened it
    * unexpired): a later failure of it is re-read again, where after a re-read
@@ -143,7 +145,7 @@ export const AttachmentLoadScope: Component<{
    * the surface cannot re-read it; an expired or failing `url` is then tried
    * as it is, and linked when it fails.
    */
-  reread?: { readonly place: string; readonly run: () => Promise<Message | null> };
+  reread?: { readonly place: string; readonly run: RereadMessage };
   children: JSX.Element;
 }> = (props) => {
   const message = createMemo<AttachmentMessageContext>(() => ({
@@ -176,7 +178,7 @@ export const AttachmentLoadScope: Component<{
       else grantAttachmentConsent(key);
     },
     removed: (attachment) => attachmentRemoved(refreshTarget(), attachment.id),
-    refresh: (attachment) => {
+    refresh: (attachment, options) => {
       if (attachmentUrl(attachment) === null) return Promise.resolve("unread");
       const holder = props.holder;
       const reread = props.reread;
@@ -184,6 +186,7 @@ export const AttachmentLoadScope: Component<{
         refreshTarget(),
         attachment.id,
         reread === undefined || holder === null || holder === "" ? null : reread.run,
+        options,
       );
     },
     confirm: (attachment) => confirmAttachment(refreshTarget(), attachment.id),

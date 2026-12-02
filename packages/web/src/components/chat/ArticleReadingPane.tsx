@@ -154,7 +154,7 @@ export const ArticleReadingPane: Component<{
           holder={place.host}
           reread={{
             place: props.storeKey,
-            run: () => rereadChannelMessage(props.storeKey, a().id),
+            run: (o) => rereadChannelMessage(props.storeKey, a().id, o),
           }}
         >
           <div class="mx-auto max-w-3xl">
@@ -271,7 +271,7 @@ export const ArticleReadingPane: Component<{
                         holder={place.host}
                         reread={{
                           place: props.storeKey,
-                          run: () => rereadChannelMessage(props.storeKey, r.id),
+                          run: (o) => rereadChannelMessage(props.storeKey, r.id, o),
                         }}
                       >
                         <MessageContent message={r} class="text-sm text-ink" />

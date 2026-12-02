@@ -290,7 +290,7 @@ export const DmMessageRow: Component<{
         isStoredId(m().id)
           ? {
               place: dmRereadScope(props.dmId, m().holder),
-              run: () => rereadDmMessage(props.dmId, m().holder, m().id),
+              run: (o) => rereadDmMessage(props.dmId, m().holder, m().id, o),
             }
           : undefined
       }

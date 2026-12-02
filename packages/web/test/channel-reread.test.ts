@@ -188,6 +188,17 @@ describe("re-reading a channel message (§5.8)", () => {
     expect(urlOf(CHANNEL, "m1")).toBe(`https://${HOME}/api/media/att_m1?sig=1`);
   });
 
+  test("a fresh re-read (a retry) reads the page again; a plain one takes it from a moment ago", async () => {
+    const home = provider(HOME, ["m2", "m1"]);
+    await open(home.client, CHANNEL);
+    await rereadChannelMessage(CHANNEL, "m2");
+    const before = home.listings().length;
+    await rereadChannelMessage(CHANNEL, "m1");
+    expect(home.listings().length).toBe(before);
+    await rereadChannelMessage(CHANNEL, "m1", { fresh: true });
+    expect(home.listings().length).toBe(before + 1);
+  });
+
   test("a re-read adds no message the store does not show", async () => {
     const home = provider(HOME, ["m2", "m1"]);
     await open(home.client, CHANNEL);

@@ -218,7 +218,7 @@ const MessageRow: Component<{
       holder={props.holder}
       reread={
         stored()
-          ? { place: props.storeKey, run: () => rereadChannelMessage(props.storeKey, m().id) }
+          ? { place: props.storeKey, run: (o) => rereadChannelMessage(props.storeKey, m().id, o) }
           : undefined
       }
     >

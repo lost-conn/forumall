@@ -213,7 +213,14 @@ test("a load that failed for a moment loads on retry", async ({ page, appServer 
   await expect(row.getByTestId("attachment-failed")).toHaveCount(0);
 });
 
-test("a file the holder no longer carries is gone, with no link left", async ({
+/*
+ * The `removed` status ("no longer available", `attachment-removed`) is for an
+ * element still showing a copy older than the holder's (unit-tested in
+ * `packages/web/test/attachment-refresh.test.ts`). In a channel that never
+ * happens here: the re-read copy replaces the one shown (`mergeCanonical`
+ * takes an equal or newer version), so the attachment leaves the message.
+ */
+test("a re-read whose copy drops the attachment takes it out of the message: no image, link, status or retry", async ({
   page,
   appServer,
 }) => {
@@ -235,8 +242,15 @@ test("a file the holder no longer carries is gone, with no link left", async ({
 
   const row = rowWith(page, "look");
   await expect.poll(() => rereadCount, { timeout: 10_000 }).toBe(1);
+  // The message stays, with its text; only the file is gone from it.
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("look");
   await expect(row.getByTestId("attachment-image")).toHaveCount(0);
+  await expect(row.getByTestId("attachment-refreshing")).toHaveCount(0);
   await expect(row.getByTestId("attachment-failed")).toHaveCount(0);
+  await expect(row.getByTestId("attachment-retry")).toHaveCount(0);
+  await expect(row.getByTestId("attachment-removed")).toHaveCount(0);
   await expect(row.getByTestId("attachment-status-link")).toHaveCount(0);
   await expect(row.locator('a[href*="/api/media/"]')).toHaveCount(0);
+  expect(rereadCount).toBe(1);
 });

@@ -147,6 +147,19 @@ describe("re-reading a DM message (§5.8)", () => {
     expect(urls()[0]).toEqual(["a.test", "msg_1", "https://a.test/api/media/att_msg_1?sig=2"]);
   });
 
+  test("a fresh re-read (a retry) reads the page again; a plain one takes it from a moment ago", async () => {
+    const home = provider("a.test", { "": { ids: [] } });
+    const theirs = provider("b.test", { "": { ids: [["msg_1", ME]] } });
+    await open(home.client, theirs.client);
+    await until(() => theirs.asked.length === 1);
+    await drain();
+    await rereadDmMessage(DM, "b.test", "msg_1");
+    await rereadDmMessage(DM, "b.test", "msg_1");
+    expect(theirs.asked).toEqual([null, null]);
+    await rereadDmMessage(DM, "b.test", "msg_1", { fresh: true });
+    expect(theirs.asked).toEqual([null, null, null]);
+  });
+
   test("a sent message of an older page is re-read from that page's cursor at its holder", async () => {
     const home = provider("a.test", { "": { ids: [] } });
     const theirs = provider("b.test", {

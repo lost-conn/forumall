@@ -10,9 +10,11 @@
  * provider does, when its copy of the message no longer carries the
  * attachment (`removed`). A `url` that fails after the element's re-read is
  * `failed`: not shown here, but still linked, so the reader can open or
- * download it, and the reader may try again.
+ * download it, and the reader may try again. The re-read of an attempt the
+ * reader's retry began is fresh: it takes no listing page read before it,
+ * which may predate the failure being retried.
  */
-import type { RefreshOutcome } from "../stores/attachment-refresh.ts";
+import type { RefreshOptions, RefreshOutcome } from "../stores/attachment-refresh.ts";
 
 /**
  * - `ready`: load the `url`;
@@ -41,6 +43,8 @@ export interface MediaSourceFacts {
   readonly expired: boolean;
   /** The `url` failed to load in this element. */
   readonly failedHere: boolean;
+  /** This attempt began with the reader's retry. */
+  readonly retried: boolean;
   readonly refresh: ElementRefresh;
 }
 
@@ -57,7 +61,8 @@ export function mediaSourceState(facts: MediaSourceFacts): AttachmentSourceState
   return facts.failedHere ? "failed" : "ready";
 }
 
-/** Whether the element must ask for its re-read now. */
-export function mustAskRefresh(facts: MediaSourceFacts): boolean {
-  return facts.refresh === null && mediaSourceState(facts) === "refreshing";
+/** The re-read the element must ask for now, or `null` when none. */
+export function refreshToAsk(facts: MediaSourceFacts): RefreshOptions | null {
+  if (facts.refresh !== null || mediaSourceState(facts) !== "refreshing") return null;
+  return { fresh: facts.retried };
 }

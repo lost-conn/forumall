@@ -20,9 +20,16 @@
  * The messages of one page usually fail together (a page of URLs that expired
  * at once, a provider that is briefly unreachable), so {@link MessageRereads}
  * shares page reads: re-reads that ask one timeline for the same page while it
- * is being read, or within {@link REREAD_PAGE_REUSE_MS} after, get that one
- * answer, success or failure, instead of sending N identical requests (and
- * meeting a rate limit with more of them).
+ * is being read get that one answer, success or failure, instead of sending N
+ * identical requests (and meeting a rate limit with more of them). A page read
+ * successfully also answers the re-reads that ask for it within
+ * {@link REREAD_PAGE_REUSE_MS} after; a failed one (a `429`, a network error)
+ * answers no later re-read, which asks again.
+ *
+ * A {@link RereadOptions.fresh} re-read (the reader's retry) takes no page that
+ * was asked for before it started: such a page may predate the failure being
+ * retried (a message that arrived live after the head page was read is not on
+ * it).
  */
 import type { Message } from "@forumall/shared";
 
@@ -69,7 +76,7 @@ export const REREAD_PAGE_LIMIT = 100;
 /** The most pages one re-read reads before giving the message up as not found. */
 export const REREAD_MAX_PAGES = 10;
 
-/** How long a page a re-read read answers other re-reads of the same page, in ms. */
+/** How long a page a re-read read successfully answers other re-reads of the same page, in ms. */
 export const REREAD_PAGE_REUSE_MS = 10_000;
 
 /**
@@ -124,10 +131,21 @@ export interface MessageReader {
   readonly signal: AbortSignal;
 }
 
+/** How one re-read is made. */
+export interface RereadOptions {
+  /**
+   * Take no page asked for before this re-read started (the reader's retry):
+   * only pages read for it, or for re-reads started after it, answer it.
+   */
+  readonly fresh?: boolean;
+}
+
 /** One page read shared by the re-reads that ask for it. */
 interface SharedPage {
   readonly page: Promise<ListingPage>;
-  /** When the read ended (its clock), or `null` while it runs. */
+  /** The order the read was asked for in, across a {@link MessageRereads}. */
+  readonly serial: number;
+  /** When the read succeeded (its clock), or `null` while it runs. */
   settledAt: number | null;
 }
 
@@ -168,6 +186,8 @@ export class MessageRereads {
   readonly #pages = new WeakMap<MessageReader, Map<string, SharedPage>>();
   readonly #now: () => number;
   readonly #pageReuseMs: number;
+  /** The serial of the latest page read asked for. */
+  #serial = 0;
 
   constructor(options: MessageRereadsOptions = {}) {
     this.#now = options.now ?? (() => Date.now());
@@ -205,11 +225,14 @@ export class MessageRereads {
    * was not found or the timeline closed meanwhile. Rejects when no timeline
    * of `scope` is open, or a page cannot be read.
    */
-  async reread(scope: string, id: string): Promise<Message | null> {
+  async reread(scope: string, id: string, options: RereadOptions = {}): Promise<Message | null> {
     const reader = this.#readers.get(scope)?.at(-1);
     if (reader === undefined) throw new Error(`no open timeline to re-read ${id} from`);
     const from = this.#positions.get(scope)?.of(id) ?? TIMELINE_HEAD;
-    const read: ReadListingPage = (position, limit) => this.#sharedPage(reader, position, limit);
+    // A fresh re-read takes only pages asked for after this point.
+    const after = options.fresh === true ? this.#serial : null;
+    const read: ReadListingPage = (position, limit) =>
+      this.#sharedPage(reader, position, limit, after);
     const found = await rereadMessage(read, id, from, reader.signal);
     if (found === null || reader.signal.aborted) return null;
     reader.apply(found);
@@ -221,11 +244,16 @@ export class MessageRereads {
     this.#positions.clear();
   }
 
-  /** The page at `position` through `reader`: one being read or read recently, else a new read. */
+  /**
+   * The page at `position` through `reader`: one being read or read
+   * successfully a moment ago, else a new read. With `after`, only a page
+   * whose read was asked for after the serial `after` is taken.
+   */
   #sharedPage(
     reader: MessageReader,
     position: ListingPosition,
     limit: number,
+    after: number | null,
   ): Promise<ListingPage> {
     let pages = this.#pages.get(reader);
     if (pages === undefined) {
@@ -240,15 +268,24 @@ export class MessageRereads {
     }
     const key = pageKey(position, limit);
     const existing = pages.get(key);
-    if (existing !== undefined) return existing.page;
+    if (existing !== undefined && (after === null || existing.serial > after)) {
+      return existing.page;
+    }
     const shared: SharedPage = {
       page: reader.read(position, limit, reader.signal),
+      serial: ++this.#serial,
       settledAt: null,
     };
-    const settle = (): void => {
-      shared.settledAt = this.#now();
-    };
-    shared.page.then(settle, settle);
+    const owned = pages;
+    shared.page.then(
+      () => {
+        shared.settledAt = this.#now();
+      },
+      () => {
+        // A failed read answers only the re-reads that shared it while it ran.
+        if (owned.get(key) === shared) owned.delete(key);
+      },
+    );
     pages.set(key, shared);
     return shared.page;
   }

@@ -18,7 +18,10 @@
  * what a re-read found.
  *
  * Re-reads of one message are shared: the `url`s of its attachments that fail
- * together wait for one re-read, which mints all of them afresh.
+ * together wait for one re-read, which mints all of them afresh. A refresh the
+ * reader's retry asks for ({@link RefreshOptions.fresh}) shares no re-read
+ * started before it, and its re-read takes no page read before it
+ * (`lib/message-reread.ts`): what was read then may predate the failure.
  *
  * A provider that mints a new `url` on every read would otherwise be re-read
  * without end for a file that cannot be shown, each new `url` failing in turn.
@@ -36,6 +39,7 @@
  */
 import { type Message, canonicalAuthority } from "@forumall/shared";
 import { createStore, reconcile } from "solid-js/store";
+import type { RereadOptions } from "../lib/message-reread.ts";
 
 /**
  * What a refresh found:
@@ -59,6 +63,15 @@ export interface RefreshTarget {
   /** The message's id, as its holder assigned it. */
   readonly messageId: string;
 }
+
+/** How one refresh is made. */
+export interface RefreshOptions {
+  /** The reader's retry: re-read afresh (see the module doc). */
+  readonly fresh?: boolean;
+}
+
+/** Re-reads a message, folding the copy into its store; see {@link refreshAttachmentUrl}. */
+export type RereadMessage = (options: RereadOptions) => Promise<Message | null>;
 
 /** A re-read's answer: the copy found (`null`: not found), or `undefined` when it failed. */
 type RereadResult = Message | null | undefined;
@@ -109,21 +122,25 @@ function carries(copy: Message, attachmentId: string): boolean {
  * through `reread` (which folds the copy it reads into the message's store and
  * resolves it), unless a re-read of the message is already running, which
  * this one then waits for. `reread` is `null` when the message cannot be
- * re-read (its holder, or the listing it is read through, is unknown).
+ * re-read (its holder, or the listing it is read through, is unknown). With
+ * `options.fresh` (the reader's retry) it waits for no re-read started
+ * before it, and starts one that takes no page read before it.
  * Resolves what the refresh found (see {@link RefreshOutcome}); never rejects.
  */
 export function refreshAttachmentUrl(
   target: RefreshTarget,
   attachmentId: string,
-  reread: (() => Promise<Message | null>) | null,
+  reread: RereadMessage | null,
+  options: RefreshOptions = {},
 ): Promise<RefreshOutcome> {
   const aKey = attachmentKey(target, attachmentId);
   if (removed[aKey] === true) return Promise.resolve("removed");
   if (reread === null || onTrial.has(aKey)) return Promise.resolve("unread");
   const mKey = messageKey(target);
-  let running = rereads.get(mKey);
+  const fresh = options.fresh === true;
+  let running = fresh ? undefined : rereads.get(mKey);
   if (running === undefined) {
-    const started: Promise<RereadResult> = reread().catch(() => undefined);
+    const started: Promise<RereadResult> = reread({ fresh }).catch(() => undefined);
     const own: Promise<RereadResult> = started.finally(() => {
       // A re-read started after this one (logout, then the same account
       // again) is not this one's to remove.
