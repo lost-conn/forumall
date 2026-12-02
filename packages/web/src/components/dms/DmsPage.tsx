@@ -51,7 +51,7 @@ import { unseenCountFor } from "../../stores/notifications.ts";
 import { subscribePresence } from "../../stores/presence-controller.ts";
 import { displayNameFor, warmProfile, warmProfiles } from "../../stores/profiles.ts";
 import { unreadCountFor } from "../../stores/read-markers.ts";
-import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { session, sessionClient, sessionWs, tabAccount } from "../../stores/session.ts";
 import { Icon, type IconName } from "../Icon.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { UnreadBadge } from "../shared/UnreadBadge.tsx";
@@ -63,6 +63,7 @@ import { DmMessageRow, DmTypingLine } from "./DmMessageRow.tsx";
 import { NotificationList } from "./InboxNotifications.tsx";
 import { NewDmModal } from "./NewDmModal.tsx";
 import type { ConversationHandle } from "./dm-controller.ts";
+import { dmOutbox } from "./dm-outbox.ts";
 import { startDmSession } from "./dm-session.ts";
 import { isRemoteActor } from "./remote-actor.ts";
 
@@ -330,15 +331,11 @@ const ThreadView: Component<{
 }> = (props) => {
   const [handle, setHandle] = createSignal<ConversationHandle | null>(null);
   const [error, setError] = createSignal<string | null>(null);
-  const [replyTarget, setReplyTarget] = createSignal<DmMessage | null>(null);
-
-  // Reset any reply target when switching conversations.
-  createEffect(
-    on(
-      () => props.dmId,
-      () => setReplyTarget(null),
-    ),
-  );
+  // The reply context is part of the conversation's draft.
+  const replyTo = ({ id, author }: DmMessage): void => {
+    const account = tabAccount();
+    if (account) dmOutbox.update({ account, dmId: props.dmId }, { replyTo: { id, author } });
+  };
 
   const counterparty = createMemo(() => {
     const me = session.actor ?? "";
@@ -598,7 +595,7 @@ const ThreadView: Component<{
                   sentStore={props.sentStore}
                   byId={byId}
                   highlightId={highlightId}
-                  onReply={setReplyTarget}
+                  onReply={replyTo}
                   onJumpTo={scrollToMessage}
                 />
               )}
@@ -613,8 +610,6 @@ const ThreadView: Component<{
         dmId={props.dmId}
         counterparty={counterparty()}
         sentStore={props.sentStore}
-        replyTarget={replyTarget}
-        onClearReply={() => setReplyTarget(null)}
         onSent={props.onSent}
       />
     </div>

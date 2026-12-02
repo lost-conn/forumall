@@ -13,7 +13,7 @@ import { putDmConversation, sendDmMessage } from "../../lib/dm-api.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
 import { mentionedActors } from "../../lib/mentions.ts";
-import { type OfscpClient, isDefinitiveRejection } from "../../lib/ofscp-client.ts";
+import { type OfscpClient, wasNotApplied } from "../../lib/ofscp-client.ts";
 import { optimisticId } from "../../lib/optimistic-id.ts";
 import {
   type DmMessage,
@@ -25,6 +25,8 @@ import {
 } from "../../stores/dms.ts";
 import { type SignInHold, holdSignIn } from "../../stores/sign-in-hold.ts";
 import { DmUnconfirmedError } from "./dm-errors.ts";
+import { forgetUnsentDm, refuseUnsentDm, rememberUnsentDm } from "./dm-unsent.ts";
+
 export interface SendDmArgs {
   /** The home signing client (the sender's own provider) — used as the default. */
   client: OfscpClient;
@@ -72,10 +74,12 @@ export interface SendDmArgs {
  * With one id the recipient's provider dedupes on
  * `(owner, dmId, author, clientMessageId)` and returns the first message instead.
  *
- * A DEFINITIVE 4xx marks the echo failed (the send certainly did not land, so the
+ * An answer that it was not applied ({@link wasNotApplied}: a definitive 4xx, or
+ * a declining `503 service_unavailable`) marks the echo failed (the send certainly did not land, so the
  * retry affordance is honest). Any other rejection — aborted fetch, network drop,
- * 5xx — is an unknown outcome: the echo is left PENDING and a
- * {@link DmUnconfirmedError} is thrown for the UI to distinguish.
+ * any other 5xx — is an unknown outcome: the echo is left PENDING and a
+ * {@link DmUnconfirmedError} is thrown for the UI to distinguish. Until the
+ * provider has it, the echo is kept across a logout or reload (`dm-unsent.ts`).
  *
  * The send is delivered to the RECIPIENT's home provider (`deliveryClient`, which
  * for a cross-provider DM targets the recipient's domain). The sender still keeps
@@ -93,7 +97,6 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
   const attachments = args.attachments ?? [];
   const reference = args.reference;
   const sendClient = deliveryClient ?? client;
-  sentStore.rememberCounterparty(dmId, counterparty);
   const content = { mime: mime ?? "text/plain", text };
   // §5.3: the users the text names. The message is held by the recipient's
   // provider, so a bare `@handle` names a user there.
@@ -103,7 +106,7 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
   // The single id for this logical send: echo key + §7.1 idempotency key. A retry
   // passes the original one through so the server dedupes rather than duplicates.
   const clientMessageId = args.clientMessageId ?? newClientMessageId();
-  addDmOptimistic(dmId, {
+  const echo = {
     id: optimisticId(clientMessageId),
     author: me,
     content,
@@ -111,7 +114,16 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
     ...(reference ? { reference } : {}),
     createdAt,
     clientMessageId,
-  });
+  };
+  addDmOptimistic(dmId, echo);
+  // Kept for the sign-in that sends it, while nothing confirms it (`dm-unsent.ts`).
+  const account = signIn.account?.actor === me ? signIn.account : undefined;
+  if (account !== undefined) rememberUnsentDm(account, dmId, echo);
+  try {
+    sentStore.rememberCounterparty(dmId, counterparty);
+  } catch {
+    // Full storage: the conversation is listed from the provider's pointer instead.
+  }
 
   try {
     const { message } = await sendDmMessage(sendClient, dmId, content, {
@@ -150,6 +162,7 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
       createdAt: message.createdAt,
       clientMessageId,
     });
+    if (account !== undefined) forgetUnsentDm(account, dmId, clientMessageId);
     // Record the conversation pointer on our HOME provider (§7.4) so the
     // conversation lists on our other devices too. For a same-provider DM the
     // provider already did this on delivery; repeating it is idempotent.
@@ -172,12 +185,15 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
     // in the recipient's inbox already, so DON'T claim it failed. The echo is left
     // exactly as it is — "sending…", the honest reading of "we never heard back" —
     // rather than flipped to "failed — retry", which would assert a delivery
-    // failure we cannot observe. §7.4 reads return the caller's own sent rows, so
-    // the provider's copy is what a reload of the conversation renders.
-    if (!isDefinitiveRejection(err)) throw new DmUnconfirmedError(err);
-    // Definitive 4xx: the provider refused, so nothing was stored — mark the echo
+    // failure we cannot observe. A home-held message's own row is in the §7.4
+    // history, so a reload of the conversation shows it; a remote holder's is not.
+    if (!wasNotApplied(err)) throw new DmUnconfirmedError(err);
+    // The provider refused or declined it, so nothing was stored — mark the echo
     // failed and offer the retry, which re-sends under this same id.
     markDmFailed(dmId, clientMessageId);
+    if (account !== undefined) {
+      refuseUnsentDm(account, dmId, clientMessageId, err instanceof Error ? err.message : "");
+    }
     throw err;
   }
 }

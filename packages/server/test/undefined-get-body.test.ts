@@ -21,7 +21,6 @@ import { deriveDmId, sign, signProvider } from "@forumall/shared";
 import { maxJsonBodyBytes } from "../src/http/body-limits.ts";
 import {
   optionalSignature,
-  requireActorOrProviderSignature,
   requireProviderSignature,
   requireSignature,
 } from "../src/http/signature.ts";
@@ -165,7 +164,6 @@ const PROBES = {
   "/api/test/require": requireSignature,
   "/api/test/optional": optionalSignature,
   "/api/test/provider": requireProviderSignature,
-  "/api/test/either": requireActorOrProviderSignature,
 };
 
 test("every GET route is tested here", () => {
@@ -242,7 +240,6 @@ describe.each([...METHODS])("over a socket, %s", (method) => {
           "/api/test/require": kind === "user",
           "/api/test/optional": kind === "user",
           "/api/test/provider": kind === "provider",
-          "/api/test/either": true,
         };
         for (const [path, takesKind] of Object.entries(accepted)) {
           // The other kind's 401 comes after step 5 (§8 "Authorization").

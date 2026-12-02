@@ -1,172 +1,33 @@
 /**
- * Reactions, edits and deletes on DM messages (REST, §7.4 / §8.3), each
- * addressed to the provider that HOLDS the message ({@link deliveryClientFor}).
+ * Edits and deletes of DM messages (REST, §7.4 / §8.3), each addressed to the provider that HOLDS the message ({@link holderTarget}).
  */
-import type { Attachment, Reaction } from "@forumall/shared";
 import { MessageSchema, rfc3339Timestamp } from "@forumall/shared";
-import {
-  addDmReaction as apiAddDmReaction,
-  removeDmReaction as apiRemoveDmReaction,
-  deleteDmMessage,
-  editDmMessage,
-} from "../../lib/dm-api.ts";
+import { type DmHolderTarget, deleteDmMessage, editDmMessage } from "../../lib/dm-api.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { mentionedActors } from "../../lib/mentions.ts";
 import {
   type OfscpClient,
+  OfscpHttpError,
   type RequestOptions,
-  isDefinitiveRejection,
+  wasNotApplied,
 } from "../../lib/ofscp-client.ts";
-import {
-  type DmVersion,
-  addDmReactionAgg,
-  applyDmEdit,
-  removeDmReactionAgg,
-  tombstoneDmMessage,
-} from "../../stores/dms.ts";
-import { type SignInHold, holdSignIn } from "../../stores/sign-in-hold.ts";
-import { DmUnconfirmedError } from "./dm-errors.ts";
+import { type DmVersion, applyDmEdit, tombstoneDmMessage } from "../../stores/dms.ts";
+import { holdSignIn } from "../../stores/sign-in-hold.ts";
+import { DmUnconfirmedError, errorCodeOf } from "./dm-errors.ts";
 import {
   type DmMessageLike,
   type DmMutation,
   type DmMutationOutcome,
   beginDmMutation,
 } from "./dm-mutation-chain.ts";
+import {
+  DM_MUTATION_TIMEOUT_MS,
+  type DmDeliveryClient,
+  type Target,
+  changeTarget,
+} from "./dm-target.ts";
 
 export type { DmMessageLike } from "./dm-mutation-chain.ts";
-export interface DmReactionArgs {
-  client: OfscpClient;
-  /**
-   * The RECIPIENT's provider client for a cross-provider conversation (built by
-   * the caller via `clientForHost`, exactly as for {@link sendDm}). Omitted /
-   * `undefined` for a same-provider recipient → the home `client` is used. Only
-   * consulted for a message the caller SENT — see {@link deliveryClientFor}.
-   */
-  deliveryClient?: OfscpClient;
-  dmId: string;
-  messageId: string;
-  /**
-   * Who WROTE the message being reacted to (not who is reacting). §8.3 stores a
-   * DM only in the recipient's inbox, so this — not the reacting actor — decides
-   * which provider holds the copy the reaction attaches to.
-   */
-  messageAuthor: string;
-  /** The reacting actor (the current user) — for the optimistic aggregate. */
-  me: string;
-  key: string;
-  unicode?: string;
-  /** The sign-in that asked for it, held at the click (see `SendDmArgs.signIn`). */
-  signIn?: SignInHold;
-}
-
-/**
- * Toggle the caller's reaction on a DM message: optimistically fold the change
- * into the local aggregate, then `PUT`/`DELETE` via a signed client.
- * The server fans `dm.reaction` back to BOTH participants (idempotent against the
- * aggregate), so the live confirmation is a no-op; on a REST failure we revert.
- *
- * The request goes to the provider that HOLDS the message ({@link deliveryClientFor}):
- * a message the caller RECEIVED sits in their own inbox on their home provider,
- * while one they SENT sits in the recipient's inbox on the RECIPIENT's provider
- * (§8.3) — which is also the only address that works for a conversation the
- * caller has only ever sent in, since their home provider stores nothing for it
- * and cannot learn the remote counterparty to forward to.
- *
- * Nothing is sent or shown once the sign-in that asked for it has ended, and a
- * failure answered after that has nothing to revert.
- */
-export async function toggleDmReaction(args: DmReactionArgs & { has: boolean }): Promise<void> {
-  const { client, dmId, messageId, messageAuthor, me, key, unicode, has } = args;
-  const signIn = args.signIn ?? holdSignIn();
-  signIn.assertActive();
-  const target = deliveryClientFor(client, args.deliveryClient, messageAuthor, me);
-  const opts = signIn.signal ? { retrySignal: signIn.signal } : {};
-  if (has) {
-    // Optimistic remove → DELETE; revert on failure.
-    removeDmReactionAgg(dmId, messageId, key, me);
-    try {
-      await apiRemoveDmReaction(target, dmId, messageId, key, opts);
-    } catch (err) {
-      if (signIn.isCurrent()) {
-        addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
-      }
-      throw err;
-    }
-    return;
-  }
-  // Optimistic add → PUT; revert on failure.
-  addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
-  try {
-    await apiAddDmReaction(target, dmId, messageId, key, opts);
-  } catch (err) {
-    if (signIn.isCurrent()) removeDmReactionAgg(dmId, messageId, key, me);
-    throw err;
-  }
-}
-
-/** Build a canonical-shaped `Reaction` for an optimistic local aggregate fold. */
-function optimisticReaction(
-  messageId: string,
-  author: string,
-  key: string,
-  unicode?: string,
-): Reaction {
-  return {
-    id: `optimistic:${author}:${key}`,
-    author,
-    key,
-    reference: { type: "message", id: messageId },
-    createdAt: rfc3339Timestamp(),
-    metadata: [],
-    ...(unicode !== undefined ? { unicode } : {}),
-  } as Reaction;
-}
-
-/**
- * Pick the client an operation on a message written by `messageAuthor` must be
- * addressed to, following §8.3 storage-follows-message:
- *
- *  - a message the caller **sent** is stored ONLY in the recipient's inbox, so
- *    the operation goes to the RECIPIENT's provider — the same delivery target
- *    `sendDm` resolves (`deliveryClient`, `undefined` when same-provider);
- *  - a message the caller **received** is stored in the caller's OWN inbox on
- *    their home provider (delete-from-my-inbox), so it goes to `client`.
- *
- * Note the target is decided by WHO WROTE the message, not by who is acting —
- * which matters for a reaction, where either participant may act on either
- * side's message: reacting to a message the caller RECEIVED stays on their home
- * provider, while reacting to one they SENT goes to the recipient's provider.
- *
- * Falls back to the home `client` whenever no delivery client was resolvable
- * (same-provider recipient, or no signing identity) — same shape as `sendDm`.
- */
-function deliveryClientFor(
-  client: OfscpClient,
-  deliveryClient: OfscpClient | undefined,
-  messageAuthor: string,
-  me: string,
-): OfscpClient {
-  return messageAuthor === me ? (deliveryClient ?? client) : client;
-}
-
-/**
- * How long one edit or delete request may take before its outcome counts as
- * unknown (a `TimeoutError`, {@link DmUnconfirmedError}). Every later mutation
- * of the message waits for it (`dm-mutation-chain.ts`), so a hung request must
- * not hold them forever. Longer than the client's `Retry-After` budget
- * (`DEFAULT_RETRY_MAX_WAIT_MS`), so a provider warming up is still waited out.
- */
-export const DM_MUTATION_TIMEOUT_MS = 30_000;
-
-/**
- * The RECIPIENT's provider client for a cross-provider conversation (built via
- * `clientForHost`, exactly as for {@link sendDm}), `null`/`undefined` for a
- * same-provider recipient (the home client is used). It may still be resolving
- * (the device key is read from IndexedDB): the mutation joins the message's
- * order when it is called, and the client is awaited only when its turn comes.
- */
-export type DmDeliveryClient = OfscpClient | null | undefined;
-
 /** The arguments {@link editDm} and {@link deleteDm} share. */
 interface DmMutationArgs {
   client: OfscpClient;
@@ -180,25 +41,6 @@ interface DmMutationArgs {
   timeoutMs?: number;
 }
 
-/** Where a mutation's request goes, once known, or why that is not known. */
-type Target = { ok: true; client: OfscpClient } | { ok: false; error: unknown };
-
-/**
- * The client a mutation of `message` is addressed to ({@link deliveryClientFor}),
- * as a promise that never rejects: it is awaited only after the mutation's turn,
- * and a failure to resolve it is the mutation's own rejection.
- */
-function mutationTarget(args: DmMutationArgs): Promise<Target> {
-  const { client, message, me } = args;
-  return Promise.resolve(args.deliveryClient).then(
-    (delivery): Target => ({
-      ok: true,
-      client: deliveryClientFor(client, delivery ?? undefined, message.author, me),
-    }),
-    (error: unknown): Target => ({ ok: false, error }),
-  );
-}
-
 /**
  * Run one optimistic mutation from its local apply to its settle, which is
  * GUARANTEED: whatever throws after {@link beginDmMutation} (the optimistic
@@ -208,16 +50,22 @@ function mutationTarget(args: DmMutationArgs): Promise<Target> {
  *
  * The outcome: `send`'s, or `kept` as unconfirmed when the request fails with
  * an unknown outcome (aborted, network drop, timeout, 5xx; thrown as
- * {@link DmUnconfirmedError}), or rejected for a definitive 4xx and for any
- * failure before the request was sent (it certainly did not land), a sign-out
- * while it waited included.
+ * {@link DmUnconfirmedError}), or rejected for an answer that says it was not
+ * applied ({@link wasNotApplied}) and for any failure before the request was
+ * sent (it certainly did not land), a sign-out while it waited included. An
+ * unconfirmed outcome carries when the request was sent (`attemptedAt`, also
+ * given to `send`).
  */
 async function runDmMutation(steps: {
   mutation: DmMutation;
   target: Promise<Target>;
   kept: DmVersion;
   apply(): void;
-  send(target: OfscpClient, opts: Pick<RequestOptions, "retrySignal">): Promise<DmMutationOutcome>;
+  send(
+    holder: DmHolderTarget,
+    opts: Pick<RequestOptions, "retrySignal">,
+    attemptedAt: number,
+  ): Promise<DmMutationOutcome>;
 }): Promise<void> {
   const { mutation } = steps;
   const signIn = holdSignIn();
@@ -228,18 +76,21 @@ async function runDmMutation(steps: {
     const target = await steps.target;
     signIn.assertActive();
     if (!target.ok) throw target.error;
+    const attemptedAt = Date.now();
     try {
       outcome = await steps.send(
-        target.client,
+        target.holder,
         signIn.signal ? { retrySignal: signIn.signal } : {},
+        attemptedAt,
       );
+      if (outcome.kind === "unconfirmed") outcome = { ...outcome, attemptedAt };
     } catch (err) {
       // Unknown outcome: the server may well have applied it, so KEEP the
       // optimistic state — see {@link DmUnconfirmedError} for why a wrong
-      // revert is the worse failure. A definitive 4xx did NOT land: the
-      // rejected settle rewinds both stores to the version before it.
-      if (isDefinitiveRejection(err)) throw err;
-      outcome = { kind: "unconfirmed", version: steps.kept };
+      // revert is the worse failure. A refusal did NOT land: the rejected
+      // settle rewinds both stores to the version before it.
+      if (wasNotApplied(err)) throw err;
+      outcome = { kind: "unconfirmed", version: steps.kept, attemptedAt };
       throw new DmUnconfirmedError(err);
     }
   } finally {
@@ -252,12 +103,10 @@ async function runDmMutation(steps: {
  *
  * §8.3 reality: the author's sent copy is retained CLIENT-SIDE (the server keeps
  * no sender copy); the server's stored copy lives in the RECIPIENT's inbox. The
- * server routes the `PATCH` storage-follows-message: it edits the caller's own
- * inbox copy when one exists (a received copy or a self/same-node DM), else the
- * recipient's inbox copy — so the call SUCCEEDS instead of 404ing, and the
+ * `PATCH` goes to the provider holding it ({@link holderTarget}), and the
  * recipient receives the edit live over `dm.message`. We apply the edit
  * optimistically (own view + local sent-store, so it survives reload) and revert
- * it ONLY on a DEFINITIVE 4xx refusal (e.g. an expired edit window → 403), which
+ * it ONLY on a refusal ({@link wasNotApplied}; e.g. an expired edit window → 403), which
  * proves the edit did not land. Any other rejection — aborted fetch, network
  * drop, timeout ({@link DM_MUTATION_TIMEOUT_MS}), 5xx — is an unknown outcome:
  * the optimistic state is KEPT and a {@link DmUnconfirmedError} is thrown for
@@ -277,13 +126,17 @@ async function runDmMutation(steps: {
  * edit is replaced by any later server copy of the message, while a stale copy
  * (an older history page) still cannot undo it (`lib/merge-message.ts`).
  *
- * The request goes to the provider that HOLDS the message ({@link deliveryClientFor}):
+ * A confirmed edit resolves to `mayBeReplaced` when an earlier one of unknown outcome could
+ * still land over it, which the UI says of every edit until the provider would refuse
+ * the earlier request (`dm-late-edits.ts`).
+ *
+ * The request goes to the provider that HOLDS the message ({@link holderTarget}):
  * for a message the caller SENT that is the recipient's provider (the same
  * delivery target `sendDm` uses, §8.3), otherwise the caller's home provider.
  */
 export async function editDm(
   args: DmMutationArgs & { text: string; mime?: string },
-): Promise<void> {
+): Promise<{ mayBeReplaced: true } | undefined> {
   const { dmId, message, me, text, mime, sentStore } = args;
   const content = { mime: mime ?? message.content.mime ?? "text/plain", text };
   /** Display only: the copy is ordered by `localVersion`, never by this stamp. */
@@ -297,7 +150,7 @@ export async function editDm(
     editedAt,
   };
   const identity = { id: message.id, author: message.author, createdAt: message.createdAt };
-  const target = mutationTarget(args);
+  const target = changeTarget({ ...args, messageAuthor: message.author });
   const mutation = beginDmMutation({ dmId, message, sentStore });
 
   await runDmMutation({
@@ -315,12 +168,13 @@ export async function editDm(
       });
       sentStore.append(dmId, { ...identity, ...edited, localVersion: mutation.basedOn });
     },
-    async send(client, opts) {
+    async send(holder, opts, attemptedAt) {
+      mutation.attempted(text, attemptedAt);
       // §5.3 `mentions` is authoritative and §7.1 keeps a field the edit omits,
       // so resend it recomputed from the new text (`[]` once it names nobody). A
       // bare `@handle` names a user of the provider holding the message.
-      const mentions = mentionedActors(text, client.host);
-      const answer = await editDmMessage(client, dmId, message.id, content, mentions, {
+      const mentions = mentionedActors(text, holder.client.host);
+      const answer = await editDmMessage(holder, dmId, message.id, content, mentions, {
         ...opts,
         timeoutMs: args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS,
       });
@@ -333,6 +187,7 @@ export async function editDm(
         : { kind: "unconfirmed", version: edited };
     },
   });
+  return mutation.mayBeReplaced(text) ? { mayBeReplaced: true } : undefined;
 }
 
 /**
@@ -353,40 +208,62 @@ function storedCopy(answer: unknown, messageId: string): DmVersion | null {
 }
 
 /**
- * Delete (tombstone) a DM message. Like {@link editDm}, the server routes the
- * `DELETE` storage-follows-message, so it SUCCEEDS (tombstoning the copy that
- * actually exists) and the inbox owner receives it live over `dm.message`, and
- * the request is addressed to the provider that HOLDS the message
- * ({@link deliveryClientFor}). We tombstone optimistically (own view + local
- * sent-store) and — as in {@link editDm} — un-tombstone ONLY on a definitive 4xx
+ * Delete (tombstone) a DM message. Like {@link editDm}, the request is
+ * addressed to the provider that HOLDS the message ({@link holderTarget}), whose
+ * inbox owner receives it live over `dm.message`. We tombstone optimistically (own view + local
+ * sent-store) and — as in {@link editDm} — un-tombstone ONLY on a
  * refusal; an unknown outcome keeps the tombstone and throws
  * {@link DmUnconfirmedError}. It joins the message's order when called, like
  * {@link editDm} (`dm-mutation-chain.ts`): sent after the edits made before it,
  * and a rejection rewinds to the version they settled to.
+ *
+ * Until the provider confirms it, the retained tombstone is marked
+ * `unconfirmedDelete` (from before the request, so a reload at any point keeps
+ * it), and the UI offers to send the delete again: call this with that tombstone.
+ * The repeated `DELETE` is idempotent (§7.1). A repeat that is refused leaves the
+ * message as it was, still marked: the refusal says nothing of the first one. A
+ * repeat the provider answers `404` `not_found` is confirmed: it holds no such
+ * message, so the recipient sees none.
  */
 export async function deleteDm(args: DmMutationArgs): Promise<void> {
   const { dmId, message, sentStore } = args;
+  const repeat = message.unconfirmedDelete === true;
   const deletedAt = rfc3339Timestamp();
   const tombstone: DmVersion = { content: { mime: "text/plain", text: "" }, deletedAt };
-  const identity = { id: message.id, author: message.author, createdAt: message.createdAt };
-  const target = mutationTarget(args);
+  const unconfirmed: DmVersion = { ...tombstone, unconfirmedDelete: true };
+  const identity = {
+    id: message.id,
+    author: message.author,
+    createdAt: message.createdAt,
+    ...(message.clientMessageId !== undefined ? { clientMessageId: message.clientMessageId } : {}),
+  };
+  const target = changeTarget({ ...args, messageAuthor: message.author });
   const mutation = beginDmMutation({ dmId, message, sentStore });
 
   await runDmMutation({
     mutation,
     target,
-    kept: tombstone,
+    kept: unconfirmed,
     apply() {
       // In-memory thread + local sent-store (survives reload).
       tombstoneDmMessage(dmId, message.id, deletedAt, { local: true });
-      sentStore.append(dmId, { ...identity, ...tombstone });
+      sentStore.restore(dmId, { ...identity, ...unconfirmed });
     },
-    async send(client, opts) {
-      await deleteDmMessage(client, dmId, message.id, {
-        ...opts,
-        timeoutMs: args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS,
-      });
+    async send(holder, opts) {
+      try {
+        await deleteDmMessage(holder, dmId, message.id, {
+          ...opts,
+          timeoutMs: args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS,
+        });
+      } catch (err) {
+        if (!repeat || !isMissingMessage(err)) throw err;
+      }
       return { kind: "confirmed", version: tombstone };
     },
   });
+}
+
+/** The provider's own answer that it holds no such message (§7.3 `not_found`). */
+function isMissingMessage(err: unknown): boolean {
+  return err instanceof OfscpHttpError && err.status === 404 && errorCodeOf(err) === "not_found";
 }

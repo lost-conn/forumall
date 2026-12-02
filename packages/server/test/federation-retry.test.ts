@@ -16,7 +16,6 @@ import { migrate } from "../src/db/migrate.ts";
 import {
   BACKGROUND_RETRY,
   type FederationFetch,
-  INLINE_RETRY,
   parseRetryAfterMs,
   signedProviderFetch,
 } from "../src/provider/federation/http.ts";
@@ -137,18 +136,18 @@ describe("signedProviderFetch retry on 503 + Retry-After", () => {
     }
   });
 
-  test("the inline (user-waiting) cap does not wait out a long warm-up", async () => {
+  test("a wait above the policy's cap is not started", async () => {
     const { config, db } = setup("inline");
     const peer = scriptedPeer([warmup(120), ok]);
     const { waits, sleep } = recordingSleep();
     const res = await signedProviderFetch(
       db,
       config,
-      { method: "PATCH", url: URL_B, retry: { ...INLINE_RETRY, sleep } },
+      { method: "PATCH", url: URL_B, retry: { maxTotalWaitMs: 10_000, sleep } },
       peer.fetch,
     );
     expect(res.status).toBe(503);
-    expect(res.headers.get("retry-after")).toBe("120"); // relayable to the client
+    expect(res.headers.get("retry-after")).toBe("120");
     expect(waits).toEqual([]);
     expect(peer.seen.length).toBe(1);
   });

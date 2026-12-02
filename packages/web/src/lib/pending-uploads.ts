@@ -5,18 +5,20 @@
  * the provider that will hold the message (the channel's home provider, or for
  * a DM the recipient's provider). An upload may be reused only in messages on
  * its target; to use the same file on another provider the client uploads it
- * again with that provider as the target. A composer that outlives a switch of
- * conversation (the DM composer does) can therefore hold uploads made for a
- * different provider than the message it is about to send: {@link
- * retargetUploads} re-uploads exactly those.
+ * again with that provider as the target. A composer
+ * that holds uploads made for a different provider than the message it is about
+ * to send re-uploads exactly those ({@link retargetUploads}).
  */
 import type { Attachment } from "@forumall/shared";
 import { canonicalAuthority } from "@forumall/shared";
 
 /** One pending attachment: the uploaded file, its `Attachment`, and its target. */
 export interface PendingUpload {
-  /** The picked file, kept so it can be uploaded again for another target. */
-  readonly file: File;
+  /**
+   * The picked file, kept so it can be uploaded again for another target. Absent
+   * on an upload restored after a reload, which is usable for its own target only.
+   */
+  readonly file?: File;
   readonly attachment: Attachment;
   /** Canonical authority of the provider the upload was made for. */
   readonly target: string;
@@ -47,6 +49,10 @@ export async function retargetUploads(
 ): Promise<PendingUpload[]> {
   const canonical = canonicalAuthority(target);
   return Promise.all(
-    pending.map((p) => (p.target === canonical ? p : uploadFor(p.file, canonical, upload))),
+    pending.map(async (p) => {
+      if (p.target === canonical) return p;
+      if (p.file) return uploadFor(p.file, canonical, upload);
+      throw new Error("A file attached before the page was reloaded must be attached again.");
+    }),
   );
 }

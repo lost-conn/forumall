@@ -57,6 +57,7 @@ import {
   upsertConversation,
   upsertDmMessage,
 } from "../../stores/dms.ts";
+import { tabAccount } from "../../stores/session.ts";
 import {
   advanceTimelineHead,
   resetTimelineHead,
@@ -64,8 +65,11 @@ import {
   timelineHeadFor,
 } from "../../stores/timeline-heads.ts";
 import { closedError, closedReason } from "../shared/open-session.ts";
+import { settleLateEdits } from "./dm-late-edits.ts";
 import { hasUnsettledDmMutation } from "./dm-mutation-chain.ts";
+import { hasUnsettledDmReaction, noteDmReactionEvent } from "./dm-reactions.ts";
 import { retainServerCopy } from "./dm-sent-copies.ts";
+import { confirmUnsentDm } from "./dm-unsent.ts";
 
 /** History page size for the inbox backfill + each "load older" page. */
 export const DM_HISTORY_PAGE_SIZE = 50;
@@ -204,6 +208,22 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   // Remember the counterparty so an only-sent conversation still lists it.
   sentStore.rememberCounterparty(dmId, counterparty);
 
+  // The sign-in whose unconfirmed sends a copy of the caller's message may
+  // confirm (`dm-unsent.ts`).
+  const signedIn = tabAccount();
+  const account = signedIn?.actor === me ? signedIn : null;
+  /**
+   * A server copy, live or on a page: first the send it confirms and the late
+   * edits it settles (`dm-late-edits.ts`), then the sent store.
+   */
+  const retain = (m: Message): void => {
+    if (account !== null) {
+      confirmUnsentDm(account, dmId, sentStore, m);
+      if (m.author === me) settleLateEdits(account, { dmId, id: m.id }, m);
+    }
+    retainServerCopy(sentStore, dmId, me, m);
+  };
+
   // --- Paging state for this open conversation -----------------------------
   /** Next backward inbox page cursor; `null` once the inbox is fully paged. */
   let olderCursor: string | null = null;
@@ -244,7 +264,10 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
           createdAt: sent.createdAt,
           mine: true,
         });
-        tombstoneDmMessage(dmId, sent.id, sent.deletedAt, { local: unsettled });
+        tombstoneDmMessage(dmId, sent.id, sent.deletedAt, {
+          local: unsettled,
+          unconfirmed: sent.unconfirmedDelete === true,
+        });
         continue;
       }
       upsertDmMessage(dmId, {
@@ -333,15 +356,19 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
         createdAt: m.createdAt,
         ...(m.editedAt ? { editedAt: m.editedAt } : {}),
         ...((m as { cursor?: string }).cursor ? { cursor: (m as { cursor?: string }).cursor } : {}),
+        // A copy of a send that no answer confirmed takes its echo's place.
+        ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
         mine: m.author === me,
       });
       if (m.deletedAt) {
         tombstoneDmMessage(dmId, m.id, m.deletedAt);
       }
       // A self/same-node DM's history holds the caller's own messages too.
-      retainServerCopy(sentStore, dmId, me, m);
+      retain(m);
       // Fold the reactions the server embeds onto each inbox message.
       for (const r of (m as { reactions?: Reaction[] }).reactions ?? []) {
+        // A page has no order among the caller's own unsettled toggles.
+        if (r.author === me && hasUnsettledDmReaction(me, dmId, m.id, r.key)) continue;
         addDmReactionAgg(dmId, r);
       }
     }
@@ -408,7 +435,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     }
     // A copy of the caller's own message (an edit's confirmation, another
     // device's edit or delete) is what a reload must show: retain it.
-    retainServerCopy(sentStore, dmId, me, m);
+    retain(m);
     if (m.deletedAt) {
       tombstoneDmMessage(dmId, m.id, m.deletedAt);
       return;
@@ -442,6 +469,16 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   const offReaction = ws.on("dm.reaction", (e: WsEnvelope) => {
     const data = (e as WsDmReaction).data;
     if (data.dmId !== dmId) return;
+    const author = data.reaction?.author ?? data.author;
+    const key = data.reaction?.key ?? data.key;
+    // The caller's own, while toggles of it are unsettled: their settle decides.
+    if (
+      author === me &&
+      key &&
+      noteDmReactionEvent(me, dmId, data.messageId, key, data.state === "added")
+    ) {
+      return;
+    }
     if (data.state === "added" && data.reaction) {
       addDmReactionAgg(dmId, data.reaction as Reaction);
     } else if (data.state === "removed" && data.author && data.key) {

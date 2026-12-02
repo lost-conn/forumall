@@ -129,7 +129,7 @@ describe("pending uploads and their target", () => {
       await uploadFor(file("b"), "c.test", upload),
     ];
     const ready = await retargetUploads(pending, "c.test", upload);
-    expect(ready.map((p) => [p.file.name, p.target, p.attachment.id])).toEqual([
+    expect(ready.map((p) => [p.file?.name, p.target, p.attachment.id])).toEqual([
       ["a", "c.test", "att_3"],
       ["b", "c.test", "att_2"],
     ]);

@@ -156,8 +156,8 @@ describe("DM reactions — local path", () => {
 // Tests — cross-provider (storage-follows-message, §8.3)
 // ---------------------------------------------------------------------------
 
-describe("DM reactions — cross-provider forwarding", () => {
-  test("alice@a reacts to a message she SENT to bob@b → forwarded + stored on b", async () => {
+describe("DM reactions — cross-provider, with a conversation on both sides", () => {
+  test("alice@a reacts to a message she SENT to bob@b directly at b → stored there", async () => {
     const fed = federate("a.test", "b.test");
 
     const alice = await registerAt(fed.a.base, "a.test", "alice");
@@ -177,18 +177,7 @@ describe("DM reactions — cross-provider forwarding", () => {
     expect(sent.status).toBe(201);
     const msgId = ((await sent.json()) as { id: string }).id;
 
-    // alice has NO local copy on a (no sender copy, §8.3). She reacts via HER
-    // home provider a; a must forward the reaction to b (storage-follows-msg).
-    // First she needs an inbox conversation row on a — but she only sent (no
-    // received copy), so a has no row for her. The reaction route resolves the
-    // conversation from a's dm_conversations; a sender-only conversation has no
-    // row. So we drive the reaction directly against b (where the message + her
-    // conversation participation are derivable), which is the path the client
-    // takes when the message lives remotely.
-    //
-    // The storage-follows-message *forwarding* is exercised by reacting on a
-    // when a holds a conversation row. We seed that by having bob@b reply so
-    // alice@a gets a received copy + conversation row on a.
+    // bob@b replies, so alice@a holds a conversation row on a as well.
     const reply = await signedReqAt(
       fed.a.base,
       "a.test",
@@ -199,9 +188,7 @@ describe("DM reactions — cross-provider forwarding", () => {
     );
     expect(reply.status).toBe(201);
 
-    // Now alice@a reacts to the message she SENT (msgId lives on b, not a). Her
-    // home provider a has the conversation row (from bob's reply) but no copy of
-    // msgId → it forwards the reaction to b.
+    // alice@a reacts to the message she SENT, at the provider holding it.
     const bobWs = await connectAuthenticated(
       `ws://localhost:${fed.b.server.port}/api/ws`,
       "b.test",
@@ -209,15 +196,15 @@ describe("DM reactions — cross-provider forwarding", () => {
     );
 
     const put = await signedReqAt(
-      fed.a.base,
-      "a.test",
+      fed.b.base,
+      "b.test",
       alice,
       "PUT",
-      `/api/dms/${dmId}/messages/${msgId}/reactions/heart`,
+      `/api/federation/dms/${dmId}/messages/${msgId}/reactions/heart`,
     );
     expect([200, 201]).toContain(put.status);
 
-    // bob (on b) sees the forwarded reaction: a dm.reaction fan-out + in his
+    // bob (on b) sees the reaction: a dm.reaction fan-out + in his
     // history aggregate on b.
     const evt = await bobWs.ofType("dm.reaction");
     const d = evt.data as { messageId: string; author: string; key: string; state: string };
@@ -237,14 +224,13 @@ describe("DM reactions — cross-provider forwarding", () => {
       true,
     );
 
-    // alice@a removes the same reaction: the DELETE is forwarded to b the same
-    // way, and bob sees the "removed" fan-out + the aggregate drops it.
+    // alice@a removes the same reaction: bob sees the "removed" fan-out + the aggregate drops it.
     const del = await signedReqAt(
-      fed.a.base,
-      "a.test",
+      fed.b.base,
+      "b.test",
       alice,
       "DELETE",
-      `/api/dms/${dmId}/messages/${msgId}/reactions/heart`,
+      `/api/federation/dms/${dmId}/messages/${msgId}/reactions/heart`,
     );
     expect(del.status).toBe(204);
 
@@ -269,7 +255,7 @@ describe("DM reactions — cross-provider forwarding", () => {
     bobWs.close();
   });
 
-  test("a provider-signed reaction forward may only act for that provider's OWN users (403); nothing stored, nothing fanned out", async () => {
+  test("a provider-signed reaction is 401: no provider acts for a user; nothing stored, nothing fanned out", async () => {
     const fed = federate("a.test", "b.test");
 
     const alice = await registerAt(fed.a.base, "a.test", "aliceatk");
@@ -317,14 +303,14 @@ describe("DM reactions — cross-provider forwarding", () => {
       headers: { ...signAsA("PUT"), "content-type": "application/json" },
       body: forgedBody,
     });
-    expect(forgedPut.status).toBe(403);
+    expect(forgedPut.status).toBe(401);
 
     const forgedDelete = await fetch(`${fed.b.base}${path}`, {
       method: "DELETE",
       headers: { ...signAsA("DELETE"), "content-type": "application/json" },
       body: forgedBody,
     });
-    expect(forgedDelete.status).toBe(403);
+    expect(forgedDelete.status).toBe(401);
 
     // Nothing was stored, and bob got no dm.reaction fan-out for either forged
     // call.
@@ -342,7 +328,7 @@ describe("DM reactions — cross-provider forwarding", () => {
     bobWs.close();
   });
 
-  test("a missing/blank body actor on the federation reaction ingest is a 400", async () => {
+  test("a provider signature is 401 whatever actor the body names, or none", async () => {
     const fed = federate("a.test", "b.test");
 
     const alice = await registerAt(fed.a.base, "a.test", "aliceatk2");
@@ -378,7 +364,7 @@ describe("DM reactions — cross-provider forwarding", () => {
         headers: { ...headers, "content-type": "application/json" },
         body,
       });
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(401);
     }
   });
 });

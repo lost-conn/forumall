@@ -8,7 +8,7 @@
  *    so the article fields are ignored, and an edit carrying only them is a 400;
  *  - the §5.8 attachment checks and the canonical-mentions rule of a create;
  *  - 404 (no such message) and 403 (not the author) before the body is judged;
- *  - an edit of a DM held by a REMOTE counterparty is forwarded to that
+ *  - an edit of a DM held by a REMOTE counterparty is delivered to that
  *    provider in full, which checks it (as a remote author's) and answers.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -134,7 +134,7 @@ for (const route of ["/api/dms", "/api/federation/dms"]) {
   });
 }
 
-describe("DM edit forwarded to a remote counterparty's provider (§7.4, §8.3)", () => {
+describe("DM edit delivered to a remote counterparty's provider (§7.4, §8.3)", () => {
   test("the whole MessageUpdate reaches the holder, which checks it as a remote author's", async () => {
     const fed = startFederation(tmp, {
       domainA: "aedit.test",
@@ -163,20 +163,9 @@ describe("DM edit forwarded to a remote counterparty's provider (§7.4, §8.3)",
     const created = MessageSchema.parse(await sent.json());
     // b does not host it and alice is remote there: kept, minus `expiresAt`.
     expect(created.attachments).toEqual([att]);
-    // bob replies so alice holds a conversation row on a (needed to forward).
-    const reply = await signedReqAt(
-      fed.a.base,
-      "aedit.test",
-      bob,
-      "POST",
-      `/api/federation/dms/${dmId}/messages`,
-      { clientMessageId: "y1", content: text("hey") },
-    );
-    expect(reply.status).toBe(201);
-
-    const path = `/api/dms/${dmId}/messages/${created.id}`;
+    const path = `/api/federation/dms/${dmId}/messages/${created.id}`;
     const edit = (body: unknown) =>
-      signedReqAt(fed.a.base, "aedit.test", alice, "PATCH", path, body);
+      signedReqAt(fed.b.base, "bedit.test", alice, "PATCH", path, body);
 
     const ok = await edit({
       attachments: [{ ...att2, thumbnail: { ...att, expiresAt: "2099-01-01T00:00:00Z" } }],
@@ -194,7 +183,7 @@ describe("DM edit forwarded to a remote counterparty's provider (§7.4, §8.3)",
     });
     expect(edited.title).toBeUndefined();
 
-    // b's own rules, answered through a: article-only, non-https, empty.
+    // b's own rules: article-only, non-https, empty.
     for (const body of [
       { title: "T" },
       { attachments: [{ ...att, url: "http://aedit.test/api/media/x" }] },

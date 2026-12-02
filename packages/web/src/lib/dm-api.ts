@@ -168,36 +168,49 @@ export async function fetchDmReplies(
 }
 
 /**
- * Add the caller's reaction `key` to a DM message via the signed session client
- * (`PUT …/reactions/{key}`; 201 first add / 200 repeat). Always addressed to the
- * caller's HOME provider — the server forwards cross-provider per §8.3.
+ * The provider holding a DM message: where its edits, deletes and reactions are
+ * sent (§7.4; no provider forwards them), and by which of its routes.
+ */
+export interface DmHolderTarget {
+  client: OfscpClient;
+  /**
+   * The caller's own provider takes them on `/api/dms/…`; the counterparty's,
+   * when it is another one, on the delivery routes `/api/federation/dms/…` (§8.3).
+   */
+  route: "home" | "federation";
+}
+
+/**
+ * Add the caller's reaction `key` to a DM message at the provider holding it
+ * (`PUT …/reactions/{key}`, user-signed).
  */
 export async function addDmReaction(
-  client: OfscpClient,
+  target: DmHolderTarget,
   dmId: string,
   messageId: string,
   key: string,
-  opts: Pick<RequestOptions, "retrySignal"> = {},
+  opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<void> {
-  await client.put<unknown>(
-    apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`,
-    {},
-    opts,
-  );
+  const path =
+    target.route === "federation"
+      ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}/reactions/${key}`
+      : apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`;
+  await target.client.put<unknown>(path, {}, opts);
 }
 
 /** Remove the caller's reaction `key` from a DM message (`DELETE …`; 204). */
 export async function removeDmReaction(
-  client: OfscpClient,
+  target: DmHolderTarget,
   dmId: string,
   messageId: string,
   key: string,
-  opts: Pick<RequestOptions, "retrySignal"> = {},
+  opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<void> {
-  await client.delete<unknown>(
-    apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`,
-    opts,
-  );
+  const path =
+    target.route === "federation"
+      ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}/reactions/${key}`
+      : apiPath`/api/dms/${dmId}/messages/${messageId}/reactions/${key}`;
+  await target.client.delete<unknown>(path, opts);
 }
 
 /**
@@ -206,7 +219,7 @@ export async function removeDmReaction(
  * `opts.timeoutMs` bounds the request ({@link RequestOptions.timeoutMs}).
  */
 export async function editDmMessage(
-  client: OfscpClient,
+  target: DmHolderTarget,
   dmId: string,
   messageId: string,
   content: { mime: string; text: string },
@@ -214,8 +227,12 @@ export async function editDmMessage(
   opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<Message> {
   // An edit replaces the fields it carries wholesale → safe to resend after a 503.
-  const res = await client.patch<Message>(
-    apiPath`/api/dms/${dmId}/messages/${messageId}`,
+  const path =
+    target.route === "federation"
+      ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}`
+      : apiPath`/api/dms/${dmId}/messages/${messageId}`;
+  const res = await target.client.patch<Message>(
+    path,
     { content, mentions },
     { ...opts, idempotent: true },
   );
@@ -224,12 +241,16 @@ export async function editDmMessage(
 
 /** Delete (tombstone) a DM message via `DELETE …` (204). `opts` as {@link editDmMessage}. */
 export async function deleteDmMessage(
-  client: OfscpClient,
+  target: DmHolderTarget,
   dmId: string,
   messageId: string,
   opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<void> {
-  await client.delete<unknown>(apiPath`/api/dms/${dmId}/messages/${messageId}`, opts);
+  const path =
+    target.route === "federation"
+      ? apiPath`/api/federation/dms/${dmId}/messages/${messageId}`
+      : apiPath`/api/dms/${dmId}/messages/${messageId}`;
+  await target.client.delete<unknown>(path, opts);
 }
 
 // Re-export the reaction type so callers can fold the embedded history aggregate.

@@ -1,7 +1,6 @@
 /**
  * The federation DM ingest router (`/api/federation/dms`, §7.4, §8.3): the
- * single DM send path plus the edit/delete/reaction ingest, user- or provider-
- * signed.
+ * single DM send path plus the edit/delete/reaction ingest, all user-signed.
  */
 import {
   DmMessageCreateRequestSchema,
@@ -32,21 +31,12 @@ import {
   publishDmMessage,
 } from "./dm-events.ts";
 import { assertDmReplyReference } from "./dm-reply-reference.ts";
-import {
-  assertValidReactionKey,
-  domainOf,
-  requireParam,
-  resolveLocalDmOwner,
-} from "./dm-request.ts";
+import { assertValidReactionKey, requireParam, resolveLocalDmOwner } from "./dm-request.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
-import {
-  parseJsonBytesOrUndefined,
-  readJsonBodyOrUndefined,
-  readOptionalBody,
-} from "./json-body.ts";
+import { readJsonBodyOrUndefined, readOptionalBody } from "./json-body.ts";
 import { bodyIssue, checkCreateFields } from "./message-fields.ts";
 import { parseReactionPutBody, reactionExtras } from "./reaction-body.ts";
-import { requireActorOrProviderSignature, requireSignature } from "./signature.ts";
+import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
 /**
@@ -187,46 +177,36 @@ export function createFederationDmsRouter() {
   });
 
   // -- Federation edit/delete/reaction ingest (§8.3 storage-follows-message)
-  // The same operation arrives here in EITHER of the two §8.3 delivery shapes,
-  // so both signatures are accepted on every route below (see
-  // {@link federationActingActor}):
-  //  - **user-signed** (§4.4) — "the author signs and delivers to the message's
-  //    home provider": the AUTHOR (or, for a reaction, either participant) calls
-  //    us directly about a message that lives in a LOCAL recipient's inbox. The
-  //    acting actor is the authenticated actor; a body `actor` is ignored.
-  //  - **provider-signed** (§8.1) — a peer forwards the operation on behalf of
-  //    one of THEIR users; the acting actor travels in the body (a
-  //    provider-signed request carries no `X-OFSCP-Actor`) and must belong to
-  //    that peer — a domain mismatch is a 403, so provider A cannot act as a
-  //    user of provider B.
-  // Either way we re-derive the local inbox owner from (actor, dmId) — the
-  // derivation the send ingest applies; a non-participant gets the unknown-dmId
-  // 404 — apply to the stored copy (edit/delete additionally enforcing §7.1
-  // author-only + the edit window), and fan out the resulting `dm.message` /
-  // `dm.reaction`.
-  const actorOrProviderSigned = requireActorOrProviderSignature();
+  // The author (or, for a reaction, either participant) signs (§4.4) and delivers
+  // straight to the provider holding the message: no provider forwards it
+  // (§7.4), so a provider signature is a `401` here as on every other route. The
+  // acting actor is the authenticated one; nothing in the body names it. We
+  // re-derive the local inbox owner from (actor, dmId) — the derivation the send
+  // ingest applies; a non-participant gets the unknown-dmId 404 — apply to the
+  // stored copy (edit/delete additionally enforcing §7.1 author-only + the edit
+  // window), and fan out the resulting `dm.message` / `dm.reaction`.
 
   // PUT /{dmId}/messages/{messageId}/reactions/{key}
-  router.put("/:dmId/messages/:messageId/reactions/:key", actorOrProviderSigned, async (c) =>
+  router.put("/:dmId/messages/:messageId/reactions/:key", signed, async (c) =>
     handleFederationDmReaction(c, "added"),
   );
 
   // DELETE /{dmId}/messages/{messageId}/reactions/{key}
-  router.delete("/:dmId/messages/:messageId/reactions/:key", actorOrProviderSigned, async (c) =>
+  router.delete("/:dmId/messages/:messageId/reactions/:key", signed, async (c) =>
     handleFederationDmReaction(c, "removed"),
   );
 
   // PATCH /{dmId}/messages/{messageId}
-  router.patch("/:dmId/messages/:messageId", actorOrProviderSigned, async (c) => {
+  router.patch("/:dmId/messages/:messageId", signed, async (c) => {
     const { db, config, hub } = c.var;
     const dmId = requireParam(c, "dmId");
     const messageId = requireParam(c, "messageId");
 
-    // The body is the `MessageUpdate` (plus `actor` when provider-signed). It
-    // is checked only after the message is found (404) and the actor is its
-    // author within the edit window (403), in `applyDmEdit`.
+    // The body is the `MessageUpdate`. It is checked only after the message is
+    // found (404) and the actor is its author within the edit window (403), in
+    // `applyDmEdit`.
     const body: unknown = await readJsonBodyOrUndefined(c);
-    const actingActor = federationActingActor(c, actorField(body));
+    const actingActor = signerOf(c);
 
     const { owner, ownerActor } = resolveFederationDmOwner(db, config, actingActor, dmId);
     const row = getDmMessageRow(db, owner, dmId, messageId);
@@ -245,13 +225,12 @@ export function createFederationDmsRouter() {
   });
 
   // DELETE /{dmId}/messages/{messageId}
-  router.delete("/:dmId/messages/:messageId", actorOrProviderSigned, async (c) => {
+  router.delete("/:dmId/messages/:messageId", signed, async (c) => {
     const { db, config, hub } = c.var;
     const dmId = requireParam(c, "dmId");
     const messageId = requireParam(c, "messageId");
 
-    const body: unknown = await readJsonBodyOrUndefined(c);
-    const actingActor = federationActingActor(c, actorField(body));
+    const actingActor = signerOf(c);
 
     const { owner, ownerActor } = resolveFederationDmOwner(db, config, actingActor, dmId);
     const row = getDmMessageRow(db, owner, dmId, messageId);
@@ -272,41 +251,11 @@ export function createFederationDmsRouter() {
   return router;
 }
 
-/**
- * The acting user of a federation DM edit/delete/reaction ingest, derived from
- * **how the request was signed** — never from an unauthenticated claim:
- *
- *  - **user-signed** (§4.4 / §8.3 "the author signs and delivers to the
- *    message's home provider"): the acting actor IS the authenticated actor. A
- *    body `actor` field is IGNORED — a signed-in user may only act as itself, so
- *    naming someone else buys nothing.
- *  - **provider-signed** (§8.1 peer forward): the request carries no
- *    `X-OFSCP-Actor`, so the peer names its user in the body. A peer is trusted
- *    for its OWN users only, so the named actor's domain MUST equal the signing
- *    provider's domain (403 otherwise); a missing/blank actor is a 400.
- *
- * Downstream, `resolveFederationDmOwner` / the reaction handler's equivalent
- * still applies the §8.3 dmId guard, and `applyDmEdit`/`applyDmDelete` still
- * enforce §7.1 author-only + the edit window against the stored copy — this only
- * decides WHO is acting.
- */
-function federationActingActor(c: Context<AppBindings>, bodyActor: unknown): string {
+/** The authenticated actor: who is acting, whatever the body says. */
+function signerOf(c: Context<AppBindings>): string {
   const signer = c.var.actor;
   if (!signer) throw AppError.unauthorized();
-  if (c.var.signatureMode !== "provider") return signer.actor;
-
-  const actingActor = typeof bodyActor === "string" ? bodyActor : "";
-  if (actingActor === "") throw AppError.badRequest({ detail: "missing acting actor" });
-  assertCanonicalActorField(actingActor, "actor");
-  if (domainOf(actingActor) !== signer.domain) {
-    throw AppError.forbidden({ detail: "a provider may only act on behalf of its own users" });
-  }
-  return actingActor;
-}
-
-/** The `actor` of a parsed JSON body; `undefined` for a body that is no object or has none. */
-function actorField(body: unknown): unknown {
-  return typeof body === "object" && body !== null && "actor" in body ? body.actor : undefined;
+  return signer.actor;
 }
 
 /**
@@ -332,10 +281,8 @@ function resolveFederationDmOwner(
 
 /**
  * Shared handler for the federation DM-reaction ingest (add/remove). The message
- * lives in a LOCAL recipient's inbox and the reaction reaches us in either §8.3
- * delivery shape — user-signed by the reacting participant, or provider-signed
- * by their home provider (see {@link federationActingActor}). We re-derive the
- * local owner from `(actor, dmId)` ({@link resolveFederationDmOwner}: 404 for a
+ * lives in a LOCAL recipient's inbox and the reaction reaches us signed by the
+ * reacting participant (§8.3). We re-derive the local owner from `(actor, dmId)` ({@link resolveFederationDmOwner}: 404 for a
  * non-participant, as for an unknown dmId), store/remove, then fan out.
  */
 async function handleFederationDmReaction(
@@ -349,17 +296,10 @@ async function handleFederationDmReaction(
   assertValidReactionKey(key);
 
   // A PUT takes the optional reaction body (§7.1/§8.3,
-  // `reaction-put-request.json`), judged only once the message is found (§7.1
-  // step 5). A DELETE defines no body. Either may carry the provider-signed
-  // `actor`, which is needed first: only that is read from the body here.
-  const bytes = await readOptionalBody(c);
-  const body = bytes === undefined ? undefined : parseJsonBytesOrUndefined(bytes);
-  // User-signed → the reacting actor IS the signer and `body.actor` is ignored;
-  // provider-signed → the named actor's domain must equal the signing
-  // provider's domain, binding the body actor to the peer that signed the
-  // request (a peer may only act on behalf of its own users), and a
-  // missing/blank actor is a 400. See {@link federationActingActor}.
-  const reactingActor = federationActingActor(c, actorField(body));
+  // `reaction-put-request.json`), read now and judged only once the message is
+  // found (§7.1 step 5). A DELETE defines no body, so one it carries is ignored.
+  const bytes = state === "added" ? await readOptionalBody(c) : undefined;
+  const reactingActor = signerOf(c);
 
   // The local inbox owner, or the unknown-dmId 404 for a non-participant.
   const { owner, ownerActor: recipientActor } = resolveFederationDmOwner(

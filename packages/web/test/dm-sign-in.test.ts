@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { DmUnconfirmedError } from "../src/components/dms/dm-errors.ts";
 import { hasUnsettledDmMutation } from "../src/components/dms/dm-mutation-chain.ts";
-import { deleteDm, editDm, toggleDmReaction } from "../src/components/dms/dm-mutations.ts";
+import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
+import { toggleDmReaction } from "../src/components/dms/dm-reactions.ts";
 import { retrySendDm, sendDm } from "../src/components/dms/dm-send.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
 import { OfscpClient } from "../src/lib/ofscp-client.ts";

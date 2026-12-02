@@ -169,7 +169,7 @@ describe("a reload mid-chain keeps the newer edit", () => {
     // What a reload would hydrate: the second edit, based on the first's version.
     const persisted = retained(sentStore);
     expect(persisted.content.text).toBe("two");
-    expect(persisted.localVersion).toEqual({ basedOn: E1 });
+    expect(persisted.localVersion).toEqual({ basedOn: E1, attemptedAt: expect.any(Number) });
 
     // A fresh thread from it: the first edit's server copy cannot replace it…
     clearDms();

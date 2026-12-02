@@ -179,14 +179,35 @@ export interface OfscpResponse<T = unknown> {
   raw: Response;
 }
 
+/**
+ * Whether a `503`'s body is the `service_unavailable` problem (§7.3), by which a
+ * provider declines a request it has NOT carried out (the replay-store warm-up,
+ * signing keys it could not fetch…). Any other `503` (a proxy's, say) leaves the
+ * outcome unknown: it may come after the request was applied.
+ */
+function isServiceUnavailable(body: unknown): boolean {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "errorCode" in body &&
+    body.errorCode === "service_unavailable"
+  );
+}
+
 /** Thrown for non-2xx responses; carries the parsed problem body when present. */
 export class OfscpHttpError extends Error {
   readonly status: number;
   readonly body: unknown;
   readonly response: Response;
+  /**
+   * An EARLIER attempt of the same request ended with an unknown outcome (a
+   * `503` that is not `service_unavailable`), so this answer, whatever it is,
+   * does not say that the request was not applied.
+   */
+  readonly earlierOutcomeUnknown: boolean;
   /** Seconds the server asked us to wait (`Retry-After`), when it said. */
   readonly retryAfterSeconds?: number;
-  constructor(status: number, body: unknown, response: Response) {
+  constructor(status: number, body: unknown, response: Response, earlierOutcomeUnknown = false) {
     const detail =
       body && typeof body === "object" && "detail" in body
         ? String((body as { detail: unknown }).detail)
@@ -208,6 +229,7 @@ export class OfscpHttpError extends Error {
     this.status = status;
     this.body = body;
     this.response = response;
+    this.earlierOutcomeUnknown = earlierOutcomeUnknown;
     if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds;
   }
 }
@@ -224,6 +246,8 @@ function formatWait(seconds: number): string {
  * Only a 4xx {@link OfscpHttpError} qualifies, or an `UnsafePathError`: that
  * request was refused here and never sent. Everything else is an UNKNOWN OUTCOME
  * and must not be treated as "it didn't happen":
+ *   - any answer to a retry of an attempt whose own outcome is unknown
+ *     ({@link OfscpHttpError.earlierOutcomeUnknown}).
  *   - `TypeError` — `fetch` never got a response (network drop, DNS, CORS
  *     pre-flight); the request may still have reached the server.
  *   - `DOMException` (`AbortError`, or `TimeoutError` from
@@ -240,7 +264,28 @@ function formatWait(seconds: number): string {
  */
 export function isDefinitiveRejection(err: unknown): boolean {
   if (err instanceof UnsafePathError) return true;
-  return err instanceof OfscpHttpError && err.status >= 400 && err.status < 500;
+  return (
+    err instanceof OfscpHttpError &&
+    !err.earlierOutcomeUnknown &&
+    err.status >= 400 &&
+    err.status < 500
+  );
+}
+
+/**
+ * Whether the provider's answer says the request was NOT applied: a definitive
+ * rejection ({@link isDefinitiveRejection}), or a `service_unavailable` `503`
+ * with no earlier attempt of unknown outcome. Any other `5xx` may come after it
+ * was applied.
+ */
+export function wasNotApplied(err: unknown): boolean {
+  if (isDefinitiveRejection(err)) return true;
+  return (
+    err instanceof OfscpHttpError &&
+    !err.earlierOutcomeUnknown &&
+    err.status === 503 &&
+    isServiceUnavailable(err.body)
+  );
 }
 
 /** The §4.4.2 signing authority for a URL: host plus any non-default port. */
@@ -432,18 +477,24 @@ export class OfscpClient {
     // a POST/PATCH the caller marks `idempotent`), at most 4 attempts, and only
     // while the summed waits stay within `retryMaxWaitMs` (default 15s). Past
     // that the 503 surfaces as an OfscpHttpError with a user-facing message and
-    // `retryAfterSeconds`.
+    // `retryAfterSeconds`. Once one attempt's outcome is unknown, no later
+    // refusal says the request was not applied (`earlierOutcomeUnknown`).
     const retryable =
       !opts.once && (IDEMPOTENT_METHODS.has(method.toUpperCase()) || opts.idempotent === true);
     const maxWait = this.config.retryMaxWaitMs ?? DEFAULT_RETRY_MAX_WAIT_MS;
     const sleep = this.config.sleep ?? abortableSleep;
     let waited = 0;
+    let outcomeUnknown = false;
     for (let attempt = 1; ; attempt++) {
       const res = await send();
-      if (res.status !== 503 || !retryable || attempt >= 4) return parseResponse<T>(res);
+      if (res.status !== 503 || !retryable || attempt >= 4) {
+        return parseResponse<T>(res, outcomeUnknown);
+      }
       const waitMs = parseRetryAfterMs(res.headers.get("retry-after"));
-      if (waitMs === null || waited + waitMs > maxWait) return parseResponse<T>(res);
-      await res.body?.cancel();
+      if (waitMs === null || waited + waitMs > maxWait) {
+        return parseResponse<T>(res, outcomeUnknown);
+      }
+      if (!(await wasDeclined(res))) outcomeUnknown = true;
       // Abort-aware: an aborted request stops waiting and rejects at once.
       await sleep(waitMs, signal);
       opts.retrySignal?.throwIfAborted();
@@ -540,7 +591,22 @@ export class OfscpClient {
 }
 
 /** Parse a response body (JSON when present), throwing on a non-2xx status. */
-async function parseResponse<T>(res: Response): Promise<OfscpResponse<T>> {
+async function parseResponse<T>(
+  res: Response,
+  earlierOutcomeUnknown = false,
+): Promise<OfscpResponse<T>> {
+  const data = await readBody(res);
+  if (!res.ok) throw new OfscpHttpError(res.status, data, res, earlierOutcomeUnknown);
+  return { status: res.status, ok: res.ok, headers: res.headers, data: data as T, raw: res };
+}
+
+/** Whether a `503` that is about to be retried says the attempt was not applied. */
+async function wasDeclined(res: Response): Promise<boolean> {
+  return isServiceUnavailable(await readBody(res));
+}
+
+/** A response's body: parsed when JSON, else its text; `undefined` when empty or unreadable. */
+async function readBody(res: Response): Promise<unknown> {
   let data: unknown;
   const ct = res.headers.get("content-type") ?? "";
   if (res.status !== 204 && ct.includes("json")) {
@@ -549,8 +615,7 @@ async function parseResponse<T>(res: Response): Promise<OfscpResponse<T>> {
     const text = await res.text().catch(() => "");
     data = text === "" ? undefined : text;
   }
-  if (!res.ok) throw new OfscpHttpError(res.status, data, res);
-  return { status: res.status, ok: res.ok, headers: res.headers, data: data as T, raw: res };
+  return data;
 }
 
 /** Convenience: a fresh per-request nonce + timestamp (re-exported for callers). */

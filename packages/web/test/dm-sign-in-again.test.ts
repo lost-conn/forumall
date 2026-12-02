@@ -8,7 +8,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Message, WsEnvelope } from "@forumall/shared";
 import { openConversation } from "../src/components/dms/dm-controller.ts";
-import { deleteDm, editDm, toggleDmReaction } from "../src/components/dms/dm-mutations.ts";
+import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
+import { toggleDmReaction } from "../src/components/dms/dm-reactions.ts";
 import { retrySendDm, sendDm } from "../src/components/dms/dm-send.ts";
 import { SESSION_KEY, type StoredSession, logout as authLogout } from "../src/lib/auth.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";

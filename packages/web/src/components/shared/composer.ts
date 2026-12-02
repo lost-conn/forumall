@@ -16,6 +16,22 @@ import {
 } from "../../lib/pending-uploads.ts";
 import { sessionClient } from "../../stores/session.ts";
 
+/** Where a composer's pending uploads and its error are kept. */
+export interface UploadSlot {
+  uploads(): readonly PendingUpload[];
+  update(change: (uploads: readonly PendingUpload[]) => readonly PendingUpload[]): void;
+  error(): string | null;
+  setError(error: string | null): void;
+}
+
+/** A slot of a composer's own. */
+function createUploadSlot(): () => UploadSlot {
+  const [uploads, setUploads] = createSignal<readonly PendingUpload[]>([]);
+  const [error, setError] = createSignal<string | null>(null);
+  const slot: UploadSlot = { uploads, update: (change) => setUploads(change), error, setError };
+  return () => slot;
+}
+
 /**
  * Attachment-upload + send-error state for a composer. Owns the pending
  * attachments, the in-flight `uploading` flag, and the shared error signal
@@ -25,13 +41,22 @@ import { sessionClient } from "../../stores/session.ts";
  * `target` names the provider that will hold the message being composed (its
  * canonical authority, §5.8), or `null` while unknown. Each upload is made for
  * the target current when the file was picked; {@link attachmentsForSend}
- * re-uploads any that were made for another provider (a DM composer kept
- * across a switch of conversation) before the message goes out.
+ * re-uploads any that were made for another provider before the message goes out.
+ *
+ * `slot` is where the uploads and the error are kept, the composer's own by
+ * default. A file belongs to the slot current when it was picked, however long
+ * its upload takes and whatever the composer shows by then.
  */
-export function useComposerUpload(target: () => string | null) {
-  const [pending, setPending] = createSignal<readonly PendingUpload[]>([]);
-  const [uploading, setUploading] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
+export function useComposerUpload(
+  target: () => string | null,
+  slot: () => UploadSlot = createUploadSlot(),
+) {
+  const pending = (): readonly PendingUpload[] => slot().uploads();
+  /** Uploads running now: a pick can overlap a send's re-upload. */
+  const [running, setRunning] = createSignal(0);
+  const uploading = (): boolean => running() > 0;
+  const setUploading = (on: boolean) => setRunning((n) => n + (on ? 1 : -1));
+  const setError = (error: string | null): void => slot().setError(error);
   let fileInput: HTMLInputElement | undefined;
   const pendingAttachments = createMemo<Attachment[]>(() => pending().map((p) => p.attachment));
 
@@ -44,14 +69,15 @@ export function useComposerUpload(target: () => string | null) {
   const onPickFile = async (file: File): Promise<void> => {
     const upload = uploader();
     const to = target();
+    const into = slot();
     if (!upload || !to) return;
     setUploading(true);
-    setError(null);
+    into.setError(null);
     try {
       const entry = await uploadFor(file, to, upload);
-      setPending((prev) => [...prev, entry]);
+      into.update((prev) => [...prev, entry]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
+      into.setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setUploading(false);
       if (fileInput) fileInput.value = "";
@@ -72,7 +98,7 @@ export function useComposerUpload(target: () => string | null) {
     setUploading(true);
     try {
       const ready = await retargetUploads(current, to, upload);
-      setPending(ready);
+      slot().update(() => ready);
       return ready.map((p) => p.attachment);
     } finally {
       setUploading(false);
@@ -82,12 +108,14 @@ export function useComposerUpload(target: () => string | null) {
   return {
     pendingAttachments,
     attachmentsForSend,
+    uploader,
     uploading,
-    error,
+    error: () => slot().error(),
     setError,
     onPickFile,
-    removeAttachment: (index: number) => setPending((prev) => prev.filter((_, i) => i !== index)),
-    clearAttachments: () => setPending([]),
+    removeAttachment: (index: number) =>
+      slot().update((prev) => prev.filter((_, i) => i !== index)),
+    clearAttachments: () => slot().update(() => []),
     setFileInput: (el: HTMLInputElement) => {
       fileInput = el;
     },

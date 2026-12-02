@@ -9,10 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import { HEADER, generateKeyPair, rfc3339Timestamp } from "@forumall/shared";
 
-import {
-  requireActorOrProviderSignature,
-  requireProviderSignature,
-} from "../src/http/signature.ts";
+import { requireProviderSignature } from "../src/http/signature.ts";
 import { InMemoryNonceStore, nonceKeyId } from "../src/provider/nonce-store.ts";
 import { getProviderSigningKey } from "../src/provider/signing-key.ts";
 import {
@@ -37,7 +34,6 @@ const tmp = useTmpDir("forumall-replay-capacity-");
 const USER: Route = { method: "GET", path: "/api/me" };
 const PUBLIC: Route = { method: "GET", path: "/api/tiers" };
 const PROVIDER: Route = { method: "GET", path: "/api/test/provider-probe" };
-const EITHER: Route = { method: "GET", path: "/api/test/either-probe" };
 
 const RECORDED = { keyId: "dk_recorded", nonce: "nonce-already-recorded" };
 
@@ -50,7 +46,6 @@ async function boot(opts: { room?: number; startedAt?: number; now?: () => numbe
   });
   const booted = bootApp(tmp(), { store });
   booted.app.get(PROVIDER.path, requireProviderSignature(), (c) => c.json({ ok: true }));
-  booted.app.get(EITHER.path, requireActorOrProviderSignature(), (c) => c.json({ ok: true }));
   const alice = await registerUserWithKey(booted.app, "alice");
   const { keyId, privateKey } = getProviderSigningKey(booted.db);
   expect(store.remember(nonceKeyId("actor", RECORDED.keyId), RECORDED.nonce, 600_000)).toBe(true);
@@ -111,19 +106,9 @@ const LOOKED_UP: Record<string, Case & { withRoom: "served" | "refused" | "fetch
     headers: () => actorHeaders(remote(), PUBLIC),
     withRoom: "fetched",
   },
-  "a remote user on an either-signer route": {
-    route: EITHER,
-    headers: () => actorHeaders(remote(), EITHER),
-    withRoom: "fetched",
-  },
   "a remote provider": {
     route: PROVIDER,
     headers: () => providerHeaders(PERMITTED, PROVIDER),
-    withRoom: "fetched",
-  },
-  "a remote provider on an either-signer route": {
-    route: EITHER,
-    headers: () => providerHeaders(PERMITTED, EITHER),
     withRoom: "fetched",
   },
 };

@@ -23,6 +23,7 @@ import { createStore, produce } from "solid-js/store";
 import { compareByCursorThenId } from "../lib/cursor.ts";
 import {
   type LocalVersion,
+  detachedLocalVersion,
   isOlderCopy,
   localVersionOf,
   mergeCanonical,
@@ -53,6 +54,8 @@ export interface DmMessage {
   localVersion?: LocalVersion;
   /** Set when the message was tombstoned (deleted). */
   deletedAt?: string;
+  /** The tombstone is the caller's own delete, which no answer has confirmed. */
+  unconfirmedDelete?: true;
   /**
    * The newest server copy that arrived while this copy was an UNSETTLED local
    * mutation (`localVersion.unsettled`), which outranks it: kept aside so the
@@ -162,6 +165,7 @@ const VERSION_KEYS = [
   "attachments",
   "reference",
   "editedAt",
+  "unconfirmedDelete",
 ] as const satisfies readonly (keyof DmMessage)[];
 
 /**
@@ -191,8 +195,9 @@ export function dmVersionOf(m: DmVersion): DmVersion {
     ...(m.attachments && m.attachments.length > 0 ? { attachments: [...m.attachments] } : {}),
     ...(m.reference ? { reference: { ...m.reference } } : {}),
     ...(m.editedAt !== undefined ? { editedAt: m.editedAt } : {}),
-    ...(m.localVersion !== undefined ? { localVersion: localVersionOf(m) } : {}),
+    ...(m.localVersion !== undefined ? { localVersion: detachedLocalVersion(m.localVersion) } : {}),
     ...(m.deletedAt !== undefined ? { deletedAt: m.deletedAt } : {}),
+    ...(m.unconfirmedDelete ? { unconfirmedDelete: true as const } : {}),
   };
 }
 
@@ -238,11 +243,27 @@ export function upsertDmMessage(dmId: string, message: DmMessage): void {
   );
 }
 
-/** Add a local optimistic echo for a just-sent DM (pending until confirmed). */
+/**
+ * Add a local optimistic echo for a just-sent DM (pending until confirmed).
+ *
+ * Nothing is added when the thread already shows the provider's copy of this
+ * send (same author and `clientMessageId`): another tab, or an earlier attempt,
+ * got it stored, and this send's answer will be that same message (§7.1). An
+ * echo beside it would show the one message twice until that answer came.
+ */
 export function addDmOptimistic(dmId: string, message: DmMessage): void {
   setDms(
     produce((s) => {
       if (!s.threads[dmId]) s.threads[dmId] = [];
+      const stored = s.threads[dmId].some(
+        (m) =>
+          !m.pending &&
+          !m.failed &&
+          m.author === message.author &&
+          m.clientMessageId !== undefined &&
+          m.clientMessageId === message.clientMessageId,
+      );
+      if (stored) return;
       s.threads[dmId].push({ ...message, mine: true, pending: true });
       s.threads[dmId].sort(compareMessages);
     }),
@@ -319,6 +340,8 @@ export interface DmVersion {
   /** Set when the version is an edit the server has not confirmed. */
   localVersion?: LocalVersion;
   deletedAt?: string;
+  /** Set when the version is a delete the provider has not confirmed. */
+  unconfirmedDelete?: true;
 }
 
 /** The optional fields a {@link DmVersion} owns (`content` is always present). */
@@ -328,6 +351,7 @@ const OPTIONAL_VERSION_KEYS = [
   "editedAt",
   "localVersion",
   "deletedAt",
+  "unconfirmedDelete",
 ] as const satisfies readonly (keyof DmVersion)[];
 
 /** Assign one version field, typed by its key. */
@@ -404,13 +428,15 @@ export function hasUnsettledDmCopy(dmId: string, messageId: string): boolean {
  * `tombstoneMessage`. A delete arrives as a `dm.message` event with `deletedAt`.
  * `local` marks the caller's own optimistic delete, unsettled until its request
  * is answered; a server tombstone for a message under an unsettled mutation is
- * kept as its {@link DmMessage.serverCopy} instead.
+ * kept as its {@link DmMessage.serverCopy} instead. `unconfirmed` marks a
+ * retained delete of the caller's own that the provider has not confirmed; any
+ * other tombstone clears that marker.
  */
 export function tombstoneDmMessage(
   dmId: string,
   messageId: string,
   deletedAt: string,
-  opts: { local?: boolean } = {},
+  opts: { local?: boolean; unconfirmed?: boolean } = {},
 ): void {
   setDms(
     produce((s) => {
@@ -426,6 +452,8 @@ export function tombstoneDmMessage(
         keepServerCopy(msg, { content: { mime: "text/plain", text: "" }, deletedAt });
         return;
       }
+      if (opts.unconfirmed) msg.unconfirmedDelete = true;
+      else Reflect.deleteProperty(msg, "unconfirmedDelete");
       msg.deletedAt = deletedAt;
       msg.content = { mime: "text/plain", text: "" };
       msg.attachments = [];

@@ -8,8 +8,8 @@
  *
  * There is ONE instance of this store for the whole provider (#21), created
  * once in `app.ts` and shared via `c.var.nonceStore` by every signature
- * middleware (`requireSignature`/`optionalSignature`/`requireProviderSignature`/
- * `requireActorOrProviderSignature`, all in `http/signature.ts`) *and* the WS
+ * middleware (`requireSignature`/`optionalSignature`/`requireProviderSignature`,
+ * all in `http/signature.ts`) *and* the WS
  * handshake (`http/ws.ts`). A `(key_id, nonce)` pair burned by one route or
  * protocol is therefore known to all of them — previously each of the ~30
  * `requireSignature()`/`optionalSignature()` call sites, plus the WS handler,

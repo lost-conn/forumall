@@ -20,7 +20,7 @@ import { isStoredId } from "../../lib/optimistic-id.ts";
 import { formatFullTime, formatTime } from "../../lib/time.ts";
 import { type DmMessage, dmReactionsFor, upsertDmMessage } from "../../stores/dms.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
-import { session, sessionClient } from "../../stores/session.ts";
+import { session, sessionClient, tabAccount } from "../../stores/session.ts";
 import { holdSignIn } from "../../stores/sign-in-hold.ts";
 import { BodyContent, TrailingAttachments, useParsedBody } from "../shared/BodyContent.tsx";
 import { EditMessageForm } from "../shared/EditMessageForm.tsx";
@@ -29,15 +29,20 @@ import { ReactionBar, ReactionPicker } from "../shared/Reactions.tsx";
 import { ReplyQuote } from "../shared/ReplyQuote.tsx";
 import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { Avatar } from "../social/Avatar.tsx";
-import { resolveDeliveryClient } from "./dm-delivery.ts";
+import { remoteHolderOf, resolveDeliveryClient } from "./dm-delivery.ts";
 import {
-  DM_UNCONFIRMED_NOTICE,
+  DM_MAY_BE_REPLACED_NOTICE,
+  DM_UNCONFIRMED_DELETE_STATUS,
   DM_UNCONFIRMED_SEND_NOTICE,
   DmUnconfirmedError,
+  dmChangeNotice,
 } from "./dm-errors.ts";
-import { deleteDm, editDm, toggleDmReaction } from "./dm-mutations.ts";
+import { settleLateEdits } from "./dm-late-edits.ts";
+import { deleteDm, editDm } from "./dm-mutations.ts";
+import { toggleDmReaction } from "./dm-reactions.ts";
 import { resendOf, retrySendDm } from "./dm-send.ts";
 import { retainServerCopy } from "./dm-sent-copies.ts";
+import { discardUnsentDm } from "./dm-unsent.ts";
 import { isRemoteActor } from "./remote-actor.ts";
 
 export const DmMessageRow: Component<{
@@ -92,6 +97,8 @@ export const DmMessageRow: Component<{
     const dmId = props.dmId;
     const store = props.sentStore();
     const signIn = holdSignIn();
+    // The sign-in whose late edits a copy of one of my messages settles.
+    const account = signIn.account?.actor === me ? signIn.account : undefined;
     setActionError(null);
     // Asked of the home provider, which may hold replies to a parent held by the
     // counterparty's provider (one of my own messages).
@@ -102,6 +109,9 @@ export const DmMessageRow: Component<{
       .then((page) => {
         if (!signIn.ownsStores()) return;
         for (const r of page.messages) {
+          if (account !== undefined && r.author === me) {
+            settleLateEdits(account, { dmId, id: r.id }, r);
+          }
           if (store) retainServerCopy(store, dmId, me, r);
           if (r.deletedAt) continue;
           upsertDmMessage(dmId, {
@@ -129,29 +139,28 @@ export const DmMessageRow: Component<{
     const message = m();
     const has = myReactionKeys().has(key);
     const signIn = holdSignIn();
+    // The sign-in whose late edits a copy of one of my messages settles.
+    const account = signIn.account?.actor === me ? signIn.account : undefined;
     setActionError(null);
     // Storage-follows-message (§8.3), same routing as the edit/delete below —
     // but keyed on WHO WROTE this message, since either participant may react to
     // either side's: a message the caller SENT lives on the RECIPIENT's provider,
     // one they RECEIVED lives in their own inbox on the home provider.
-    void resolveDeliveryClient(props.counterparty)
-      .then((deliveryClient) =>
-        toggleDmReaction({
-          client,
-          ...(deliveryClient ? { deliveryClient } : {}),
-          dmId,
-          messageId: message.id,
-          messageAuthor: message.author,
-          me,
-          key,
-          unicode,
-          has,
-          signIn,
-        }),
-      )
-      .catch((err) =>
-        setActionError(err instanceof Error ? err.message : "Could not update the reaction."),
-      );
+    // Called NOW, as `editDm` is below: toggles are ordered as they are made.
+    const mine = message.author === me;
+    const remote = remoteHolderOf(message, me, props.counterparty);
+    void toggleDmReaction({
+      client,
+      deliveryClient: mine ? resolveDeliveryClient(props.counterparty) : null,
+      dmId,
+      messageId: message.id,
+      messageAuthor: message.author,
+      me,
+      key,
+      unicode,
+      has,
+      signIn,
+    }).catch((err) => setActionError(dmChangeNotice(err, "reaction", remote)));
   };
 
   const startEdit = (): void => {
@@ -166,6 +175,7 @@ export const DmMessageRow: Component<{
     const text = editText().trim();
     if (!client || !store || !me || text.length === 0) return;
     setEditError(null);
+    const remote = remoteHolderOf(m(), me, props.counterparty);
     // Storage-follows-message (§8.3): a message the caller SENT lives on the
     // RECIPIENT's provider, so the edit is addressed there — the same delivery
     // client the send used (null → same provider → the home client). `editDm`
@@ -180,25 +190,28 @@ export const DmMessageRow: Component<{
       text,
       sentStore: store,
     })
-      .then(() => setEditing(false))
+      .then((result) => {
+        setEditing(false);
+        setActionError(result?.mayBeReplaced ? DM_MAY_BE_REPLACED_NOTICE : null);
+      })
       .catch((err) => {
         // An unconfirmed outcome is NOT a failure: the optimistic edit is kept.
         // Stay in the editor (that's where `editError` renders) so the distinct
         // notice is visible and a re-submit is one click away.
-        if (err instanceof DmUnconfirmedError) {
-          setEditError(DM_UNCONFIRMED_NOTICE);
-          return;
-        }
-        setEditError(err instanceof Error ? err.message : "Could not edit this message.");
+        setEditError(dmChangeNotice(err, "edit", remote));
       });
   };
   const doDelete = (): void => {
+    if (confirm("Delete this message?")) sendDelete();
+  };
+  /** Send the delete, or send one that was never confirmed again. */
+  const sendDelete = (): void => {
     const client = sessionClient();
     const store = props.sentStore();
     const me = session.actor;
     if (!client || !store || !me) return;
-    if (!confirm("Delete this message?")) return;
     setActionError(null);
+    const remote = remoteHolderOf(m(), me, props.counterparty);
     // Same §8.3 routing as the edit above (`deleteDm` keeps a received message's
     // delete on the home provider — that copy lives in the caller's own inbox),
     // and joins the message's order at once, as the edit does.
@@ -212,11 +225,7 @@ export const DmMessageRow: Component<{
     }).catch((err) => {
       // As in `submitEdit`: an unconfirmed delete keeps its optimistic
       // tombstone, so say "couldn't confirm", not "couldn't delete".
-      if (err instanceof DmUnconfirmedError) {
-        setActionError(DM_UNCONFIRMED_NOTICE);
-        return;
-      }
-      setActionError(err instanceof Error ? err.message : "Could not delete this message.");
+      setActionError(dmChangeNotice(err, "delete", remote));
     });
   };
 
@@ -234,6 +243,8 @@ export const DmMessageRow: Component<{
     // retry that re-read them after the key read could send it to someone else.
     const { dmId, counterparty } = props;
     const signIn = holdSignIn();
+    // The sign-in whose late edits a copy of one of my messages settles.
+    const account = signIn.account?.actor === me ? signIn.account : undefined;
     setActionError(null);
     void resolveDeliveryClient(counterparty)
       .then((deliveryClient) =>
@@ -261,6 +272,14 @@ export const DmMessageRow: Component<{
         }
         setActionError(err instanceof Error ? err.message : "Could not send this message.");
       });
+  };
+
+  /** Give up on a failed send: its row goes, and is not shown again. */
+  const discard = (): void => {
+    const account = tabAccount();
+    const { clientMessageId } = m();
+    if (account === null || clientMessageId === undefined) return;
+    discardUnsentDm(account, props.dmId, clientMessageId);
   };
 
   return (
@@ -349,6 +368,20 @@ export const DmMessageRow: Component<{
               </Match>
             </Switch>
 
+            <Show when={mine() && m().unconfirmedDelete}>
+              <p class="text-[10px] text-danger" data-testid="dm-delete-unconfirmed">
+                {DM_UNCONFIRMED_DELETE_STATUS}{" "}
+                <button
+                  type="button"
+                  class="underline"
+                  data-testid="dm-delete-again"
+                  onClick={sendDelete}
+                >
+                  Delete again
+                </button>
+              </p>
+            </Show>
+
             <Show when={!isDeleted()}>
               <TrailingAttachments message={m()} body={body()} testid="dm-attachments" />
             </Show>
@@ -427,6 +460,7 @@ export const DmMessageRow: Component<{
               pending={m().pending}
               failed={m().failed}
               onRetry={retry}
+              onDiscard={discard}
               testidPrefix="dm-"
               pendingColor="text-accent"
             />

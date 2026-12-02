@@ -35,6 +35,7 @@ import { OfscpClient } from "./ofscp-client.ts";
 import { baseUrlForHost } from "./provider.ts";
 import { registrationRefusalOf } from "./registration.ts";
 import { type DeviceKeyRef, isSignedOut, recordRebound, recordSignOut } from "./sign-outs.ts";
+import { purgeSignedOut } from "./tab-storage.ts";
 
 export const SESSION_KEY = "forumall.session";
 
@@ -109,7 +110,11 @@ export function persistUpgradedSession(
   const upgraded: StoredSession = { ...previous, actor: next.actor, handle: next.handle };
   storeSession(upgraded);
   // After storing: a tab that hears of it then finds what it became.
-  if (upgraded.actor !== previous.actor) recordRebound(previous);
+  if (upgraded.actor !== previous.actor) {
+    recordRebound(previous);
+    // What the guest's sign-in kept in the tab is no longer anyone's.
+    purgeSignedOut();
+  }
   return upgraded;
 }
 
@@ -414,10 +419,13 @@ export async function revokeDeviceKey(
 
 /**
  * This browser's copy of a dead device key: its private seed, its stored session
- * (not another key's stored since), and every tab's sign-in with it.
+ * (not another key's stored since), every tab's sign-in with it, and what those
+ * sign-ins kept in this tab (drafts, unsent messages, `lib/tab-storage.ts`; the
+ * other tabs remove theirs when they hear of the end).
  */
 async function forgetDeviceKey(key: DeviceKeyRef, store: KeyStore): Promise<void> {
   await store.remove(key.keyId).catch(() => undefined);
   recordSignOut(key);
   dropSession(key.keyId);
+  purgeSignedOut();
 }

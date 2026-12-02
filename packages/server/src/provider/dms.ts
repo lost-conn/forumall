@@ -286,7 +286,7 @@ export function storeDmMessage(
  * `dmId`; a row that fails this — e.g. one recorded before `PUT /api/me/dms`
  * enforced the derivation, or a counterparty that cannot be made canonical — is
  * IGNORED everywhere: neither listed (`GET /api/me/dms`, unread summary) nor
- * acted on (participation, read markers, typing, reaction/edit/delete forwards).
+ * acted on (participation, read markers, typing).
  * Migration 0036 deletes the rows already stored this way, and guest
  * claim/merge delete any they meet; at read time we ignore rather than delete so
  * a read never writes. The next valid write for the same `(owner, dmId)` (an

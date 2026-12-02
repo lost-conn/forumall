@@ -143,7 +143,7 @@ export async function registerUserWithKey(app: App, handle: string): Promise<Sig
 
 /** A route to probe: method + path; a POST/PATCH carries `{}` as its body. */
 export interface Route {
-  method: "GET" | "POST" | "PATCH" | "DELETE";
+  method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   path: string;
 }
 

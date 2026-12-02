@@ -83,7 +83,8 @@ test("a reaction is made in the conversation it was for, whichever is open once 
   await keys.release();
 
   await expect.poll(() => writes.length).toBe(1);
-  expect(writes[0]).toContain(`/api/dms/${bobDm}/messages/${messageId}/reactions/`);
+  // To the provider holding the message: bob's (U23).
+  expect(writes[0]).toContain(`/api/federation/dms/${bobDm}/messages/${messageId}/reactions/`);
   await openDm(alice.page, bob.actor);
   await expect(row.getByTestId("reaction-chip")).toHaveCount(1);
   await closeAll(alice, bob, carol);

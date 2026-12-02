@@ -139,7 +139,7 @@ function rawTarget(c: Context): { path: string; query: string } {
 export function requireSignature(
   opts: RequireSignatureOptions = {},
 ): MiddlewareHandler<AppBindings> {
-  const accepts = [opts.mode ?? "actor"] as const;
+  const accepts = opts.mode ?? "actor";
   const skewSeconds = opts.skewSeconds ?? DEFAULT_TIMESTAMP_SKEW_SECONDS;
   const nonceRetentionMs = opts.nonceRetentionMs ?? retentionForSkew(skewSeconds);
 
@@ -159,12 +159,11 @@ export function requireSignature(
 /** Internal resolved config shared by every verification middleware. */
 interface VerifyContext {
   /**
-   * The signer kinds this route accepts (§8.1): `["actor"]` for every route of
-   * the spec, `["provider"]` for a receiver of provider-signed requests, both
-   * for a route that takes either. A request signed by a kind not listed is
-   * answered after §4.5 steps 1–5 and the §8 deny check, and never verified.
+   * The signer kind this route accepts (§8.1): `"actor"` for every route of the
+   * spec, `"provider"` for a receiver of provider-signed requests. A request
+   * signed by the other kind is answered after §4.5 steps 1–5 and the §8 deny check, and never verified.
    */
-  readonly accepts: readonly SignatureMode[];
+  readonly accepts: SignatureMode;
   readonly skewSeconds: number;
   readonly nonceRetentionMs: number;
   readonly nonceStore: NonceStore;
@@ -275,8 +274,7 @@ function replayStoreFull(): AppError {
  * The §4.5 verification core. Runs the ordered checks against the request and,
  * on success, sets `c.var.actor`. Throws an {@link AppError} on the first failed
  * check. Shared by {@link requireSignature} (always required),
- * {@link optionalSignature} (only invoked when signing headers are present) and
- * {@link requireActorOrProviderSignature}.
+ * {@link optionalSignature} (only invoked when signing headers are present).
  *
  * Order: §4.5 steps 1–5; the §8 deny check (`403`); for a signer kind the
  * route does not accept, `401` (§8 *Authorization*). Those two answers verify
@@ -380,7 +378,7 @@ async function verifyAndSetActor(c: Context, vctx: VerifyContext): Promise<void>
     // route of the spec, discovery and the keys endpoint included): answered
     // without §8.1 step 2 — no discovery fetch, no verification, no nonce
     // recorded — and never served as an anonymous viewer.
-    if (!accepts.includes(mode)) {
+    if (mode !== accepts) {
       throw AppError.unauthorized({
         detail:
           mode === "provider"
@@ -440,8 +438,6 @@ async function verifyAndSetActor(c: Context, vctx: VerifyContext): Promise<void>
     // handle at all, so no handler can accidentally key local storage on a
     // foreign namespace's handle. See {@link AuthenticatedActor}.
     c.set("actor", signer.actor);
-    // Record WHICH identity verified, for routes that accept either (§8.1).
-    c.set("signatureMode", mode);
   }
 }
 
@@ -475,7 +471,7 @@ async function verifyAndSetActor(c: Context, vctx: VerifyContext): Promise<void>
 export function optionalSignature(
   opts: RequireSignatureOptions = {},
 ): MiddlewareHandler<AppBindings> {
-  const accepts = [opts.mode ?? "actor"] as const;
+  const accepts = opts.mode ?? "actor";
   const skewSeconds = opts.skewSeconds ?? DEFAULT_TIMESTAMP_SKEW_SECONDS;
   const nonceRetentionMs = opts.nonceRetentionMs ?? retentionForSkew(skewSeconds);
 
@@ -512,45 +508,6 @@ const SIGNATURE_HEADERS = [
 /** Whether the request carries any §4.5 signature header (i.e. is a signed request). */
 function carriesSignatureHeader(c: Context): boolean {
   return SIGNATURE_HEADERS.some((name) => c.req.header(name) !== undefined);
-}
-
-/**
- * Accept EITHER identity on one route: a **user-signed** request (§4.4, the
- * actor's device key) or a **provider-signed** one (§8.1, the peer's signing
- * key). Mounted only on the `/api/federation/dms` edit/delete/reaction ingest,
- * which a peer may forward on one of its users' behalf (provider-signed) as
- * well as the author delivering directly (user-signed). OFSCP defines no route
- * that takes provider signatures and says DM edits, deletes and reactions are
- * not forwarded (§7.4, §8), so the provider-signed shape is a Forumall
- * deviation, slated for removal (audit unit U23).
- *
- * The signer kind is the identity header the request carries (§4.5 step 1:
- * exactly one of `X-OFSCP-Actor` / `X-OFSCP-Provider`, else `401`). The full
- * ordered §4.5 pipeline runs either way, sharing the ONE provider-wide nonce
- * store (#21) via `c.var.nonceStore` — namespaced per kind (see
- * {@link nonceKeyId}) so an actor and a provider request on this same route
- * can't collide. The kind is exposed on `c.var.signatureMode` so the handler
- * can tell whose authority it is acting on: a user-signed request may only act
- * as ITSELF, while a provider-signed one names its user out-of-band (a
- * provider-signed request has no `X-OFSCP-Actor`) and must be trusted only for
- * that provider's own users.
- */
-export function requireActorOrProviderSignature(
-  opts: Omit<RequireSignatureOptions, "mode"> = {},
-): MiddlewareHandler<AppBindings> {
-  const accepts = ["actor", "provider"] as const;
-  const skewSeconds = opts.skewSeconds ?? DEFAULT_TIMESTAMP_SKEW_SECONDS;
-  const nonceRetentionMs = opts.nonceRetentionMs ?? retentionForSkew(skewSeconds);
-
-  return async (c, next) => {
-    await verifyAndSetActor(c, {
-      accepts,
-      skewSeconds,
-      nonceRetentionMs,
-      nonceStore: opts.nonceStore ?? c.var.nonceStore,
-    });
-    await next();
-  };
 }
 
 /**

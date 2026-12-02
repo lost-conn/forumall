@@ -28,8 +28,11 @@ export type DeviceKeyRef = Pick<StoredSession, "host" | "keyId">;
 
 /** A logout or revoke: every sign-in of the key. */
 const keyEnd = ({ host, keyId }: DeviceKeyRef): string => `${host} ${keyId}`;
+/** A sign-in: an actor signing with a device key. */
+export type SignInRef = Pick<StoredSession, "host" | "keyId" | "actor">;
+
 /** A claim or merge: the sign-in of one actor with the key, which now signs as another. */
-const actorEnd = ({ host, keyId, actor }: StoredSession): string => `${host} ${keyId} ${actor}`;
+const actorEnd = ({ host, keyId, actor }: SignInRef): string => `${host} ${keyId} ${actor}`;
 
 /** What this tab heard of, or ended and could not record. */
 const known = new Set<string>();
@@ -73,7 +76,7 @@ function tell(end: string): void {
  * no longer being the stored one: another tab's login replaces that without
  * ending this one, whose key stays valid.
  */
-export function isSignedOut(session: StoredSession): boolean {
+export function isSignedOut(session: SignInRef): boolean {
   const ends = [keyEnd(session), actorEnd(session)];
   return ends.some((end) => known.has(end)) || recorded().some((id) => ends.includes(id));
 }

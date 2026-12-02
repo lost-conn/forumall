@@ -69,8 +69,7 @@ export const defaultFederationFetch: FederationFetch = (_domain, request) => gua
  * every request to a provider the §8 allow/deny policy denies.
  *
  * §8 "Authorization" forbids sending ANY outbound request to a denied provider:
- * signed or unsigned, on our own behalf or forwarded for a user (DM delivery,
- * reactions, edits, deletes, notification delivery), key (§4.6) and discovery
+ * signed or unsigned (notification delivery), key (§4.6) and discovery
  * (§3.1) fetches included — whatever stored state names it. `createApp` wraps
  * its transport with this, so every caller that reaches a peer through
  * `c.var.federationFetch` or the app's discovery/user-keys caches passes this
@@ -221,14 +220,6 @@ export const BACKGROUND_RETRY: Retry503Policy = {
   maxTotalWaitMs: (2 * OFSCP_TIMESTAMP_SKEW_SECONDS + 60) * 1000,
   maxAttempts: 6,
 };
-
-/**
- * Sends made inline while a user's own request waits (DM edit/delete/reaction
- * forwards, §8.3): a short wait only. A longer warm-up 503 is relayed to the
- * user's client WITH its `Retry-After`, and the client decides (the web client
- * retries briefly, then shows a clear "provider restarting" message).
- */
-export const INLINE_RETRY: Retry503Policy = { maxTotalWaitMs: 10_000 };
 
 /** Re-exported: the strict shared parser (see `@forumall/shared` retry-after.ts). */
 export { parseRetryAfterMs };
