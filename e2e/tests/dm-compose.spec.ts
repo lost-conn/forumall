@@ -283,21 +283,49 @@ test("a reload while a DM is prepared: it is in the composer again", async ({
   await done(alice);
 });
 
-test("a reload while a DM is being sent: it is shown with its retry, which sends it once", async ({
-  browser,
-  twoProviders,
-}) => {
-  const alice = await aliceToBob(browser, twoProviders);
+/** Hold alice's page in a reload during which B stores her send and never answers it. */
+async function reloadWhileSending(alice: Alice, text: string, beforeReload?: () => Promise<void>) {
   const url = `**/api/federation/dms/${alice.dmId}/messages`;
   // B stores it, and its answer never comes.
   await alice.page.route(url, async (route) => {
     if (route.request().method() === "POST") await route.fetch();
     else await route.continue();
   });
-  await submit(alice.page, "in flight");
-  await delivered(alice).toEqual(["in flight"]);
+  await submit(alice.page, text);
+  await delivered(alice).toEqual([text]);
+  await beforeReload?.();
   await alice.page.reload();
   await alice.page.unroute(url);
+}
+
+test("a reload while a DM is being sent: the sent history at B confirms it, and nothing is sent again", async ({
+  browser,
+  twoProviders,
+}) => {
+  const alice = await aliceToBob(browser, twoProviders);
+  await reloadWhileSending(alice, "in flight");
+  // B's copy, read as alice's sent history (§7.4), is the send's answer.
+  await expect(row(alice.page, "in flight")).toHaveAttribute(
+    "data-message-id",
+    /^(?!optimistic:)./,
+    { timeout: 15_000 },
+  );
+  await expect(row(alice.page, "in flight").getByTestId("dm-message-retry")).toHaveCount(0);
+  expect(alice.posts.length).toBe(1);
+  expect(await inbox(alice.bob, alice.dmId)).toEqual(["in flight"]);
+  await done(alice);
+});
+
+test("a reload while a DM is being sent, its sent history unreadable: it is shown with its retry, which sends it once", async ({
+  browser,
+  twoProviders,
+}) => {
+  const alice = await aliceToBob(browser, twoProviders);
+  // Nothing confirms the send but its retry: B's history cannot be read.
+  const history = `${twoProviders.b.baseUrl}/api/dms/${alice.dmId}/messages?**`;
+  await reloadWhileSending(alice, "in flight", () =>
+    alice.page.route(history, (route) => route.abort("failed")),
+  );
   await expect(row(alice.page, "in flight")).toHaveCount(1, { timeout: 15_000 });
   await row(alice.page, "in flight").getByTestId("dm-message-retry").click();
   await expect(row(alice.page, "in flight")).toHaveAttribute(
