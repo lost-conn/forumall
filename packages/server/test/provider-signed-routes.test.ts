@@ -185,7 +185,7 @@ describe("a provider signature on a route that does not take one (§8 Authorizat
   test("a denied provider → 403 on every route, user-only ones included", async () => {
     const booted = freshApp();
     const { all } = await seededRoutes(booted);
-    await expectEach(booted, all, deniedProviderHeaders, 403, "forbidden");
+    await expectEach(booted, all, deniedProviderHeaders, 403, "federation_denied");
     expectUntouched(booted);
   });
 
@@ -219,7 +219,7 @@ describe("a provider signature on a route that does not take one (§8 Authorizat
     const denied = deniedProviderHeaders(route);
     for (let i = 0; i < 2; i++) {
       await expectProblem(await send(booted.app, route, permitted), 401, "unauthorized");
-      await expectProblem(await send(booted.app, route, denied), 403, "forbidden");
+      await expectProblem(await send(booted.app, route, denied), 403, "federation_denied");
     }
     expectUntouched(booted);
   });
@@ -239,7 +239,7 @@ describe("a user signature on a provider-signed receiver (§8.1)", () => {
     await expectProblem(
       await send(booted.app, PROVIDER_ROUTE, actorHeaders(deniedActor(), PROVIDER_ROUTE)),
       403,
-      "forbidden",
+      "federation_denied",
     );
     expect(booted.nonces.remembered.length).toBe(remembered);
 
@@ -267,8 +267,14 @@ describe("unverified answers precede the replay warm-up 503 (§4.5 Restarts)", (
     ];
     const alice = await registerUserWithKey(booted.app, "alice");
     await expectEach(booted, routes, (r) => providerHeaders(PERMITTED, r), 401, "unauthorized");
-    await expectEach(booted, routes, deniedProviderHeaders, 403, "forbidden");
-    await expectEach(booted, routes, (r) => actorHeaders(deniedActor(), r), 403, "forbidden");
+    await expectEach(booted, routes, deniedProviderHeaders, 403, "federation_denied");
+    await expectEach(
+      booted,
+      routes,
+      (r) => actorHeaders(deniedActor(), r),
+      403,
+      "federation_denied",
+    );
     await expectEach(
       booted,
       routes,

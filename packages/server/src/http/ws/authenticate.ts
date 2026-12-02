@@ -56,7 +56,7 @@ import { startRemoteKeyWatch } from "./remote-key-watch.ts";
  * to the same failure (§4.5, §4.6), then closes with 4001 — never 1013, even
  * for a 503: `unauthorized` for a failed check (malformed `authenticate`, bad
  * signature/timestamp/nonce, no matching key, a key fetch the outbound rules
- * refuse), `forbidden` for federation policy, `service_unavailable` with
+ * refuse), `federation_denied` for federation policy, `service_unavailable` with
  * `details.retryAfter` when the keys could not be fetched (see
  * {@link remoteLookupFailure}).
  *
@@ -187,7 +187,7 @@ export async function handleAuthenticate(
     if (!isProviderAllowed(config, actorDomain)) {
       fail(
         `federation with ${actorDomain} is not permitted by this provider's policy`,
-        "forbidden",
+        "federation_denied",
       );
       return;
     }

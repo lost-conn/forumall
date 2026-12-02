@@ -492,7 +492,7 @@ describe("cross-provider direct-WS channel delivery (§8.2, §8.5)", () => {
     bobConn.close();
   });
 
-  test("federation policy: B denies a.test → alice's WS handshake rejected (error forbidden + close 4001)", async () => {
+  test("federation policy: B denies a.test → alice's WS handshake rejected (error federation_denied + close 4001)", async () => {
     const fed = boot({ envB: { FEDERATION_DENY: "a.test" } });
     const { keyId, keypair } = await registerAlice(fed);
     const alice = `alice@${fed.a.domain}`;
@@ -507,7 +507,7 @@ describe("cross-provider direct-WS channel delivery (§8.2, §8.5)", () => {
     });
     const err = await client.ofType("error");
     // A policy denial is a 403, mirroring the REST answer (§7.1 Authentication).
-    expect(err.data).toMatchObject({ code: "forbidden", status: 403 });
+    expect(err.data).toMatchObject({ code: "federation_denied", status: 403 });
     await client.waitClosed();
     expect(client.closeCode).toBe(4001);
     // Policy short-circuited BEFORE any key fetch.

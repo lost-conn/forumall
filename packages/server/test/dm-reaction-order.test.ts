@@ -83,7 +83,12 @@ const reactionPath = (root: string, conversation: string, id: string) =>
 const put = (root: string, user: FedUser, conversation: string, id: string, body?: Body) =>
   signedRawTo(fed.b, user, "PUT", reactionPath(root, conversation, id), body);
 
-const CODES = { 400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found" };
+const CODES = {
+  400: "bad_request",
+  401: "unauthorized",
+  403: "federation_denied",
+  404: "not_found",
+};
 
 async function expectProblem(
   label: string,

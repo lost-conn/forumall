@@ -148,7 +148,7 @@ describe("subscribing an endpoint bound to another user", () => {
       { ...config, federationDeny: ["push.example.net"] },
       { db: denying, testOnlySkipReplayWarmup: true },
     );
-    await expectCode(await subscribe(denied, mallory, newKeys()), 403, "forbidden");
+    await expectCode(await subscribe(denied, mallory, newKeys()), 403, "federation_denied");
     const badAndDenied = await subscribe(denied, mallory, { p256dh: "x", auth: "" });
     await expectCode(badAndDenied, 400, "bad_request");
     expect(stored(db)).toMatchObject([{ recipient: "alice" }]);

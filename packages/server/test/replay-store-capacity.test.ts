@@ -187,12 +187,12 @@ const ANSWERED_FIRST: Record<string, Case & { answer: [status: number, errorCode
   "a denied provider's user": {
     route: USER,
     headers: () => actorHeaders(deniedActor(), USER),
-    answer: [403, "forbidden"],
+    answer: [403, "federation_denied"],
   },
   "a denied provider": {
     route: PROVIDER,
     headers: () => deniedProviderHeaders(PROVIDER),
-    answer: [403, "forbidden"],
+    answer: [403, "federation_denied"],
   },
   "a permitted provider on a user route": {
     route: USER,
