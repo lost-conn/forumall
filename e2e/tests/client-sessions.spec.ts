@@ -212,7 +212,8 @@ test("revoking another tab's key in Settings > Devices ends that tab's sign-in",
   await row.getByTestId("revoke-key").click();
   await expect(row).toHaveCount(0, { timeout: 15_000 });
   // Forgotten before the list is read again: the key's stored session is gone.
-  expect(await storedSession(other)).toBeNull();
+  // Read in the revoking tab: another tab sees the write a moment later.
+  expect(await storedSession(page)).toBeNull();
   await other.getByTestId("credentials-form").waitFor({ state: "visible", timeout: 15_000 });
   // This tab, with its own key, stays signed in.
   await expect(rail(page)).toContainText(me.actor);
@@ -234,6 +235,58 @@ test("another tab's guest claim signs this tab in as the claimed account", async
   await claim(guest, handle);
   await expect(rail(other)).toContainText(`${handle}@`, { timeout: 15_000 });
   await expect(other.getByRole("region", { name: "Secure your guest account" })).toHaveCount(0);
+  await context.close();
+});
+
+test("another tab's guest claim heard before its stored session is never the guest again", async ({
+  page,
+  browser,
+  appServer,
+}) => {
+  await registerUser(page, appServer.baseUrl);
+  const { guest, context } = await openAsGuest(page, browser, appServer.baseUrl);
+  const other = await context.newPage();
+  // The claim's announcement can reach a tab before the claiming tab's storage
+  // write does. Here that write does not reach `other` until the test says so:
+  // it reads the stored session as it was when frozen, and hears of the change
+  // (a `storage` event) only when thawed.
+  await other.addInitScript(() => {
+    const realGetItem = Storage.prototype.getItem;
+    let frozen: string | null | undefined;
+    const w = window as typeof window & { freezeSession?: () => void; thawSession?: () => void };
+    w.freezeSession = () => {
+      frozen = realGetItem.call(localStorage, "forumall.session");
+    };
+    w.thawSession = () => {
+      frozen = undefined;
+      window.dispatchEvent(new StorageEvent("storage", { key: "forumall.session" }));
+    };
+    Storage.prototype.getItem = function (this: Storage, key: string): string | null {
+      if (this === localStorage && key === "forumall.session" && frozen !== undefined)
+        return frozen;
+      return realGetItem.call(this, key);
+    };
+  });
+  await other.goto(appServer.baseUrl);
+  const guestActor = (await storedSession(guest))?.actor as string;
+  await expect(rail(other)).toContainText(guestActor, { timeout: 15_000 });
+  await other.evaluate(() =>
+    (window as typeof window & { freezeSession: () => void }).freezeSession(),
+  );
+  const signedAsGuest: string[] = [];
+  const handle = uniqueHandle("clm");
+  await claim(guest, handle);
+  // Ended, with only the ended guest to restore: signed out, and it stays so.
+  await other.getByTestId("credentials-form").waitFor({ state: "visible", timeout: 15_000 });
+  other.on("request", (req) => {
+    if (req.headers()["x-ofscp-actor"] === guestActor) signedAsGuest.push(req.url());
+  });
+  await settle(other);
+  await expect(other.getByTestId("credentials-form")).toBeVisible();
+  await other.evaluate(() => (window as typeof window & { thawSession: () => void }).thawSession());
+  // Once the stored session reaches it, it is the claimed account.
+  await expect(rail(other)).toContainText(`${handle}@`, { timeout: 15_000 });
+  expect(signedAsGuest, "nothing signed as the ended guest").toEqual([]);
   await context.close();
 });
 
