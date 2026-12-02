@@ -26,6 +26,9 @@ export interface Held {
   answer(status: number, body?: unknown): void;
 }
 
+/** Every held request no test has answered yet, of every {@link heldClient}. */
+const unanswered = new Set<Held>();
+
 /**
  * A client whose every request waits until the test answers it, or until its
  * signal aborts (as a real `fetch` does).
@@ -35,12 +38,12 @@ export function heldClient(): { client: OfscpClient; requests: Held[] } {
   const fetchImpl = (_input: unknown, init?: RequestInit): Promise<Response> =>
     new Promise((resolve, reject) => {
       const signal = init?.signal ?? undefined;
-      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-      requests.push({
+      const held: Held = {
         method: init?.method ?? "GET",
         body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
         signal,
-        answer: (status, body) =>
+        answer: (status, body) => {
+          unanswered.delete(held);
           resolve(
             new Response(body === undefined ? null : JSON.stringify(body), {
               status,
@@ -48,8 +51,19 @@ export function heldClient(): { client: OfscpClient; requests: Held[] } {
                 "content-type": status >= 400 ? "application/problem+json" : "application/json",
               },
             }),
-          ),
-      });
+          );
+        },
+      };
+      signal?.addEventListener(
+        "abort",
+        () => {
+          unanswered.delete(held);
+          reject(signal.reason);
+        },
+        { once: true },
+      );
+      unanswered.add(held);
+      requests.push(held);
     });
   return {
     client: new OfscpClient({ baseUrl: "https://h", fetch: fetchImpl as unknown as typeof fetch }),
@@ -61,6 +75,20 @@ export function heldClient(): { client: OfscpClient; requests: Held[] } {
 export async function until(done: () => boolean): Promise<void> {
   for (let i = 0; i < 50 && !done(); i++) await new Promise((r) => setTimeout(r, 0));
   if (!done()) throw new Error("condition never held");
+}
+
+/**
+ * Answer every request a test left waiting, and those its answers let go out, so
+ * that no mutation of a test that failed half-way is still unsettled in the next
+ * one (the mutation chains are the module's, not the test's).
+ */
+export async function answerUnanswered(status: number): Promise<void> {
+  for (let round = 0; round < 20; round++) {
+    await drain();
+    if (unanswered.size === 0) return;
+    for (const held of [...unanswered]) held.answer(status);
+  }
+  throw new Error("requests kept coming after every one was answered");
 }
 
 /** Let every queued callback run. */

@@ -104,7 +104,7 @@ describe("an account that turned push on gets it back at start", () => {
     const auth = await enabledAs("visitor");
     t.db.sqlite.exec("UPDATE users SET guest = 1 WHERE handle = 'visitor'");
     const upgraded = await claimAccount(auth.client, { handle: "alice", password: PASSWORD });
-    applyUpgradedIdentity(upgraded, { reload: () => {} });
+    applyUpgradedIdentity(upgraded, { previous: auth.session, reload: () => {} });
     const after = await reload();
     expect(after.session).toMatchObject({ handle: "alice", keyId: auth.session.keyId });
     expectOn(after);
@@ -159,7 +159,7 @@ describe("nobody else does", () => {
     const guest = await enabledAs("visitor");
     applyUpgradedIdentity(
       { actor: alice.session.actor, keyId: guest.session.keyId },
-      { reload: () => {} },
+      { previous: guest.session, reload: () => {} },
     );
     expect(pushPref(alice.session.actor)).toBe("off");
   });
