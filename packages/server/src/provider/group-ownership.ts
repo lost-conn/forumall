@@ -6,10 +6,11 @@
  * nobody is promoted or demoted, and only the provider's operator can settle it
  * (`ownership-settlement.ts`).
  */
-import type { GroupPointer, Member } from "@forumall/shared";
+import { type GroupPointer, type Member, canonicalAuthority } from "@forumall/shared";
 import { and, eq, sql } from "drizzle-orm";
 
 import type { Db } from "../db/index.ts";
+import { recordedGuestHome } from "../db/migrations/guest-homes.ts";
 import { type GroupMemberRow, type GroupRow, groupMembers, groups } from "../db/schema.ts";
 import { hostedGroupEntry } from "./group-list.ts";
 import { getMemberRow, setMemberRole } from "./membership.ts";
@@ -66,22 +67,45 @@ export function isPartyToDisputedOwnership(db: Db, user: string): boolean {
 export interface RoleChange {
   readonly groupId: string;
   readonly member: Member;
-  /** The member's group-list entry (§5.7 My groups). */
-  readonly entry: GroupPointer;
+  /**
+   * The member's group-list entry (§5.7 My groups); `null` for a membership under a
+   * former DOMAIN, or under another spelling of the current one, which is nobody's
+   * list here.
+   */
+  readonly entry: GroupPointer | null;
 }
 
 /**
  * Demote the guest account `guest` of this provider to `guest` wherever it holds
  * role `owner` beside the group's owner (never where the ownership is disputed).
- * `owner-demotions.ts` does this on boot for every member it can judge; here it
- * is done before a claim or merge, in the same transaction, so that a guest whose
- * demotion is still due carries no ownership over. `guest` is the actor under the
- * current DOMAIN: a membership under a former one is neither demoted nor moved.
+ * `owner-demotions.ts` does this on boot; here it is done before a claim or merge,
+ * in the same transaction, so that a guest whose demotion is still due carries no
+ * ownership over: afterwards the account is no guest, and the boot would demote to
+ * `admin` what is left. `guest` is the actor under the current DOMAIN `host`;
+ * a membership under another spelling of that authority is the guest's too, as on
+ * boot (`guestJudge` compares canonical authorities). Its
+ * membership under the DOMAIN the guest was created under, when the records show
+ * one ({@link recordedGuestHome}), is demoted too, but not moved by the claim or
+ * merge: nobody can sign as that actor any more.
  */
 export function demoteGuestBesideOwner(db: Db, host: string, guest: string): RoleChange[] {
-  const beside = db.drizzle.all<{ id: string }>(sql`SELECT g.id FROM groups AS g
-    WHERE g.owner <> ${guest} AND ${holdsOwnerRole(guest)} AND ${SETTLED} ORDER BY g.id`);
-  return beside.flatMap(({ id }) => changeRole(db, host, id, guest, "guest"));
+  const handle = guest.slice(0, guest.indexOf("@"));
+  const home = recordedGuestHome(db.sqlite, handle);
+  const beside = db.drizzle.all<{ id: string; user: string }>(sql`SELECT g.id, m.user
+      FROM groups AS g JOIN group_members AS m ON m.group_id = g.id
+     WHERE m.role = 'owner' AND m.user <> g.owner AND ${SETTLED}
+       AND substr(m.user, 1, instr(m.user, '@') - 1) = ${handle}
+     ORDER BY g.id, m.user`);
+  return beside
+    .filter(({ user }) => {
+      const authority = authorityOf(user);
+      return authority === authorityOf(guest) || (home !== null && authority === home);
+    })
+    .map(({ id, user }) => changeRole(db, host, id, user, "guest"));
+}
+
+function authorityOf(actor: string): string {
+  return canonicalAuthority(actor.slice(actor.indexOf("@") + 1));
 }
 
 /**
@@ -108,17 +132,20 @@ export function promoteMergeTarget(
     .all();
   return joined
     .filter(({ role }) => role !== "owner")
-    .flatMap(({ id }) => changeRole(db, host, id, target, "owner"));
+    .map(({ id }) => changeRole(db, host, id, target, "owner"));
 }
 
+/** Sets the role of `user`, a member of `groupId`. */
 function changeRole(
   db: Db,
   host: string,
   groupId: string,
   user: string,
   role: "guest" | "owner",
-): RoleChange[] {
+): RoleChange {
   const member = setMemberRole(db, groupId, user, role);
-  const entry = hostedGroupEntry(db, host, user, groupId);
-  return entry ? [{ groupId, member, entry }] : [];
+  // A group list holds the memberships of `{handle}@{host}` as spelled (`listGroupList`).
+  const entry =
+    user.slice(user.indexOf("@") + 1) === host ? hostedGroupEntry(db, host, user, groupId) : null;
+  return { groupId, member, entry };
 }

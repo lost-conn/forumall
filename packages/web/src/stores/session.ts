@@ -7,10 +7,11 @@
  */
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import { type StoredSession, isSignedOut, isStoredSession } from "../lib/auth.ts";
+import type { StoredSession } from "../lib/auth.ts";
 import type { OfscpClient } from "../lib/ofscp-client.ts";
 import type { OfscpWsClient, WsConnectionState } from "../lib/ofscp-ws.ts";
 import type { ProviderInfo } from "../lib/provider.ts";
+import { isSignedOut, onSignOutHeard } from "../lib/sign-outs.ts";
 
 export interface SessionState {
   /** Authenticated actor `handle@host`, or null when logged out. */
@@ -80,42 +81,35 @@ let activeStored: StoredSession | null = null;
 
 /** One sign-in, from its adoption until logout or the next one. */
 interface SignIn {
-  readonly end: AbortController;
-  /** Aborted by a logout or another sign-in here, not by another tab's login. */
+  /** Aborted by a logout or another sign-in here, or by another tab's end of it. */
   readonly signedOut: AbortController;
   readonly stored: StoredSession;
-  /** Whether storage held it when adopted: only then does its absence mean anything. */
-  readonly persisted: boolean;
 }
 let signIn: SignIn | null = null;
 
-/** The sign-in's signal, aborted if another tab ended the sign-in they share. */
-function signalOf({ end, stored, persisted }: SignIn): AbortSignal {
-  if (persisted && !end.signal.aborted && !isStoredSession(stored)) end.abort();
-  return end.signal;
-}
+/** Called when another tab ends this tab's sign-in ({@link onSignInEndedElsewhere}). */
+let endedElsewhere: (() => void) | null = null;
 
-/**
- * A look at the current sign-in's signal, aborted when it ends: at logout, at
- * another sign-in, or when another tab of this browser logs out. Each look reads
- * the storage the tabs share, so it needs no `storage` event to have come first.
- */
-export function sessionSignal(): () => AbortSignal {
-  const current = signIn;
-  if (!current) throw new Error("not authenticated");
-  return () => signalOf(current);
-}
-
-function signedOutSignalOf({ signedOut, stored }: SignIn): AbortSignal {
-  if (!signedOut.signal.aborted && isSignedOut(stored)) signedOut.abort();
+function signedOutSignalOf(current: SignIn): AbortSignal {
+  const { signedOut, stored } = current;
+  if (!signedOut.signal.aborted && isSignedOut(stored)) {
+    signedOut.abort();
+    // Not from inside whatever looked: the handler tears the sign-in down.
+    queueMicrotask(() => {
+      if (signIn === current) endedElsewhere?.();
+    });
+  }
   return signedOut.signal;
 }
 
 /**
- * Like {@link sessionSignal}, for what the user asked for in this tab: another
- * tab's login, which replaces the stored session, does not abort it. This tab is
- * still signed in as its own account, with its own key. A logout of that key in
- * any tab does.
+ * A look at the current sign-in's signal, for what the user asked for in this
+ * tab or what runs on its behalf. Aborted at logout here, at another sign-in
+ * here, and when a tab of this browser ends it: logs out of its key, or claims
+ * or merges the guest it signs as (`lib/sign-outs.ts`). Each look reads what the
+ * tabs share, so it needs no event to have come first. Another tab's login,
+ * which replaces the stored session, does not abort it: this tab is still signed
+ * in as its own account, with its own key.
  */
 export function signedOutSignal(): () => AbortSignal {
   const current = signIn;
@@ -123,18 +117,31 @@ export function signedOutSignal(): () => AbortSignal {
   return () => signedOutSignalOf(current);
 }
 
-/** Abort the current sign-in's signals: whatever runs on its behalf stops. */
+/**
+ * Have `handler` called, once, when another tab ends the current sign-in (not
+ * at this tab's own logout or next sign-in). It is to end it here as well (the
+ * auth controller's). Returns what puts the previous handler back.
+ */
+export function onSignInEndedElsewhere(handler: () => void): () => void {
+  const previous = endedElsewhere;
+  endedElsewhere = handler;
+  return () => {
+    endedElsewhere = previous;
+  };
+}
+
+/** Abort the current sign-in's signal: whatever runs on its behalf stops. */
 export function endSessionWork(): void {
-  signIn?.end.abort();
   signIn?.signedOut.abort();
 }
 
-// Another tab's logout also stops what is waiting for an answer.
-globalThis.addEventListener?.("storage", () => {
-  if (!signIn) return;
-  signalOf(signIn);
-  signedOutSignalOf(signIn);
-});
+/** Look whether another tab has ended the sign-in. */
+function look(): void {
+  if (signIn) signedOutSignalOf(signIn);
+}
+// A recorded end comes with a `storage` event, one that could only be announced without.
+globalThis.addEventListener?.("storage", look);
+onSignOutHeard(look);
 
 /** The current signing-capable client, or null when logged out. */
 export function sessionClient(): OfscpClient | null {
@@ -151,22 +158,26 @@ export function storedSession(): StoredSession | null {
   return activeStored;
 }
 
-/** Adopt an authenticated session (after connect+register/login or restore). */
+/**
+ * Adopt an authenticated session (after connect+register/login or restore). It
+ * replaces any sign-in before it, whose WS is closed. A session another tab has
+ * ended by now (heard while it was being restored) is ended here at once, as if
+ * the end had come after it.
+ */
 export function setSessionAuth(args: {
   client: OfscpClient;
   stored: StoredSession;
   ws?: OfscpWsClient;
 }): void {
   endSessionWork();
-  signIn = {
-    end: new AbortController(),
-    signedOut: new AbortController(),
-    stored: args.stored,
-    persisted: isStoredSession(args.stored),
-  };
+  const current: SignIn = { signedOut: new AbortController(), stored: args.stored };
+  signIn = current;
   activeClient = args.client;
   activeStored = args.stored;
-  if (args.ws) activeWs = args.ws;
+  if (args.ws) {
+    if (activeWs !== args.ws) activeWs?.close();
+    activeWs = args.ws;
+  }
   setSession({
     actor: args.stored.actor,
     host: args.stored.host,
@@ -177,6 +188,7 @@ export function setSessionAuth(args: {
     isAdmin: false,
     isGuest: false,
   });
+  signedOutSignalOf(current);
 }
 
 /** Attach the live WS client (once connected). */

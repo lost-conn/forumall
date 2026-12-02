@@ -16,17 +16,20 @@ import {
   type GuestRedeemInput,
   type LoginInput,
   type RegisterInput,
+  SESSION_KEY,
   type StoredSession,
   login as authLogin,
   logout as authLogout,
   redeemGuest as authRedeemGuest,
   register as authRegister,
   restore as authRestore,
+  loadSession,
 } from "../lib/auth.ts";
 import type { KeyStore } from "../lib/key-store.ts";
 import { keyStore as defaultKeyStore } from "../lib/key-store.ts";
 import { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { baseUrlForHost } from "../lib/provider.ts";
+import { isSignedOut } from "../lib/sign-outs.ts";
 import { clearChat } from "./chat.ts";
 import { clearDms, installDmConversationSync } from "./dms.ts";
 import { clearFeed } from "./feed.ts";
@@ -46,6 +49,7 @@ import { clearReadMarkers, hydrateReadMarkers, installReadMarkerListener } from 
 import {
   clearSession,
   endSessionWork,
+  onSignInEndedElsewhere,
   sessionClient,
   sessionWs,
   setConnectionState,
@@ -54,6 +58,7 @@ import {
   setSessionAuth,
   storedSession,
 } from "./session.ts";
+import { StoredSignInRestorer } from "./stored-sign-in.ts";
 import { clearTimelineHeads } from "./timeline-heads.ts";
 
 /**
@@ -68,27 +73,39 @@ interface MeAccount {
 /**
  * Hydrate the current user's provider-admin + guest status from `GET /api/me`
  * (Forumall extensions / §4.8). Fire-and-forget; a failure leaves both false.
+ * An answer that comes once `client`'s sign-in has ended is nobody's now: the
+ * next account's status is its own sign-in's to hydrate.
  */
 async function hydrateSelfStatus(client: AuthResult["client"]): Promise<void> {
+  let status: MeAccount | null;
   try {
-    const res = await client.get<MeAccount>("/api/me");
-    setIsAdmin(res.data.isAdmin === true);
-    setIsGuest(res.data.profile?.guest === true);
+    status = (await client.get<MeAccount>("/api/me")).data;
   } catch {
-    setIsAdmin(false);
-    setIsGuest(false);
+    status = null;
   }
+  if (sessionClient() !== client) return;
+  setIsAdmin(status?.isAdmin === true);
+  setIsGuest(status?.profile?.guest === true);
 }
 
 /**
  * Read the private seed for a session from the key-store (where the flow just
  * persisted it), then open + authenticate the home-provider WS and adopt the
  * whole authenticated session into the store.
+ *
+ * `wanted` is asked once the key is read, before anything is opened: a restore
+ * adopts only while the tab is still signed out. Returns whether it adopted.
  */
-async function adopt(result: AuthResult, store: KeyStore): Promise<void> {
+async function adopt(
+  result: AuthResult,
+  store: KeyStore,
+  wanted: () => boolean = () => true,
+): Promise<boolean> {
   const { session } = result;
   const privateKey = await store.getKey(session.keyId);
   if (!privateKey) throw new Error("device private key missing after auth flow");
+  if (!wanted()) return false;
+  restorer.signedIn();
 
   const base = baseUrlForHost(session.host);
   const ws = new OfscpWsClient({
@@ -131,6 +148,7 @@ async function adopt(result: AuthResult, store: KeyStore): Promise<void> {
   void hydrateNotificationPrefs();
   // Seed the caller's provider-admin + guest status (Forumall extension / §4.8).
   void hydrateSelfStatus(result.client);
+  return true;
 }
 
 /** Register → keygen → device key → store → connect. Lands authenticated. */
@@ -158,24 +176,46 @@ export async function doRedeemGuest(
   return { groupId: result.groupId, ...(result.role ? { role: result.role } : {}) };
 }
 
+const restorer = new StoredSignInRestorer({
+  restore: (keyStore) => authRestore({ keyStore }),
+  adopt,
+  signedOut: () => storedSession() === null,
+  load: loadSession,
+  isEnded: isSignedOut,
+  // What a page left that was closed before it could (§10.3).
+  restoredNothing: () => void releaseSignedOut(),
+});
+
+globalThis.addEventListener?.("storage", (e: StorageEvent) => {
+  if (e.key === SESSION_KEY || e.key === null) restorer.storedChanged();
+});
+
 /**
  * Restore on reload: rebuild the authenticated client from storage and reconnect
- * the WS, with no re-login. Returns true iff a session was restored.
+ * the WS, with no re-login. Returns true iff a session was restored. It adopts
+ * only while the tab is signed out, and never a sign-in a tab of this browser
+ * has ended (`StoredSignInRestorer`).
  */
-export async function doRestore(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
-  const store = opts.keyStore ?? defaultKeyStore;
-  const result = await authRestore({ keyStore: store });
-  if (!result) {
-    // What a page left that was closed before it could (§10.3).
-    void releaseSignedOut();
-    return false;
-  }
-  await adopt(result, store);
-  return true;
+export function doRestore(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
+  return restorer.restore(opts.keyStore ?? defaultKeyStore);
 }
 
-/** Logout: revoke this device key server-side, wipe local key + session, close WS. */
-export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
+/** The logout under way in this tab, if any. */
+let loggingOut: Promise<boolean> | null = null;
+
+/**
+ * Logout: revoke this device key server-side, wipe local key + session, close WS.
+ * Asked again while it waits for the provider (a second click), it is the same
+ * logout: a second one would end whatever sign-in comes after the first.
+ */
+export function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
+  loggingOut ??= logOut(opts).finally(() => {
+    loggingOut = null;
+  });
+  return loggingOut;
+}
+
+async function logOut(opts: { keyStore?: KeyStore }): Promise<boolean> {
   const store = opts.keyStore ?? defaultKeyStore;
   const client = sessionClient();
   const stored: StoredSession | null = storedSession();
@@ -191,8 +231,32 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   }
   // A page opened before the session was dropped may have subscribed again.
   void releaseSignedOut();
-  // Tear down the live WS + reactive state. The local DM sent-store (localStorage)
-  // is intentionally preserved so re-login restores the sender's own history.
+  clearAccount();
+  return revoked;
+}
+
+/**
+ * Another tab ended this tab's sign-in: logged out of its key, or claimed or
+ * merged the guest it signs as. End it here too, as a logout does (the other tab
+ * revoked or rebound the key), then show what a reload would: the browser's
+ * stored sign-in, if any, else the sign-in screen. The ended sign-in itself is
+ * never restored, even when this tab still reads it as stored ({@link doRestore}
+ * then restores what the other tab stores once it gets here).
+ */
+async function endedElsewhere(): Promise<void> {
+  if (loggingOut) return;
+  void stopPush();
+  clearAccount();
+  await doRestore();
+}
+onSignInEndedElsewhere(() => void endedElsewhere());
+
+/**
+ * Tear down the live WS and every account store. The local DM sent-store
+ * (localStorage) is intentionally preserved so re-login restores the sender's
+ * own history.
+ */
+function clearAccount(): void {
   clearDms();
   // A failed post kept here would offer the next account to retry it.
   clearChat();
@@ -207,5 +271,4 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   clearNotificationPrefs();
   clearNotifyFx();
   clearSession();
-  return revoked;
 }

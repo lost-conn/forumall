@@ -1,4 +1,4 @@
-import { loadSession, persistUpgradedSession } from "./auth.ts";
+import { type StoredSession, persistUpgradedSession } from "./auth.ts";
 /**
  * Guest account-upgrade flows (§4.8 — Forumall guest → full account).
  *
@@ -126,23 +126,24 @@ function handleOf(actor: string, fallback?: string): string {
 /**
  * Apply an upgraded identity client-side after a successful claim/merge.
  *
- * Persists the new actor/handle into the stored session (keyId + host unchanged,
- * device key left in place — it is keyed by keyId, not actor) and then reloads
- * so the new actor is re-bootstrapped cleanly across the HTTP client, the WS
- * registry, and all stores. The reload is the correct, bulletproof path here: the
- * identity change is deep and threaded through many singletons.
+ * Persists `previous` — the sign-in of the tab that claimed or merged, whose key
+ * the provider rebound, NOT whatever another tab may have stored since — under
+ * the new actor/handle (keyId + host unchanged, device key left in place — it is
+ * keyed by keyId, not actor), tells the other tabs the guest's sign-in ended, and
+ * then reloads so the new actor is re-bootstrapped cleanly across the HTTP
+ * client, the WS registry, and all stores. The reload is the correct, bulletproof
+ * path here: the identity change is deep and threaded through many singletons.
  *
  * `reload` is injectable for tests; defaults to `location.reload()`.
  */
 export function applyUpgradedIdentity(
   result: UpgradeResponse,
-  opts: { reload?: () => void } = {},
+  opts: { previous: StoredSession; reload?: () => void },
 ): void {
   const handle = handleOf(result.actor, result.profile?.handle);
   // The device key, and with it the push subscription, is now the new actor's (§10.3).
-  const before = loadSession();
-  if (before) carryPushPref(before.actor, result.actor);
-  persistUpgradedSession({ actor: result.actor, handle });
+  carryPushPref(opts.previous.actor, result.actor);
+  persistUpgradedSession(opts.previous, { actor: result.actor, handle });
   const reload =
     opts.reload ??
     (() => {

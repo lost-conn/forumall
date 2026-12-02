@@ -50,12 +50,17 @@ export function unseenCountFor(type: "mention" | "reply" | "message"): number {
   return notifState.counts[type] ?? 0;
 }
 
-/** GET the feed on session start and seed the store. */
+/**
+ * GET the feed on session start and seed the store. An answer that comes once
+ * `client`'s sign-in has ended is written nowhere: the next account's feed is
+ * its own sign-in's to hydrate.
+ */
 export async function hydrateNotifications(): Promise<void> {
   const client = sessionClient();
   if (!client) return;
   try {
     const res = await fetchNotifications(client);
+    if (sessionClient() !== client) return;
     setNotifState({ items: res.items, counts: res.counts });
   } catch {
     // Non-fatal: the tabs degrade gracefully without the feed.

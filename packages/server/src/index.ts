@@ -10,6 +10,7 @@
  */
 import dns from "node:dns";
 import { mkdirSync } from "node:fs";
+import { canonicalAuthority } from "@forumall/shared";
 import { ZodError } from "zod";
 import { createApp } from "./app.ts";
 import { type Config, loadConfig } from "./config.ts";
@@ -99,7 +100,7 @@ if (applied.length > 0) {
   console.log(`[server] applied migrations: ${applied.join(", ")}`);
 }
 // The members who are due to lose role `owner` (§5.7), before anyone can connect.
-settleFurtherOwners(db, migrationDomain(config));
+settleFurtherOwners(db, canonicalAuthority(config.domain));
 
 // Create the media directory up front so a fresh install's first upload (and any
 // backup script) finds it already present. FsStorage also creates it lazily, but
