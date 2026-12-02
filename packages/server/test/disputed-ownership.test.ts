@@ -137,7 +137,8 @@ for (const kind of ["others", "several", "nobody", "gone"] as const) {
 
     test("the list gives each member's stored role, nobody promoted or demoted", async () => {
       const b = await setup(`${kind}-list`, kind);
-      const res = await b.send(b.bob, "GET", "/members");
+      // In join order, the order the expectation below is written in.
+      const res = await b.send(b.bob, "GET", "/members?direction=forward");
       expect(res.status).toBe(200);
       const { items } = (await res.json()) as { items: Member[] };
       const listed = items.map((m) => [m.user.split("@")[0], m.role]);
