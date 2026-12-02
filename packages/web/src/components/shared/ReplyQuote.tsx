@@ -10,7 +10,8 @@
  * a button that scrolls to the parent; otherwise it renders as inert text (the
  * parent is deleted or outside the loaded window).
  */
-import type { Component } from "solid-js";
+import { type Component, type JSX, Show } from "solid-js";
+import { Name } from "./Name.tsx";
 
 export interface ReplyQuoteParent {
   /** The parent message id, for the jump callback. */
@@ -23,13 +24,18 @@ export interface ReplyQuoteParent {
   deleted?: boolean;
 }
 
-/** Build the "author: clipped text" snippet for a reply quote. */
-function snippetFor(parent: ReplyQuoteParent | undefined): string {
+/** Build the "author: clipped text" snippet for a reply quote, the name isolated. */
+function snippetFor(parent: ReplyQuoteParent | undefined): JSX.Element {
   if (!parent) return "a message";
   if (parent.deleted) return "a deleted message";
   const text = (parent.text ?? "").replace(/\s+/g, " ").trim();
   const clipped = text.length > 80 ? `${text.slice(0, 80)}…` : text;
-  return clipped ? `${parent.authorName}: ${clipped}` : parent.authorName;
+  return (
+    <>
+      <Name name={parent.authorName} />
+      <Show when={clipped}>: {clipped}</Show>
+    </>
+  );
 }
 
 export const ReplyQuote: Component<{

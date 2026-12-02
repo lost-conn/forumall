@@ -1,20 +1,25 @@
 /**
  * What a group's own provider says about the user's membership (spec §5.7 "My
- * groups"). Only two answers show that it ended: a genuine `404` to `GET
- * /api/groups/{groupId}`, and a complete, well-formed member list that does not
- * name the user. A `403` (perhaps a federation denial), an unreachable or slow
- * provider, or an answer that is not OFSCP says nothing: a pointer deleted by
+ * groups"). Only these answers show that it ended: to `GET /api/groups/{groupId}`,
+ * a genuine `404` (problem `not_found`), or a `403` `forbidden` from a provider
+ * known to send `federation_denied` (`lib/federation-denied.ts`); and a complete,
+ * well-formed member list that does not name the user. Any other `403` (it is, or
+ * may be, a federation denial: `federation_denied`, no `errorCode`, another code,
+ * or `forbidden` from a provider not known to send `federation_denied`), any other
+ * `404`, an unreachable or slow provider, or an answer that is not OFSCP says
+ * nothing: a pointer deleted by
  * mistake is lost on every device and can't be rebuilt. Every request bypasses the
  * browser's cache: a stored answer says nothing about now, and a provider may let
  * its answers be stored (§5.5 asks only for `private` or `no-store`).
  */
 import { type Group, GroupSchema, MemberSchema, apiPath, canonicalActor } from "@forumall/shared";
+import { sendsFederationDenied } from "./federation-denied.ts";
 import { type OfscpClient, OfscpHttpError, type RequestOptions } from "./ofscp-client.ts";
 import { pagesOf, readPage } from "./paged-list.ts";
 
 /**
- * What reading a group says about the user's membership: `gone` on the provider's
- * own `404`, `unlisted` when the group was read without `membership` (only the
+ * What reading a group says about the user's membership: `gone` on a removal
+ * answer ({@link isRemovalAnswer}), `unlisted` when the group was read without `membership` (only the
  * member list can tell, §5.5), `kept` for a member or an answer that says nothing.
  */
 export type Standing = "kept" | "unlisted" | "gone";
@@ -31,12 +36,30 @@ export interface RemoteGroupRead {
  */
 export function isProviderNotFound(err: unknown): boolean {
   if (!(err instanceof OfscpHttpError) || err.status !== 404) return false;
-  const { body } = err;
+  return hasErrorCode(err.body, "not_found");
+}
+
+/** Whether a problem `body` carries the §7.3 `errorCode` `code`. */
+function hasErrorCode(body: unknown, code: string): boolean {
   return (
-    typeof body === "object" &&
-    body !== null &&
-    "errorCode" in body &&
-    body.errorCode === "not_found"
+    typeof body === "object" && body !== null && "errorCode" in body && body.errorCode === code
+  );
+}
+
+/**
+ * Whether `err`, the answer of the provider at `authority` to the user's signed
+ * `GET /api/groups/{groupId}`, says the user is no longer a member (§5.7): its
+ * own `404` `not_found`, or a `403` `forbidden` once it is known to send
+ * `federation_denied`. The fallback to `status` (§2.6) never makes a `403` or
+ * `404` without that code one.
+ */
+export function isRemovalAnswer(err: unknown, authority: string): boolean {
+  if (isProviderNotFound(err)) return true;
+  return (
+    err instanceof OfscpHttpError &&
+    err.status === 403 &&
+    hasErrorCode(err.body, "forbidden") &&
+    sendsFederationDenied(authority)
   );
 }
 
@@ -107,7 +130,7 @@ export async function readRemoteGroup(
     if (!parsed.success || parsed.data.id !== groupId) return { group: null, standing: "kept" };
     return { group: parsed.data, standing: parsed.data.membership ? "kept" : "unlisted" };
   } catch (err) {
-    return { group: null, standing: isProviderNotFound(err) ? "gone" : "kept" };
+    return { group: null, standing: isRemovalAnswer(err, client.host) ? "gone" : "kept" };
   }
 }
 

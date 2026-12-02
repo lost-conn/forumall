@@ -27,6 +27,7 @@ import { EditMessageForm } from "../shared/EditMessageForm.tsx";
 import { MessageStatus } from "../shared/MessageStatus.tsx";
 import { ReactionBar, ReactionPicker } from "../shared/Reactions.tsx";
 import { ReplyQuote } from "../shared/ReplyQuote.tsx";
+import { TypingNames } from "../shared/TypingNames.tsx";
 import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { Avatar } from "../social/Avatar.tsx";
 import { remoteHolderOf, resolveDeliveryClient } from "./dm-delivery.ts";
@@ -481,14 +482,7 @@ export const DmMessageRow: Component<{
 export const DmTypingLine: Component<{ actors: string[] }> = (props) => (
   <Show when={props.actors.length > 0}>
     <div class="px-6 py-1 text-xs text-faint" data-testid="dm-typing-indicator">
-      {dmTypingText(props.actors)}
+      <TypingNames names={props.actors.map((a) => displayNameFor(a))} />
     </div>
   </Show>
 );
-
-function dmTypingText(actors: string[]): string {
-  const names = actors.map((a) => displayNameFor(a));
-  if (names.length === 1) return `${names[0]} is typing…`;
-  if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
-  return `${names.length} people are typing…`;
-}

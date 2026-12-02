@@ -298,6 +298,70 @@ describe("OfscpClient signed request (§4.4/§4.5 round-trip)", () => {
  * only a 4xx proves the provider refused. Everything else leaves the outcome
  * unknown, and reverting on it can silently discard a change that landed.
  */
+describe("a GET or HEAD never carries a body (§2.5)", () => {
+  /** A client whose `fetch` records each request's method, body and digest. */
+  function recording() {
+    const sent: { method: string; body: unknown; digest: string | null }[] = [];
+    const client = new OfscpClient({
+      baseUrl: BASE,
+      actor: "alice@providera.com",
+      keyId: "key_test_1",
+      privateKey: generateKeyPair().privateKey,
+      fetch: Object.assign(
+        async (...[, init]: Parameters<typeof fetch>) => {
+          const headers = new Headers(init?.headers);
+          sent.push({
+            method: String(init?.method),
+            body: init?.body,
+            digest: headers.get(HEADER.CONTENT_DIGEST),
+          });
+          return Response.json({});
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    return { client, sent };
+  }
+
+  test("a GET or HEAD is sent without a body, signed over the empty body", async () => {
+    const { client, sent } = recording();
+    await client.get("/api/groups/g1");
+    await client.request("HEAD", "/api/groups/g1");
+    await client.request("get", "/api/groups/g1");
+    await client.request("head", "/api/groups/g1");
+    const empty = contentDigest("");
+    expect(sent).toEqual([
+      { method: "GET", body: undefined, digest: empty },
+      { method: "HEAD", body: undefined, digest: empty },
+      { method: "GET", body: undefined, digest: empty },
+      { method: "HEAD", body: undefined, digest: empty },
+    ]);
+  });
+
+  test("a body given for a GET or HEAD is refused, and nothing is sent or signed", async () => {
+    const { client, sent } = recording();
+    for (const method of ["GET", "HEAD", "get", "Head"]) {
+      for (const body of [{ a: 1 }, "x", "", null, new Uint8Array([1])]) {
+        expect(await client.request(method, "/api/groups/g1", body).catch((e) => e)).toBeInstanceOf(
+          TypeError,
+        );
+        expect(() => client.buildRequest(method, "/api/groups/g1", body)).toThrow(TypeError);
+      }
+    }
+    expect(sent).toEqual([]);
+  });
+
+  test("methods that carry a body still send it", async () => {
+    const { client, sent } = recording();
+    await client.post("/api/groups", { name: "g" });
+    await client.request("put", "/api/me/groups/x", { role: "member" });
+    expect(sent.map(({ method, body }) => ({ method, body }))).toEqual([
+      { method: "POST", body: JSON.stringify({ name: "g" }) },
+      { method: "PUT", body: JSON.stringify({ role: "member" }) },
+    ]);
+  });
+});
+
 describe("isDefinitiveRejection", () => {
   const httpError = (status: number): OfscpHttpError =>
     new OfscpHttpError(status, { detail: "nope" }, new Response(null, { status }));

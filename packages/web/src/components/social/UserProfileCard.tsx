@@ -23,6 +23,7 @@ import {
 import { dmPath } from "../../lib/app-paths.ts";
 import { clientForHost, domainOf, isLocalActor } from "../../lib/federation.ts";
 import { keyStore } from "../../lib/key-store.ts";
+import { nameInitials } from "../../lib/names.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import { OfscpHttpError } from "../../lib/ofscp-client.ts";
 import {
@@ -38,6 +39,7 @@ import { refreshPresenceSnapshots, subscribePresence } from "../../stores/presen
 import { setPresenceFor } from "../../stores/presence.ts";
 import { session, sessionClient, sessionWs } from "../../stores/session.ts";
 import { Modal } from "../shared/Modal.tsx";
+import { Name } from "../shared/Name.tsx";
 import { PresenceDot } from "./PresenceDot.tsx";
 import { closeUserProfile, profileActor } from "./user-profile-store.ts";
 
@@ -186,7 +188,7 @@ export const UserProfileCard: Component = () => {
                 when={profile()?.avatar}
                 fallback={
                   <div class="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-surface-2 text-lg text-muted">
-                    {fullActor().slice(0, 1).toUpperCase()}
+                    {nameInitials(fullActor())}
                   </div>
                 }
               >
@@ -200,12 +202,12 @@ export const UserProfileCard: Component = () => {
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                   <h2 class="truncate text-base font-semibold text-ink" data-testid="profile-name">
-                    {profile()?.displayName ?? localPart(fullActor())}
+                    <Name name={profile()?.displayName ?? localPart(fullActor())} />
                   </h2>
                   <PresenceDot actor={fullActor()} size="md" />
                 </div>
                 <p class="truncate text-xs text-faint" data-testid="profile-handle">
-                  {fullActor()}
+                  <Name name={fullActor()} />
                 </p>
               </div>
             </div>

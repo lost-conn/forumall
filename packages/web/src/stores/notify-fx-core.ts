@@ -24,6 +24,7 @@
  */
 import { previewText } from "@forumall/shared";
 import { dmPath, groupPath } from "../lib/app-paths.ts";
+import { isolatedName } from "../lib/names.ts";
 
 /** The per-scope sound policy. The seam for the future per-channel settings card. */
 export type NotifyPolicy = "all" | "mentions" | "none";
@@ -224,7 +225,8 @@ function handleOf(actor: string): string {
  * channel), so their body is empty and the verb lives in the title.
  */
 export function notifyContentFor(c: SoundCandidate): NotifyContent {
-  const handle = c.author ? handleOf(c.author) : "Someone";
+  // The handle is a name (§5.1.1): isolated, control characters shown as U+FFFD.
+  const handle = c.author ? isolatedName(handleOf(c.author)) : "Someone";
   if (c.source === "dm.message") {
     return {
       title: handle,

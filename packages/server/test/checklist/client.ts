@@ -24,9 +24,10 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Never send a body on a `GET` or `HEAD` (§2.5)",
     level: "client-must",
-    covers: [],
-    status: "missing",
-    note: "No test asserts it (ofscp#58, unit U44). Behaviour is met: `OfscpClient.get` takes no body, and `OfscpClient` never passes one to `fetch` for a `GET` or `HEAD` (`packages/web/src/lib/ofscp-client.ts`), and its other `GET`s (`lib/provider.ts`, `stores/branding.ts`) have none. `ofscp-client.test.ts` asserts only that a `GET`'s signed digest is the empty body's.",
+    covers: ["packages/web/test/ofscp-client.test.ts"],
+    status: "covered",
+    context:
+      "`OfscpClient` refuses a `GET` or `HEAD` given a body (`TypeError`, before anything is sent) and never passes one to `fetch` for either (`packages/web/src/lib/ofscp-client.ts`); asserted on what reaches `fetch` (`ofscp-client.test.ts`). Its other `GET`s (`lib/provider.ts`, `stores/branding.ts`) have none.",
   },
   {
     item: "Complete the WebSocket signed-challenge handshake before sending other commands (§7.1)",
@@ -57,9 +58,13 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Keep a remote group's membership pointer on a `403` or `404` to `GET /api/groups/{groupId}` not known to be a removal: on `federation_denied`, always; on a `403` without an `errorCode` or with one other than `forbidden`; on a `403` `forbidden` from a provider not known to send `federation_denied` (the client has not received that code from it in answer to a signed request or `authenticate`); and on a `404` without an `errorCode` or with one other than `not_found` (§5.7)",
     level: "client-must",
-    covers: ["packages/web/test/group-departures.test.ts"],
-    status: "partial",
-    note: "Test gap (ofscp#57, unit U44). Behaviour is met: only a `404` whose `errorCode` is `not_found` counts as a removal (`isProviderNotFound`, `packages/web/src/lib/remote-membership.ts`), and no `403` does. Asserted by `group-departures.test.ts` on the group's read: a `403` `forbidden`, and a `404` in HTML, without a body, without an `errorCode` and with another code. Untested: a `403` `federation_denied`, one without an `errorCode` and one with another code.",
+    covers: [
+      "packages/web/test/group-departures.test.ts",
+      "packages/web/test/federation-denied.test.ts",
+    ],
+    status: "covered",
+    context:
+      "Only a `404` `not_found`, or a `403` `forbidden` from a provider known to send `federation_denied`, removes a pointer (`isRemovalAnswer`, `packages/web/src/lib/remote-membership.ts`). A provider is known once it has sent that code in answer to a signed request (`OfscpClient`) or to this browser's `authenticate` (`OfscpWs`), recorded per canonical authority in `lib/federation-denied.ts` (`federation-denied.test.ts`). `group-departures.test.ts` keeps the pointer on a `403` `federation_denied`, one without an `errorCode`, with another code or in HTML, a `403` `forbidden` from a provider not known, and a `404` in HTML, without a body, without an `errorCode` and with another code.",
   },
   {
     item: "Derive `dmId` per §7.4 (no sender copy is stored server-side)",
@@ -104,9 +109,14 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Support all message types or graceful fallback",
     level: "client-must",
-    covers: ["e2e/tests/chat.spec.ts", "packages/shared/test/schemas.test.ts"],
-    status: "partial",
-    note: "The feed and DM renderers have no unknown-type test.",
+    covers: [
+      "e2e/tests/chat.spec.ts",
+      "e2e/tests/unknown-content.spec.ts",
+      "packages/shared/test/schemas.test.ts",
+    ],
+    status: "covered",
+    context:
+      "An unknown `type` renders as a generic message in the channel timeline (`chat.spec.ts`), the home feed and a DM (`unknown-content.spec.ts`, history rewritten in the browser, since a provider stores only the types it knows).",
   },
   {
     item: "Treat the `message.created` that answers a duplicate create (no `cursor`) as the result of the pending send, not as a new message, and never store it as a resume point (§7.1)",
@@ -144,9 +154,10 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)",
     level: "client-must",
-    covers: [],
-    status: "missing",
-    note: "No test asserts it (ofscp#58, unit U44). Behaviour is met: an attachment, or any other image, is loaded only through an element or opened by a link (`AttachmentView`, `MediaLightbox`, `BodyContent`, the avatars), so the browser makes the request and follows its redirect, with no `X-OFSCP-*` header; no code fetches one, and the service worker leaves `/api/` and other origins alone (`packages/web/public/sw.js`).",
+    covers: ["e2e/tests/attachment-requests.spec.ts"],
+    status: "covered",
+    context:
+      "An attachment, or any other image, is loaded only through an element or opened by a link (`AttachmentView`, `MediaLightbox`, `BodyContent`, the avatars), so the browser makes the request and follows its redirect; no code fetches one, and the service worker leaves `/api/` and other origins alone (`packages/web/public/sw.js`). `attachment-requests.spec.ts` answers each attachment `GET` with a `307` and asserts that neither it nor the redirected `GET` (timeline and lightbox) carries an `X-OFSCP-*` header.",
   },
   {
     item: "Render `text/plain` and CommonMark `text/markdown`, showing raw HTML in Markdown as text; render `text/html` only through the §5.3 allow-list sanitizer (or as text with tags removed); make only `http`, `https`, `mailto` and `attachment:` links active (§5.3)",
@@ -190,16 +201,22 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Render metadata extensions when schemas known",
     level: "client-should",
-    covers: [],
-    status: "missing",
-    note: "No `metadata` rendering exists in the web client. Spec question: with no known extension schema this may hold vacuously.",
+    covers: ["e2e/tests/unknown-content.spec.ts"],
+    status: "covered",
+    context:
+      "Forumall knows no metadata schemas, so it renders none and ignores all `metadata`, as §5.4 says ('a consumer ignores a schema it does not know'). `unknown-content.spec.ts` stores a message with metadata of an unknown schema and asserts it renders its normal content, live and from history.",
   },
   {
     item: "Show a control character in a name as nothing or as a replacement character, and isolate a name when displaying it so that it cannot reorder the text around it (§5.1.1)",
     level: "client-should",
-    covers: [],
-    status: "missing",
-    note: "Not implemented (ofscp#58, unit U44): names are rendered as plain text, as they are, with no replacement of control characters and no isolation (`<bdi>`, `unicode-bidi: isolate` or isolate characters).",
+    covers: [
+      "packages/web/test/names.test.ts",
+      "packages/web/test/notify-fx.test.ts",
+      "e2e/tests/names.spec.ts",
+    ],
+    status: "covered",
+    context:
+      "Every person's and group's name is shown through `packages/web/src/lib/names.ts`: `<Name>` (a `<bdi>`) in markup, `isolatedName` (FSI…PDI) in attributes, `confirm()` texts and notifications. A control character (C0, DEL, C1) is shown as U+FFFD, and a name's own isolates are balanced so it cannot end the isolate around it (`names.test.ts`, `notify-fx.test.ts`; in the browser, `names.spec.ts`: the message author, its avatar's label, the group heading and the member list).",
   },
   {
     item: "Provide UX for tiers (access + discoverability)",
@@ -256,12 +273,13 @@ export const CLIENT: readonly ChecklistEntry[] = [
     covers: [
       "e2e/tests/remote-groups.spec.ts",
       "packages/web/test/departure-session.test.ts",
+      "packages/web/test/federation-denied.test.ts",
       "packages/web/test/group-departures.test.ts",
       "packages/web/test/my-groups.test.ts",
       "packages/web/test/remote-groups-query.test.ts",
     ],
     status: "partial",
-    note: "The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. A `403` does not remove it: it may be a federation denial, and a lost pointer can't be rebuilt. It never records one: it has no remote-group join (U15). Since ofscp#57 a `403` `forbidden` to the group's `GET` from a provider known to send `federation_denied` is a removal signal too (§5.7, a SHOULD); the client does not record which providers have sent that code, so it keeps the pointer. Untested (unit U44).",
+    note: "The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), on its `403` `forbidden` when that provider is known to send `federation_denied` (it sent that code in answer to a signed request or `authenticate` of this browser: `lib/federation-denied.ts`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. Any other `403` does not remove it. It never records one: it has no remote-group join (U15).",
   },
   {
     item: "Refresh an expired or failing attachment `url` by re-reading its message (§5.8)",
@@ -279,7 +297,8 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "packages/web/test/push-controller-late.test.ts",
       "e2e/tests/push.spec.ts",
     ],
-    status: "partial",
-    note: "Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The client never rotates its device key, so the order when rotating has nothing to apply to yet (unit U33).",
+    status: "covered",
+    context:
+      "Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The rotation clause holds vacuously: the client never rotates a device key. A key is made only at register, login and guest redemption (`lib/auth.ts`), each a new sign-in, which re-subscribes; one is revoked only at logout (its own, after unsubscribing) or from Settings › Devices (another key of the account, never the signing one), and neither replaces the key a session signs with.",
   },
 ];

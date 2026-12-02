@@ -1,3 +1,9 @@
+import type { Group, GroupPermissions, JoinPolicy, RoleDefinition } from "@forumall/shared";
+import { useNavigate } from "@solidjs/router";
+import { useQuery } from "@tanstack/solid-query";
+import { type Component, For, Show, createMemo, createSignal } from "solid-js";
+import { resolveAttachmentUrl, uploadMedia } from "../../lib/chat-api.ts";
+import { deleteGroup, updateGroup } from "../../lib/groups-api.ts";
 /**
  * Group settings (P8, §5.5 / §5.2). Managers edit name/description/tier/
  * joinPolicy, the group's **role catalogue** (custom roles + colors) and the
@@ -6,12 +12,7 @@
  * ticked (no rank inheritance); `owner` implicitly holds everything. Saves go
  * through PATCH `/api/groups/{id}`; delete through DELETE (owner only).
  */
-import type { Group, GroupPermissions, JoinPolicy, RoleDefinition } from "@forumall/shared";
-import { useNavigate } from "@solidjs/router";
-import { useQuery } from "@tanstack/solid-query";
-import { type Component, For, Show, createMemo, createSignal } from "solid-js";
-import { resolveAttachmentUrl, uploadMedia } from "../../lib/chat-api.ts";
-import { deleteGroup, updateGroup } from "../../lib/groups-api.ts";
+import { isolatedName, nameInitials } from "../../lib/names.ts";
 import { sessionClient } from "../../stores/session.ts";
 import { tiersQuery, useInvalidateGroup } from "./queries.ts";
 import { ErrorLine, Field, Modal, TierSelect, errorMessage } from "./ui.tsx";
@@ -160,7 +161,7 @@ export const GroupSettingsModal: Component<{
   };
 
   const remove = async () => {
-    if (!confirm(`Delete "${props.group.name}"? This permanently removes it.`)) return;
+    if (!confirm(`Delete ${isolatedName(props.group.name)}? This permanently removes it.`)) return;
     setBusy(true);
     setError(null);
     try {
@@ -199,10 +200,7 @@ export const GroupSettingsModal: Component<{
         <Field label="Avatar">
           <div class="flex items-center gap-3">
             <span class="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-full bg-surface-2 text-base text-faint">
-              <Show
-                when={avatar().trim()}
-                fallback={(name() || props.group.name || "?").slice(0, 1).toUpperCase()}
-              >
+              <Show when={avatar().trim()} fallback={nameInitials(name() || props.group.name)}>
                 <img
                   src={resolveAttachmentUrl(avatar().trim())}
                   alt=""

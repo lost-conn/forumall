@@ -20,6 +20,7 @@ import {
 import { COMPOSED_MIME } from "../../lib/content/body.ts";
 import { listMembers } from "../../lib/groups-api.ts";
 import { detectActiveMentionQuery, mentionRefFor } from "../../lib/mentions.ts";
+import { nameInitials } from "../../lib/names.ts";
 import { PROMOTE_TAG_PREFIX } from "../../lib/promote-tag.ts";
 import type { ChatMessage } from "../../stores/chat.ts";
 import { displayNameForInGroup } from "../../stores/profiles.ts";
@@ -27,6 +28,7 @@ import { session, sessionClient, sessionWs } from "../../stores/session.ts";
 import { holdSignIn } from "../../stores/sign-in-hold.ts";
 import { Icon, type IconName } from "../Icon.tsx";
 import { AttachmentChips } from "../shared/AttachmentChips.tsx";
+import { Name } from "../shared/Name.tsx";
 import { ReplyContextPill } from "../shared/ReplyContextPill.tsx";
 import { useComposerTyping, useComposerUpload } from "../shared/composer.ts";
 import { Avatar } from "../social/Avatar.tsx";
@@ -339,17 +341,15 @@ export const ChatComposer: Component<{
                       onClick={() => acceptMention(m)}
                     >
                       <span class="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-[11px] font-mono uppercase text-muted">
-                        <Avatar
-                          actor={m.user}
-                          initials={(m.user.split("@")[0] ?? "?").slice(0, 2)}
-                        />
+                        <Avatar actor={m.user} initials={nameInitials(m.user.split("@")[0], 2)} />
                       </span>
                       <span class="min-w-0 flex-1">
-                        <span class="block truncate text-sm text-ink">
-                          {displayNameForInGroup(m.user, groupId())}
-                        </span>
+                        <Name
+                          class="block truncate text-sm text-ink"
+                          name={displayNameForInGroup(m.user, groupId())}
+                        />
                         <span class="block truncate text-xs text-faint">
-                          @{m.user.split("@")[0]}
+                          @<Name name={m.user.split("@")[0] ?? ""} />
                         </span>
                       </span>
                     </button>

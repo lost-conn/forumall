@@ -33,6 +33,7 @@ import {
   sign,
   withCaretEncoded,
 } from "@forumall/shared";
+import { isFederationDenied, recordFederationDenied } from "./federation-denied.ts";
 
 /** Identity + target needed to produce signed requests. */
 export interface OfscpClientConfig {
@@ -80,6 +81,9 @@ export const DEFAULT_RETRY_MAX_WAIT_MS = 15_000;
 
 /** Methods that are safe to resend (RFC 9110 idempotent methods). */
 const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "PUT", "DELETE", "OPTIONS"]);
+
+/** Methods whose requests never carry a body: a client never sends one (§2.5). */
+const BODILESS_METHODS = new Set(["GET", "HEAD"]);
 
 /** Re-exported: the strict shared parser (positive delta-seconds or future IMF-fixdate, ≥1s). */
 export { parseRetryAfterMs };
@@ -381,7 +385,9 @@ export class OfscpClient {
   ): Promise<OfscpResponse<T>> {
     const url = this.urlOf(path);
     const headers: Record<string, string> = { ...opts.headers, "content-type": contentType };
+    let signer: string | null = null;
     if (!opts.anonymous && this.canSign()) {
+      signer = this.host;
       const { headers: signed } = sign({
         actor: this.config.actor as string,
         keyId: this.config.keyId as string,
@@ -408,7 +414,7 @@ export class OfscpClient {
         ...(signal ? { signal } : {}),
       });
       // Not retried: an upload is a non-idempotent POST with no idempotency key.
-      return parseResponse<T>(res);
+      return parseResponse<T>(res, signer);
     });
   }
 
@@ -422,7 +428,8 @@ export class OfscpClient {
     body?: unknown,
     opts: RequestOptions = {},
   ): Promise<OfscpResponse<T>> {
-    return withDeadline(opts, (signal) => this.send<T>(method, path, body, opts, signal));
+    const verb = method.toUpperCase();
+    return withDeadline(opts, (signal) => this.send<T>(verb, path, body, opts, signal));
   }
 
   /**
@@ -456,16 +463,18 @@ export class OfscpClient {
     signal: AbortSignal | undefined,
   ): Promise<OfscpResponse<T>> {
     const { text } = serializeBody(body);
+    let signer: string | null = null;
     const send = (): Promise<Response> => {
       signal?.throwIfAborted();
       // Re-built (and so RE-SIGNED, with a fresh timestamp + nonce) per attempt:
       // a resent signed request can never pass the server's replay check (§4.5).
-      const { url, headers } = this.buildRequest(method, path, body, opts);
+      const { url, headers, canonicalString } = this.buildRequest(method, path, body, opts);
+      signer = canonicalString !== undefined ? this.host : null;
       return this.doFetch(url.toString(), {
         method,
         headers,
-        // Only send a body for methods that carry one.
-        ...(method !== "GET" && method !== "HEAD" && text !== "" ? { body: text } : {}),
+        // A GET or HEAD has none: `buildRequest` refuses one (§2.5).
+        ...(text !== "" ? { body: text } : {}),
         ...(opts.cache ? { cache: opts.cache } : {}),
         ...(signal ? { signal } : {}),
       });
@@ -488,11 +497,11 @@ export class OfscpClient {
     for (let attempt = 1; ; attempt++) {
       const res = await send();
       if (res.status !== 503 || !retryable || attempt >= 4) {
-        return parseResponse<T>(res, outcomeUnknown);
+        return parseResponse<T>(res, signer, outcomeUnknown);
       }
       const waitMs = parseRetryAfterMs(res.headers.get("retry-after"));
       if (waitMs === null || waited + waitMs > maxWait) {
-        return parseResponse<T>(res, outcomeUnknown);
+        return parseResponse<T>(res, signer, outcomeUnknown);
       }
       if (!(await wasDeclined(res))) outcomeUnknown = true;
       // Abort-aware: an aborted request stops waiting and rejects at once.
@@ -506,7 +515,8 @@ export class OfscpClient {
    * Compute the outgoing URL + headers WITHOUT sending. Exposed so tests (and the
    * §4.5 verification round-trip) can assert the exact `X-OFSCP-*` headers and so
    * advanced callers can inspect/replay a request. Signs iff the client can sign
-   * and the request is not forced anonymous / Bearer.
+   * and the request is not forced anonymous / Bearer. Throws a `TypeError` for a
+   * body on a `GET` or `HEAD`, which a client never sends (§2.5).
    */
   buildRequest(
     method: string,
@@ -514,6 +524,9 @@ export class OfscpClient {
     body?: unknown,
     opts: RequestOptions = {},
   ): { url: URL; headers: Record<string, string>; canonicalString?: string } {
+    if (BODILESS_METHODS.has(method.toUpperCase()) && body !== undefined) {
+      throw new TypeError(`a ${method.toUpperCase()} request carries no body (§2.5)`);
+    }
     const url = this.urlOf(path);
     const { text, contentType } = serializeBody(body);
 
@@ -591,12 +604,21 @@ export class OfscpClient {
 }
 
 /** Parse a response body (JSON when present), throwing on a non-2xx status. */
+/**
+ * A response as an {@link OfscpResponse}, or an {@link OfscpHttpError} for a non-2xx
+ * one. `signer` is the provider a signed request went to (`null` when unsigned):
+ * a `federation_denied` from it makes it known to send that code (§5.7).
+ */
 async function parseResponse<T>(
   res: Response,
+  signer: string | null,
   earlierOutcomeUnknown = false,
 ): Promise<OfscpResponse<T>> {
   const data = await readBody(res);
-  if (!res.ok) throw new OfscpHttpError(res.status, data, res, earlierOutcomeUnknown);
+  if (!res.ok) {
+    if (signer !== null && isFederationDenied(data)) recordFederationDenied(signer);
+    throw new OfscpHttpError(res.status, data, res, earlierOutcomeUnknown);
+  }
   return { status: res.status, ok: res.ok, headers: res.headers, data: data as T, raw: res };
 }
 

@@ -19,7 +19,8 @@
  */
 import { type Component, Show, createEffect, createSignal } from "solid-js";
 import { resolveAttachmentUrl } from "../../lib/chat-api.ts";
-import { avatarFor, displayNameFor, initialsFor } from "../../stores/profiles.ts";
+import { nameInitials } from "../../lib/names.ts";
+import { avatarFor, displayNameFor } from "../../stores/profiles.ts";
 
 export const Avatar: Component<{
   /** Full actor (`handle@domain`) whose cached avatar we render. */
@@ -31,7 +32,7 @@ export const Avatar: Component<{
    */
   initials?: string;
 }> = (props) => {
-  const initials = (): string => props.initials ?? initialsFor(displayNameFor(props.actor));
+  const initials = (): string => props.initials ?? nameInitials(displayNameFor(props.actor));
   // Reset the load-failure flag whenever the resolved URL changes, so a later
   // valid avatar (e.g. the user fixes a broken URL) gets a fresh chance to load.
   const [failed, setFailed] = createSignal(false);

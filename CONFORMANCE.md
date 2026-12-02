@@ -55,9 +55,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 | Provider MUST | 68 | 66 | 2 | 0 |
 | Provider SHOULD | 4 | 4 | 0 | 0 |
 | Provider MAY (optional) | 13 | 13 | 0 | 0 |
-| Client MUST | 17 | 10 | 5 | 2 |
-| Client SHOULD | 10 | 4 | 3 | 3 |
-| **Total** | 112 | 97 | 10 | 5 |
+| Client MUST | 17 | 14 | 3 | 0 |
+| Client SHOULD | 10 | 7 | 2 | 1 |
+| **Total** | 112 | 104 | 7 | 1 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -311,17 +311,18 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 1. **covered**: Support Ed25519 request signing over the §4.4.2 canonical string (fresh per-request nonce, body digest) for all authenticated requests, sending and signing only conforming targets (§4.4.2)
     - Tests: `packages/web/test/ofscp-client.test.ts`, `packages/web/test/ofscp-client-retry.test.ts`, `packages/shared/test/signing.test.ts`, `packages/shared/test/conformance.test.ts`, `packages/shared/test/api-path.test.ts`
     - Context: `OfscpClient` signs the path and query of the URL as parsed and sends that URL (`packages/web/src/lib/ofscp-client.ts`). `urlOf` writes a `^` in the path as `%5E` before parsing (`withCaretEncoded`, `packages/shared/src/api-path.ts`), as §4.4.2 requires since parsers older than the URL Standard leave it, so the path signed and sent is the same under any runtime; it refuses, before anything is sent, a path that parsing would still change (a dot segment, `%2e` included, or another character it encodes), a fragment, and a query other than one `URLSearchParams` writes, which encodes `'`, `^` and every other character parsing would (`ofscp-client.test.ts`, `api-path.test.ts`). Paths built from values use `apiPath`, which refuses a `.` or `..` segment, so a reaction `key` of either is never sent (`api-path.test.ts`).
-2. **missing**: Never send a body on a `GET` or `HEAD` (§2.5)
-    - Note: No test asserts it (ofscp#58, unit U44). Behaviour is met: `OfscpClient.get` takes no body, and `OfscpClient` never passes one to `fetch` for a `GET` or `HEAD` (`packages/web/src/lib/ofscp-client.ts`), and its other `GET`s (`lib/provider.ts`, `stores/branding.ts`) have none. `ofscp-client.test.ts` asserts only that a `GET`'s signed digest is the empty body's.
+2. **covered**: Never send a body on a `GET` or `HEAD` (§2.5)
+    - Tests: `packages/web/test/ofscp-client.test.ts`
+    - Context: `OfscpClient` refuses a `GET` or `HEAD` given a body (`TypeError`, before anything is sent) and never passes one to `fetch` for either (`packages/web/src/lib/ofscp-client.ts`); asserted on what reaches `fetch` (`ofscp-client.test.ts`). Its other `GET`s (`lib/provider.ts`, `stores/branding.ts`) have none.
 3. **covered**: Complete the WebSocket signed-challenge handshake before sending other commands (§7.1)
     - Tests: `packages/web/test/ofscp-ws-outbox.test.ts`, `packages/web/test/chat-controller.test.ts`, `packages/web/test/ofscp-ws.test.ts`, `packages/shared/test/ws-auth.test.ts`, `packages/shared/test/conformance.test.ts`
     - Context: Every command goes through `OfscpWsClient.send`, which writes nothing but `authenticate` before `authenticated`: commands wait in an ordered outbox flushed after the resubscribe, typing and fresh presence subscribes are dropped instead, and a terminal close reports what is still queued as undelivered.
 4. **covered**: Handle the registration-mode errors (`registration_closed`, `invite_required`) when registering or claiming a guest account (§4.1.1)
     - Tests: `packages/web/test/registration.test.ts`, `packages/web/test/provider.test.ts`, `e2e/tests/registration-modes.spec.ts`
     - Context: Register and claim send an optional `inviteToken` (prefilled from a `/register?invite=` link for this provider, whose authority is shown first, and then stripped from the address bar), each refusal gets its own message read from the problem `errorCode`, the advertised mode shapes the form, and `invite_required` after sending a token retries as a login (§4.1.1 "Retries"). This provider is always open, so the e2e test answers register and claim with each refusal through a route and drives both forms against them.
-5. **partial**: Keep a remote group's membership pointer on a `403` or `404` to `GET /api/groups/{groupId}` not known to be a removal: on `federation_denied`, always; on a `403` without an `errorCode` or with one other than `forbidden`; on a `403` `forbidden` from a provider not known to send `federation_denied` (the client has not received that code from it in answer to a signed request or `authenticate`); and on a `404` without an `errorCode` or with one other than `not_found` (§5.7)
-    - Tests: `packages/web/test/group-departures.test.ts`
-    - Note: Test gap (ofscp#57, unit U44). Behaviour is met: only a `404` whose `errorCode` is `not_found` counts as a removal (`isProviderNotFound`, `packages/web/src/lib/remote-membership.ts`), and no `403` does. Asserted by `group-departures.test.ts` on the group's read: a `403` `forbidden`, and a `404` in HTML, without a body, without an `errorCode` and with another code. Untested: a `403` `federation_denied`, one without an `errorCode` and one with another code.
+5. **covered**: Keep a remote group's membership pointer on a `403` or `404` to `GET /api/groups/{groupId}` not known to be a removal: on `federation_denied`, always; on a `403` without an `errorCode` or with one other than `forbidden`; on a `403` `forbidden` from a provider not known to send `federation_denied` (the client has not received that code from it in answer to a signed request or `authenticate`); and on a `404` without an `errorCode` or with one other than `not_found` (§5.7)
+    - Tests: `packages/web/test/group-departures.test.ts`, `packages/web/test/federation-denied.test.ts`
+    - Context: Only a `404` `not_found`, or a `403` `forbidden` from a provider known to send `federation_denied`, removes a pointer (`isRemovalAnswer`, `packages/web/src/lib/remote-membership.ts`). A provider is known once it has sent that code in answer to a signed request (`OfscpClient`) or to this browser's `authenticate` (`OfscpWs`), recorded per canonical authority in `lib/federation-denied.ts` (`federation-denied.test.ts`). `group-departures.test.ts` keeps the pointer on a `403` `federation_denied`, one without an `errorCode`, with another code or in HTML, a `403` `forbidden` from a provider not known, and a `404` in HTML, without a body, without an `errorCode` and with another code.
 6. **covered**: Derive `dmId` per §7.4 (no sender copy is stored server-side)
     - Tests: `packages/shared/test/dm.test.ts`, `packages/shared/test/conformance.test.ts`, `packages/web/test/dm-store.test.ts`, `e2e/tests/dms.spec.ts`, `e2e/tests/federation.spec.ts`
 7. **partial**: Key messages by (holding provider, `id`) and reply parents by (`reference.provider`, `reference.id`), never merging or de-duplicating messages or DM events across providers; set `reference.provider` on a DM reply whose parent another provider holds, and still show a reply whose parent it cannot resolve (§7.1, §7.2, §7.4)
@@ -333,9 +334,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Note: Behaviour gap: only the home feed opens a per-host socket; the chat view always uses the home socket and the groups route is home-only, so a remote channel can be read live only in the feed, and cannot be opened or posted to.
 9. **covered**: Compose the home feed client-side by reading each followed channel live from its source (§7.6); do not rely on a server-compiled feed
     - Tests: `packages/web/test/feed-store.test.ts`, `packages/web/test/feed-controller.test.ts`, `packages/web/test/feed-hosts.test.ts`, `e2e/tests/feed.spec.ts`, `e2e/tests/federation.spec.ts`
-10. **partial**: Support all message types or graceful fallback
-    - Tests: `e2e/tests/chat.spec.ts`, `packages/shared/test/schemas.test.ts`
-    - Note: The feed and DM renderers have no unknown-type test.
+10. **covered**: Support all message types or graceful fallback
+    - Tests: `e2e/tests/chat.spec.ts`, `e2e/tests/unknown-content.spec.ts`, `packages/shared/test/schemas.test.ts`
+    - Context: An unknown `type` renders as a generic message in the channel timeline (`chat.spec.ts`), the home feed and a DM (`unknown-content.spec.ts`, history rewritten in the browser, since a provider stores only the types it knows).
 11. **covered**: Treat the `message.created` that answers a duplicate create (no `cursor`) as the result of the pending send, not as a new message, and never store it as a resume point (§7.1)
     - Tests: `packages/web/test/chat-controller.test.ts`, `packages/web/test/ofscp-ws-outbox.test.ts`, `packages/web/test/chat-store.test.ts`, `packages/web/test/cursor.test.ts`, `packages/server/test/message-create.test.ts`
     - Context: An idempotent `message.create` the socket dropped before its answer is re-sent under the same frame id after the reconnect, so the duplicate answer correlates to the pending send.
@@ -345,8 +346,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `packages/web/test/media-upload.test.ts`, `e2e/tests/chat.spec.ts`, `e2e/tests/dms.spec.ts`
     - Note: Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a composer's upload is untested for a remote channel and for a DM to a user on another provider; the chat view always uses the home socket, so a remote channel cannot be posted to (unit U15).
     - Context: The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider.
-14. **missing**: Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)
-    - Note: No test asserts it (ofscp#58, unit U44). Behaviour is met: an attachment, or any other image, is loaded only through an element or opened by a link (`AttachmentView`, `MediaLightbox`, `BodyContent`, the avatars), so the browser makes the request and follows its redirect, with no `X-OFSCP-*` header; no code fetches one, and the service worker leaves `/api/` and other origins alone (`packages/web/public/sw.js`).
+14. **covered**: Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)
+    - Tests: `e2e/tests/attachment-requests.spec.ts`
+    - Context: An attachment, or any other image, is loaded only through an element or opened by a link (`AttachmentView`, `MediaLightbox`, `BodyContent`, the avatars), so the browser makes the request and follows its redirect; no code fetches one, and the service worker leaves `/api/` and other origins alone (`packages/web/public/sw.js`). `attachment-requests.spec.ts` answers each attachment `GET` with a `307` and asserts that neither it nor the redirected `GET` (timeline and lightbox) carries an `X-OFSCP-*` header.
 15. **covered**: Render `text/plain` and CommonMark `text/markdown`, showing raw HTML in Markdown as text; render `text/html` only through the §5.3 allow-list sanitizer (or as text with tags removed); make only `http`, `https`, `mailto` and `attachment:` links active (§5.3)
     - Tests: `packages/web/test/content-markdown.test.ts`, `packages/web/test/content-html.test.ts`, `packages/web/test/content-links.test.ts`, `packages/web/test/content-body.test.ts`, `e2e/tests/rendering.spec.ts`
     - Context: Dispatch is on `content.mime`; an unrecognised mime renders as `text/plain`. Markdown is CommonMark (markdown-it, raw HTML off) with soft line breaks shown as breaks. `text/html` goes through the §5.3 allow-list (parse5, no `innerHTML`). Scheme-less and relative links are inactive (a message has no base URL, ofscp#31).
@@ -359,10 +361,12 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 ### Client SHOULD (10 items)
 
-1. **missing**: Render metadata extensions when schemas known
-    - Note: No `metadata` rendering exists in the web client. Spec question: with no known extension schema this may hold vacuously.
-2. **missing**: Show a control character in a name as nothing or as a replacement character, and isolate a name when displaying it so that it cannot reorder the text around it (§5.1.1)
-    - Note: Not implemented (ofscp#58, unit U44): names are rendered as plain text, as they are, with no replacement of control characters and no isolation (`<bdi>`, `unicode-bidi: isolate` or isolate characters).
+1. **covered**: Render metadata extensions when schemas known
+    - Tests: `e2e/tests/unknown-content.spec.ts`
+    - Context: Forumall knows no metadata schemas, so it renders none and ignores all `metadata`, as §5.4 says ('a consumer ignores a schema it does not know'). `unknown-content.spec.ts` stores a message with metadata of an unknown schema and asserts it renders its normal content, live and from history.
+2. **covered**: Show a control character in a name as nothing or as a replacement character, and isolate a name when displaying it so that it cannot reorder the text around it (§5.1.1)
+    - Tests: `packages/web/test/names.test.ts`, `packages/web/test/notify-fx.test.ts`, `e2e/tests/names.spec.ts`
+    - Context: Every person's and group's name is shown through `packages/web/src/lib/names.ts`: `<Name>` (a `<bdi>`) in markup, `isolatedName` (FSI…PDI) in attributes, `confirm()` texts and notifications. A control character (C0, DEL, C1) is shown as U+FFFD, and a name's own isolates are balanced so it cannot end the isolate around it (`names.test.ts`, `notify-fx.test.ts`; in the browser, `names.spec.ts`: the message author, its avatar's label, the group heading and the member list).
 3. **covered**: Provide UX for tiers (access + discoverability)
     - Tests: `e2e/tests/groups.spec.ts`, `e2e/tests/feed.spec.ts`, `e2e/tests/chat.spec.ts`
 4. **covered**: Handle federation latency + retries
@@ -377,13 +381,13 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `packages/web/test/mentions.test.ts`, `packages/web/test/chat-controller.test.ts`, `packages/web/test/dm-send.test.ts`, `packages/web/test/dm-mutations.test.ts`
     - Context: Channel and DM creates and edits set `mentions` from the text (an edit resends them, `[]` when none remain, since §7.1 keeps a field an edit omits). A bare `@handle` names a user of the provider hosting the message (§10.1); for a DM this client takes that to be the recipient's provider, which holds the message.
 8. **partial**: Record a membership pointer at the home provider after joining a remote group, and remove it after leaving (§5.7)
-    - Tests: `e2e/tests/remote-groups.spec.ts`, `packages/web/test/departure-session.test.ts`, `packages/web/test/group-departures.test.ts`, `packages/web/test/my-groups.test.ts`, `packages/web/test/remote-groups-query.test.ts`
-    - Note: The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. A `403` does not remove it: it may be a federation denial, and a lost pointer can't be rebuilt. It never records one: it has no remote-group join (U15). Since ofscp#57 a `403` `forbidden` to the group's `GET` from a provider known to send `federation_denied` is a removal signal too (§5.7, a SHOULD); the client does not record which providers have sent that code, so it keeps the pointer. Untested (unit U44).
+    - Tests: `e2e/tests/remote-groups.spec.ts`, `packages/web/test/departure-session.test.ts`, `packages/web/test/federation-denied.test.ts`, `packages/web/test/group-departures.test.ts`, `packages/web/test/my-groups.test.ts`, `packages/web/test/remote-groups-query.test.ts`
+    - Note: The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), on its `403` `forbidden` when that provider is known to send `federation_denied` (it sent that code in answer to a signed request or `authenticate` of this browser: `lib/federation-denied.ts`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. Any other `403` does not remove it. It never records one: it has no remote-group join (U15).
 9. **missing**: Refresh an expired or failing attachment `url` by re-reading its message (§5.8)
     - Note: Not implemented: no `expiresAt` handling and no refetch of the message on an attachment load error.
-10. **partial**: Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)
+10. **covered**: Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)
     - Tests: `packages/web/test/push-controller.test.ts`, `packages/web/test/push-controller-tabs.test.ts`, `packages/web/test/push-controller-late.test.ts`, `e2e/tests/push.spec.ts`
-    - Note: Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The client never rotates its device key, so the order when rotating has nothing to apply to yet (unit U33).
+    - Context: Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The rotation clause holds vacuously: the client never rotates a device key. A key is made only at register, login and guest redemption (`lib/auth.ts`), each a new sign-in, which re-subscribes; one is revoked only at logout (its own, after unsubscribing) or from Settings › Devices (another key of the account, never the signing one), and neither replaces the key a session signs with.
 
 ## Beyond §12: WebSocket limits
 
