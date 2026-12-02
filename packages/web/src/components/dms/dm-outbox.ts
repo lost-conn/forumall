@@ -25,6 +25,10 @@
  * message, sent under another id, and a copy that sent the first would deliver
  * its text twice. What is set aside becomes the draft once the message is taken
  * again (submitted, as it is or changed), or dropped ({@link DmOutbox.drop}).
+ *
+ * A plain draft, never submitted, has no id: after a copy of the tab it is in
+ * both tabs, and sending it in each delivers it twice, which comes with copying
+ * the tab's storage.
  */
 import { createSignal } from "solid-js";
 import { newClientMessageId } from "../../lib/chat-api.ts";

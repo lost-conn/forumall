@@ -443,6 +443,14 @@ describe("the page is reloaded", () => {
     reload();
     expect(draft()).toMatchObject({ text: "first ", error: "no key" });
   });
+  test("after it failed with more written meanwhile: what was set aside is still set aside", async () => {
+    compose.submit();
+    write("second");
+    await failed();
+    reload();
+    expect(draft()).toMatchObject({ text: "first ", error: "no key" });
+    expect(outbox.later(BOB)).toEqual({ text: "second", uploads: [], replyTo: null });
+  });
   test("after it was sent: nothing is left of it", async () => {
     compose.submit();
     await found();
