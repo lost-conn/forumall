@@ -12,6 +12,7 @@ import {
 import { AppShell } from "./components/AppShell";
 import { AuthScreen } from "./components/AuthScreen";
 import { InviteRedeemPage } from "./components/groups/InviteRedeemPage";
+import { RemoteInviteRoute } from "./components/groups/RemoteInvitePage";
 import { isReadablePath } from "./lib/app-paths";
 import { loadProviderHost, probeProvider } from "./lib/provider";
 import {
@@ -23,6 +24,7 @@ import {
   LoginPage,
   NotFoundPage,
   RemoteChannelRoutePage,
+  RemoteGroupRoutePage,
   SettingsPage,
 } from "./routes/pages";
 import { doRestore } from "./stores/auth-controller";
@@ -103,6 +105,18 @@ const InviteRoot: Component = () => (
 );
 
 /**
+ * The join with another provider's invite (§8.2): made as the signed-in user,
+ * so a signed-out one signs in here first and then sees it.
+ */
+const RemoteInviteRoot: Component = () => (
+  <Show when={!restoring()} fallback={<Restoring />}>
+    <Show when={isAuthenticated()} fallback={<AuthScreen />}>
+      <RemoteInviteRoute />
+    </Show>
+  </Show>
+);
+
+/**
  * A path with a malformed escape (`/invite/%zz`) names no screen: say so instead
  * of routing it (the router's links throw on one).
  */
@@ -123,12 +137,15 @@ export const App: Component = () => {
         <Router root={ReadablePath}>
           {/* Invite redemption — outside the auth gate so guests can join. */}
           <Route path="/invite/:token" component={InviteRoot} />
+          {/* Joining with another provider's invite, as this provider's user. */}
+          <Route path="/invite/:host/:token" component={RemoteInviteRoot} />
           {/* The authenticated application. */}
           <Route path="/" component={AuthedRoot}>
             <Route path="/" component={HomePage} />
             <Route path="/discover" component={DiscoverRoutePage} />
             <Route path="/login" component={LoginPage} />
             <Route path="/groups/:groupId?" component={GroupsRoutePage} />
+            <Route path="/remote/:host/:groupId" component={RemoteGroupRoutePage} />
             <Route path="/remote/:host/:groupId/:channelId" component={RemoteChannelRoutePage} />
             <Route path="/dms/:dmId?" component={DmsPage} />
             <Route path="/contacts" component={ContactsRoutePage} />

@@ -9,7 +9,7 @@ const realFetch = globalThis.fetch;
 export const HOME = "a.example";
 export const HOST = "b.example";
 export const ME = `alice@${HOME}`;
-export const { privateKey } = generateKeyPair();
+export const { privateKey, publicKey } = generateKeyPair();
 export const clientFor = async (host: string) =>
   new OfscpClient({
     baseUrl: `https://${host}`,
@@ -37,7 +37,12 @@ export const sessionOf = async ({ signal } = signIn.end): Promise<GroupListSessi
     expect: (uri) => told.push(`expect ${uri}`),
     forget: (uri) => told.push(`forget ${uri}`),
   },
-  changes: { count: () => changes.seen },
+  changes: {
+    count: () => changes.seen,
+    add: () => {
+      changes.seen++;
+    },
+  },
 });
 
 /** Restore the real transport and forget what the session was told. */

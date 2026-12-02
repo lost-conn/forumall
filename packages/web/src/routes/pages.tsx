@@ -10,6 +10,7 @@ import { DmsPage as DmsPageImpl } from "../components/dms/DmsPage.tsx";
 import { DiscoverPage } from "../components/feed/DiscoverPage.tsx";
 import { HomeFeed } from "../components/feed/HomeFeed.tsx";
 import { GroupsPage } from "../components/groups/GroupsPage.tsx";
+import { RemoteGroupPage } from "../components/groups/RemoteGroupPage.tsx";
 import { ContactsPage } from "../components/social/ContactsPage.tsx";
 
 const Placeholder: Component<{ title: string; sub: string; children?: JSX.Element }> = (props) => (
@@ -39,7 +40,10 @@ export const LoginPage: Component = () => (
 /** Groups & channels screen (P8): browse, create, manage, membership, invites. */
 export const GroupsRoutePage: Component = () => <GroupsPage />;
 
-/** One channel on another provider (§8.5), opened from the home feed. */
+/** One group on another provider (§5.7), opened from the list of spaces. */
+export const RemoteGroupRoutePage: Component = () => <RemoteGroupPage />;
+
+/** One channel on another provider (§8.5), opened from the home feed or its group. */
 export const RemoteChannelRoutePage: Component = () => <RemoteChannelPage />;
 
 /** Direct messages screen (§7.4 / §8.3): conversation list + live thread. */

@@ -27,8 +27,16 @@ export const ownRemovals: OwnRemovals = {
 
 let changesSeen = 0;
 
-/** Changes told of on the home connection, counted at once (a refetch is coalesced). */
-export const listChanges: ListChanges = { count: () => changesSeen };
+/**
+ * Changes told of on the home connection, counted at once (a refetch is
+ * coalesced), and this client's own joins.
+ */
+export const listChanges: ListChanges = {
+  count: () => changesSeen,
+  add: () => {
+    changesSeen++;
+  },
+};
 
 /** Whether `event` tells only of this client's own removals; each is told of once. */
 function isOwnRemoval(event: unknown): boolean {

@@ -1,6 +1,7 @@
 /**
  * The screen of one channel on another provider (§8.5), reached from a remote
- * channel the client already shows (a followed one in the home feed). The
+ * channel the client already shows (a followed one in the home feed, or one of
+ * a remote group's channels, `RemoteGroupPage`). The
  * channel is read and written at its own provider: history over REST signed
  * for that provider's authority, and the real-time socket to it — not to the
  * user's home provider — authenticated there by the §7.1 handshake with the
@@ -12,7 +13,7 @@
  * group is not offered here.
  */
 import { type Channel, type Group, isCanonicalAuthority } from "@forumall/shared";
-import { Navigate, useParams } from "@solidjs/router";
+import { A, Navigate, useParams } from "@solidjs/router";
 import {
   type Component,
   Match,
@@ -22,7 +23,7 @@ import {
   createResource,
   onCleanup,
 } from "solid-js";
-import { groupPath, routeParam } from "../../lib/app-paths.ts";
+import { groupPath, remoteGroupPath, routeParam } from "../../lib/app-paths.ts";
 import type { ChannelPlace } from "../../lib/channel-place.ts";
 import { channelRights } from "../../lib/channel-rights.ts";
 import { fetchChannel, fetchGroup, listMembers } from "../../lib/groups-api.ts";
@@ -105,9 +106,13 @@ const RemoteChannel: Component<{ target: RemoteChannelRef }> = (props) => {
   return (
     <div class="flex min-h-0 flex-1 flex-col" data-testid="remote-channel">
       <div class="flex items-center gap-2 border-b border-border px-[18px] py-2 text-xs text-muted">
-        <span data-testid="remote-channel-group">
+        <A
+          class="hover:text-accent"
+          href={remoteGroupPath(host, groupId)}
+          data-testid="remote-channel-group"
+        >
           <Name name={ready()?.group.name ?? groupId} />
-        </span>
+        </A>
         <span class="text-faint">on</span>
         <span class="font-mono text-ink" data-testid="remote-channel-host">
           {host}

@@ -5,10 +5,13 @@
  *    member, then routes into the group.
  *  - Signed-out user: offer a **guest** path — generate a keypair in-browser and
  *    provision a guest account via `POST /api/invites/{token}/guest` (only works
- *    if the invite `grantsGuest`); or a link to sign in first. We don't know the
- *    invite's `grantsGuest` flag up front (it isn't publicly readable), so we
- *    attempt the guest flow and surface the server's verdict.
+ *    if the invite `grantsGuest`); or a link to sign in first; or, for an
+ *    account on another provider, a way to the join at home (`JoinFromHome`,
+ *    §8.2). We don't know the invite's `grantsGuest` flag up front (it isn't
+ *    publicly readable), so we attempt the guest flow and surface the server's
+ *    verdict.
  */
+import { canonicalAuthority } from "@forumall/shared";
 import { useNavigate, useParams } from "@solidjs/router";
 import { type Component, Show, createSignal, onMount } from "solid-js";
 import { groupPath, routeParam } from "../../lib/app-paths.ts";
@@ -16,6 +19,7 @@ import { redeemInvite } from "../../lib/groups-api.ts";
 import { loadProviderHost, probeProvider } from "../../lib/provider.ts";
 import { doRedeemGuest } from "../../stores/auth-controller.ts";
 import { isAuthenticated, provider, sessionClient, setProvider } from "../../stores/session.ts";
+import { JoinFromHome } from "./JoinFromHome.tsx";
 import { useInvalidateGroup } from "./queries.ts";
 import { ErrorLine, errorMessage } from "./ui.tsx";
 
@@ -136,6 +140,11 @@ export const InviteRedeemPage: Component = () => {
                 <a class="text-center text-xs text-accent hover:text-accent-hi" href="/">
                   I have an account — sign in
                 </a>
+                <JoinFromHome
+                  issuer={canonicalAuthority(hostForGuest())}
+                  token={token()}
+                  onSignInHere={() => navigate("/")}
+                />
               </>
             }
           >

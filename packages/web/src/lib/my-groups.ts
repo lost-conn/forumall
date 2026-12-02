@@ -33,6 +33,12 @@ export interface OwnRemovals {
 export interface ListChanges {
   /** Grows with every change told of, and with every (re)connect, which may hide some. */
   count(): number;
+  /**
+   * Count a change this client made itself and refreshes the list for (a join:
+   * a no-op pointer `PUT` emits no `groups.updated`, §5.7), so that a check of
+   * a departure under way is abandoned.
+   */
+  add(): void;
 }
 
 /** Everything the list is read and changed with, all of one signed-in identity. */
