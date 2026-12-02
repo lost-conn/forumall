@@ -128,11 +128,15 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/push-delivery-egress.test.ts",
       "packages/server/test/dm-direct-mutations.test.ts",
       "packages/server/test/outbound-egress.test.ts",
+      "packages/server/test/my-groups.test.ts",
+      "packages/server/test/dm-replies.test.ts",
+      "packages/server/test/dm-reaction-order.test.ts",
+      "packages/server/test/replay-store-capacity.test.ts",
+      "packages/server/test/problem-registry.test.ts",
     ],
-    status: "partial",
-    note: "The push-endpoint part is met: a denied host is refused at subscribe (`canonical-authority.test.ts`) and never contacted when denied later (`push-delivery-egress.test.ts`). Behaviour gap (ofscp#57, unit U45): the registry has `federation_denied` (`packages/server/src/http/errors.ts`; pinned to the spec's table by `problem-registry.test.ts`), but nothing sends it: every refusal by the policy is `forbidden`, to a signed request (`packages/server/src/http/signature.ts`), to an `authenticate` (`packages/server/src/http/ws/authenticate.ts`), for a group pointer (`http/my-groups.ts`), a conversation pointer (`http/dm-conversation-routes.ts`), a follow (`http/follows.ts`), a notification target (`http/notifications.ts`) and a push endpoint (`http/push.ts`). The tests assert `forbidden`, or the status alone.",
+    status: "covered",
     context:
-      "The `/api/push` exception applies with `ENABLE_WEB_PUSH=false` (`push-not-offered.test.ts`). Every route that serves unsigned callers runs §4.5 only when signed (`optionalSignature`). The verifier (`packages/server/src/http/signature.ts`) answers steps 1–5, then the deny `403`, then `401` for a signer kind the route does not take, and only then the warm-up `503`, key resolution and verification. `provider-signed-routes.test.ts` covers a permitted provider (`401`), this provider's own valid key (`401`, not served) and a denied provider (`403`) on public, anonymous-reader and user-only routes, steps 1–5 first (`401` stale, `400` digest), and the same answers inside the warm-up, with an injected transport and replay store showing no fetch and no recorded nonce.",
+      "Every refusal by the policy is `AppError.federationDenied` (`403` `federation_denied`, `packages/server/src/http/errors.ts`): to a signed request (`packages/server/src/http/signature.ts`; `public-route-signatures.test.ts`, `provider-signed-routes.test.ts`, `signer-resolution.test.ts`, `federation-actor.test.ts`, `replay-store-capacity.test.ts`, `dm-reaction-order.test.ts`), to an `authenticate` (`http/ws/authenticate.ts`; `ws-remote-key.test.ts`, `federation-realtime.test.ts`), and to a local user's group pointer (`my-groups.test.ts`), conversation pointer (`dms-pointers.test.ts`, `dm-replies.test.ts`), follow, notification target and push endpoint (`canonical-authority.test.ts`). A refusal for anything else stays `forbidden` (`federation-actor.test.ts`: a permitted remote actor who is not a member of a private group). A denied push host is never contacted when denied after subscribing (`push-delivery-egress.test.ts`). The `/api/push` exception applies with `ENABLE_WEB_PUSH=false` (`push-not-offered.test.ts`). Every route that serves unsigned callers runs §4.5 only when signed (`optionalSignature`). The verifier (`packages/server/src/http/signature.ts`) answers steps 1–5, then the deny `403`, then `401` for a signer kind the route does not take, and only then the warm-up `503`, key resolution and verification. `provider-signed-routes.test.ts` covers a permitted provider (`401`), this provider's own valid key (`401`, not served) and a denied provider (`403`) on public, anonymous-reader and user-only routes, steps 1–5 first (`401` stale, `400` digest), and the same answers inside the warm-up, with an injected transport and replay store showing no fetch and no recorded nonce.",
   },
   {
     item: "Allow cross-origin access per §3.4 (CORS preflight and headers; no `Origin` check on WebSocket upgrades) on every endpoint in §3.4's scope (standard endpoints, `/.well-known/ofscp…`, attachment and pre-signed upload URLs); non-standard ambient-credential endpoints SHOULD stay same-origin",
@@ -153,8 +157,7 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/shared/test/ws-auth.test.ts",
       "packages/shared/test/conformance.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap (ofscp#57, unit U45): a denied provider's actor gets `forbidden`, not `federation_denied` (asserted as `forbidden` by `ws-remote-key.test.ts` and `federation-realtime.test.ts`); the `403` and the close `4001` are met.",
+    status: "covered",
     context:
       "There is no replay-store quota, and the store is not divided into parts (both a MAY).",
   },
@@ -212,7 +215,6 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/canonical-authority.test.ts",
       "packages/server/test/federation-actor.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap (ofscp#57, unit U45): a denied signer's `403` carries `forbidden`, not `federation_denied` (`packages/server/src/http/signature.ts`; `signer-resolution.test.ts` asserts `forbidden`). The rest is met and tested.",
+    status: "covered",
   },
 ];
