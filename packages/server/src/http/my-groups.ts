@@ -70,7 +70,7 @@ export function createMeGroupsRouter() {
     }
 
     if (!isProviderAllowed(config, ref.authority)) {
-      throw AppError.forbidden({ detail: "federation with that provider is not allowed" });
+      throw AppError.federationDenied({ detail: "federation with that provider is not allowed" });
     }
     const { entry, changed } = recordGroupPointer(db, handle, ref.uri, role);
     if (changed) publishGroupsUpdated(hub, actor, { groups: [entry] });

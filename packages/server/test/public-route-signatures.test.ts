@@ -71,7 +71,7 @@ describe("a signed request naming a denied provider → 403 on every public rout
     for (const route of routes) {
       const res = await send(app, route, actorHeaders(mallory, route));
       expect({ path: route.path, status: res.status }).toEqual({ path: route.path, status: 403 });
-      expect(((await res.json()) as { errorCode: string }).errorCode).toBe("forbidden");
+      expect(((await res.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
     }
     // Refused before any key fetch (§4.6 "no fetch is allowed").
     expect(calls).toEqual([]);
@@ -82,7 +82,7 @@ describe("a signed request naming a denied provider → 403 on every public rout
     for (const route of [...PUBLIC_200, ...PUBLIC_OTHER]) {
       const res = await send(app, route, deniedProviderHeaders(route));
       expect({ path: route.path, status: res.status }).toEqual({ path: route.path, status: 403 });
-      expect(((await res.json()) as { errorCode: string }).errorCode).toBe("forbidden");
+      expect(((await res.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
     }
     // Refused before any discovery fetch (§8.1 step 2).
     expect(calls).toEqual([]);
@@ -105,8 +105,8 @@ describe("a signed request naming a denied provider → 403 on every public rout
 
     // The same signed request twice: still 403, never a 401 replay.
     const headers = actorHeaders(mallory, route);
-    await expectProblem(await send(app, route, headers), 403, "forbidden");
-    await expectProblem(await send(app, route, headers), 403, "forbidden");
+    await expectProblem(await send(app, route, headers), 403, "federation_denied");
+    await expectProblem(await send(app, route, headers), 403, "federation_denied");
   });
 });
 
@@ -159,7 +159,7 @@ describe("the provider's own authority is exempt from its policy (§8)", () => {
     await expectProblem(
       await send(app, route, actorHeaders(deniedActor(), route)),
       403,
-      "forbidden",
+      "federation_denied",
     );
   });
 });

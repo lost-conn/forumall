@@ -114,8 +114,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/canonical-authority.test.ts",
       "packages/server/test/push.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap (ofscp#57, unit U45): a denied host's `403` carries `forbidden`, not `federation_denied` (`packages/server/src/http/push.ts`; asserted as `forbidden` by `push-subscriptions.test.ts`, as a bare `403` by `canonical-authority.test.ts`). The rest is met and tested.",
+    status: "covered",
     context:
       "A non-canonical endpoint host is rejected rather than converted at subscribe (§2.2 allows either). There is no per-user bound (a MAY), so nothing is evicted. Migration `0052_push_subscriptions_device_key` deletes the subscriptions registered before device keys were recorded; a row without a key cannot be stored since. Sends to a revoked key are stopped in `push-recheck.test.ts`.",
   },

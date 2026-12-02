@@ -235,6 +235,8 @@ describe("federation allow/deny policy (§8 Authorization)", () => {
       path: `/api/groups/${groupId}`,
     });
     expect(res.status).toBe(403);
+    // A refusal by the policy has its own code (§8, §7.3).
+    expect(((await res.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
     // Policy short-circuited BEFORE any remote key fetch.
     expect(fed.b.userKeysCache.fetchCount).toBe(0);
   });
@@ -252,6 +254,7 @@ describe("federation allow/deny policy (§8 Authorization)", () => {
       path: `/api/groups/${groupId}`,
     });
     expect(res.status).toBe(403);
+    expect(((await res.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
     expect(fed.b.userKeysCache.fetchCount).toBe(0);
   });
 
@@ -303,6 +306,8 @@ describe("tier enforcement on remote actors (§8 Authorization)", () => {
     // Authenticated but unauthorized: tier/membership authz runs on the resolved
     // remote actor exactly as it would for a local one → 403, not 200.
     expect(res.status).toBe(403);
+    // …and it is not a policy refusal, so never `federation_denied` (§8).
+    expect(((await res.json()) as { errorCode: string }).errorCode).toBe("forbidden");
     // The actor's key WAS resolved (authn succeeded) before authz rejected.
     expect(fed.b.userKeysCache.fetchCount).toBeGreaterThanOrEqual(1);
   });

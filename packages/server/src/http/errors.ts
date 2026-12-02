@@ -42,7 +42,8 @@ export const ERROR_CODE_REGISTRY = {
   },
   forbidden: {
     status: 403,
-    meaning: "Authenticated, but not permitted (including federation policy, OFSCP §8).",
+    meaning:
+      "Authenticated (or an anonymous viewer), but not permitted. Never a refusal by federation policy, which is federation_denied (OFSCP §8).",
   },
   federation_denied: {
     status: 403,
@@ -101,6 +102,7 @@ export const PROBLEM_STATUS = {
   badRequest: { status: 400, title: "Bad Request", errorCode: "bad_request" },
   unauthorized: { status: 401, title: "Unauthorized", errorCode: "unauthorized" },
   forbidden: { status: 403, title: "Forbidden", errorCode: "forbidden" },
+  federationDenied: { status: 403, title: "Federation Denied", errorCode: "federation_denied" },
   notFound: { status: 404, title: "Not Found", errorCode: "not_found" },
   conflict: { status: 409, title: "Conflict", errorCode: "conflict" },
   subscriptionLimit: {
@@ -233,6 +235,13 @@ export class AppError extends Error {
   static badRequest = (o?: AppErrorOptions) => new AppError("badRequest", o);
   static unauthorized = (o?: AppErrorOptions) => new AppError("unauthorized", o);
   static forbidden = (o?: AppErrorOptions) => new AppError("forbidden", o);
+  /**
+   * A refusal by the federation allow/deny policy (OFSCP §8 *Authorization*):
+   * every `403` the policy causes carries `federation_denied`, and no other
+   * refusal does, so a client can tell it from a missing membership or
+   * permission.
+   */
+  static federationDenied = (o?: AppErrorOptions) => new AppError("federationDenied", o);
   static notFound = (o?: AppErrorOptions) => new AppError("notFound", o);
   static conflict = (o?: AppErrorOptions) => new AppError("conflict", o);
   static payloadTooLarge = (o?: AppErrorOptions) => new AppError("payloadTooLarge", o);
