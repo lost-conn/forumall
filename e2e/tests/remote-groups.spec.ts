@@ -3,8 +3,9 @@
  * provider fails can still be taken off the list, only by the user's choice and
  * only once leaving it has failed (never after the owner's 409, or a try-again).
  *
- * The client can't join a remote group yet, so the pointers come from a scripted
- * `/api/me/groups`, and their provider is scripted too.
+ * The pointers come from a scripted `/api/me/groups`, and their provider is
+ * scripted too, so that it can fail in each way (joining one, against two real
+ * providers: `remote-group-join.spec.ts`).
  */
 import { registerUser, uniqueHandle } from "../harness/auth.ts";
 import { expect, test } from "../harness/fixtures.ts";
