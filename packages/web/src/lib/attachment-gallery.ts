@@ -49,6 +49,31 @@ export function expandableIndexOf(attachments: readonly Attachment[], att: Attac
   return expandableAttachments(attachments).findIndex((x) => x === att || x.id === att.id);
 }
 
+/** One attachment of a message, with the key its inline item is rendered under. */
+export interface KeyedAttachment {
+  key: string;
+  attachment: Attachment;
+}
+
+/**
+ * Pair each attachment with a render key that stays the same across copies of
+ * the message. A copy of a message (the canonical copy reconciling an
+ * optimistic echo, an edit, a history page) carries fresh attachment objects for
+ * the same attachments, so a list keyed on object identity re-creates every
+ * inline item: the element the user opened the lightbox from is replaced, and
+ * the dialog's focus restore then targets a detached node. The key is the
+ * attachment id plus its occurrence among attachments with that id, so a
+ * message that repeats an id still gets one distinct key per item.
+ */
+export function keyedAttachments(attachments: readonly Attachment[]): KeyedAttachment[] {
+  const seen = new Map<string, number>();
+  return attachments.map((attachment) => {
+    const occurrence = seen.get(attachment.id) ?? 0;
+    seen.set(attachment.id, occurrence + 1);
+    return { key: `${occurrence}:${attachment.id}`, attachment };
+  });
+}
+
 /**
  * Step the current slide by `delta`, WRAPPING at both ends (next from the last
  * item returns to the first, prev from the first goes to the last). Wrap rather
