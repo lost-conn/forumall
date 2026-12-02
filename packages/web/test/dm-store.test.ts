@@ -136,6 +136,54 @@ describe("DM store: merge received + sent", () => {
     expect(thread[0]?.pending).toBe(false);
   });
 
+  test("an echo for a send whose stored copy is already shown adds no second row", () => {
+    // Another tab sent it first under the same clientMessageId; its copy is here.
+    upsertDmMessage(DM, {
+      id: "msg_real",
+      author: "alice@h",
+      content: { text: "hi" },
+      createdAt: "2026-06-05T00:00:01.000Z",
+      clientMessageId: "c1",
+      mine: true,
+    });
+    addDmOptimistic(DM, {
+      id: "optimistic:c1",
+      author: "alice@h",
+      content: { text: "hi" },
+      createdAt: "2026-06-05T00:00:02.000Z",
+      clientMessageId: "c1",
+    });
+    expect(dmThread(DM).map((m) => [m.id, m.pending === true])).toEqual([["msg_real", false]]);
+    // The send's answer is that same message: still one row.
+    upsertDmMessage(DM, {
+      id: "msg_real",
+      author: "alice@h",
+      content: { text: "hi" },
+      createdAt: "2026-06-05T00:00:01.000Z",
+      clientMessageId: "c1",
+      mine: true,
+    });
+    expect(dmThread(DM).map((m) => m.id)).toEqual(["msg_real"]);
+  });
+
+  test("another author's message with the same clientMessageId does not stop the echo", () => {
+    upsertDmMessage(DM, {
+      id: "msg_bob",
+      author: "bob@h",
+      content: { text: "hey" },
+      createdAt: "2026-06-05T00:00:01.000Z",
+      clientMessageId: "c1",
+    });
+    addDmOptimistic(DM, {
+      id: "optimistic:c1",
+      author: "alice@h",
+      content: { text: "hi" },
+      createdAt: "2026-06-05T00:00:02.000Z",
+      clientMessageId: "c1",
+    });
+    expect(dmThread(DM).map((m) => m.id)).toEqual(["msg_bob", "optimistic:c1"]);
+  });
+
   test("conversation list sorts by updatedAt desc", () => {
     upsertConversation({
       dmId: "dm_a",

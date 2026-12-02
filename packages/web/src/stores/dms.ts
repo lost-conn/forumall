@@ -243,11 +243,27 @@ export function upsertDmMessage(dmId: string, message: DmMessage): void {
   );
 }
 
-/** Add a local optimistic echo for a just-sent DM (pending until confirmed). */
+/**
+ * Add a local optimistic echo for a just-sent DM (pending until confirmed).
+ *
+ * Nothing is added when the thread already shows the provider's copy of this
+ * send (same author and `clientMessageId`): another tab, or an earlier attempt,
+ * got it stored, and this send's answer will be that same message (§7.1). An
+ * echo beside it would show the one message twice until that answer came.
+ */
 export function addDmOptimistic(dmId: string, message: DmMessage): void {
   setDms(
     produce((s) => {
       if (!s.threads[dmId]) s.threads[dmId] = [];
+      const stored = s.threads[dmId].some(
+        (m) =>
+          !m.pending &&
+          !m.failed &&
+          m.author === message.author &&
+          m.clientMessageId !== undefined &&
+          m.clientMessageId === message.clientMessageId,
+      );
+      if (stored) return;
       s.threads[dmId].push({ ...message, mine: true, pending: true });
       s.threads[dmId].sort(compareMessages);
     }),
