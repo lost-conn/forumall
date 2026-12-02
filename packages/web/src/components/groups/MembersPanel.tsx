@@ -22,14 +22,11 @@ import {
   setMemberDisplayName,
   setMemberRole,
 } from "../../lib/groups-api.ts";
+import { isolatedName, nameInitials } from "../../lib/names.ts";
 import { subscribePresence } from "../../stores/presence-controller.ts";
-import {
-  displayNameForInGroup,
-  initialsFor,
-  setGroupDisplayName,
-  warmProfiles,
-} from "../../stores/profiles.ts";
+import { displayNameForInGroup, setGroupDisplayName, warmProfiles } from "../../stores/profiles.ts";
 import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { Name } from "../shared/Name.tsx";
 import { Avatar } from "../social/Avatar.tsx";
 import { PresenceDot } from "../social/PresenceDot.tsx";
 import { membersQuery, useInvalidateGroup } from "./queries.ts";
@@ -127,13 +124,14 @@ export const MembersPanel: Component<{ group: Group; myRole: () => string | unde
     return mutate(`role:${m.user}`, () => setMemberRole(client, groupId(), m.user, role));
   };
   const transferOwner = (m: Member) => {
-    if (!confirm(`Transfer ownership to ${m.user}? You will become an admin.`)) return;
+    if (!confirm(`Transfer ownership to ${isolatedName(m.user)}? You will become an admin.`))
+      return;
     const client = sessionClient();
     if (!client) return;
     return mutate(`owner:${m.user}`, () => setMemberRole(client, groupId(), m.user, "owner"));
   };
   const kick = (m: Member) => {
-    if (!confirm(`Remove ${m.user} from the group?`)) return;
+    if (!confirm(`Remove ${isolatedName(m.user)} from the group?`)) return;
     const client = sessionClient();
     if (!client) return;
     return mutate(`kick:${m.user}`, () => removeMember(client, groupId(), m.user));
@@ -156,7 +154,7 @@ export const MembersPanel: Component<{ group: Group; myRole: () => string | unde
                     <span class="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-surface-2 text-xs font-semibold text-muted">
                       <Avatar
                         actor={m.user}
-                        initials={initialsFor(displayNameForInGroup(m.user, groupId()), 2)}
+                        initials={nameInitials(displayNameForInGroup(m.user, groupId()), 2)}
                       />
                     </span>
                     <div class="min-w-0 flex-1">
@@ -167,9 +165,10 @@ export const MembersPanel: Component<{ group: Group; myRole: () => string | unde
                         <Show when={!isSelf()}>
                           <PresenceDot actor={m.user} />
                         </Show>
-                        <span class="truncate font-semibold">
-                          {displayNameForInGroup(m.user, groupId())}
-                        </span>
+                        <Name
+                          class="truncate font-semibold"
+                          name={displayNameForInGroup(m.user, groupId())}
+                        />
                         <Show when={isSelf()}>
                           <span class="ml-1.5 text-xs text-faint">(you)</span>
                         </Show>
@@ -178,7 +177,7 @@ export const MembersPanel: Component<{ group: Group; myRole: () => string | unde
                         class="truncate font-mono text-xs text-faint"
                         data-testid="member-handle"
                       >
-                        {m.user}
+                        <Name name={m.user} />
                       </div>
                       <Show when={editingNick() === m.user}>
                         <form

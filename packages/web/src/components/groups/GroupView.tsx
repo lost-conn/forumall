@@ -1,11 +1,3 @@
-/**
- * Group view (P8) — the "space" layout: a `pr-side` channel-list column (space
- * header w/ a dropdown for group management, grouped channels, a voice group,
- * and an identity footer) beside the main pane, which holds the open channel's
- * {@link ChatView} (or a join card / empty state). Members, requests, invites,
- * and settings open as overlays from the space-header dropdown — each gated by
- * the caller's role. Non-members get a join card honoring the group's joinPolicy.
- */
 import type { Channel, Group, Member } from "@forumall/shared";
 import { A } from "@solidjs/router";
 import { useQuery } from "@tanstack/solid-query";
@@ -22,11 +14,21 @@ import {
   on,
 } from "solid-js";
 import { can, joinGroup, leaveGroup } from "../../lib/groups-api.ts";
+import { isolatedName } from "../../lib/names.ts";
 import { upsertChannel } from "../../stores/chat.ts";
 import { unreadCountFor } from "../../stores/read-markers.ts";
 import { session, sessionClient } from "../../stores/session.ts";
 import { Icon, type IconName } from "../Icon.tsx";
 import { ChatView } from "../chat/ChatView.tsx";
+/**
+ * Group view (P8) — the "space" layout: a `pr-side` channel-list column (space
+ * header w/ a dropdown for group management, grouped channels, a voice group,
+ * and an identity footer) beside the main pane, which holds the open channel's
+ * {@link ChatView} (or a join card / empty state). Members, requests, invites,
+ * and settings open as overlays from the space-header dropdown — each gated by
+ * the caller's role. Non-members get a join card honoring the group's joinPolicy.
+ */
+import { Name } from "../shared/Name.tsx";
 import { UnreadBadge } from "../shared/UnreadBadge.tsx";
 import { CreateChannelModal, ManageChannelModal } from "./ChannelModals.tsx";
 import { GroupAvatar } from "./GroupAvatar.tsx";
@@ -162,7 +164,7 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
     const grp = g();
     if (!grp) return;
     closeMenu();
-    if (!confirm(`Leave "${grp.name}"?`)) return;
+    if (!confirm(`Leave ${isolatedName(grp.name)}?`)) return;
     setJoinBusy(true);
     setJoinError(null);
     try {
@@ -214,12 +216,11 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
                       avatar={grp().avatar}
                       class="h-6 w-6 text-[11px]"
                     />
-                    <span
+                    <Name
                       class="truncate font-display text-[15px] font-bold tracking-tight text-ink"
-                      data-testid="group-name-heading"
-                    >
-                      {grp().name}
-                    </span>
+                      testid="group-name-heading"
+                      name={grp().name}
+                    />
                     <span class="ml-auto text-muted">
                       <Icon name="chevDown" size={15} />
                     </span>

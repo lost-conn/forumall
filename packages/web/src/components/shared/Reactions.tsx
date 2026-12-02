@@ -14,6 +14,7 @@
  * from the same canonical `Reaction` objects.
  */
 import { type Component, For, Show, createSignal } from "solid-js";
+import { isolatedName } from "../../lib/names.ts";
 
 /** A small, friendly reaction palette for the quick-react button. */
 export const QUICK_REACTIONS: { key: string; unicode: string }[] = [
@@ -105,7 +106,7 @@ export const ReactionBar: Component<{
             classList={{ "fa-rx__chip--on": props.myKeys().has(g.key) }}
             data-testid="reaction-chip"
             data-reaction-key={g.key}
-            title={g.authors.map((a) => props.resolveName(a)).join(", ")}
+            title={g.authors.map((a) => isolatedName(props.resolveName(a))).join(", ")}
             onClick={() => props.onToggle(g.key, g.unicode ?? g.key)}
           >
             <span>{g.unicode ?? g.key}</span>

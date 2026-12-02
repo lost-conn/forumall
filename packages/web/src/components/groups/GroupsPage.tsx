@@ -1,15 +1,17 @@
+import { A, useNavigate, useParams } from "@solidjs/router";
+import { useQuery } from "@tanstack/solid-query";
+import { type Component, For, Show, createSignal } from "solid-js";
+import { groupPath, routeParam } from "../../lib/app-paths.ts";
+import { nameInitials } from "../../lib/names.ts";
+import { canCreateGroups } from "../../stores/branding.ts";
+import { Icon } from "../Icon.tsx";
 /**
  * Groups screen (P8). Route-driven: `/groups/{id}` renders the group's "space"
  * layout ({@link GroupView} — channel-list column + main chat). `/groups` with no
  * id is the index: pick an existing space or create one. (The persistent space
  * rail also lists the user's groups as avatars.)
  */
-import { A, useNavigate, useParams } from "@solidjs/router";
-import { useQuery } from "@tanstack/solid-query";
-import { type Component, For, Show, createSignal } from "solid-js";
-import { groupPath, routeParam } from "../../lib/app-paths.ts";
-import { canCreateGroups } from "../../stores/branding.ts";
-import { Icon } from "../Icon.tsx";
+import { Name } from "../shared/Name.tsx";
 import { CreateGroupModal } from "./CreateGroupModal.tsx";
 import { GroupView } from "./GroupView.tsx";
 import { RemoteGroups } from "./RemoteGroups.tsx";
@@ -88,13 +90,12 @@ export const GroupsPage: Component = () => {
                         data-testid="my-group-item"
                         data-group-name={grp.name}
                       >
-                        <span class="fa-ava fa-ava--phosphor">
-                          {grp.name.slice(0, 1).toUpperCase()}
-                        </span>
+                        <span class="fa-ava fa-ava--phosphor">{nameInitials(grp.name)}</span>
                         <span class="min-w-0 flex-1">
-                          <span class="block truncate font-display text-sm font-bold tracking-tight">
-                            {grp.name}
-                          </span>
+                          <Name
+                            class="block truncate font-display text-sm font-bold tracking-tight"
+                            name={grp.name}
+                          />
                           <span class="eyebrow">{grp.tier}</span>
                         </span>
                       </A>

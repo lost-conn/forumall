@@ -1,13 +1,14 @@
-/**
- * Join-request approvals (P8, §5.7). Managers/moderators see pending requests and
- * approve (→ member) or deny them.
- */
 import type { Group } from "@forumall/shared";
 import { useQuery } from "@tanstack/solid-query";
 import { type Component, For, Show, createSignal } from "solid-js";
 import { approveJoinRequest, denyJoinRequest } from "../../lib/groups-api.ts";
 import { sessionClient } from "../../stores/session.ts";
 import { EmptyState } from "../shared/EmptyState.tsx";
+/**
+ * Join-request approvals (P8, §5.7). Managers/moderators see pending requests and
+ * approve (→ member) or deny them.
+ */
+import { Name } from "../shared/Name.tsx";
 import { requestsQuery, useInvalidateGroup } from "./queries.ts";
 import { ErrorLine, errorMessage } from "./ui.tsx";
 
@@ -61,9 +62,11 @@ export const RequestsPanel: Component<{ group: Group; enabled: () => boolean }> 
               {(r) => (
                 <li class="flex items-center gap-3 py-3" data-testid="request-row">
                   <div class="min-w-0 flex-1">
-                    <div class="truncate text-sm text-ink font-mono" data-testid="request-user">
-                      {r.user}
-                    </div>
+                    <Name
+                      class="block truncate text-sm text-ink font-mono"
+                      testid="request-user"
+                      name={r.user}
+                    />
                     <Show when={r.message}>
                       <p class="truncate text-xs text-faint">{r.message}</p>
                     </Show>

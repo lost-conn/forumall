@@ -4,11 +4,12 @@
  * the DM composer (DmsPage); they differ only in how the name is resolved
  * (`displayNameForInGroup` vs `displayNameFor`) and the testid prefix.
  */
-import type { Component, JSX } from "solid-js";
+import type { Component } from "solid-js";
+import { Name } from "./Name.tsx";
 
 export const ReplyContextPill: Component<{
   /** Pre-resolved display name of the author being replied to. */
-  name: JSX.Element;
+  name: string;
   onCancel: () => void;
   /** Prepended to the pill/cancel testids, e.g. "dm-". Default "". */
   testidPrefix?: string;
@@ -20,7 +21,7 @@ export const ReplyContextPill: Component<{
       data-testid={tid("composer-reply-pill")}
     >
       <span class="truncate text-muted">
-        Replying to <span class="text-ink">{props.name}</span>
+        Replying to <Name class="text-ink" name={props.name} />
       </span>
       <button
         type="button"

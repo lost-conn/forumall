@@ -16,6 +16,7 @@ import {
   untrack,
 } from "solid-js";
 import { COMPOSED_MIME, articleView, attachmentLayout } from "../../lib/content/body.ts";
+import { nameInitials } from "../../lib/names.ts";
 import { isStoredId } from "../../lib/optimistic-id.ts";
 import { promotedFrom, topicTags } from "../../lib/promote-tag.ts";
 import { formatTime } from "../../lib/time.ts";
@@ -29,6 +30,7 @@ import {
   TrailingAttachments,
   useParsedBody,
 } from "../shared/BodyContent.tsx";
+import { Name } from "../shared/Name.tsx";
 import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { addReactionCmd, removeReactionCmd, sendMessage } from "./chat-controller.ts";
 
@@ -176,10 +178,8 @@ export const ArticleReadingPane: Component<{
             </Show>
 
             <div class="mb-5 flex flex-wrap items-center gap-2">
-              <span class="fa-ava fa-ava--sm">
-                {displayName(a().author).slice(0, 1).toUpperCase()}
-              </span>
-              <span class="font-mono text-[13px] text-ink">{displayName(a().author)}</span>
+              <span class="fa-ava fa-ava--sm">{nameInitials(displayName(a().author))}</span>
+              <Name class="font-mono text-[13px] text-ink" name={displayName(a().author)} />
               <span class="fa-meta">{formatTime(a().createdAt)}</span>
               <For each={topicTags(a().tags)}>{(t) => <span class="fa-tag">{t}</span>}</For>
             </div>
@@ -249,12 +249,10 @@ export const ArticleReadingPane: Component<{
               <For each={props.replies()}>
                 {(r) => (
                   <li class="flex gap-3" data-testid="article-reply">
-                    <span class="fa-ava fa-ava--sm">
-                      {displayName(r.author).slice(0, 1).toUpperCase()}
-                    </span>
+                    <span class="fa-ava fa-ava--sm">{nameInitials(displayName(r.author))}</span>
                     <div class="min-w-0 flex-1">
                       <div class="flex items-center gap-2">
-                        <span class="font-mono text-[13px] text-ink">{displayName(r.author)}</span>
+                        <Name class="font-mono text-[13px] text-ink" name={displayName(r.author)} />
                         <span class="fa-meta">{formatTime(r.createdAt)}</span>
                       </div>
                       <AttachmentLoadScope messageId={r.id} author={r.author} holder={props.holder}>
