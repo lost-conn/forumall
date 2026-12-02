@@ -180,18 +180,21 @@ test("cross-provider DM: alice@A ↔ bob@B live, same dmId, recipient-only inbox
     .filter({ hasText: threaded });
   await expect(threadedAtBob).toHaveCount(1, { timeout: 15_000 });
 
-  // bob opens the replies to his message: A holds it, and the listing on his own
-  // provider B (which holds alice's reply) is asked for A's message.
+  // bob opens the replies to his message: A holds it, and both providers are
+  // asked for A's message — his own B (which holds alice's reply) and A (which
+  // holds his own replies to it).
   const ownRow = bob.page.locator(`[data-testid="dm-message"][data-message-id="${bobsMessageId}"]`);
-  const listing = bob.page.waitForResponse((r) =>
-    r.url().includes(`/api/dms/${dmIdB}/messages/${bobsMessageId}/replies`),
-  );
+  const listingAt = (server: { baseUrl: string }) =>
+    bob.page.waitForResponse((r) =>
+      r.url().startsWith(`${server.baseUrl}/api/dms/${dmIdB}/messages/${bobsMessageId}/replies`),
+    );
+  const [atB, atA] = [listingAt(B), listingAt(A)];
   await ownRow.hover();
   await ownRow.getByTestId("dm-view-replies").click();
-  const listed = await listing;
-  expect(new URL(listed.url()).host).toBe(new URL(B.baseUrl).host);
-  expect(new URL(listed.url()).searchParams.get("provider")).toBe(new URL(A.baseUrl).host);
-  const { items } = (await listed.json()) as { items: { content: { text: string } }[] };
+  for (const listed of [await atB, await atA]) {
+    expect(new URL(listed.url()).searchParams.get("provider")).toBe(new URL(A.baseUrl).host);
+  }
+  const { items } = (await (await atB).json()) as { items: { content: { text: string } }[] };
   expect(items.map((m) => m.content.text)).toEqual([threaded]);
 
   await alice.page.context().close();

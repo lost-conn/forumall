@@ -32,11 +32,16 @@
  */
 import { createSignal } from "solid-js";
 import { newClientMessageId } from "../../lib/chat-api.ts";
+import { dmHolder } from "../../lib/dm-reference.ts";
 import type { PendingUpload } from "../../lib/pending-uploads.ts";
 import { type TabAccount, onTabPurge, readTabJson, writeTab } from "../../lib/tab-storage.ts";
 
-/** The message a reply is to, as much of it as a send needs. */
+/**
+ * The message a reply is to, as much of it as a send needs: its (holder, `id`)
+ * for the reply's `reference` (§7.2, §7.4), its author for the composer.
+ */
 export interface DmReplyTarget {
+  holder: string;
   id: string;
   author: string;
 }
@@ -61,6 +66,12 @@ export interface DmTaken extends DmWritten {
 export interface DmDraftKey {
   account: TabAccount;
   dmId: string;
+  /**
+   * The conversation's other participant, known (never empty): a draft stored
+   * before reply targets named their holder is completed from it when read.
+   * Not part of the draft's identity, which `account` and `dmId` are.
+   */
+  counterparty: string;
 }
 
 interface Entry {
@@ -246,37 +257,55 @@ function nothingWritten(message: DmWritten): boolean {
 function sameMessage(a: DmWritten, b: DmWritten): boolean {
   return (
     a.text === b.text &&
+    a.replyTo?.holder === b.replyTo?.holder &&
     a.replyTo?.id === b.replyTo?.id &&
     a.uploads.length === b.uploads.length &&
     a.uploads.every((upload, i) => upload.attachment.id === b.uploads[i]?.attachment.id)
   );
 }
 
-function load({ account, dmId }: DmDraftKey): Entry {
-  const stored = readTabJson(account, nameOf(dmId)) as Partial<Entry> | null;
+function load(key: DmDraftKey): Entry {
+  const stored = readTabJson(key.account, nameOf(key.dmId)) as Partial<Entry> | null;
   const error = typeof stored?.draft?.error === "string" ? stored.draft.error : null;
-  const draft = { ...written(stored?.draft), error };
-  const resume = taken(stored?.resume);
-  const kept = written(stored?.later);
+  const draft = { ...written(stored?.draft, key), error };
+  const resume = taken(stored?.resume, key);
+  const kept = written(stored?.later, key);
   const later = nothingWritten(kept) ? null : kept;
-  const interrupted = taken(stored?.taken);
+  const interrupted = taken(stored?.taken, key);
   if (interrupted === null) return { draft, taken: null, resume, later };
   return back(interrupted, draft, later, DM_INTERRUPTED_NOTICE);
 }
 
 /** The taken message in a stored value, or `null` without one or its id. */
-function taken(value: Partial<DmTaken> | null | undefined): DmTaken | null {
+function taken(value: Partial<DmTaken> | null | undefined, key: DmDraftKey): DmTaken | null {
   if (typeof value?.clientMessageId !== "string") return null;
-  return { ...written(value), clientMessageId: value.clientMessageId };
+  return { ...written(value, key), clientMessageId: value.clientMessageId };
 }
 
 /** The message in a stored value. Its uploads have no `File` any more. */
-function written(value: Partial<DmWritten> | null | undefined): DmWritten {
+function written(value: Partial<DmWritten> | null | undefined, key: DmDraftKey): DmWritten {
   return {
     text: typeof value?.text === "string" ? value.text : "",
     uploads: (Array.isArray(value?.uploads) ? value.uploads : []).map(
       ({ attachment, target }: PendingUpload) => ({ attachment, target }),
     ),
-    replyTo: value?.replyTo ?? null,
+    replyTo: replyTarget(value?.replyTo, key),
   };
+}
+
+/**
+ * The reply target in a stored value, or `null` without a whole one. One
+ * stored before targets named their holder has the holder a reply then derived
+ * from its author ({@link dmHolder}: the recipient's provider holds a DM), so it
+ * is still a reply to the same message.
+ */
+function replyTarget(
+  value: Partial<DmReplyTarget> | null | undefined,
+  { account, counterparty }: DmDraftKey,
+): DmReplyTarget | null {
+  const { id, author } = value ?? {};
+  if (typeof id !== "string" || typeof author !== "string") return null;
+  const holder =
+    value?.holder === undefined ? dmHolder({ author }, account.actor, counterparty) : value.holder;
+  return typeof holder === "string" ? { holder, id, author } : null;
 }

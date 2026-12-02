@@ -10,17 +10,21 @@
  *     never authored these.
  *   - SENT messages — the caller's OWN messages, retained locally
  *     (`lib/dm-store.ts`), because the server keeps no sender copy.
- * Both are folded into one timeline here, ordered by `createdAt`, de-duped by
- * `id`. An optimistic local echo (a just-sent message before its POST confirms)
- * is keyed by `clientMessageId` and reconciled in place when the canonical
- * message lands — mirroring the chat store's optimistic-echo contract.
+ * Both are folded into one timeline here, ordered by `createdAt`. Every message
+ * is keyed by its holding provider and `id` (§7.4: each provider issues ids in
+ * its own space, so a received and a sent message may share an `id`): copies are
+ * merged only under the same key, never across providers. An optimistic local
+ * echo (a just-sent message before its POST confirms) is keyed by
+ * `clientMessageId` and reconciled in place when the canonical message lands —
+ * mirroring the chat store's optimistic-echo contract.
  *
  * The store is transport-agnostic: the DM controller feeds received messages
  * (REST history + WS) and the sent-store hydrate/echo here.
  */
-import type { Attachment, Reaction, WsDmConversation, WsEnvelope } from "@forumall/shared";
+import type { Attachment, Reaction } from "@forumall/shared";
 import { createStore, produce } from "solid-js/store";
 import { compareByCursorThenId } from "../lib/cursor.ts";
+import { type DmMessageRef, dmMessageKey, sameDmMessage } from "../lib/dm-reference.ts";
 import {
   type LocalVersion,
   detachedLocalVersion,
@@ -28,12 +32,18 @@ import {
   localVersionOf,
   mergeCanonical,
 } from "../lib/merge-message.ts";
-import type { OfscpWsClient } from "../lib/ofscp-ws.ts";
 
 /** A DM message as the thread renders it (received OR locally-retained sent). */
 export interface DmMessage {
   /** Canonical server id, OR a temporary `optimistic:<clientMessageId>` id. */
   id: string;
+  /**
+   * The canonical authority of the provider holding the message (§7.4): the one
+   * it was read or received from, and for a copy another provider served (a
+   * conversation pointer's preview) or a retained sent copy, its recipient's
+   * home. With `id` it is the message's identity ({@link DmMessageRef}).
+   */
+  holder: string;
   author: string;
   content: { mime?: string; text?: string };
   /** Media attachments carried on the message (parity with channel messages). */
@@ -98,7 +108,7 @@ interface DmState {
   conversations: Record<string, DmConversationSummary>;
   /** Merged message timeline per dmId (ascending by createdAt). */
   threads: Record<string, DmMessage[]>;
-  /** Reaction aggregation: dmId → messageId → key → DmReactionGroup. */
+  /** Reaction aggregation: dmId → message key (`dmMessageKey`) → key → DmReactionGroup. */
   reactions: Record<string, Record<string, Record<string, DmReactionGroup>>>;
   /** Typing actors per dmId (the counterparty; cleared on stop/timeout). */
   typing: Record<string, string[]>;
@@ -147,7 +157,22 @@ export { dms };
  */
 function compareMessages(a: DmMessage, b: DmMessage): number {
   if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  // Each provider's cursors count its own `seq` (§7.4), so two providers' are
+  // not comparable, and second-precision timestamps leave no knowable order
+  // between their messages of one second: those are kept apart by holder,
+  // which keeps the order total and stable.
+  if (a.holder !== b.holder) return a.holder < b.holder ? -1 : 1;
   return compareByCursorThenId(a, b);
+}
+
+/** Whether `m` is a send's echo, by the same author to the same holder. */
+function isEchoOf(m: DmMessage, message: DmMessage): boolean {
+  return (
+    (m.pending === true || m.failed === true) &&
+    m.clientMessageId === message.clientMessageId &&
+    m.author === message.author &&
+    m.holder === message.holder
+  );
 }
 
 /**
@@ -202,11 +227,13 @@ export function dmVersionOf(m: DmVersion): DmVersion {
 }
 
 /**
- * Fold one message into a conversation thread, de-duped by `id` and — when it
- * carries a `clientMessageId` — reconciling a matching optimistic echo in place
- * (so a confirmed send replaces its local echo rather than duplicating). The
- * merged list is re-sorted by `createdAt` so received + sent interleave
- * correctly regardless of arrival order.
+ * Fold one message into a conversation thread, de-duped by (holder, `id`) and —
+ * when it carries a `clientMessageId` — reconciling a matching optimistic echo
+ * (same author and holder) in place, so a confirmed send replaces its local echo
+ * rather than duplicating. A message another provider holds is never merged
+ * into this one, whatever its `id` (§7.4). The merged list is re-sorted by
+ * `createdAt` so received + sent interleave correctly regardless of arrival
+ * order.
  */
 export function upsertDmMessage(dmId: string, message: DmMessage): void {
   setDms(
@@ -216,16 +243,12 @@ export function upsertDmMessage(dmId: string, message: DmMessage): void {
 
       // 1) Reconcile an optimistic echo by clientMessageId.
       if (message.clientMessageId) {
-        const echoIdx = list.findIndex(
-          (m) => (m.pending || m.failed) && m.clientMessageId === message.clientMessageId,
-        );
+        const echoIdx = list.findIndex((m) => isEchoOf(m, message));
         if (echoIdx !== -1) {
           // Also drop any canonical dupe that raced ahead of the confirmation.
-          const dupeIdx = list.findIndex((m) => m.id === message.id && m !== list[echoIdx]);
+          const dupeIdx = list.findIndex((m) => sameDmMessage(m, message) && m !== list[echoIdx]);
           if (dupeIdx !== -1) list.splice(dupeIdx, 1);
-          const at = list.findIndex(
-            (m) => (m.pending || m.failed) && m.clientMessageId === message.clientMessageId,
-          );
+          const at = list.findIndex((m) => isEchoOf(m, message));
           if (at !== -1) {
             mergeDmMessage(list[at], { ...message, pending: false, failed: false });
           }
@@ -234,8 +257,8 @@ export function upsertDmMessage(dmId: string, message: DmMessage): void {
         }
       }
 
-      // 2) De-dupe by canonical id.
-      const idx = list.findIndex((m) => m.id === message.id);
+      // 2) De-dupe by (holder, canonical id).
+      const idx = list.findIndex((m) => sameDmMessage(m, message));
       if (idx === -1) list.push(message);
       else mergeDmMessage(list[idx], message);
       list.sort(compareMessages);
@@ -247,7 +270,7 @@ export function upsertDmMessage(dmId: string, message: DmMessage): void {
  * Add a local optimistic echo for a just-sent DM (pending until confirmed).
  *
  * Nothing is added when the thread already shows the provider's copy of this
- * send (same author and `clientMessageId`): another tab, or an earlier attempt,
+ * send (same author, holder and `clientMessageId`): another tab, or an earlier attempt,
  * got it stored, and this send's answer will be that same message (§7.1). An
  * echo beside it would show the one message twice until that answer came.
  */
@@ -260,6 +283,7 @@ export function addDmOptimistic(dmId: string, message: DmMessage): void {
           !m.pending &&
           !m.failed &&
           m.author === message.author &&
+          m.holder === message.holder &&
           m.clientMessageId !== undefined &&
           m.clientMessageId === message.clientMessageId,
       );
@@ -319,8 +343,8 @@ export function upsertConversation(summary: DmConversationSummary): void {
 
 /**
  * Apply an in-place edit to a DM message (new content + `editedAt`), de-duped by
- * id. Edits arrive as a `dm.message` event carrying the new content + `editedAt`
- * (the server re-fans the stored copy), so this is just an id-keyed upsert.
+ * (holder, id). Edits arrive as a `dm.message` event carrying the new content + `editedAt`
+ * (the server re-fans the stored copy), so this is just a keyed upsert.
  */
 export function applyDmEdit(dmId: string, message: DmMessage): void {
   upsertDmMessage(dmId, message);
@@ -389,14 +413,14 @@ function setVersionField<K extends keyof DmVersion>(
  */
 export function settleDmMessage(
   dmId: string,
-  messageId: string,
+  ref: DmMessageRef,
   outcome: DmVersion,
 ): DmVersion | null {
   let installed: DmVersion | null = null;
   setDms(
     produce((s) => {
       const list = s.threads[dmId];
-      const idx = list?.findIndex((m) => m.id === messageId) ?? -1;
+      const idx = list?.findIndex((m) => sameDmMessage(m, ref)) ?? -1;
       if (!list || idx === -1) return;
       const existing = list[idx] as DmMessage;
       const shadow = existing.serverCopy;
@@ -417,8 +441,8 @@ export function settleDmMessage(
 }
 
 /** Whether the thread's copy of a message is the caller's own unsettled one. */
-export function hasUnsettledDmCopy(dmId: string, messageId: string): boolean {
-  const copy = dms.threads[dmId]?.find((m) => m.id === messageId);
+export function hasUnsettledDmCopy(dmId: string, ref: DmMessageRef): boolean {
+  const copy = dmMessage(dmId, ref);
   return copy?.localVersion?.unsettled === true;
 }
 
@@ -434,13 +458,13 @@ export function hasUnsettledDmCopy(dmId: string, messageId: string): boolean {
  */
 export function tombstoneDmMessage(
   dmId: string,
-  messageId: string,
+  ref: DmMessageRef,
   deletedAt: string,
   opts: { local?: boolean; unconfirmed?: boolean } = {},
 ): void {
   setDms(
     produce((s) => {
-      const msg = s.threads[dmId]?.find((m) => m.id === messageId);
+      const msg = s.threads[dmId]?.find((m) => sameDmMessage(m, ref));
       if (!msg) return;
       if (opts.local) {
         // The caller's own optimistic delete: unsettled until its request is
@@ -465,15 +489,19 @@ export function tombstoneDmMessage(
 // Reactions (client-side aggregation — mirrors the chat store)
 // ---------------------------------------------------------------------------
 
-/** Fold a `Reaction` (from a `dm.reaction` added event or the history embed). */
-export function addDmReactionAgg(dmId: string, reaction: Reaction): void {
-  const messageId = reaction.reference.id;
+/**
+ * Fold a `Reaction` (from a `dm.reaction` added event or the history embed) on
+ * the message `reaction.reference.id` that `holder` holds: a reaction is stored
+ * beside its message (§7.4), so it names a message of the provider it came from.
+ */
+export function addDmReactionAgg(dmId: string, holder: string, reaction: Reaction): void {
+  const messageKey = dmMessageKey({ holder, id: reaction.reference.id });
   setDms(
     produce((s) => {
       if (!s.reactions[dmId]) s.reactions[dmId] = {};
       const byMsg = s.reactions[dmId];
-      if (!byMsg[messageId]) byMsg[messageId] = {};
-      const byKey = byMsg[messageId];
+      if (!byMsg[messageKey]) byMsg[messageKey] = {};
+      const byKey = byMsg[messageKey];
       const group: DmReactionGroup = byKey[reaction.key] ?? {
         key: reaction.key,
         ...(reaction.unicode !== undefined ? { unicode: reaction.unicode } : {}),
@@ -491,13 +519,13 @@ export function addDmReactionAgg(dmId: string, reaction: Reaction): void {
 /** Remove an actor's reaction `key` from a DM message (folds `dm.reaction` removed). */
 export function removeDmReactionAgg(
   dmId: string,
-  messageId: string,
+  ref: DmMessageRef,
   key: string,
   author: string,
 ): void {
   setDms(
     produce((s) => {
-      const byMsg = s.reactions[dmId]?.[messageId];
+      const byMsg = s.reactions[dmId]?.[dmMessageKey(ref)];
       const group = byMsg?.[key];
       if (!byMsg || !group) return;
       const idx = group.authors.indexOf(author);
@@ -508,8 +536,8 @@ export function removeDmReactionAgg(
 }
 
 /** Aggregated reaction groups for a DM message (non-empty groups only). */
-export function dmReactionsFor(dmId: string, messageId: string): DmReactionGroup[] {
-  const byKey = dms.reactions[dmId]?.[messageId];
+export function dmReactionsFor(dmId: string, ref: DmMessageRef): DmReactionGroup[] {
+  const byKey = dms.reactions[dmId]?.[dmMessageKey(ref)];
   if (!byKey) return [];
   return Object.values(byKey).filter((g) => g.authors.length > 0);
 }
@@ -542,6 +570,11 @@ export function dmTypingFor(dmId: string): string[] {
 /** The merged (received + sent) timeline for a conversation, ascending. */
 export function dmThread(dmId: string): DmMessage[] {
   return dms.threads[dmId] ?? [];
+}
+
+/** The thread's copy of the message `ref` names, if it is loaded. */
+export function dmMessage(dmId: string, ref: DmMessageRef): DmMessage | undefined {
+  return dms.threads[dmId]?.find((m) => sameDmMessage(m, ref));
 }
 
 /**
@@ -588,47 +621,5 @@ export function clearDms(): void {
     typing: {},
     olderCursors: {},
     hasOlder: {},
-  });
-}
-
-const dmConversationSyncInstalled = new WeakSet<OfscpWsClient>();
-
-/**
- * Wire the `dm.conversation` listener (OFSCP §7.4): another of this user's
- * devices sent a DM, so the conversation list updates and — since the preview
- * is our own sent message — it also lands in the thread, even for a
- * conversation this device has never seen. The authoritative copy stays in the
- * counterparty's inbox; this is the non-authoritative pointer preview.
- */
-export function installDmConversationSync(ws: OfscpWsClient, me: () => string | undefined): void {
-  if (dmConversationSyncInstalled.has(ws)) return;
-  dmConversationSyncInstalled.add(ws);
-  ws.on("dm.conversation", (e: WsEnvelope) => {
-    const conv = (e as WsDmConversation).data?.conversation;
-    if (!conv) return;
-    const self = me();
-    const counterparty = conv.participants.find((p) => p !== self) ?? conv.participants[0] ?? "";
-    const last = conv.lastMessage;
-    upsertConversation({
-      dmId: conv.id,
-      counterparty,
-      ...(last ? { lastMessageText: last.content.text ?? "" } : {}),
-      updatedAt: conv.updatedAt,
-    });
-    if (last && last.author === self) {
-      upsertDmMessage(conv.id, {
-        id: last.id,
-        author: last.author,
-        content: last.content,
-        ...(last.attachments && last.attachments.length > 0
-          ? { attachments: last.attachments }
-          : {}),
-        ...(last.reference ? { reference: last.reference } : {}),
-        createdAt: last.createdAt,
-        ...(last.editedAt ? { editedAt: last.editedAt } : {}),
-        ...(last.clientMessageId ? { clientMessageId: last.clientMessageId as string } : {}),
-        mine: true,
-      });
-    }
   });
 }

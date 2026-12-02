@@ -17,7 +17,9 @@ import {
   E1,
   E2,
   E3,
+  HOLDER,
   type Held,
+  M1,
   ME,
   drain,
   echo,
@@ -46,6 +48,7 @@ describe("two rapid edits of one DM", () => {
     ({ client, requests } = heldClient());
     upsertDmMessage(DM, {
       id: "m1",
+      holder: HOLDER,
       author: ME,
       content: { mime: "text/markdown", text: "original" },
       createdAt: CREATED,
@@ -220,7 +223,7 @@ describe("two rapid edits of one DM", () => {
   test("a tombstone from another device that arrived meanwhile wins at the settle", async () => {
     editTwice();
     await until(() => requests.length === 1);
-    tombstoneDmMessage(DM, "m1", E3);
+    tombstoneDmMessage(DM, M1, E3);
     expect(shown().content.text).toBe("two");
     requests[0]?.answer(200, stored("one", E1));
     await until(() => requests.length === 2);

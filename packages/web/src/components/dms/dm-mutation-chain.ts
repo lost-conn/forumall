@@ -1,3 +1,4 @@
+import { type DmMessageRef, dmMessageKey } from "../../lib/dm-reference.ts";
 /**
  * Per-message ordering of the caller's optimistic DM edits and deletes
  * (`dm-mutations.ts`).
@@ -54,6 +55,8 @@ import { forgetLateEdit, mayBeReplacedLate, noteLateEdit } from "./dm-late-edits
 /** The fields `editDm` / `deleteDm` read off the current message. */
 export interface DmMessageLike extends DmVersion {
   id: string;
+  /** The provider holding the message: with `id`, which message it is (§7.4). */
+  holder: string;
   author: string;
   createdAt: string;
   /** Echo linkage on the retained sent copy, preserved when it is rebuilt. */
@@ -110,13 +113,13 @@ interface Chain {
 const chains = new Map<string, Chain>();
 
 /** The {@link chains} key of a message, for the signed-in account. */
-function chainKey(dmId: string, messageId: string): string {
-  return `${session.actor ?? ""}\u0000${dmId}\u0000${messageId}`;
+function chainKey(dmId: string, ref: DmMessageRef): string {
+  return `${session.actor ?? ""}\u0000${dmId}\u0000${dmMessageKey(ref)}`;
 }
 
 /** Whether a mutation of the message is begun and not yet settled. */
-export function hasUnsettledDmMutation(dmId: string, messageId: string): boolean {
-  return chains.has(chainKey(dmId, messageId));
+export function hasUnsettledDmMutation(dmId: string, ref: DmMessageRef): boolean {
+  return chains.has(chainKey(dmId, ref));
 }
 
 /**
@@ -129,9 +132,9 @@ export function beginDmMutation(args: {
   sentStore: DmSentStore;
 }): DmMutation {
   const { dmId, sentStore } = args;
-  const { id, author, createdAt, clientMessageId } = args.message;
+  const { id, holder, author, createdAt, clientMessageId } = args.message;
   const message = { dmId, id };
-  const key = chainKey(dmId, id);
+  const key = chainKey(dmId, { holder, id });
   const signIn = holdSignIn();
   const { account } = signIn;
   let chain = chains.get(key);
@@ -213,7 +216,8 @@ export function beginDmMutation(args: {
       }
       chains.delete(key);
       const installed =
-        (signIn.ownsStores() ? settleDmMessage(dmId, id, own.settled) : null) ?? own.settled;
+        (signIn.ownsStores() ? settleDmMessage(dmId, { holder, id }, own.settled) : null) ??
+        own.settled;
       sentStore.restore(dmId, {
         id,
         author,

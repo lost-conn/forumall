@@ -7,6 +7,7 @@ import { DmSentStore } from "../src/lib/dm-store.ts";
 import { OfscpClient } from "../src/lib/ofscp-client.ts";
 import { type DmMessage, clearDms, dmThread } from "../src/stores/dms.ts";
 import { DM, memBackend } from "./helpers/dm-fixtures.ts";
+import { until } from "./helpers/dm-held.ts";
 
 /**
  * Defect (B): a send used to carry TWO ids — a temporary `local_…` key for the
@@ -140,7 +141,13 @@ describe("sendDm / retrySendDm: one clientMessageId per logical send", () => {
 
   test("a row that is not an echo has nothing to resend", () => {
     expect(
-      resendOf({ id: "msg_1", author: "me@h", content: { text: "x" }, createdAt: "2026" }),
+      resendOf({
+        id: "msg_1",
+        holder: "h",
+        author: "me@h",
+        content: { text: "x" },
+        createdAt: "2026",
+      }),
     ).toBeNull();
   });
 
@@ -210,4 +217,92 @@ describe("sendDm / retrySendDm: one clientMessageId per logical send", () => {
       expect(echo?.failed).toBeUndefined();
     });
   }
+});
+
+/**
+ * §7.4: a DM names its recipient in `to` and is sent to the recipient's home
+ * provider, which holds it; after a cross-provider send the sender's own (home)
+ * provider gets a conversation pointer, so the conversation lists on the sender's
+ * other devices too. The confirmed row is keyed by its holder.
+ */
+describe("sendDm: what goes to which provider", () => {
+  beforeEach(() => clearDms());
+
+  interface Seen {
+    method: string;
+    path: string;
+    body: Record<string, unknown>;
+  }
+  /** A client of `host` recording each request; a POST stores `msg_1`. */
+  const providerClient = (host: string): { client: OfscpClient; seen: Seen[] } => {
+    const seen: Seen[] = [];
+    const client = new OfscpClient({
+      baseUrl: `https://${host}`,
+      fetch: ((url: string, init?: { method?: string; body?: string }) => {
+        const method = init?.method ?? "GET";
+        seen.push({
+          method,
+          path: new URL(url).pathname,
+          body: JSON.parse(init?.body ?? "{}") as Record<string, unknown>,
+        });
+        if (method !== "POST") return Promise.resolve(new Response(null, { status: 204 }));
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "msg_1",
+              author: "me@h",
+              content: { mime: "text/plain", text: "hi" },
+              createdAt: "2026-06-05T00:00:00Z",
+            }),
+            { status: 201, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }) as unknown as typeof fetch,
+    });
+    return { client, seen };
+  };
+
+  test("a cross-provider send names `to`, goes to the recipient's provider, and puts a pointer at home", async () => {
+    const home = providerClient("h");
+    const theirs = providerClient("b.example");
+    await sendDm({
+      client: home.client,
+      deliveryClient: theirs.client,
+      dmId: DM,
+      me: "me@h",
+      counterparty: "bob@b.example",
+      text: "hi",
+      sentStore: new DmSentStore("me@h", memBackend()),
+    });
+    expect(theirs.seen.map((r) => [r.method, r.path])).toEqual([
+      ["POST", `/api/federation/dms/${DM}/messages`],
+    ]);
+    expect(theirs.seen[0]?.body.to).toBe("bob@b.example");
+    await until(() => home.seen.length === 1);
+    expect(home.seen.map((r) => [r.method, r.path])).toEqual([["PUT", `/api/me/dms/${DM}`]]);
+    expect(home.seen[0]?.body.with).toBe("bob@b.example");
+    expect((home.seen[0]?.body.lastMessage as { id?: string } | undefined)?.id).toBe("msg_1");
+    // The message is the recipient's provider's: keyed by it, not by home.
+    expect(dmThread(DM).map((m) => [m.holder, m.id])).toEqual([["b.example", "msg_1"]]);
+  });
+
+  test("a same-provider send names `to` too and needs no pointer of its own", async () => {
+    const home = providerClient("h");
+    await sendDm({
+      client: home.client,
+      dmId: DM,
+      me: "me@h",
+      counterparty: "bob@h",
+      text: "hi",
+      sentStore: new DmSentStore("me@h", memBackend()),
+    });
+    expect(home.seen.map((r) => [r.method, r.path])).toEqual([
+      ["POST", `/api/federation/dms/${DM}/messages`],
+    ]);
+    expect(home.seen[0]?.body.to).toBe("bob@h");
+    // The provider records the pointer itself on delivery (§7.4): no PUT follows.
+    for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(home.seen).toHaveLength(1);
+    expect(dmThread(DM).map((m) => [m.holder, m.id])).toEqual([["h", "msg_1"]]);
+  });
 });

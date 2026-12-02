@@ -3,7 +3,13 @@ import { describe, expect, test } from "bun:test";
 import type { Message } from "@forumall/shared";
 
 import { fetchDmReplies, putDmConversation } from "../src/lib/dm-api.ts";
-import { dmHolder, dmReplyReference } from "../src/lib/dm-reference.ts";
+import {
+  dmHolder,
+  dmMessageKey,
+  dmReplyParent,
+  dmReplyReference,
+  sameDmMessage,
+} from "../src/lib/dm-reference.ts";
 import { OfscpClient } from "../src/lib/ofscp-client.ts";
 
 const ME = "ada@a.test";
@@ -12,7 +18,7 @@ const LOCAL = "bob@a.test";
 
 describe("DM reply reference (§7.4)", () => {
   test("a reply to a received message names my provider, which holds it", () => {
-    expect(dmReplyReference({ id: "msg_1", author: REMOTE }, ME, REMOTE)).toEqual({
+    expect(dmReplyReference({ holder: "a.test", id: "msg_1" }, REMOTE)).toEqual({
       type: "reply",
       id: "msg_1",
       provider: "a.test",
@@ -22,9 +28,9 @@ describe("DM reply reference (§7.4)", () => {
   test("no provider when the parent is held where the reply is delivered", () => {
     const plain = { type: "reply", id: "msg_1" };
     // My own message: held by the recipient's provider, like the reply.
-    expect(dmReplyReference({ id: "msg_1", author: ME }, ME, REMOTE)).toEqual(plain);
+    expect(dmReplyReference({ holder: "b.test", id: "msg_1" }, REMOTE)).toEqual(plain);
     // Both participants on one provider.
-    expect(dmReplyReference({ id: "msg_1", author: LOCAL }, ME, LOCAL)).toEqual(plain);
+    expect(dmReplyReference({ holder: "a.test", id: "msg_1" }, LOCAL)).toEqual(plain);
   });
 
   test("a DM is held by its recipient's provider", () => {
@@ -72,5 +78,34 @@ describe("DM reply reference (§7.4)", () => {
     }
     const references = bodies.map((body) => JSON.parse(body).lastMessage.reference);
     expect(references).toEqual([undefined, undefined, usable]);
+  });
+});
+
+describe("a DM message is (holder, id) (§7.4)", () => {
+  test("one id at two providers is two messages, with two keys", () => {
+    const mine = { holder: "a.test", id: "msg_1" };
+    const theirs = { holder: "b.test", id: "msg_1" };
+    expect(sameDmMessage(mine, theirs)).toBe(false);
+    expect(sameDmMessage(mine, { ...mine })).toBe(true);
+    expect(dmMessageKey(mine)).not.toBe(dmMessageKey(theirs));
+    // An id may hold a `/`; an authority never does, so the first `/` ends it.
+    expect(dmMessageKey({ holder: "a.test", id: "b.test/x" })).toBe("a.test/b.test/x");
+  });
+
+  test("a reply's parent is held where the reply is, unless `provider` says otherwise", () => {
+    const reply = (reference?: { type: string; id: string; provider?: string }) => ({
+      holder: "b.test",
+      ...(reference ? { reference } : {}),
+    });
+    expect(dmReplyParent(reply())).toBeUndefined();
+    expect(dmReplyParent(reply({ type: "reply", id: "msg_1" }))).toEqual({
+      holder: "b.test",
+      id: "msg_1",
+    });
+    // `provider` is read as a canonical authority.
+    expect(dmReplyParent(reply({ type: "reply", id: "msg_1", provider: "A.TEST:443" }))).toEqual({
+      holder: "a.test",
+      id: "msg_1",
+    });
   });
 });

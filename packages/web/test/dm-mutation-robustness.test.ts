@@ -17,7 +17,9 @@ import {
   CREATED,
   E1,
   E3,
+  HOLDER,
   type Held,
+  M1,
   ME,
   drain,
   heldClient,
@@ -72,6 +74,7 @@ beforeEach(() => {
   ({ client, requests } = heldClient());
   upsertDmMessage(DM, {
     id: "m1",
+    holder: HOLDER,
     author: ME,
     content: { mime: "text/markdown", text: "original" },
     createdAt: CREATED,
@@ -187,7 +190,7 @@ describe("every mutation settles, whatever throws", () => {
     requests[0]?.answer(200, stored("two", E1));
     expect(await next).toBeUndefined();
     // …and a remote tombstone applies directly, not kept aside.
-    tombstoneDmMessage(DM, "m1", E3);
+    tombstoneDmMessage(DM, M1, E3);
     expect(shown().deletedAt).toBe(E3);
     expect(shown().serverCopy).toBeUndefined();
   });

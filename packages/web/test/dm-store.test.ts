@@ -34,6 +34,10 @@ import {
 } from "../src/stores/dms.ts";
 import { DM, memBackend, reaction, sent } from "./helpers/dm-fixtures.ts";
 
+/** The provider holding the messages of these tests (§7.4). */
+const H = "h";
+const M1 = { holder: H, id: "m1" } as const;
+
 describe("DmSentStore", () => {
   test("persists + lists sent messages per user, sorted by createdAt", () => {
     const store = new DmSentStore("alice@h", memBackend());
@@ -95,12 +99,14 @@ describe("DM store: merge received + sent", () => {
   test("interleaves received + sent by createdAt, de-duped by id", () => {
     const recv: DmMessage = {
       id: "msg_r1",
+      holder: H,
       author: "bob@h",
       content: { text: "hey" },
       createdAt: "2026-06-05T00:00:02.000Z",
     };
     const mine: DmMessage = {
       id: "msg_s1",
+      holder: H,
       author: "alice@h",
       content: { text: "hi" },
       createdAt: "2026-06-05T00:00:01.000Z",
@@ -116,6 +122,7 @@ describe("DM store: merge received + sent", () => {
   test("optimistic echo reconciles in place to the canonical id", () => {
     addDmOptimistic(DM, {
       id: "optimistic:c1",
+      holder: H,
       author: "alice@h",
       content: { text: "hi" },
       createdAt: "2026-06-05T00:00:01.000Z",
@@ -124,6 +131,7 @@ describe("DM store: merge received + sent", () => {
     expect(dmThread(DM)[0]?.pending).toBe(true);
     upsertDmMessage(DM, {
       id: "msg_real",
+      holder: H,
       author: "alice@h",
       content: { text: "hi" },
       createdAt: "2026-06-05T00:00:01.000Z",
@@ -140,6 +148,7 @@ describe("DM store: merge received + sent", () => {
     // Another tab sent it first under the same clientMessageId; its copy is here.
     upsertDmMessage(DM, {
       id: "msg_real",
+      holder: H,
       author: "alice@h",
       content: { text: "hi" },
       createdAt: "2026-06-05T00:00:01.000Z",
@@ -148,6 +157,7 @@ describe("DM store: merge received + sent", () => {
     });
     addDmOptimistic(DM, {
       id: "optimistic:c1",
+      holder: H,
       author: "alice@h",
       content: { text: "hi" },
       createdAt: "2026-06-05T00:00:02.000Z",
@@ -157,6 +167,7 @@ describe("DM store: merge received + sent", () => {
     // The send's answer is that same message: still one row.
     upsertDmMessage(DM, {
       id: "msg_real",
+      holder: H,
       author: "alice@h",
       content: { text: "hi" },
       createdAt: "2026-06-05T00:00:01.000Z",
@@ -169,6 +180,7 @@ describe("DM store: merge received + sent", () => {
   test("another author's message with the same clientMessageId does not stop the echo", () => {
     upsertDmMessage(DM, {
       id: "msg_bob",
+      holder: H,
       author: "bob@h",
       content: { text: "hey" },
       createdAt: "2026-06-05T00:00:01.000Z",
@@ -176,6 +188,7 @@ describe("DM store: merge received + sent", () => {
     });
     addDmOptimistic(DM, {
       id: "optimistic:c1",
+      holder: H,
       author: "alice@h",
       content: { text: "hi" },
       createdAt: "2026-06-05T00:00:02.000Z",
@@ -216,6 +229,7 @@ describe("DM store: same-second ordering", () => {
   const T = "2026-06-05T00:00:00Z";
   const msg = (id: string, over: Partial<DmMessage> = {}): DmMessage => ({
     id,
+    holder: H,
     author: "bob@h",
     content: { text: id },
     createdAt: T,
@@ -271,37 +285,37 @@ describe("DM store: reactions (client-side aggregation)", () => {
   beforeEach(() => clearDms());
 
   test("counts + authors aggregate per key; removal decrements / clears", () => {
-    addDmReactionAgg(DM, reaction({ author: "a@h", key: "+1", unicode: "👍" }));
-    addDmReactionAgg(DM, reaction({ author: "b@h", key: "+1", unicode: "👍" }));
-    addDmReactionAgg(DM, reaction({ author: "a@h", key: "heart", unicode: "❤️" }));
+    addDmReactionAgg(DM, H, reaction({ author: "a@h", key: "+1", unicode: "👍" }));
+    addDmReactionAgg(DM, H, reaction({ author: "b@h", key: "+1", unicode: "👍" }));
+    addDmReactionAgg(DM, H, reaction({ author: "a@h", key: "heart", unicode: "❤️" }));
 
-    let groups = dmReactionsFor(DM, "m1");
+    let groups = dmReactionsFor(DM, M1);
     const thumb = groups.find((g) => g.key === "+1");
     expect(thumb?.authors).toHaveLength(2);
     expect(thumb?.unicode).toBe("👍");
 
-    removeDmReactionAgg(DM, "m1", "+1", "a@h");
-    groups = dmReactionsFor(DM, "m1");
+    removeDmReactionAgg(DM, M1, "+1", "a@h");
+    groups = dmReactionsFor(DM, M1);
     expect(groups.find((g) => g.key === "+1")?.authors).toEqual(["b@h"]);
 
-    removeDmReactionAgg(DM, "m1", "+1", "b@h");
-    expect(dmReactionsFor(DM, "m1").find((g) => g.key === "+1")).toBeUndefined();
+    removeDmReactionAgg(DM, M1, "+1", "b@h");
+    expect(dmReactionsFor(DM, M1).find((g) => g.key === "+1")).toBeUndefined();
   });
 
   test("a repeated add by the same author is idempotent (own optimistic toggle)", () => {
-    addDmReactionAgg(DM, reaction({ author: "me@h", key: "+1" }));
-    addDmReactionAgg(DM, reaction({ author: "me@h", key: "+1" }));
-    expect(dmReactionsFor(DM, "m1").find((g) => g.key === "+1")?.authors).toEqual(["me@h"]);
+    addDmReactionAgg(DM, H, reaction({ author: "me@h", key: "+1" }));
+    addDmReactionAgg(DM, H, reaction({ author: "me@h", key: "+1" }));
+    expect(dmReactionsFor(DM, M1).find((g) => g.key === "+1")?.authors).toEqual(["me@h"]);
   });
 
   test("reactions are scoped per dmId", () => {
-    addDmReactionAgg(DM, reaction({ author: "a@h", key: "+1" }));
-    addDmReactionAgg("dm_other", reaction({ author: "a@h", key: "+1" }));
-    expect(dmReactionsFor(DM, "m1")).toHaveLength(1);
-    expect(dmReactionsFor("dm_other", "m1")).toHaveLength(1);
-    removeDmReactionAgg(DM, "m1", "+1", "a@h");
-    expect(dmReactionsFor(DM, "m1")).toHaveLength(0);
-    expect(dmReactionsFor("dm_other", "m1")).toHaveLength(1);
+    addDmReactionAgg(DM, H, reaction({ author: "a@h", key: "+1" }));
+    addDmReactionAgg("dm_other", H, reaction({ author: "a@h", key: "+1" }));
+    expect(dmReactionsFor(DM, M1)).toHaveLength(1);
+    expect(dmReactionsFor("dm_other", M1)).toHaveLength(1);
+    removeDmReactionAgg(DM, M1, "+1", "a@h");
+    expect(dmReactionsFor(DM, M1)).toHaveLength(0);
+    expect(dmReactionsFor("dm_other", M1)).toHaveLength(1);
   });
 });
 
@@ -311,6 +325,7 @@ describe("DM store: edit + tombstone in place", () => {
   test("an edit replaces content + sets editedAt in place (no duplicate)", () => {
     upsertDmMessage(DM, {
       id: "m1",
+      holder: H,
       author: "me@h",
       content: { text: "original" },
       createdAt: "2026-06-05T00:00:00Z",
@@ -318,6 +333,7 @@ describe("DM store: edit + tombstone in place", () => {
     });
     applyDmEdit(DM, {
       id: "m1",
+      holder: H,
       author: "me@h",
       content: { text: "edited" },
       createdAt: "2026-06-05T00:00:00Z",
@@ -333,17 +349,19 @@ describe("DM store: edit + tombstone in place", () => {
   test("deleting clears content + attachments + sets deletedAt, keeps position", () => {
     upsertDmMessage(DM, {
       id: "m1",
+      holder: H,
       author: "me@h",
       content: { text: "one" },
       createdAt: "2026-06-05T00:00:00Z",
     });
     upsertDmMessage(DM, {
       id: "m2",
+      holder: H,
       author: "me@h",
       content: { text: "two" },
       createdAt: "2026-06-05T00:00:01Z",
     });
-    tombstoneDmMessage(DM, "m1", "2026-06-05T00:02:00Z");
+    tombstoneDmMessage(DM, M1, "2026-06-05T00:02:00Z");
     const list = dmThread(DM);
     expect(list).toHaveLength(2);
     expect(list[0]?.id).toBe("m1");
@@ -365,6 +383,7 @@ describe("un-edit: reverting an optimistic edit/delete clears its markers", () =
 
   const original: DmMessage = {
     id: "m1",
+    holder: H,
     author: "me@h",
     content: { mime: "text/plain", text: "original" },
     createdAt: "2026-06-05T00:00:00Z",
@@ -380,7 +399,7 @@ describe("un-edit: reverting an optimistic edit/delete clears its markers", () =
     });
     expect(dmThread(DM)[0]?.editedAt).toBe("2026-06-05T00:01:00Z");
 
-    settleDmMessage(DM, "m1", {
+    settleDmMessage(DM, M1, {
       content: { mime: "text/plain", text: "original" },
     });
     const m = dmThread(DM)[0];
@@ -400,7 +419,7 @@ describe("un-edit: reverting an optimistic edit/delete clears its markers", () =
       content: { mime: "text/plain", text: "edited twice" },
       editedAt: "2026-06-05T00:01:00Z",
     });
-    settleDmMessage(DM, "m1", {
+    settleDmMessage(DM, M1, {
       content: { mime: "text/plain", text: "original" },
       editedAt: "2026-06-05T00:00:30Z",
     });
@@ -409,10 +428,10 @@ describe("un-edit: reverting an optimistic edit/delete clears its markers", () =
 
   test("thread store: a restore un-tombstones (clears deletedAt + content)", () => {
     upsertDmMessage(DM, original);
-    tombstoneDmMessage(DM, "m1", "2026-06-05T00:02:00Z");
+    tombstoneDmMessage(DM, M1, "2026-06-05T00:02:00Z");
     expect(dmThread(DM)[0]?.deletedAt).toBe("2026-06-05T00:02:00Z");
 
-    settleDmMessage(DM, "m1", {
+    settleDmMessage(DM, M1, {
       content: { mime: "text/plain", text: "original" },
     });
     const m = dmThread(DM)[0];
@@ -422,9 +441,13 @@ describe("un-edit: reverting an optimistic edit/delete clears its markers", () =
   });
 
   test("thread store: restoring an unloaded message is a no-op", () => {
-    settleDmMessage(DM, "nope", {
-      content: { text: "x" },
-    });
+    settleDmMessage(
+      DM,
+      { holder: H, id: "nope" },
+      {
+        content: { text: "x" },
+      },
+    );
     expect(dmThread(DM)).toHaveLength(0);
   });
 
@@ -465,6 +488,7 @@ describe("DM store: attachments + reference on the message model", () => {
   test("attachments + reference are carried on upsert", () => {
     upsertDmMessage(DM, {
       id: "m1",
+      holder: H,
       author: "me@h",
       content: { text: "see attached" },
       attachments: [

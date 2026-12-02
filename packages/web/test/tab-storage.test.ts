@@ -89,7 +89,7 @@ describe("a logout", () => {
 
   test("in another tab: seen at its storage event, in storage and in an outbox", () => {
     const outbox = createDmOutbox();
-    const key = { account: ALICE, dmId: "dm_b" };
+    const key = { account: ALICE, dmId: "dm_b", counterparty: "bob@h.example" };
     outbox.update(key, { text: "draft" });
     outbox.update({ ...key, account: AGAIN }, { text: "kept" });
     loggedOut(ALICE);
@@ -102,7 +102,7 @@ describe("a logout", () => {
 
   test("an outbox keeps only why a submit failed, not what was written or taken", () => {
     const outbox = createDmOutbox();
-    const key = { account: ALICE, dmId: "dm_b" };
+    const key = { account: ALICE, dmId: "dm_b", counterparty: "bob@h.example" };
     outbox.update(key, { text: "draft" });
     outbox.take(key);
     outbox.update(key, { text: "more", error: "Could not send." });
@@ -130,7 +130,7 @@ describe("a logout", () => {
 
   test("an outbox drops what it set aside too", () => {
     const outbox = createDmOutbox();
-    const key = { account: ALICE, dmId: "dm_b" };
+    const key = { account: ALICE, dmId: "dm_b", counterparty: "bob@h.example" };
     outbox.update(key, { text: "first" });
     const taken = outbox.take(key);
     outbox.update(key, { text: "later" });
@@ -145,7 +145,7 @@ describe("a logout", () => {
 
   test("in this tab: removed once the logout is recorded", async () => {
     const outbox = createDmOutbox();
-    const key = { account: ALICE, dmId: "dm_b" };
+    const key = { account: ALICE, dmId: "dm_b", counterparty: "bob@h.example" };
     outbox.update(key, { text: "draft" });
     writeTab(AGAIN, "x", "1");
     await logout(
@@ -171,7 +171,7 @@ describe("a claim or merge of a guest", () => {
 
   test("in another tab: the guest's entries go, not those of the key's other accounts", () => {
     const outbox = createDmOutbox();
-    const key = { account: GUEST, dmId: "dm_b" };
+    const key = { account: GUEST, dmId: "dm_b", counterparty: "bob@h.example" };
     outbox.update(key, { text: "draft" });
     writeTab(ALICE, "x", "1");
     claimed(GUEST);
@@ -184,7 +184,7 @@ describe("a claim or merge of a guest", () => {
 
   test("in this tab: gone once the claim is recorded", () => {
     const outbox = createDmOutbox();
-    const key = { account: GUEST, dmId: "dm_b" };
+    const key = { account: GUEST, dmId: "dm_b", counterparty: "bob@h.example" };
     outbox.update(key, { text: "draft" });
     writeTab(AGAIN, "x", "1");
     persistUpgradedSession(

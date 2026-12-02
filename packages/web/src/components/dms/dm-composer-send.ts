@@ -56,7 +56,7 @@ export function sendComposedDm(
     text,
     mime: COMPOSED_MIME,
     ...(attachments.length > 0 ? { attachments } : {}),
-    ...(replyTo ? { reference: dmReplyReference(replyTo, me, counterparty) } : {}),
+    ...(replyTo ? { reference: dmReplyReference(replyTo, counterparty) } : {}),
     sentStore,
     signIn,
     clientMessageId,

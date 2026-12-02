@@ -27,7 +27,6 @@ import type { DmDraftKey, DmOutbox, DmReplyTarget } from "./dm-outbox.ts";
 
 /** Where a composer is open. */
 export interface DmOpen extends DmDraftKey {
-  counterparty: string;
   /** Authority of the provider that will hold the message. */
   target: string | null;
 }

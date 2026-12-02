@@ -35,6 +35,7 @@ import {
 } from "solid-js";
 import { dmPath, routeParam } from "../../lib/app-paths.ts";
 import { fetchDmConversations } from "../../lib/dm-api.ts";
+import { dmMessageKey } from "../../lib/dm-reference.ts";
 import { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
 import { clearActiveThread, setActiveThread } from "../../stores/active-thread.ts";
@@ -64,6 +65,7 @@ import { DmMessageRow, DmTypingLine } from "./DmMessageRow.tsx";
 import { NotificationList } from "./InboxNotifications.tsx";
 import { NewDmModal } from "./NewDmModal.tsx";
 import type { ConversationHandle } from "./dm-controller.ts";
+import { resolveDeliveryClient } from "./dm-delivery.ts";
 import { dmOutbox } from "./dm-outbox.ts";
 import { startDmSession } from "./dm-session.ts";
 import { isRemoteActor } from "./remote-actor.ts";
@@ -334,9 +336,15 @@ const ThreadView: Component<{
   const [handle, setHandle] = createSignal<ConversationHandle | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   // The reply context is part of the conversation's draft.
-  const replyTo = ({ id, author }: DmMessage): void => {
+  const replyTo = ({ holder, id, author }: DmMessage): void => {
     const account = tabAccount();
-    if (account) dmOutbox.update({ account, dmId: props.dmId }, { replyTo: { id, author } });
+    const other = counterparty();
+    if (account && other) {
+      dmOutbox.update(
+        { account, dmId: props.dmId, counterparty: other },
+        { replyTo: { holder, id, author } },
+      );
+    }
   };
 
   const counterparty = createMemo(() => {
@@ -374,7 +382,18 @@ const ThreadView: Component<{
           return;
         }
         const dmSession = startDmSession(
-          { client, ws, dmId, me, counterparty: other, sentStore: store },
+          {
+            client,
+            ws,
+            dmId,
+            me,
+            counterparty: other,
+            sentStore: store,
+            // The provider holding what I sent (§7.4); null when it is mine.
+            counterpartyClient: () => resolveDeliveryClient(other),
+            onCounterpartyError: (err) =>
+              setError(err instanceof Error ? err.message : String(err)),
+          },
           { opened: setHandle, failed: setError },
         );
         onCleanup(() => dmSession.dispose());
@@ -411,10 +430,11 @@ const ThreadView: Component<{
   // never count as unread, so this clears the thread.
   trackNewestRead({ scopeId: () => props.dmId });
 
-  // Index messages by id so a reply-quote can resolve its parent's snippet.
-  const byId = createMemo(() => {
+  // Index messages by (holder, id) so a reply-quote can resolve its parent's
+  // snippet: two providers' messages may share an id (§7.4).
+  const byKey = createMemo(() => {
     const map = new Map<string, DmMessage>();
-    for (const m of messages()) map.set(m.id, m);
+    for (const m of messages()) map.set(dmMessageKey(m), m);
     return map;
   });
 
@@ -475,15 +495,15 @@ const ThreadView: Component<{
 
   // Jump to a parent message when its reply-quote is clicked: scroll its row into
   // view + flash a transient highlight (no-op if it's outside the loaded window).
-  const [highlightId, setHighlightId] = createSignal<string | null>(null);
+  const [highlightKey, setHighlightKey] = createSignal<string | null>(null);
   let highlightTimer: ReturnType<typeof setTimeout> | undefined;
-  const scrollToMessage = (id: string): void => {
-    const el = scrollEl?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+  const scrollToMessage = (key: string): void => {
+    const el = scrollEl?.querySelector<HTMLElement>(`[data-message-key="${CSS.escape(key)}"]`);
     if (!el) return;
     el.scrollIntoView({ behavior: "smooth", block: "center" });
-    setHighlightId(id);
+    setHighlightKey(key);
     clearTimeout(highlightTimer);
-    highlightTimer = setTimeout(() => setHighlightId(null), 1600);
+    highlightTimer = setTimeout(() => setHighlightKey(null), 1600);
   };
   onCleanup(() => clearTimeout(highlightTimer));
 
@@ -595,8 +615,8 @@ const ThreadView: Component<{
                   message={msg}
                   counterparty={counterparty()}
                   sentStore={props.sentStore}
-                  byId={byId}
-                  highlightId={highlightId}
+                  byKey={byKey}
+                  highlightKey={highlightKey}
                   onReply={replyTo}
                   onJumpTo={scrollToMessage}
                 />

@@ -13,6 +13,7 @@ import {
   addDmReaction as apiAddDmReaction,
   removeDmReaction as apiRemoveDmReaction,
 } from "../../lib/dm-api.ts";
+import { type DmMessageRef, dmMessageKey } from "../../lib/dm-reference.ts";
 import { type OfscpClient, wasNotApplied } from "../../lib/ofscp-client.ts";
 import { addDmReactionAgg, removeDmReactionAgg } from "../../stores/dms.ts";
 import { type SignInHold, holdSignIn } from "../../stores/sign-in-hold.ts";
@@ -28,6 +29,8 @@ export interface DmReactionArgs {
   deliveryClient?: DmDeliveryClient | Promise<DmDeliveryClient>;
   dmId: string;
   messageId: string;
+  /** The provider holding the message: with `messageId`, which message it is (§7.4). */
+  holder: string;
   /**
    * Who WROTE the message being reacted to (not who is reacting). §8.3 stores a
    * DM only in the recipient's inbox, so this — not the reacting actor — decides
@@ -60,18 +63,18 @@ interface Toggles {
 const toggles = new Map<string, Toggles>();
 
 /** The {@link toggles} key of an account's (message, reaction key). */
-function togglesKey(me: string, dmId: string, messageId: string, key: string): string {
-  return `${me}\u0000${dmId}\u0000${messageId}\u0000${key}`;
+function togglesKey(me: string, dmId: string, message: DmMessageRef, key: string): string {
+  return `${me}\u0000${dmId}\u0000${dmMessageKey(message)}\u0000${key}`;
 }
 
 /** Whether a toggle of the caller's reaction is made and not yet settled. */
 export function hasUnsettledDmReaction(
   me: string,
   dmId: string,
-  messageId: string,
+  message: DmMessageRef,
   key: string,
 ): boolean {
-  return toggles.has(togglesKey(me, dmId, messageId, key));
+  return toggles.has(togglesKey(me, dmId, message, key));
 }
 
 /**
@@ -83,11 +86,11 @@ export function hasUnsettledDmReaction(
 export function noteDmReactionEvent(
   me: string,
   dmId: string,
-  messageId: string,
+  message: DmMessageRef,
   key: string,
   added: boolean,
 ): boolean {
-  const own = toggles.get(togglesKey(me, dmId, messageId, key));
+  const own = toggles.get(togglesKey(me, dmId, message, key));
   if (own === undefined) return false;
   own.known = added;
   own.event = added;
@@ -113,15 +116,16 @@ export function noteDmReactionEvent(
  * stores, so there is nothing to take back.
  */
 export async function toggleDmReaction(args: DmReactionArgs): Promise<void> {
-  const { dmId, messageId, me, key, unicode, has } = args;
+  const { dmId, messageId, holder, me, key, unicode, has } = args;
+  const message = { holder, id: messageId };
   const signIn = args.signIn ?? holdSignIn();
   signIn.assertActive();
   const add = !has;
   const show = (reacted: boolean): void => {
-    if (reacted) addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
-    else removeDmReactionAgg(dmId, messageId, key, me);
+    if (reacted) addDmReactionAgg(dmId, holder, optimisticReaction(messageId, me, key, unicode));
+    else removeDmReactionAgg(dmId, message, key, me);
   };
-  const id = togglesKey(me, dmId, messageId, key);
+  const id = togglesKey(me, dmId, message, key);
   const own: Toggles = toggles.get(id) ?? {
     known: has,
     unsettled: 0,

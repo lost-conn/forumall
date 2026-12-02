@@ -43,13 +43,34 @@ import {
   E1,
   type Held,
   ME,
+  drain,
   heldClient,
   retained,
-  shown,
+  shown as shownAt,
   stored,
   until,
 } from "./helpers/dm-held.ts";
 import { stubTabStorage } from "./helpers/tab-storage.ts";
+
+/**
+ * The counterparty is on another provider, which holds the caller's messages
+ * (§7.4): the thread keys them by it.
+ */
+const BOB = "bob@b.test";
+const HOLDER = "b.test";
+const SENT = { holder: HOLDER, id: "m1" } as const;
+const shown = () => shownAt(SENT);
+/** The counterparty's provider, holding none of the caller's messages yet. */
+const NO_SENT_HISTORY = {
+  counterpartyClient: async () =>
+    new OfscpClient({
+      baseUrl: `https://${HOLDER}`,
+      fetch: (async () => Response.json({ items: [], page: {} })) as unknown as typeof fetch,
+    }),
+  onCounterpartyError: (err: unknown): never => {
+    throw err;
+  },
+};
 
 const proxy503 = () =>
   new Response("upstream reset", { status: 503, headers: { "retry-after": "1" } });
@@ -95,7 +116,7 @@ beforeEach(() => {
   backend = memBackend();
   sentStore = new DmSentStore(ME, backend);
   const message = { id: "m1", author: ME, content: { text: "original" }, createdAt: CREATED };
-  upsertDmMessage(DM, { ...message, mine: true, clientMessageId: "c1" });
+  upsertDmMessage(DM, { ...message, holder: HOLDER, mine: true, clientMessageId: "c1" });
   sentStore.append(DM, sent({ ...message, clientMessageId: "c1" }));
 });
 
@@ -153,7 +174,7 @@ describe("an attempt of unknown outcome makes the whole operation unknown", () =
       client,
       dmId: DM,
       me: ME,
-      counterparty: "bob@b.test",
+      counterparty: BOB,
       text: "hi",
       sentStore,
     }).catch((e: unknown) => e);
@@ -167,9 +188,10 @@ describe("an attempt of unknown outcome makes the whole operation unknown", () =
 
 /**
  * Show the conversation as a reload does: an empty thread, filled from `store`
- * and the provider's `history`.
+ * and from the caller's messages the counterparty's provider holds, `sent`
+ * (§7.4: the caller's own provider holds none of them).
  */
-async function reload(store: DmSentStore, history: unknown[] = []) {
+async function reload(store: DmSentStore, sent: unknown[] = []) {
   clearDms();
   const ws = {
     on: () => () => {},
@@ -177,22 +199,34 @@ async function reload(store: DmSentStore, history: unknown[] = []) {
     unsubscribe() {},
     send() {},
   } as unknown as OfscpWsClient;
-  const client = new OfscpClient({
-    baseUrl: "https://h",
-    fetch: (async (url: string) =>
-      Response.json({
-        items: new URL(url).pathname.startsWith(`/api/dms/${DM}/messages`) ? history : [],
-        page: {},
-      })) as unknown as typeof fetch,
+  const page = (items: unknown[]) => Response.json({ items, page: {} });
+  let read = false;
+  const theirs = new OfscpClient({
+    baseUrl: `https://${HOLDER}`,
+    fetch: (async (url: string) => {
+      read = true;
+      return page(new URL(url).pathname === `/api/dms/${DM}/messages` ? sent : []);
+    }) as unknown as typeof fetch,
   });
-  return openConversation({
-    client,
+  const handle = await openConversation({
+    client: new OfscpClient({
+      baseUrl: "https://h.example",
+      fetch: (async () => page([])) as unknown as typeof fetch,
+    }),
     ws,
     dmId: DM,
     me: ME,
-    counterparty: "bob@b.test",
+    counterparty: BOB,
     sentStore: store,
+    counterpartyClient: async () => theirs,
+    onCounterpartyError: (err: unknown): never => {
+      throw err;
+    },
   });
+  // The sent history is read once the conversation shows.
+  await until(() => read);
+  await drain();
+  return handle;
 }
 
 const gone = () => new Response(null, { status: 204 });
@@ -264,6 +298,7 @@ describe("an unconfirmed delete", () => {
 
     upsertDmMessage(DM, {
       id: "m2",
+      holder: HOLDER,
       author: ME,
       content: { text: "two" },
       createdAt: CREATED,
@@ -278,7 +313,7 @@ describe("an unconfirmed delete", () => {
 
   test("the provider's tombstone confirms it", async () => {
     await unconfirm();
-    tombstoneDmMessage(DM, "m1", E1);
+    tombstoneDmMessage(DM, SENT, E1);
     expect(shown().unconfirmedDelete).toBeUndefined();
     const copy = { id: "m1", author: ME, createdAt: CREATED, content: {}, deletedAt: E1 };
     sentStore.mergeCopy(DM, copy);
@@ -298,8 +333,9 @@ describe("an unconfirmed delete", () => {
       ws,
       dmId: DM,
       me: ME,
-      counterparty: "bob@b.test",
+      counterparty: BOB,
       sentStore,
+      ...NO_SENT_HISTORY,
     });
     requests[0]?.answer(403, { errorCode: "forbidden" });
     expect(await pending).toBeInstanceOf(OfscpHttpError);
@@ -450,7 +486,13 @@ describe("a confirmed edit after one of unknown outcome", () => {
   });
   test("another message's edits are not", async () => {
     await lost();
-    const m2 = { id: "m2", author: ME, content: { text: "two" }, createdAt: CREATED };
+    const m2 = {
+      id: "m2",
+      holder: HOLDER,
+      author: ME,
+      content: { text: "two" },
+      createdAt: CREATED,
+    };
     upsertDmMessage(DM, { ...m2, mine: true });
     const { client } = scripted(Response.json({ ...stored("C", E1), id: "m2" }, { headers: {} }));
     expect(await editDm({ ...args(client), message: m2, text: "C" })).toBeUndefined();
@@ -485,8 +527,8 @@ describe("a confirmed edit after one of unknown outcome", () => {
 
 test("a server copy of the same version clears the unconfirmed-delete marker", () => {
   const copy = { id: "m1", author: ME, content: { text: "" }, createdAt: CREATED, deletedAt: E1 };
-  upsertDmMessage(DM, { ...copy, unconfirmedDelete: true });
+  upsertDmMessage(DM, { ...copy, holder: HOLDER, unconfirmedDelete: true });
   expect(shown().unconfirmedDelete).toBe(true);
-  upsertDmMessage(DM, copy);
+  upsertDmMessage(DM, { ...copy, holder: HOLDER });
   expect(shown().unconfirmedDelete).toBeUndefined();
 });
