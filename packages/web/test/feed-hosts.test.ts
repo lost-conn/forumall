@@ -159,6 +159,7 @@ async function start(): Promise<FeedHandle> {
     homeHost: HOME,
     actor: `me@${HOME}`,
     keyId: KEY_ID,
+    signal: new AbortController().signal,
   });
   return handle;
 }

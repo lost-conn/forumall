@@ -212,9 +212,13 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
   {
     item: "Apply the guest rules only to accounts the provider itself holds (but see the item on the group's `owner` for the demotion of extra owners); treat an accepted remote guest as any remote actor, and its claimed or merged actor as another user (§4.8, §4.8.1)",
     level: "provider-must",
-    covers: ["packages/server/test/guest-rejoin.test.ts"],
-    status: "partial",
-    note: "Test gap: the guest rules look the account up by the caller's local handle only (`guestRow`, `packages/server/src/http/guest-binding.ts`), which a remote actor does not have, so a remote `guest_…` is treated as any remote actor, and its claimed or merged actor is simply another actor. Asserted only for the binding's backfill, where a remote namesake's membership is not a local guest's (`guest-rejoin.test.ts`). Untested: a remote guest joining several groups, sharing a local guest's handle, or creating a group; and its claimed or merged actor.",
+    covers: [
+      "packages/server/test/guest-rejoin.test.ts",
+      "packages/server/test/remote-guest.test.ts",
+    ],
+    status: "covered",
+    context:
+      "The guest rules look the account up by the caller's local handle only (`guestRow`, `packages/server/src/http/guest-binding.ts`), which a remote actor does not have. `remote-guest.test.ts` (two providers) has a guest of one join several groups of the other, also when a guest account there has its handle and is bound to one of them; redeem an invite with its role; have its role changed; and create a group (allowed to any remote actor under the `open` group-creation policy). Its claimed and merged actors join like any remote actor, and the guest's own memberships stay its. The binding's backfill does not take a remote namesake's membership for a local guest's (`guest-rejoin.test.ts`).",
   },
   {
     item: "On create, store `metadata` as given, rejecting (`400`) an invalid metadata object (§5.4, §7.1)",

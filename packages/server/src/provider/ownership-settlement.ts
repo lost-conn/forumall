@@ -142,11 +142,8 @@ export interface Settlement {
   readonly formerField: string;
   /** The role the owner had before; it may be `owner` already. */
   readonly formerRole: string;
+  /** Every other holder of role `owner`, each now `guest` or `admin`. */
   readonly demoted: readonly { readonly user: string; readonly role: "admin" | "guest" }[];
-  /** Other holders of role `owner` who keep it until it can be told whether they are guests. */
-  readonly pending: readonly (Pick<MemberStanding, "user" | "account"> & {
-    readonly why: string;
-  })[];
   /** The memberships whose role changed, as they are now: the subjects of `member.updated`. */
   readonly changed: readonly Member[];
 }
@@ -154,17 +151,12 @@ export interface Settlement {
 /**
  * Settle the disputed ownership of `groupId` on its member `owner`: the `owner`
  * field and that member's role are set, and every other holder of role `owner` is
- * demoted exactly as the boot step does (`demoteDue`), one who cannot be judged
- * staying due. `domain` is the configured authority (`migrationDomain`), if any.
+ * demoted exactly as the boot step does (`demoteDue`). `host` is this provider's
+ * canonical authority.
  */
-export function settleOwnership(
-  db: Db,
-  authority: { readonly host: string; readonly domain: string | undefined },
-  groupId: string,
-  owner: string,
-): Settlement {
+export function settleOwnership(db: Db, host: string, groupId: string, owner: string): Settlement {
   return db.sqlite.transaction((): Settlement => {
-    const group = requireDisputed(db, authority.host, groupId);
+    const group = requireDisputed(db, host, groupId);
     const actor = canonicalActor(owner) ?? owner;
     const find = (name: string) => group.members.find(({ user }) => user === name);
     // The name as given, too: a stored one that is not canonical is told apart.
@@ -189,18 +181,13 @@ export function settleOwnership(
           WHERE group_id = ?2 AND role = 'owner'`,
       )
       .run(user, groupId);
-    const { demoted, pending } = demoteDue(db, authority.domain, group.rowid);
+    const demoted = demoteDue(db, host, group.rowid);
     return {
       groupId,
       owner: user,
       formerField: group.owner,
       formerRole,
       demoted,
-      pending: pending.map(({ user: other, why }) => ({
-        user: other,
-        account: find(other)?.account ?? "none",
-        why,
-      })),
       changed: [
         ...(formerRole === "owner" ? [] : [member]),
         ...demoted.flatMap((other) => {

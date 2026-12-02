@@ -1,7 +1,8 @@
 /**
  * Telling this provider's guests from remote members of the same handle: all or
  * none for migration 0050 ({@link localGuests}), one by one for the demotion of
- * further owners ({@link guestJudge}, `provider/owner-demotions.ts`).
+ * further owners ({@link guestJudge}, `provider/owner-demotions.ts`, and before a
+ * guest's claim or merge, {@link recordedGuestHome}).
  */
 import type { Database } from "bun:sqlite";
 import { canonicalAuthority } from "@forumall/shared";
@@ -56,46 +57,85 @@ export function localGuests<T extends { readonly user: string; readonly handle: 
  */
 function guestHomes(sqlite: Database): Map<string, string> {
   const homes = new Map<string, string>();
-  for (const [handle, [home, ...others]] of foundingAuthorities(sqlite)) {
+  for (const [handle, [home, ...others]] of foundingAuthorities(sqlite, null)) {
     if (home != null && others.length === 0) homes.set(handle, home);
   }
   return homes;
 }
 
-/** Whether a member is this provider's guest; a text when that cannot be told. */
-export type GuestVerdict = "guest" | "remote" | { readonly unknown: string };
+/** Whether a member with the handle of a guest account is that guest. */
+export type GuestVerdict = "guest" | "other";
 
 /**
- * Judges members one by one, each by the handle that a guest account has too: is
- * it that guest, or a remote namesake? `domain` counts only once the founding
- * membership of any guest shows it.
- *  - A member under that domain is the guest: nobody else can be that actor.
- *  - Another is remote when its guest was itself created under the domain, or when
- *    no guest has a founding membership under the member's authority.
- *  - The rest may be guests from before this provider was renamed, or namesakes
- *    who joined right after the guest on purpose: unknown.
- * A founding membership under another authority proves nothing (anyone can make
- * one), so it is neither taken for this provider's nor suggested as its DOMAIN; it
- * only leaves unknown the members under that same authority.
+ * Judges members one by one, each by the handle that a guest account has too: do
+ * this provider's own records show it to be that guest (spec §5.7 "The group's
+ * owner")? `current` is the authority this provider has now (`config.domain` in
+ * canonical form, the localhost fallback included).
+ *  - A member under `current` is the guest: whoever it was when the row was
+ *    stored, that actor is now the guest account, which signs as it. (Whether
+ *    DOMAIN is mistyped does not matter here: a remote user under it can no longer
+ *    act as that member.)
+ *  - A member under another authority is the guest when that is the guest's
+ *    {@link recordedGuestHome}: its membership was written when the guest was
+ *    created, under the DOMAIN of that time.
+ *  - No other member is shown to be the guest: a remote namesake, or one the
+ *    records do not classify, such as a member under a former DOMAIN that was not
+ *    recorded, or whose guest's founding membership is gone.
  */
 export function guestJudge(
   sqlite: Database,
-  domain: string | undefined,
+  current: string,
 ): (handle: string, user: string) => GuestVerdict {
-  if (domain === undefined) return () => ({ unknown: "DOMAIN is not configured" });
-  const founding = foundingAuthorities(sqlite);
-  const anyGuest = new Set([...founding.values()].flatMap((authorities) => [...authorities]));
-  if (!anyGuest.has(domain)) {
-    return () => ({ unknown: `no stored guest is shown to have been created under ${domain}` });
-  }
+  const founding = foundingAuthorities(sqlite, null);
+  const recorded = recordedAuthorities(sqlite);
   return (handle, user) => {
     const authority = authorityOf(user);
-    if (authority === domain) return "guest";
-    const own = founding.get(handle);
-    if (own?.has(domain) && !own.has(authority)) return "remote";
-    if (!anyGuest.has(authority)) return "remote";
-    return { unknown: "a member under its authority joined when a guest was created" };
+    if (authority === current) return "guest";
+    const home = homeAmong(founding.get(handle), recorded);
+    return home !== null && authority === home ? "guest" : "other";
   };
+}
+
+/**
+ * The authority under which this provider created the guest `handle`, as its own
+ * records show it: the one authority, among those of the guest's founding
+ * memberships, that this provider is recorded to have had
+ * ({@link recordedAuthorities}). `null` when there is none, or more than one: a
+ * former DOMAIN may be another provider's by now, and a user of it may have joined
+ * right after the guest on purpose. A founding membership under an authority this
+ * provider never had proves nothing (anyone can make one) and leaves the home to
+ * the others.
+ */
+export function recordedGuestHome(sqlite: Database, handle: string): string | null {
+  return homeAmong(foundingAuthorities(sqlite, handle).get(handle), recordedAuthorities(sqlite));
+}
+
+function homeAmong(
+  founding: ReadonlySet<string | null> | undefined,
+  recorded: ReadonlySet<string>,
+): string | null {
+  const own = [...(founding ?? [])].filter((a): a is string => a !== null && recorded.has(a));
+  const [home, ...others] = own;
+  return home !== undefined && others.length === 0 ? home : null;
+}
+
+/**
+ * Every authority this provider is recorded to have had, in canonical form: each
+ * DOMAIN it ran under (the localhost fallback included) and each MEDIA_ORIGIN, as
+ * `migrate` records them in `media_authorities` and never forgets them. A DOMAIN is
+ * recorded only from the version that began doing so (migration 0049) on.
+ *
+ * The media origins only widen the set, harmlessly: no guest was ever created under
+ * one (an actor is always under DOMAIN), so no guest's founding membership is under
+ * it unless someone else made it, and a founding membership under any recorded
+ * authority beside the guest's own leaves the guest without a home
+ * ({@link recordedGuestHome}), never with a wrong one.
+ */
+function recordedAuthorities(sqlite: Database): Set<string> {
+  const rows = sqlite
+    .query<{ authority: string }, []>("SELECT authority FROM media_authorities")
+    .all();
+  return new Set(rows.map(({ authority }) => canonicalAuthority(authority)));
 }
 
 function authorityOf(actor: string): string | null {
@@ -104,20 +144,26 @@ function authorityOf(actor: string): string | null {
 
 /**
  * The authorities of each guest's founding memberships, by handle (null: none that
- * is valid). A guest's account and its membership of the group it is bound to are
- * written in one request, so a membership of that group which began within a
- * second of the account names the actor it was created as. (A remote namesake
- * cannot join so early except on purpose.) The guest's own can be gone since.
+ * is valid); of the guest `handle` only, unless that is null. A guest's account and
+ * its membership of the group it is bound to are written in one request, so a
+ * membership of that group which began within a second of the account names the
+ * actor it was created as. (A remote namesake cannot join so early except on
+ * purpose.) The guest's own can be gone since. A claimed or merged guest is no
+ * guest account any more, so nothing shows a membership to be its.
  */
-function foundingAuthorities(sqlite: Database): Map<string, Set<string | null>> {
+function foundingAuthorities(
+  sqlite: Database,
+  handle: string | null,
+): Map<string, Set<string | null>> {
   const rows = sqlite
-    .query<{ handle: string; user: string }, []>(
+    .query<{ handle: string; user: string }, [string | null]>(
       `SELECT u.handle, m.user FROM users u
          JOIN group_members m ON m.group_id = u.guest_group_id
           AND substr(m.user, 1, instr(m.user, '@') - 1) = u.handle
-        WHERE u.guest = 1 AND m.joined_at BETWEEN u.created_at AND u.created_at + 1000`,
+        WHERE u.guest = 1 AND m.joined_at BETWEEN u.created_at AND u.created_at + 1000
+          AND (?1 IS NULL OR u.handle = ?1)`,
     )
-    .all();
+    .all(handle);
   const authorities = new Map<string, Set<string | null>>();
   for (const { handle, user } of rows) {
     const seen = authorities.get(handle) ?? new Set();

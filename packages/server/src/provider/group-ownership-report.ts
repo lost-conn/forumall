@@ -9,7 +9,7 @@
  *
  * A stored owner who holds role `owner` beside others is the owner (§5.7), and
  * the others are demoted on boot (`owner-demotions.ts`): such a group is reported
- * only while one of them cannot be judged. The ownership of any other group here is disputed
+ * only when that boot step failed. The ownership of any other group here is disputed
  * (`group-ownership.ts`). Nothing is repaired, because its rows do not tell who
  * the owner is:
  *  - A sole `owner` membership does not show a transfer by the stored owner. The

@@ -11,7 +11,7 @@ export const m0055FurtherGroupOwners: Migration = {
   // The user in a group's `owner` field is its only owner. When that member holds
   // role `owner`, every other member with it (from an `owner` invite, before those
   // were refused) is due to be demoted: `provider/owner-demotions.ts` does that,
-  // on this boot or, for a member who cannot be judged yet, on a later one. Only
+  // on this boot (on a later one, should that step fail). Only
   // the members due here ever are, each once. When the field's user does not hold
   // the role the ownership is disputed and nobody is due.
   //

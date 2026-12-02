@@ -85,11 +85,29 @@ export function marks(db: Db): Record<string, string> {
   );
 }
 
-/** What `src/index.ts` does on a boot: the migrations, then the demotions. */
+/**
+ * Records that this provider has had `authorities` (as DOMAIN or MEDIA_ORIGIN), as
+ * the `migrate` of a boot under each of them did.
+ */
+export function recordAuthorities(db: Db, ...authorities: string[]): void {
+  const record = db.sqlite.prepare(
+    "INSERT OR IGNORE INTO media_authorities (authority) VALUES (?)",
+  );
+  for (const authority of authorities) record.run(authority);
+}
+
+/** The authority a boot without DOMAIN runs under (`config.ts`, PORT unset). */
+export const FALLBACK = "localhost:3000";
+
+/**
+ * What `src/index.ts` does on a boot: the migrations, then the demotions. `domain`
+ * is the configured DOMAIN; without it the provider runs under {@link FALLBACK}.
+ */
 export function boot(db: Db, domain?: string) {
   const log: string[] = [];
   const applied = migrate(db, {
     ...(domain !== undefined ? { domain } : {}),
+    authority: domain ?? FALLBACK,
     onDeferred: () => {},
     log: (line) => log.push(line),
   });
@@ -101,7 +119,7 @@ export function boot(db: Db, domain?: string) {
     warnings.push(...String(text).split("\n"));
   });
   try {
-    settleFurtherOwners(db, domain);
+    settleFurtherOwners(db, domain ?? FALLBACK);
   } finally {
     logged.mockRestore();
     warned.mockRestore();
