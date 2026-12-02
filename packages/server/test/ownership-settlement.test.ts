@@ -27,6 +27,7 @@ import {
   addGuest,
   boot,
   marks,
+  recordAuthorities,
   roles,
   rows,
 } from "./helpers/old-group-owners.ts";
@@ -210,42 +211,49 @@ describe("settle", () => {
     expect((await transfer(b.app)).status).toBe(200);
   });
 
-  test("a holder who cannot be told from a guest keeps the role, and each boot tries again", () => {
+  test("a holder the records do not classify is demoted to `admin` at once (§5.7)", () => {
     const former = at("guest_a", "former.test");
-    const b = setup("pending", ALICE, [
+    const b = setup("unclassified", ALICE, [
       [DAN, "member"],
       [BOB, "owner"],
       [former, "owner"],
     ]);
-    // No stored guest is shown to have been created under the current DOMAIN.
+    // Nothing records that this provider had former.test, nor where the guest began.
     addGuest(b.db, "guest_a", "elsewhere");
     const { lines } = settle(b, DAN);
     expect(lines.slice(2)).toEqual([
       `g: ${BOB} is now admin (was owner)`,
-      `g: ${former} keeps role owner for now: it has the handle of a guest account, and it cannot be told whether it is that guest (no stored guest is shown to have been created under ${DOMAIN}). Each boot tries again; the owner can remove it or change its role`,
+      `g: ${former} is now admin (was owner)`,
     ]);
-    expect(rolesOf(b.db)).toEqual({ [DAN]: "owner", [BOB]: "admin", [former]: "owner" });
-    expect(marks(b.db)).toEqual({ [`g ${BOB}`]: "done", [`g ${former}`]: "due" });
-
-    // A guest created here since shows it: the member is judged, and demoted.
-    addGroup(b.db, "other", ALICE, [ALICE, "owner"], [at("guest_b"), "guest", CREATED]);
-    addGuest(b.db, "guest_b", "other");
-    boot(b.db, DOMAIN);
     expect(rolesOf(b.db)).toEqual({ [DAN]: "owner", [BOB]: "admin", [former]: "admin" });
+    expect(marks(b.db)).toEqual({ [`g ${BOB}`]: "done", [`g ${former}`]: "done" });
+    // Nothing is left for a boot.
+    expect(boot(b.db, DOMAIN).log).toEqual([]);
   });
 
-  test("a guest by the list is not said to be possibly none, when the DOMAIN is not shown", () => {
-    const why = `no stored guest is shown to have been created under ${DOMAIN}`;
-    const b = setup("pending-guest", ALICE, [
+  test("a holder the records show to be the guest under a former DOMAIN becomes `guest`", () => {
+    const former = at("guest_a", "former.test");
+    const b = setup("former-guest", ALICE, [
+      [DAN, "member"],
+      [former, "owner"],
+    ]);
+    recordAuthorities(b.db, "former.test");
+    addGroup(b.db, "elsewhere", ALICE, [ALICE, "owner"], [former, "guest", CREATED]);
+    addGuest(b.db, "guest_a", "elsewhere");
+    expect(settle(b, DAN).lines.slice(2)).toEqual([`g: ${former} is now guest (was owner)`]);
+    expect(rolesOf(b.db)).toEqual({ [DAN]: "owner", [former]: "guest" });
+  });
+
+  test("a guest by the list, under the DOMAIN of now, becomes `guest`", () => {
+    const b = setup("present-guest", ALICE, [
       [DAN, "member"],
       [GUEST, "owner"],
     ]);
+    // No founding membership is left: the actor is still the guest account's.
     addGuest(b.db, "guest_a", "elsewhere");
     expect(list(b)).toContain(`  members with role owner: ${GUEST} (guest)`);
-    expect(settle(b, DAN).lines.slice(2)).toEqual([
-      `g: ${GUEST} keeps role owner for now: it is a guest account by this provider's present authority, but the data does not confirm that authority (${why}). Each boot tries again; the owner can remove it or change its role`,
-    ]);
-    expect(rolesOf(b.db)).toEqual({ [DAN]: "owner", [GUEST]: "owner" });
+    expect(settle(b, DAN).lines.slice(2)).toEqual([`g: ${GUEST} is now guest (was owner)`]);
+    expect(rolesOf(b.db)).toEqual({ [DAN]: "owner", [GUEST]: "guest" });
   });
 
   test("what it replaces is escaped", () => {
