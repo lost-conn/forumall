@@ -34,7 +34,7 @@ import { keyStore as defaultKeyStore } from "./key-store.ts";
 import { OfscpClient } from "./ofscp-client.ts";
 import { baseUrlForHost } from "./provider.ts";
 import { registrationRefusalOf } from "./registration.ts";
-import { recordRebound, recordSignOut } from "./sign-outs.ts";
+import { type DeviceKeyRef, isSignedOut, recordRebound, recordSignOut } from "./sign-outs.ts";
 
 export const SESSION_KEY = "forumall.session";
 
@@ -335,12 +335,17 @@ export async function redeemGuest(input: GuestRedeemInput): Promise<GuestRedeemR
  * Restore the authenticated client from a persisted session + the matching
  * private seed in the key-store. Returns the client, or `null` when there is no
  * complete stored session (logged out, or the private key is gone). No network.
+ *
+ * A stored session a tab of this browser has ended (`isSignedOut`) is never
+ * restored, and is left where it is: this tab may have heard of the end before
+ * the storage write that replaces it reached it (a claimed guest's key is kept,
+ * so it would otherwise sign in as the guest again).
  */
 export async function restore(
   opts: { keyStore?: KeyStore; fetch?: typeof fetch } = {},
 ): Promise<AuthResult | null> {
   const session = loadSession();
-  if (!session) return null;
+  if (!session || isSignedOut(session)) return null;
   const store = opts.keyStore ?? defaultKeyStore;
   const privateKey = await store.getKey(session.keyId);
   if (!privateKey) {
@@ -383,9 +388,32 @@ export async function logout(
   } catch {
     revoked = false;
   } finally {
-    await store.remove(session.keyId).catch(() => undefined);
-    recordSignOut(session);
-    dropSession(session.keyId);
+    await forgetDeviceKey(session, store);
   }
   return revoked;
+}
+
+/**
+ * Revoke another of the signed-in account's device keys (Settings > Devices,
+ * §4.7). A tab of this browser may be signed in with it (a second login of the
+ * account): once the provider has revoked it, that tab's sign-in ends as at a
+ * logout of the key. Throws as `client.delete` does; then nothing is forgotten.
+ */
+export async function revokeDeviceKey(
+  client: OfscpClient,
+  key: DeviceKeyRef,
+  opts: { keyStore?: KeyStore } = {},
+): Promise<void> {
+  await client.delete(apiPath`/api/auth/device-keys/${key.keyId}`);
+  await forgetDeviceKey(key, opts.keyStore ?? defaultKeyStore);
+}
+
+/**
+ * This browser's copy of a dead device key: its private seed, its stored session
+ * (not another key's stored since), and every tab's sign-in with it.
+ */
+async function forgetDeviceKey(key: DeviceKeyRef, store: KeyStore): Promise<void> {
+  await store.remove(key.keyId).catch(() => undefined);
+  recordSignOut(key);
+  dropSession(key.keyId);
 }

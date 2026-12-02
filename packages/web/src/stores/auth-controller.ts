@@ -16,17 +16,20 @@ import {
   type GuestRedeemInput,
   type LoginInput,
   type RegisterInput,
+  SESSION_KEY,
   type StoredSession,
   login as authLogin,
   logout as authLogout,
   redeemGuest as authRedeemGuest,
   register as authRegister,
   restore as authRestore,
+  loadSession,
 } from "../lib/auth.ts";
 import type { KeyStore } from "../lib/key-store.ts";
 import { keyStore as defaultKeyStore } from "../lib/key-store.ts";
 import { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { baseUrlForHost } from "../lib/provider.ts";
+import { isSignedOut } from "../lib/sign-outs.ts";
 import { clearChat } from "./chat.ts";
 import { clearDms, installDmConversationSync } from "./dms.ts";
 import { clearFeed } from "./feed.ts";
@@ -55,6 +58,7 @@ import {
   setSessionAuth,
   storedSession,
 } from "./session.ts";
+import { StoredSignInRestorer } from "./stored-sign-in.ts";
 import { clearTimelineHeads } from "./timeline-heads.ts";
 
 /**
@@ -88,11 +92,20 @@ async function hydrateSelfStatus(client: AuthResult["client"]): Promise<void> {
  * Read the private seed for a session from the key-store (where the flow just
  * persisted it), then open + authenticate the home-provider WS and adopt the
  * whole authenticated session into the store.
+ *
+ * `wanted` is asked once the key is read, before anything is opened: a restore
+ * adopts only while the tab is still signed out. Returns whether it adopted.
  */
-async function adopt(result: AuthResult, store: KeyStore): Promise<void> {
+async function adopt(
+  result: AuthResult,
+  store: KeyStore,
+  wanted: () => boolean = () => true,
+): Promise<boolean> {
   const { session } = result;
   const privateKey = await store.getKey(session.keyId);
   if (!privateKey) throw new Error("device private key missing after auth flow");
+  if (!wanted()) return false;
+  restorer.signedIn();
 
   const base = baseUrlForHost(session.host);
   const ws = new OfscpWsClient({
@@ -135,6 +148,7 @@ async function adopt(result: AuthResult, store: KeyStore): Promise<void> {
   void hydrateNotificationPrefs();
   // Seed the caller's provider-admin + guest status (Forumall extension / §4.8).
   void hydrateSelfStatus(result.client);
+  return true;
 }
 
 /** Register → keygen → device key → store → connect. Lands authenticated. */
@@ -162,20 +176,28 @@ export async function doRedeemGuest(
   return { groupId: result.groupId, ...(result.role ? { role: result.role } : {}) };
 }
 
+const restorer = new StoredSignInRestorer({
+  restore: (keyStore) => authRestore({ keyStore }),
+  adopt,
+  signedOut: () => storedSession() === null,
+  load: loadSession,
+  isEnded: isSignedOut,
+  // What a page left that was closed before it could (§10.3).
+  restoredNothing: () => void releaseSignedOut(),
+});
+
+globalThis.addEventListener?.("storage", (e: StorageEvent) => {
+  if (e.key === SESSION_KEY || e.key === null) restorer.storedChanged();
+});
+
 /**
  * Restore on reload: rebuild the authenticated client from storage and reconnect
- * the WS, with no re-login. Returns true iff a session was restored.
+ * the WS, with no re-login. Returns true iff a session was restored. It adopts
+ * only while the tab is signed out, and never a sign-in a tab of this browser
+ * has ended (`StoredSignInRestorer`).
  */
-export async function doRestore(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
-  const store = opts.keyStore ?? defaultKeyStore;
-  const result = await authRestore({ keyStore: store });
-  if (!result) {
-    // What a page left that was closed before it could (§10.3).
-    void releaseSignedOut();
-    return false;
-  }
-  await adopt(result, store);
-  return true;
+export function doRestore(opts: { keyStore?: KeyStore } = {}): Promise<boolean> {
+  return restorer.restore(opts.keyStore ?? defaultKeyStore);
 }
 
 /** The logout under way in this tab, if any. */
@@ -217,7 +239,9 @@ async function logOut(opts: { keyStore?: KeyStore }): Promise<boolean> {
  * Another tab ended this tab's sign-in: logged out of its key, or claimed or
  * merged the guest it signs as. End it here too, as a logout does (the other tab
  * revoked or rebound the key), then show what a reload would: the browser's
- * stored sign-in, if any, else the sign-in screen.
+ * stored sign-in, if any, else the sign-in screen. The ended sign-in itself is
+ * never restored, even when this tab still reads it as stored ({@link doRestore}
+ * then restores what the other tab stores once it gets here).
  */
 async function endedElsewhere(): Promise<void> {
   if (loggingOut) return;

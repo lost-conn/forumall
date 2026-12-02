@@ -157,6 +157,68 @@ for (const recorded of ["recorded", "not recorded (storage full)"]) {
   });
 }
 
+test("another tab's logout, not recorded and leaving another account stored, ends this tab's sign-in", async ({
+  browser,
+  appServer,
+}) => {
+  // The logout writes nothing at all: its record cannot be stored, and the
+  // stored session is bob's, which it leaves. Only its announcement tells.
+  const bob = await userOn(browser, appServer);
+  const context = await browser.newContext({ baseURL: appServer.baseUrl });
+  await context.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key === "forumall.signed-out") throw new DOMException("full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+  });
+  const bobsTab = await signInTab(context, appServer.baseUrl);
+  const page = await context.newPage();
+  const me = await registerUser(page, appServer.baseUrl);
+  const other = await context.newPage();
+  await other.goto(appServer.baseUrl);
+  await expect(rail(other)).toContainText(me.actor, { timeout: 15_000 });
+  await logIn(bobsTab, bob.handle);
+  await settle(other);
+  await expect(rail(other)).toContainText(me.actor);
+  await page.route("**/api/auth/device-keys/*", (route) =>
+    route.request().method() === "DELETE" ? route.abort() : route.continue(),
+  );
+  await logOut(page);
+  expect((await storedSession(other))?.actor).toBe(bob.actor);
+  // Ended, it shows what a reload would: the stored sign-in, bob's.
+  await expect(rail(other)).toContainText(bob.actor, { timeout: 15_000 });
+  await expect(rail(other)).not.toContainText(me.actor);
+  await context.close();
+  await bob.page.context().close();
+});
+
+test("revoking another tab's key in Settings > Devices ends that tab's sign-in", async ({
+  browser,
+  appServer,
+}) => {
+  const context = await browser.newContext({ baseURL: appServer.baseUrl });
+  const other = await signInTab(context, appServer.baseUrl);
+  const page = await context.newPage();
+  const me = await registerUser(page, appServer.baseUrl);
+  const mine = (await storedSession(page))?.keyId;
+  // A second login of the account, with a key of its own.
+  await logIn(other, me.handle);
+  const theirs = (await storedSession(other))?.keyId;
+  expect(theirs).not.toBe(mine);
+  await page.locator('[data-testid="space-rail"] a[href="/settings"]').click();
+  await page.getByTestId("settings-nav-devices").click();
+  const row = page.getByTestId("device-key-row").filter({ hasText: theirs as string });
+  await row.getByTestId("revoke-key").click();
+  await expect(row).toHaveCount(0, { timeout: 15_000 });
+  // Forgotten before the list is read again: the key's stored session is gone.
+  expect(await storedSession(other)).toBeNull();
+  await other.getByTestId("credentials-form").waitFor({ state: "visible", timeout: 15_000 });
+  // This tab, with its own key, stays signed in.
+  await expect(rail(page)).toContainText(me.actor);
+  await context.close();
+});
+
 test("another tab's guest claim signs this tab in as the claimed account", async ({
   page,
   browser,

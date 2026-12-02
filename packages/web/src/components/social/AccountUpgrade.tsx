@@ -8,23 +8,18 @@
  *     guest identity goes away.
  *
  * Both rebind THIS device's key to the new/target actor (same keyId), so after
- * either path {@link applyUpgradedIdentity} persists the new session + reloads to
+ * either path `applyUpgradedIdentity` persists the new session + reloads to
  * re-bootstrap cleanly as the new actor — the device stays logged in, no key
  * loss. Surfaces server errors (409 handle taken / 400 invalid / 401 wrong
  * credentials, and the §4.1.1 registration-mode refusals a claim shares with
  * registration) inline. Visible only to a guest (the caller gates on isGuest).
  */
 import { type Component, Match, Show, Switch, createSignal } from "solid-js";
-import {
-  applyUpgradedIdentity,
-  claimAccount,
-  mergeIntoAccount,
-  validateClaimForm,
-} from "../../lib/account-upgrade.ts";
+import { claimAccount, mergeIntoAccount, validateClaimForm } from "../../lib/account-upgrade.ts";
 import { OfscpHttpError } from "../../lib/ofscp-client.ts";
 import { registrationRefusalMessage, registrationRefusalOf } from "../../lib/registration.ts";
-import { provider, sessionClient, storedSession } from "../../stores/session.ts";
-import { holdSignIn } from "../../stores/sign-in-hold.ts";
+import { provider } from "../../stores/session.ts";
+import { holdUpgrade } from "../../stores/upgrade-hold.ts";
 import { Icon } from "../Icon.tsx";
 
 type Mode = "claim" | "merge";
@@ -132,10 +127,8 @@ const ClaimForm: Component = () => {
       setError(invalid);
       return;
     }
-    const signIn = holdSignIn();
-    const client = sessionClient();
-    const previous = storedSession();
-    if (!client || !previous) {
+    const upgrade = holdUpgrade();
+    if (!upgrade) {
       setError("Not signed in.");
       return;
     }
@@ -143,15 +136,15 @@ const ClaimForm: Component = () => {
     setError(null);
     const invite = inviteToken().trim();
     try {
-      signIn.assertActive();
-      const result = await claimAccount(client, {
-        handle: h,
-        password: password(),
-        ...(displayName().trim() ? { displayName: displayName().trim() } : {}),
-        ...(invite ? { inviteToken: invite } : {}),
-      });
-      // Persist the new identity + reload to re-bootstrap as the new actor.
-      applyUpgradedIdentity(result, { previous });
+      // Persists the new identity + reloads to re-bootstrap as the new actor.
+      await upgrade.send((client) =>
+        claimAccount(client, {
+          handle: h,
+          password: password(),
+          ...(displayName().trim() ? { displayName: displayName().trim() } : {}),
+          ...(invite ? { inviteToken: invite } : {}),
+        }),
+      );
     } catch (err) {
       if (registrationRefusalOf(err) === "invite_required") setShowInvite(true);
       setError(
@@ -273,19 +266,15 @@ const MergeForm: Component = () => {
       setError("Handle and password are required.");
       return;
     }
-    const signIn = holdSignIn();
-    const client = sessionClient();
-    const previous = storedSession();
-    if (!client || !previous) {
+    const upgrade = holdUpgrade();
+    if (!upgrade) {
       setError("Not signed in.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      signIn.assertActive();
-      const result = await mergeIntoAccount(client, { handle: h, password: password() });
-      applyUpgradedIdentity(result, { previous });
+      await upgrade.send((client) => mergeIntoAccount(client, { handle: h, password: password() }));
     } catch (err) {
       setError(errorMessage(err, "Could not log into that account."));
       setBusy(false);

@@ -10,7 +10,7 @@ import type { Follow } from "@forumall/shared";
 import { startFeed } from "../src/components/feed/feed-controller.ts";
 import type { OfscpClient } from "../src/lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
-import { clearChat } from "../src/stores/chat.ts";
+import { chat, clearChat } from "../src/stores/chat.ts";
 import { activeFollows, clearFeed, feed, mergedTimeline } from "../src/stores/feed.ts";
 
 const HOST = "a.test";
@@ -32,15 +32,25 @@ const message = {
   createdAt: "2026-06-05T00:00:00Z",
 };
 
-/** A home provider whose history is readable under the `readable` groups only. */
-function provider(list: Follow[], readable: string[] = [REAL]) {
+/**
+ * A home provider whose history is readable under the `readable` groups only.
+ * Its channel and group metadata are answered once `meta` resolves, if given.
+ */
+function provider(list: Follow[], readable: string[] = [REAL], meta?: Promise<void>) {
   const state = { list, readable, reads: [] as string[], subscribed: 0 };
   const client = {
     async get(path: string) {
       if (path === "/api/me/follows") return { data: { follows: state.list } };
       if (path.endsWith("/reactions")) return { data: { items: [] } };
       const group = /^\/api\/groups\/([^/]+)\/channels\/[^/]+\/messages\?/.exec(path)?.[1];
-      if (group === undefined) throw new Error("no metadata");
+      if (group === undefined) {
+        if (!meta) throw new Error("no metadata");
+        await meta;
+        const named = path.includes("/channels/")
+          ? { id: CH, name: "news", type: "message", tier: "public" }
+          : { id: REAL, name: "Real group" };
+        return { data: named };
+      }
       state.reads.push(group);
       if (!state.readable.includes(group)) throw new Error("404");
       return { data: { items: [message], page: { nextCursor: null } } };
@@ -152,4 +162,27 @@ describe("a channel listed under several refs", () => {
     expect(state.subscribed).toBe(0);
     handle.close();
   });
+});
+
+describe("the names of a followed channel", () => {
+  for (const closedFirst of [false, true]) {
+    test(`answered ${closedFirst ? "after the feed closed are written nowhere" : "while it is open are shown"}`, async () => {
+      let answer = () => {};
+      const meta = new Promise<void>((go) => {
+        answer = go;
+      });
+      const { start } = provider([follow(CH, REAL)], [REAL], meta);
+      const handle = await start();
+      expect(shown()).toEqual(REAL_ONE);
+      if (closedFirst) handle.close();
+      answer();
+      await Bun.sleep(0);
+      const names = [chat.channels[CH]?.name, feed.follows[CH]?.name, feed.follows[CH]?.groupName];
+      const expected = closedFirst
+        ? [undefined, undefined, undefined]
+        : ["news", "news", "Real group"];
+      expect(names).toEqual(expected);
+      handle.close();
+    });
+  }
 });

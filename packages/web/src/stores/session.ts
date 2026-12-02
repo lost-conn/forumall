@@ -158,17 +158,26 @@ export function storedSession(): StoredSession | null {
   return activeStored;
 }
 
-/** Adopt an authenticated session (after connect+register/login or restore). */
+/**
+ * Adopt an authenticated session (after connect+register/login or restore). It
+ * replaces any sign-in before it, whose WS is closed. A session another tab has
+ * ended by now (heard while it was being restored) is ended here at once, as if
+ * the end had come after it.
+ */
 export function setSessionAuth(args: {
   client: OfscpClient;
   stored: StoredSession;
   ws?: OfscpWsClient;
 }): void {
   endSessionWork();
-  signIn = { signedOut: new AbortController(), stored: args.stored };
+  const current: SignIn = { signedOut: new AbortController(), stored: args.stored };
+  signIn = current;
   activeClient = args.client;
   activeStored = args.stored;
-  if (args.ws) activeWs = args.ws;
+  if (args.ws) {
+    if (activeWs !== args.ws) activeWs?.close();
+    activeWs = args.ws;
+  }
   setSession({
     actor: args.stored.actor,
     host: args.stored.host,
@@ -179,6 +188,7 @@ export function setSessionAuth(args: {
     isAdmin: false,
     isGuest: false,
   });
+  signedOutSignalOf(current);
 }
 
 /** Attach the live WS client (once connected). */

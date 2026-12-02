@@ -3,6 +3,9 @@
  * logout ends every sign-in of its device key (§4.7), and a guest claim or merge
  * ends the guest's, whose key then signs as the account it became (§4.8).
  *
+ * A revoke of another of the account's keys (Settings > Devices) is told as a
+ * logout of that key: a tab of this browser may be signed in with it.
+ *
  * An end is told two ways, so that no open tab misses it when one fails:
  *  - recorded in `localStorage` (newest last, {@link MAX_RECORDED}), which a tab
  *    reads whenever it looks, with or without a `storage` event, and which a page
@@ -20,8 +23,11 @@ const RECORD_KEY = "forumall.signed-out";
 const MAX_RECORDED = 50;
 const CHANNEL_NAME = "forumall.signed-out";
 
-/** A logout: every sign-in of the key. */
-const keyEnd = ({ host, keyId }: StoredSession): string => `${host} ${keyId}`;
+/** The device key a logout or revoke ends: its host and id. */
+export type DeviceKeyRef = Pick<StoredSession, "host" | "keyId">;
+
+/** A logout or revoke: every sign-in of the key. */
+const keyEnd = ({ host, keyId }: DeviceKeyRef): string => `${host} ${keyId}`;
 /** A claim or merge: the sign-in of one actor with the key, which now signs as another. */
 const actorEnd = ({ host, keyId, actor }: StoredSession): string => `${host} ${keyId} ${actor}`;
 
@@ -72,9 +78,9 @@ export function isSignedOut(session: StoredSession): boolean {
   return ends.some((end) => known.has(end)) || recorded().some((id) => ends.includes(id));
 }
 
-/** Tell every tab that `session`'s device key was logged out of. */
-export function recordSignOut(session: StoredSession): void {
-  tell(keyEnd(session));
+/** Tell every tab that a device key was logged out of or revoked. */
+export function recordSignOut(key: DeviceKeyRef): void {
+  tell(keyEnd(key));
 }
 
 /** Tell every tab that `session`'s key no longer signs as its actor (a claimed or merged guest). */

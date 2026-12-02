@@ -5,13 +5,14 @@
  * /api/auth/device-keys`, marks the current device, and lets the user revoke any
  * key via `DELETE /api/auth/device-keys/{keyId}`. Revoking the *current* device's
  * key is effectively a logout (its credential dies), so that row routes through
- * the logout flow to also wipe local state.
+ * the logout flow to also wipe local state. Revoking another key ends the
+ * sign-in of any tab of this browser that signs with it (`revokeDeviceKey`).
  */
-import { apiPath } from "@forumall/shared";
 import { type Component, For, type Resource, Show, createResource, createSignal } from "solid-js";
+import { revokeDeviceKey } from "../lib/auth.ts";
 import { OfscpHttpError } from "../lib/ofscp-client.ts";
 import { doLogout } from "../stores/auth-controller.ts";
-import { session, sessionClient } from "../stores/session.ts";
+import { session, sessionClient, storedSession } from "../stores/session.ts";
 
 /** Fallback while a device-keys fetch is loading; silent on error (surfaced above). */
 const LoadingOrFailed: Component<{ resource: Resource<unknown> }> = (props) => (
@@ -54,8 +55,10 @@ export const DeviceKeys: Component = () => {
         return;
       }
       const client = sessionClient();
-      if (!client) throw new Error("not authenticated");
-      await client.delete(apiPath`/api/auth/device-keys/${keyId}`);
+      const signedIn = storedSession();
+      if (!client || !signedIn) throw new Error("not authenticated");
+      // A tab of this browser signed in with that key ends its sign-in too.
+      await revokeDeviceKey(client, { host: signedIn.host, keyId });
       await refetch();
     } catch (err) {
       if (err instanceof OfscpHttpError) {
