@@ -162,6 +162,7 @@ export async function editDm(
       // local sent-store (survives reload).
       applyDmEdit(dmId, {
         ...identity,
+        holder: message.holder,
         ...edited,
         localVersion: { ...mutation.basedOn, unsettled: true },
         mine: message.author === me,
@@ -246,7 +247,9 @@ export async function deleteDm(args: DmMutationArgs): Promise<void> {
     kept: unconfirmed,
     apply() {
       // In-memory thread + local sent-store (survives reload).
-      tombstoneDmMessage(dmId, message.id, deletedAt, { local: true });
+      tombstoneDmMessage(dmId, { holder: message.holder, id: message.id }, deletedAt, {
+        local: true,
+      });
       sentStore.restore(dmId, { ...identity, ...unconfirmed });
     },
     async send(holder, opts) {

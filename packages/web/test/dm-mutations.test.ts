@@ -7,6 +7,9 @@ import { OfscpClient } from "../src/lib/ofscp-client.ts";
 import { clearDms, dmThread, upsertDmMessage } from "../src/stores/dms.ts";
 import { DM, memBackend, sent } from "./helpers/dm-fixtures.ts";
 
+/** Both participants are on `h`, which holds the message. */
+const HOLDER = "h";
+
 /**
  * Defect (A): the revert used to fire on ANY rejection. Only a DEFINITIVE 4xx
  * proves the provider refused; an aborted fetch / network drop / 5xx leaves the
@@ -37,6 +40,7 @@ describe("editDm / deleteDm: revert only on a definitive rejection", () => {
     const store = new DmSentStore("me@h", memBackend());
     upsertDmMessage(DM, {
       id: "m1",
+      holder: HOLDER,
       author: "me@h",
       content: { mime: "text/plain", text: "original" },
       createdAt: "2026-06-05T00:00:00Z",
@@ -50,6 +54,7 @@ describe("editDm / deleteDm: revert only on a definitive rejection", () => {
   };
   const message = {
     id: "m1",
+    holder: HOLDER,
     author: "me@h",
     content: { mime: "text/plain", text: "original" },
     createdAt: "2026-06-05T00:00:00Z",
@@ -186,6 +191,8 @@ describe("editDm: resends `mentions` for the new text", () => {
 
   const mine = {
     id: "m1",
+    // My message, held by the recipient's provider.
+    holder: "other.example",
     author: "me@h",
     content: { mime: "text/plain", text: "hi @bob" },
     createdAt: "2026-06-05T00:00:00Z",

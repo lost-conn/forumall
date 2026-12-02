@@ -42,3 +42,15 @@ export function sent(over: Partial<SentDmMessage>): SentDmMessage {
     ...(over.clientMessageId !== undefined ? { clientMessageId: over.clientMessageId } : {}),
   };
 }
+
+/**
+ * `openConversation` deps for a conversation whose participants share one
+ * provider: there is no counterparty's provider to read sent history from
+ * (§7.4), so it is never asked and never fails.
+ */
+export const SAME_PROVIDER = {
+  counterpartyClient: async (): Promise<null> => null,
+  onCounterpartyError: (err: unknown): never => {
+    throw new Error(`a same-provider conversation reported a counterparty error: ${String(err)}`);
+  },
+};

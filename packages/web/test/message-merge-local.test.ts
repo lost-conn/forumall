@@ -91,6 +91,7 @@ describe("editDm: the provider's confirmation replaces the local edit", () => {
    */
   const original = (): DmMessage => ({
     id: "m1",
+    holder: "h.example",
     author: "alice@h.example",
     content: { mime: "text/markdown", text: "first edit" },
     createdAt: CREATED,

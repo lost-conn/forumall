@@ -35,7 +35,8 @@ const file = (id: string, target = "b.test"): PendingUpload => ({
 });
 const ids = (files: readonly PendingUpload[]) =>
   files.map((f) => (f.attachment as unknown as { id: string }).id);
-const reply = (id: string) => ({ id, author: "bob@b.test" });
+/** A reply to bob's message `id`, which alice's provider holds (§7.4). */
+const reply = (id: string) => ({ holder: "h.test", id, author: "bob@b.test" });
 
 const signIn = (actor = ALICE, client = new OfscpClient({ baseUrl: "https://h.test" })) =>
   setSessionAuth({
@@ -263,6 +264,43 @@ describe("the reply context", () => {
       expect(outbox.later(BOB)?.replyTo ?? null).toEqual(later === null ? null : reply(later));
     },
   );
+  test("survives a reload with its holder", () => {
+    outbox.update(BOB, { text: "re", replyTo: reply("m1") });
+    reload();
+    expect(draft().replyTo).toEqual(reply("m1"));
+  });
+  /** Rewrite every stored reply target as a client from before holders stored it. */
+  const storeWithoutHolders = () => {
+    for (const key of tab.keys()) {
+      const value = JSON.parse(sessionStorage.getItem(key) ?? "null");
+      for (const part of ["draft", "taken", "resume", "later"]) {
+        const replyTo = value?.[part]?.replyTo;
+        if (replyTo) value[part].replyTo = { id: replyTo.id, author: replyTo.author };
+      }
+      sessionStorage.setItem(key, JSON.stringify(value));
+    }
+  };
+  // A reply's `reference` is (holder, id) (§7.4). A target stored before it
+  // named the holder is held where that client's reply would have said: the
+  // provider of the parent's recipient.
+  test.each([
+    ["the counterparty's", "bob@b.test", "h.test"],
+    ["my own", ALICE, "b.test"],
+  ])("stored without a holder, a reply to %s message is still one", (_whose, author, holder) => {
+    outbox.update(BOB, { text: "re", replyTo: { holder, id: "m1", author } });
+    storeWithoutHolders();
+    reload();
+    expect(draft()).toMatchObject({ text: "re", replyTo: { holder, id: "m1", author } });
+  });
+  test("stored without a holder, a message a reload caught keeps its id", async () => {
+    write("re");
+    outbox.update(BOB, { replyTo: reply("m1") });
+    const taken = outbox.take(BOB);
+    storeWithoutHolders();
+    reload();
+    expect(draft()).toMatchObject({ text: "re", replyTo: reply("m1") });
+    expect(outbox.take(BOB).clientMessageId).toBe(taken.clientMessageId);
+  });
 });
 
 describe("attachments made for another provider", () => {

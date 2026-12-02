@@ -186,8 +186,10 @@ describe("chat store: an older copy never undoes a newer edit or delete", () => 
 });
 
 describe("DM store: an older copy never undoes a newer edit or delete", () => {
+  /** A message `b@b.test` sent the caller, held by the caller's provider (§7.4). */
   const dm = (over: Record<string, unknown>) => ({
     id: "d1",
+    holder: "h.example",
     author: "b@b.test",
     content: { text: "x" },
     createdAt: "2026-11-27T00:00:00Z",
@@ -208,7 +210,7 @@ describe("DM store: an older copy never undoes a newer edit or delete", () => {
 
   test("a tombstone survives a later copy without deletedAt", () => {
     upsertDmMessage(DM, dm({ cursor: "c1" }));
-    tombstoneDmMessage(DM, "d1", "2026-11-27T00:05:00Z");
+    tombstoneDmMessage(DM, { holder: "h.example", id: "d1" }, "2026-11-27T00:05:00Z");
     upsertDmMessage(DM, dm({}));
     applyDmEdit(DM, dm({ content: { text: "late edit" }, editedAt: "2026-11-27T00:01:00Z" }));
     const stored = at(dmThread(DM), 0);
@@ -221,6 +223,7 @@ describe("DM store: an edit that removes optional fields clears them", () => {
   test("attachments and reference removed by an edit are cleared; local fields kept", () => {
     upsertDmMessage(DM, {
       id: "d1",
+      holder: "h.example",
       author: "b@b.test",
       content: { text: "x" },
       attachments: [cover],
@@ -232,6 +235,7 @@ describe("DM store: an edit that removes optional fields clears them", () => {
     const stored = at(dmThread(DM), 0);
     applyDmEdit(DM, {
       id: "d1",
+      holder: "h.example",
       author: "b@b.test",
       content: { text: "y" },
       createdAt: "2026-11-27T00:00:00Z",

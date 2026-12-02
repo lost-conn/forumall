@@ -11,6 +11,7 @@
  * them is taken back once none of them is kept any more ({@link showUnsentDms}).
  */
 import type { DmSentStore } from "../../lib/dm-store.ts";
+import { domainOf } from "../../lib/federation.ts";
 import { type TabAccount, readTabJson, writeTab } from "../../lib/tab-storage.ts";
 import {
   type DmMessage,
@@ -20,14 +21,20 @@ import {
   markDmFailed,
 } from "../../stores/dms.ts";
 import { DM_RESTORED_SEND_NOTICE, dmRefusedSendNotice } from "./dm-errors.ts";
-import type { DmServerCopy } from "./dm-sent-copies.ts";
+import type { DmCopySource, DmServerCopy } from "./dm-sent-copies.ts";
 
 /** An echo, which always has its send's id. */
 export type DmEcho = DmMessage & { clientMessageId: string };
 
+/**
+ * An echo as kept. One kept before echoes named their holder has none: it is
+ * the recipient's provider, where every send has gone ({@link heldBy}).
+ */
+type KeptEcho = Omit<DmEcho, "holder"> & { holder?: string };
+
 /** A kept send. */
 interface Unsent {
-  echo: DmEcho;
+  echo: KeptEcho;
   /** Why the provider refused its latest attempt, once it has. */
   refusal?: string;
   /**
@@ -43,7 +50,8 @@ function unsent(account: TabAccount, dmId: string): Unsent[] {
   const stored = readTabJson(account, nameOf(dmId));
   if (!Array.isArray(stored)) return [];
   return (stored as Partial<Unsent>[]).flatMap((entry) =>
-    typeof entry?.echo?.clientMessageId === "string"
+    typeof entry?.echo?.clientMessageId === "string" &&
+    (entry.echo.holder === undefined || typeof entry.echo.holder === "string")
       ? [
           {
             echo: entry.echo,
@@ -53,6 +61,11 @@ function unsent(account: TabAccount, dmId: string): Unsent[] {
         ]
       : [],
   );
+}
+
+/** The echo of a kept send in the conversation with `counterparty`, with its holder. */
+function heldBy(echo: KeptEcho, counterparty: string): DmEcho {
+  return { ...echo, holder: echo.holder ?? domainOf(counterparty) };
 }
 
 /** Called at every change of the kept sends. */
@@ -109,8 +122,9 @@ export function discardUnsentDm(account: TabAccount, dmId: string, clientMessage
 }
 
 /**
- * A server copy of a message, live or on a page. When it carries the
- * `clientMessageId` of a send of `account`'s that no answer confirmed, the
+ * A server copy of a message, live or on a page, that `source.holder` served in
+ * the conversation with `source.counterparty`. When it is held where the send
+ * went and carries the `clientMessageId` of a send of `account`'s that no answer confirmed, the
  * provider has that message: it is retained as the send's answer would have
  * (`lib/dm-store.ts`), and no longer kept as unsent. The caller folds the copy
  * into the thread, where it takes the echo's place.
@@ -119,11 +133,16 @@ export function confirmUnsentDm(
   account: TabAccount,
   dmId: string,
   sentStore: DmSentStore,
+  { counterparty, holder }: Pick<DmCopySource, "counterparty" | "holder">,
   copy: DmServerCopy & { clientMessageId?: string },
 ): void {
   const { clientMessageId } = copy;
   if (clientMessageId === undefined || copy.author !== account.actor) return;
-  if (!unsent(account, dmId).some((e) => e.echo.clientMessageId === clientMessageId)) return;
+  const kept = unsent(account, dmId).some(
+    (e) =>
+      e.echo.clientMessageId === clientMessageId && heldBy(e.echo, counterparty).holder === holder,
+  );
+  if (!kept) return;
   const deleted = copy.deletedAt !== undefined;
   sentStore.append(dmId, {
     id: copy.id,
@@ -150,9 +169,10 @@ export function confirmUnsentDm(
 export function restoreUnsentDms(
   account: TabAccount,
   dmId: string,
+  counterparty: string,
   sentStore: DmSentStore,
 ): string | null {
-  return restore(account, dmId, sentStore)?.notice ?? null;
+  return restore(account, dmId, counterparty, sentStore)?.notice ?? null;
 }
 
 /** Where the composer says something, which the user or another notice may replace. */
@@ -171,10 +191,11 @@ export interface DmNoticeSlot {
 export function showUnsentDms(
   account: TabAccount,
   dmId: string,
+  counterparty: string,
   sentStore: DmSentStore,
   slot: DmNoticeSlot,
 ): () => void {
-  const restored = restore(account, dmId, sentStore);
+  const restored = restore(account, dmId, counterparty, sentStore);
   if (restored === null) return () => {};
   const { notice, shown } = restored;
   slot.setError(notice);
@@ -194,13 +215,19 @@ export function showUnsentDms(
 function restore(
   account: TabAccount,
   dmId: string,
+  counterparty: string,
   sentStore: DmSentStore,
 ): { notice: string; shown: string[] } | null {
   const shown: Unsent[] = [];
   for (const entry of unsent(account, dmId)) {
-    const { echo } = entry;
+    const echo = heldBy(entry.echo, counterparty);
     const { clientMessageId } = echo;
-    const row = dmThread(dmId).find((m) => m.clientMessageId === clientMessageId);
+    const row = dmThread(dmId).find(
+      (m) =>
+        m.clientMessageId === clientMessageId &&
+        m.author === echo.author &&
+        m.holder === echo.holder,
+    );
     const delivered =
       (row !== undefined && !row.pending && !row.failed) ||
       sentStore.list(dmId).some((m) => m.clientMessageId === clientMessageId);

@@ -14,8 +14,8 @@ import { DmSentStore } from "../src/lib/dm-store.ts";
 import { OfscpClient, OfscpHttpError } from "../src/lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
 import { addDmReactionAgg, clearDms, dmReactionsFor, upsertDmMessage } from "../src/stores/dms.ts";
-import { DM, memBackend, reaction } from "./helpers/dm-fixtures.ts";
-import { CREATED, type Held, ME, drain, heldClient, until } from "./helpers/dm-held.ts";
+import { DM, SAME_PROVIDER, memBackend, reaction } from "./helpers/dm-fixtures.ts";
+import { CREATED, HOLDER, type Held, M1, ME, drain, heldClient, until } from "./helpers/dm-held.ts";
 
 let client: OfscpClient;
 let requests: Held[];
@@ -25,12 +25,13 @@ beforeEach(() => {
 });
 
 const shows = (key = "heart") =>
-  dmReactionsFor(DM, "m1").some((g) => g.key === key && g.authors.includes(ME));
+  dmReactionsFor(DM, M1).some((g) => g.key === key && g.authors.includes(ME));
 const toggle = (extra: Partial<Parameters<typeof toggleDmReaction>[0]> = {}) =>
   toggleDmReaction({
     client,
     dmId: DM,
     messageId: "m1",
+    holder: HOLDER,
     messageAuthor: ME,
     me: ME,
     key: "heart",
@@ -54,7 +55,7 @@ describe("order", () => {
     requests[1]?.answer(204);
     expect(await remove).toBeUndefined();
     expect(shows()).toBe(false);
-    expect(hasUnsettledDmReaction(ME, DM, "m1", "heart")).toBe(false);
+    expect(hasUnsettledDmReaction(ME, DM, M1, "heart")).toBe(false);
   });
 
   test("it is taken at the call, however late the delivery client resolves", async () => {
@@ -100,7 +101,7 @@ describe("the deadline", () => {
   test.each([false, true])(
     "a hung request (reacted: %p) ends as unknown, taken back",
     async (has) => {
-      if (has) addDmReactionAgg(DM, reaction({ author: ME, key: "heart" }));
+      if (has) addDmReactionAgg(DM, HOLDER, reaction({ author: ME, key: "heart" }));
       const err = await toggle({ timeoutMs: 20 });
       expect(err).toBeInstanceOf(DmUnconfirmedError);
       expect(shows()).toBe(has);
@@ -139,7 +140,7 @@ describe("the provider's own dm.reaction", () => {
   test("before the failure: the toggle is confirmed", async () => {
     const add = toggle();
     await until(() => requests.length === 1);
-    expect(noteDmReactionEvent(ME, DM, "m1", "heart", true)).toBe(true);
+    expect(noteDmReactionEvent(ME, DM, M1, "heart", true)).toBe(true);
     requests[0]?.answer(500);
     expect(await add).toBeUndefined();
     expect(shows()).toBe(true);
@@ -148,7 +149,7 @@ describe("the provider's own dm.reaction", () => {
   test("a contrary one, then the failure: shown as the provider has it", async () => {
     const add = toggle();
     await until(() => requests.length === 1);
-    noteDmReactionEvent(ME, DM, "m1", "heart", false);
+    noteDmReactionEvent(ME, DM, M1, "heart", false);
     expect(shows()).toBe(true);
     requests[0]?.answer(500);
     expect(await add).toBeInstanceOf(DmUnconfirmedError);
@@ -159,7 +160,7 @@ describe("the provider's own dm.reaction", () => {
     const add = toggle();
     toggle();
     await until(() => requests.length === 1);
-    noteDmReactionEvent(ME, DM, "m1", "heart", false);
+    noteDmReactionEvent(ME, DM, M1, "heart", false);
     requests[0]?.answer(200, {});
     await add;
     await until(() => requests.length === 2);
@@ -177,7 +178,7 @@ describe("the provider's own dm.reaction", () => {
     toggle();
     const third = toggle();
     await until(() => requests.length === 1);
-    noteDmReactionEvent(ME, DM, "m1", "heart", true);
+    noteDmReactionEvent(ME, DM, M1, "heart", true);
     requests[0]?.answer(200, {});
     await until(() => requests.length === 2);
     requests[1]?.answer(204);
@@ -188,7 +189,7 @@ describe("the provider's own dm.reaction", () => {
   });
 
   test("with nothing unsettled it is the caller's to apply", () => {
-    expect(noteDmReactionEvent(ME, DM, "m1", "heart", true)).toBe(false);
+    expect(noteDmReactionEvent(ME, DM, M1, "heart", true)).toBe(false);
   });
 
   test("the open conversation routes them, and only the user's own", async () => {
@@ -201,8 +202,15 @@ describe("the provider's own dm.reaction", () => {
       subscribe() {},
       unsubscribe() {},
     } as unknown as OfscpWsClient;
-    upsertDmMessage(DM, { id: "m1", author: ME, content: { text: "x" }, createdAt: CREATED });
-    const page = { id: "m1", author: "bob@b", content: {}, createdAt: CREATED };
+    // bob's message, which my provider holds (§7.4), as the page will show it.
+    upsertDmMessage(DM, {
+      id: "m1",
+      holder: HOLDER,
+      author: "bob@h.example",
+      content: { text: "x" },
+      createdAt: CREATED,
+    });
+    const page = { id: "m1", author: "bob@h.example", content: {}, createdAt: CREATED };
     let answerPage = (): void => {};
     const home = new OfscpClient({
       baseUrl: "https://h",
@@ -222,11 +230,12 @@ describe("the provider's own dm.reaction", () => {
       ws,
       dmId: DM,
       me: ME,
-      counterparty: "bob@b",
+      counterparty: "bob@h.example",
       sentStore: new DmSentStore(ME, memBackend()),
+      ...SAME_PROVIDER,
     });
-    addDmReactionAgg(DM, reaction({ author: ME, key: "heart" }));
-    const remove = toggle();
+    addDmReactionAgg(DM, HOLDER, reaction({ author: ME, key: "heart" }));
+    const remove = toggle({ messageAuthor: "bob@h.example" });
     await until(() => requests.length === 1);
     answerPage();
     await opened;
@@ -243,8 +252,8 @@ describe("the provider's own dm.reaction", () => {
       });
     event(ME);
     expect(shows()).toBe(false);
-    event("bob@b");
-    expect(dmReactionsFor(DM, "m1")[0]?.authors).toEqual(["bob@b"]);
+    event("bob@h.example");
+    expect(dmReactionsFor(DM, M1)[0]?.authors).toEqual(["bob@h.example"]);
     requests[0]?.answer(500);
     expect(await remove).toBeInstanceOf(DmUnconfirmedError);
     expect(shows()).toBe(true);
@@ -256,13 +265,13 @@ test("another account's hung toggle of it holds up and decides nothing", async (
   const alices = toggle();
   await until(() => requests.length === 1);
   clearDms();
-  expect(hasUnsettledDmReaction(bob, DM, "m1", "heart")).toBe(false);
-  expect(noteDmReactionEvent(bob, DM, "m1", "heart", true)).toBe(false);
+  expect(hasUnsettledDmReaction(bob, DM, M1, "heart")).toBe(false);
+  expect(noteDmReactionEvent(bob, DM, M1, "heart", true)).toBe(false);
   const bobs = toggle({ me: bob, has: false });
   await until(() => requests.length === 2);
   requests[0]?.answer(200, {});
   await alices;
   requests[1]?.answer(403, { errorCode: "forbidden" });
   await bobs;
-  expect(dmReactionsFor(DM, "m1").some((g) => g.authors.includes(bob))).toBe(false);
+  expect(dmReactionsFor(DM, M1).some((g) => g.authors.includes(bob))).toBe(false);
 });

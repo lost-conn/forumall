@@ -31,16 +31,21 @@ export const DmComposer: Component<{
   onSent: () => void;
 }> = (props) => {
   // The draft is the sign-in's in this conversation (`dm-outbox.ts`), not the
-  // composer's, which outlives neither a closed thread nor a logout.
+  // composer's, which outlives neither a closed thread nor a logout. Without the
+  // counterparty there is none yet: nothing can be sent, and what is kept of the
+  // conversation is read only once it is known (stored drafts and unsent sends
+  // from before holders are completed from it).
   const key = createMemo(
     (): DmDraftKey | null => {
       const account = tabAccount();
-      return account && { account, dmId: props.dmId };
+      const counterparty = props.counterparty;
+      return account && counterparty ? { account, dmId: props.dmId, counterparty } : null;
     },
     null,
     {
       equals: (a, b) =>
         a?.dmId === b?.dmId &&
+        a?.counterparty === b?.counterparty &&
         a?.account.actor === b?.account.actor &&
         a?.account.host === b?.account.host &&
         a?.account.keyId === b?.account.keyId,
@@ -110,7 +115,7 @@ export const DmComposer: Component<{
     outbox: dmOutbox,
     conversation() {
       const k = key();
-      return k && { ...k, counterparty: props.counterparty, target: target() };
+      return k && { ...k, target: target() };
     },
     uploader,
     stopTyping,
@@ -128,7 +133,7 @@ export const DmComposer: Component<{
     on(key, (k) => {
       const sentStore = props.sentStore();
       if (!k || !sentStore) return;
-      const stop = showUnsentDms(k.account, k.dmId, sentStore, {
+      const stop = showUnsentDms(k.account, k.dmId, k.counterparty, sentStore, {
         error: () => dmOutbox.draft(k).error,
         setError: (error) => dmOutbox.update(k, { error }),
       });
@@ -185,6 +190,8 @@ export const DmComposer: Component<{
           data-testid="dm-composer-input"
           placeholder={`Message ${props.counterparty ? isolatedName(displayNameFor(props.counterparty)) : "…"}…`}
           value={draft()?.text ?? ""}
+          // Nothing typed is kept before there is a draft to keep it in.
+          readOnly={key() === null}
           onInput={(e) => onType(e.currentTarget.value)}
           onBlur={stopTyping}
           onKeyDown={(e) => {
