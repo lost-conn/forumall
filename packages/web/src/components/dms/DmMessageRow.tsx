@@ -205,9 +205,9 @@ export const DmMessageRow: Component<{
     if (!client || !store || !me) return;
     setActionError(null);
     const remote = remoteHolderOf(m(), me, props.counterparty);
-    // Same §8.3 routing as the edit above (`deleteDm` keeps a received message's
-    // delete on the home provider — that copy lives in the caller's own inbox),
-    // and joins the message's order at once, as the edit does.
+    // Same §8.3 routing as the edit above, and joins the message's order at
+    // once, as the edit does. Only the author deletes a DM (§7.4: the other
+    // participant gets 403), so only one's own messages offer it.
     void deleteDm({
       client,
       deliveryClient: resolveDeliveryClient(props.counterparty),

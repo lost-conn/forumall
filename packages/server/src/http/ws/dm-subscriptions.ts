@@ -15,21 +15,20 @@
 import type { Config } from "../../config.ts";
 import type { Db } from "../../db/index.ts";
 import { resumeDmMessages } from "../../provider/dm-history.ts";
-import { type DmMessageRecord, isDmParticipant } from "../../provider/dms.ts";
+import type { DmMessageRecord } from "../../provider/dms.ts";
 import { decodeMessageCursor } from "../../provider/messages.ts";
 import type { OutboundEvent } from "../../provider/ws-hub.ts";
 import { dmMessageEventData } from "../dm-events.ts";
-import { resolveLocalDmOwner } from "../dm-request.ts";
+import { isDmCallerParticipant } from "../dm-request.ts";
 import type { ConnState } from "./connection.ts";
 
 /**
  * Whether the connection's actor may subscribe to `dmId`: it is a participant
- * of the conversation. §7.4 defines that as "`{dmId}` equals the id derived
- * from the actor and one of the provider's local users" — which holds for a
- * remote or local actor alike, with or without any message or pointer yet. A
- * LOCAL actor whose counterparty is on another provider is a participant too,
- * but the one-way `dmId` names no local user then; their consistent
- * conversation row (an inbox message or a pointer) is what proves it.
+ * of the conversation ({@link isDmCallerParticipant}, the rule of every DM
+ * path) — by derivation with one of the provider's local users, for a remote
+ * or local actor alike, with or without any message or pointer yet; or, for a
+ * LOCAL actor whose counterparty is on another provider, by their consistent
+ * conversation row (an inbox message or a pointer).
  *
  * Anyone else is refused exactly as an unknown target is (`not_found`), so a
  * subscribe reveals nothing about conversations between other users.
@@ -37,15 +36,19 @@ import type { ConnState } from "./connection.ts";
 export function mayFollowDm(
   db: Db,
   config: Config,
-  authority: string,
   state: Pick<ConnState, "actor" | "localHandle">,
   dmId: string,
 ): boolean {
   if (state.actor === undefined) return false;
-  if (state.localHandle !== undefined && isDmParticipant(db, state.localHandle, dmId, authority)) {
-    return true;
-  }
-  return resolveLocalDmOwner(db, config, state.actor, dmId) !== null;
+  return isDmCallerParticipant(
+    db,
+    config,
+    {
+      actor: state.actor,
+      ...(state.localHandle !== undefined ? { localHandle: state.localHandle } : {}),
+    },
+    dmId,
+  );
 }
 
 /** What a `dmId` resume resolves to: replay these records, or report truncation. */

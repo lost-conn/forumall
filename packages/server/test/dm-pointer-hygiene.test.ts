@@ -35,7 +35,8 @@ import {
   runMigrations,
 } from "../src/db/migrate.ts";
 import { dmConversations, readMarkers } from "../src/db/schema.ts";
-import { isDmThreadParticipant, upsertDmPointer } from "../src/provider/dms.ts";
+import { isDmCallerParticipant } from "../src/http/dm-request.ts";
+import { upsertDmPointer } from "../src/provider/dms.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 const DOMAIN = "providera.test";
@@ -69,7 +70,7 @@ function freshApp(name: string) {
       return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
     },
   });
-  return { app, db, outbound };
+  return { app, db, outbound, config };
 }
 
 type App = ReturnType<typeof freshApp>["app"];
@@ -434,7 +435,7 @@ test("upsertDmPointer refuses a counterparty that does not derive the dmId", asy
 });
 
 test("the counterparty of an inconsistent row is not a thread participant", async () => {
-  const { app, db } = freshApp("hygiene-thread-participant");
+  const { app, db, config } = freshApp("hygiene-thread-participant");
   const alice = await registerUserWithKey(app, "alice");
   const bob = await registerUserWithKey(app, "bob");
   // alice's inbox holds a message from carol; a bogus row names bob / a remote
@@ -447,12 +448,16 @@ test("the counterparty of an inconsistent row is not a thread participant", asyn
     .run(dmId, JSON.stringify({ text: "secret", mime: "text/plain" }), Date.now(), Date.now());
   insertRawConversation(db, "alice", dmId, bob.actor);
 
-  // The counterparty branch (no own row for dmId): a remote viewer is refused…
-  expect(isDmThreadParticipant(db, dmId, { actor: bob.actor }, DOMAIN)).toBe(false);
+  // A row naming someone as the counterparty makes nobody a participant: not a
+  // local user who has no row of their own and derives no local user's dmId…
+  expect(isDmCallerParticipant(db, config, { actor: bob.actor, localHandle: "bob" }, dmId)).toBe(
+    false,
+  );
   db.sqlite
     .query("UPDATE dm_conversations SET counterparty = 'mallory@remote.example' WHERE dm_id = ?")
     .run(dmId);
-  expect(isDmThreadParticipant(db, dmId, { actor: "mallory@remote.example" }, DOMAIN)).toBe(false);
+  // …nor a remote actor it names.
+  expect(isDmCallerParticipant(db, config, { actor: "mallory@remote.example" }, dmId)).toBe(false);
   // …and so is a local one over HTTP (bob has no row of his own for dmId).
   db.sqlite
     .query("UPDATE dm_conversations SET counterparty = ? WHERE dm_id = ?")

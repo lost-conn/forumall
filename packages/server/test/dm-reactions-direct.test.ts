@@ -60,7 +60,7 @@ describe("DM reactions — author-signed on the message's home provider (§8.3)"
       "PUT",
       `/api/federation/dms/${dmId}/messages/${msgId}/reactions/heart`,
     );
-    expect(put.status).toBe(200);
+    expect(put.status).toBe(201);
     expect(((await put.json()) as { author: string }).author).toBe(alice.actor);
     const added = await nextDmReaction(bobWs, msgId);
     expect(added.state).toBe("added");
@@ -68,7 +68,7 @@ describe("DM reactions — author-signed on the message's home provider (§8.3)"
 
     // (2) The plain DM surface on the SAME provider (what the web client uses
     // once it resolves the delivery client) resolves identically — 200 here
-    // because the reaction already exists (idempotent add).
+    // because the reaction already exists (a repeated add, which emits nothing).
     const put2 = await signedReqAt(
       fed.b.base,
       "breact2.test",
@@ -77,7 +77,7 @@ describe("DM reactions — author-signed on the message's home provider (§8.3)"
       `/api/dms/${dmId}/messages/${msgId}/reactions/heart`,
     );
     expect(put2.status).toBe(200);
-    await nextDmReaction(bobWs, msgId);
+    expect(await bobWs.noneSent((f) => f.type === "dm.reaction")).toBe(true);
 
     // …and it is in bob's aggregate exactly once.
     const hist = await signedReqAt(

@@ -29,11 +29,12 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/message-edit-dm.test.ts",
       "packages/server/test/read-markers-http.test.ts",
       "packages/server/test/paging-direction.test.ts",
+      "packages/server/test/dm-participants.test.ts",
+      "packages/server/test/dm-no-ops.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap: `GET /api/dms/{dmId}/messages` and `…/replies` (`packages/server/src/http/dms.ts:78`, `:111`) decide participation from stored rows only (`isDmThreadParticipant`, `packages/server/src/provider/dms.ts:354`), not by derivation, so a participant with nothing stored yet (a remote caller, or a local caller whose counterparty is local) gets `404` instead of an empty page. Untested: those two reads for such a participant.",
+    status: "covered",
     context:
-      "`GET /api/me/dms` pages by (`updatedAt`, `dmId`) in either §7.2 `direction`: newest activity first by default, oldest first `forward` (`paging-direction.test.ts`). `dmId` subscribe and typing decide by derivation (`resolveLocalDmOwner`, `packages/server/src/http/dm-request.ts:29`), and a local caller whose counterparty is remote by its consistent conversation row (an inbox message or a pointer), as §7.4 says; reactions and edits name a message, which exists only once stored. `dm.typing` is delivered to a remote participant's `dmId` subscription (a MAY).",
+      "The DM REST routes and `dmId` subscriptions decide participation with `isDmCallerParticipant` (`packages/server/src/http/dm-request.ts`; DM typing applies the same rule in `http/ws/typing.ts`, and read markers go by the caller's inbox rows): by derivation where the other actor is a local user, so a conversation that holds nothing yet reads as an empty page (`dm-participants.test.ts`), and for a local caller whose counterparty is remote by its consistent conversation row (an inbox message or a pointer), as §7.4 says; edits, deletes and reactions name a message, found with `locateDmMessage`, which exists only once stored. `GET /api/me/dms` pages by (`updatedAt`, `dmId`) in either §7.2 `direction`: newest activity first by default, oldest first `forward` (`paging-direction.test.ts`). There is no `GET …/reactions` listing: a message's reactions are embedded in the history and reply reads, which §7.4 allows instead of it. `dm.typing` is delivered to a remote participant's `dmId` subscription (a MAY).",
   },
   {
     item: "Support the explicit contacts model (request/accept/remove, local and federated) backing the `contacts` visibility tier (§6.7)",

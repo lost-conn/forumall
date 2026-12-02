@@ -69,12 +69,14 @@ describe("DM send + inbox-only storage (§7.4, §8.3)", () => {
     const res2 = await sendDm(b, alice, randomDmId, "poison2", "cmsg_y");
     expect(res2.status).toBe(400);
 
-    // Nothing landed: bob and carol have no conversation rows from alice.
-    // (bob's inbox for the bob/carol dmId is unknown to bob anyway, but check
-    // the (alice,bob) conversation is empty: bob has no inbox for it.)
-    const ab = deriveDmId(alice.actor, bob.actor);
-    const bobHist = await signedReq(b, bob, "GET", `/api/dms/${ab}/messages`);
-    expect(bobHist.status).toBe(404);
+    // Nothing landed. bob is a participant of both conversations by derivation
+    // (§7.4), so each reads as an empty page: neither the (bob, carol) one the
+    // poison named nor bob's (alice, bob) one holds anything.
+    for (const dmId of [wrongDmId, deriveDmId(alice.actor, bob.actor)]) {
+      const hist = await signedReq(b, bob, "GET", `/api/dms/${dmId}/messages`);
+      expect(hist.status).toBe(200);
+      expect(((await hist.json()) as { items: unknown[] }).items).toEqual([]);
+    }
   });
 
   /**

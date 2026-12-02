@@ -412,7 +412,8 @@ describe("DM reactions — only-sent author (no inbox row of their own)", () => 
       `/api/dms/${dmId}/messages/${msgId}/reactions/heart`,
     );
     expect(put.status).toBe(201);
-    expect(((await put.json()) as { author: string; key: string }).author).toBe(alice.actor);
+    const first = (await put.json()) as { id: string; author: string; key: string };
+    expect(first.author).toBe(alice.actor);
 
     // The fan-out reaches BOTH participants — alice (the reacting only-sent
     // author, who has no inbox row) and bob (who holds the message). Case (b)
@@ -440,16 +441,21 @@ describe("DM reactions — only-sent author (no inbox row of their own)", () => 
       items.find((m) => m.id === msgId)?.reactions?.some((r) => r.author === alice.actor) ?? false,
     ).toBe(true);
 
-    // …and an idempotent repeat is a 200, not a second row.
+    // …and a repeated add returns the existing Reaction with 200, unchanged
+    // (the repeat's `unicode` is not applied): not a second row, and no
+    // `dm.reaction`, since nothing changed (§7.1, §7.4).
     const again = await signedReq(
       b,
       alice,
       "PUT",
       `/api/dms/${dmId}/messages/${msgId}/reactions/heart`,
+      { unicode: "💔" },
     );
     expect(again.status).toBe(200);
-    await nextDmReaction(aliceWs, msgId);
-    await nextDmReaction(bobWs, msgId);
+    expect(await again.json()).toEqual(first);
+    const isReaction = (f: { type: string }) => f.type === "dm.reaction";
+    expect(await aliceWs.noneSent(isReaction)).toBe(true);
+    expect(await bobWs.noneSent(isReaction)).toBe(true);
 
     // Remove → 204, `removed` to BOTH, and the aggregate drops it.
     const del = await signedReq(
@@ -464,6 +470,17 @@ describe("DM reactions — only-sent author (no inbox row of their own)", () => 
       expect(evt.state).toBe("removed");
       expect(evt.author).toBe(alice.actor);
     }
+
+    // A remove that removes nothing is 204 and emits nothing.
+    const none = await signedReq(
+      b,
+      alice,
+      "DELETE",
+      `/api/dms/${dmId}/messages/${msgId}/reactions/heart`,
+    );
+    expect(none.status).toBe(204);
+    expect(await aliceWs.noneSent(isReaction)).toBe(true);
+    expect(await bobWs.noneSent(isReaction)).toBe(true);
 
     const hist2 = await signedReq(b, bob, "GET", `/api/dms/${dmId}/messages`);
     const items2 = (

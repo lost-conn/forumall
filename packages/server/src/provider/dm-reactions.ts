@@ -119,20 +119,6 @@ function getDmReactionRow(
   );
 }
 
-/**
- * Whether `author` already holds reaction `key` on `(dmId, messageId)`. Used by
- * the REST `PUT` to choose 200 (idempotent repeat) vs 201 (first add).
- */
-export function hasDmReaction(
-  db: Db,
-  dmId: string,
-  messageId: string,
-  author: string,
-  key: string,
-): boolean {
-  return getDmReactionRow(db, dmId, messageId, author, key) !== null;
-}
-
 /** Arguments to {@link addDmReaction}. */
 export interface AddDmReactionInput {
   readonly dmId: string;
@@ -149,13 +135,16 @@ export interface AddDmReactionInput {
 /**
  * Add `author`'s reaction `key` to a DM message, idempotently. If the user
  * already holds that key on the message, the EXISTING reaction is returned
- * unchanged (same `id`, no duplicate row); otherwise a new row is inserted.
- * Returns the canonical `Reaction`. Authorization (participation, message
- * existence) is the caller's responsibility.
+ * unchanged (same `id`, no duplicate row, `added: false`); otherwise a new row
+ * is inserted (`added: true`). Returns the canonical `Reaction`. Authorization
+ * (participation, message existence) is the caller's responsibility.
  */
-export function addDmReaction(db: Db, input: AddDmReactionInput): Reaction {
+export function addDmReaction(
+  db: Db,
+  input: AddDmReactionInput,
+): { readonly reaction: Reaction; readonly added: boolean } {
   const existing = getDmReactionRow(db, input.dmId, input.messageId, input.author, input.key);
-  if (existing) return rowToDmReaction(existing);
+  if (existing) return { reaction: rowToDmReaction(existing), added: false };
 
   const row: DmReactionRow = {
     id: mintReactionId(),
@@ -172,11 +161,11 @@ export function addDmReaction(db: Db, input: AddDmReactionInput): Reaction {
   } catch (err) {
     if (isUniqueViolation(err)) {
       const winner = getDmReactionRow(db, input.dmId, input.messageId, input.author, input.key);
-      if (winner) return rowToDmReaction(winner);
+      if (winner) return { reaction: rowToDmReaction(winner), added: false };
     }
     throw err;
   }
-  return rowToDmReaction(row);
+  return { reaction: rowToDmReaction(row), added: true };
 }
 
 /**

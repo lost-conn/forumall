@@ -169,6 +169,6 @@ export function editChannelMessage(
 }
 
 /** A JSON object: not `null`, an array, a primitive or `undefined` (no JSON body). */
-function isJsonObject(body: unknown): body is Record<string, unknown> {
+export function isJsonObject(body: unknown): body is Record<string, unknown> {
   return typeof body === "object" && body !== null && !Array.isArray(body);
 }

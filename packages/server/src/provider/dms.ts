@@ -347,34 +347,6 @@ export interface DmViewer {
   readonly localHandle?: string;
 }
 
-/**
- * Whether `viewer` is a participant of `dmId` for the purpose of the broadened
- * read (§7.4). True if the viewer either owns a LOCAL inbox conversation row for
- * `dmId` (received, or a self/same-node conversation), OR is named as the
- * counterparty of SOME local inbox row for `dmId` (covers a cross-provider — or
- * only-sent — sender who has no inbox of their own here but whose sent messages
- * sit in a local recipient's inbox). A true non-participant matches neither.
- */
-export function isDmThreadParticipant(
-  db: Db,
-  dmId: string,
-  viewer: DmViewer,
-  domain: string,
-): boolean {
-  if (
-    viewer.localHandle !== undefined &&
-    getDmConversationRow(db, viewer.localHandle, dmId, domain) != null
-  ) {
-    return true;
-  }
-  return db.drizzle
-    .select()
-    .from(dmConversations)
-    .where(and(eq(dmConversations.dmId, dmId), eq(dmConversations.counterparty, viewer.actor)))
-    .all()
-    .some((row) => conversationDerivesDmId(`${row.owner}@${domain}`, row));
-}
-
 /** A page of conversation summaries plus the §7.2 cursor pair. */
 export interface DmConversationPage {
   readonly items: {
