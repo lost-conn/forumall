@@ -158,26 +158,27 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     item: "Support DM reactions with the §7.1 checks and no-op rules: `404` for a non-participant or an add to a tombstone, a remove on a tombstone handled as on a live message, `204` with no `dm.reaction` for one that removes nothing, and the existing `Reaction` with no `dm.reaction` for a repeated add (§7.1, §7.4)",
     level: "provider-may",
     covers: [
+      "packages/server/test/dm-no-ops.test.ts",
       "packages/server/test/dm-reaction-order.test.ts",
       "packages/server/test/dm-reactions.test.ts",
       "packages/server/test/dm-reactions-direct.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gaps: a remove that removes nothing still fans out `dm.reaction`, and so does a repeated add (`applyHere`, `packages/server/src/http/dm-reaction-routes.ts`; `handleFederationDmReaction`, `packages/server/src/http/dms-federation.ts`). Untested: both, and a remove of a held reaction on a tombstone.",
+    status: "covered",
     context:
-      "An add answers `401`, the non-participant's or unknown `dmId`'s `404`, the missing message's or tombstone's `404`, then the body's `400`, on both routes, for every message this provider holds (`dm-reaction-order.test.ts`). A `key` over 64 characters is `400` before the `404`s. A non-participant's remove is `404` (`dm-reactions.test.ts`). A repeated add returns the existing `Reaction` with `200` (`dm-reaction-routes.ts`).",
+      "One handler serves `/api/dms` and `/api/federation/dms` (`packages/server/src/http/dm-reaction-routes.ts`). An add answers `401`, the non-participant's or unknown `dmId`'s `404`, the missing message's or tombstone's `404`, then the `key`'s and the body's `400`, on both routes (`dm-reaction-order.test.ts`, `dm-no-ops.test.ts`); a remove has no `key` rule. A first add is `201`; a repeated add returns the existing `Reaction`, unchanged, with `200`; a remove is `204`; only a change emits `dm.reaction`, a removal from a tombstone included (`dm-no-ops.test.ts`). A non-participant's remove is `404` (`dm-reactions.test.ts`).",
   },
   {
     item: "Support DM edits and deletes by the original author only (no `moderate`): `404` for a `PATCH` of a tombstone, `204` with no second `dm.message` for a repeated `DELETE` (§7.1, §7.4)",
     level: "provider-may",
     covers: [
+      "packages/server/test/dm-no-ops.test.ts",
       "packages/server/test/dm-edits.test.ts",
+      "packages/server/test/dm-direct-routes.test.ts",
       "packages/server/test/message-edit-dm.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:132`, asserted as intended by `dm-edits.test.ts:111`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
+    status: "covered",
     context:
-      "Edits are author-only within the edit window (`dm-edits.test.ts:111`, `:142`); a third party gets `404` (`:327`). There is no `moderate` path.",
+      "One handler serves `/api/dms` and `/api/federation/dms` (`packages/server/src/http/dm-edit-routes.ts`), in the §7.1 order: an edit's non-object body `400`; the non-participant's, unknown `dmId`'s or missing message's `404`, and an edit's tombstone `404`; the other participant's `403` (no `moderate`, so the inbox owner may not delete a message it received) and the edit window's; a repeated `DELETE` `204` with no second `dm.message`; then the edit's other `400`s (`dm-no-ops.test.ts`, `dm-edits.test.ts`). The web client offers Edit and Delete only on one's own messages (`e2e/tests/dms.spec.ts`).",
   },
   {
     item: "Support DM typing for any participant (no `post` grant), answering a non-participant `not_found`, sending no acknowledgement of a successful `typing.start` and nothing for a `typing.stop` with no active `start` (§7.4)",

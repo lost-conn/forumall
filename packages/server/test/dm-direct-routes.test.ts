@@ -1,7 +1,8 @@
 /**
  * The holding provider's DM routes for a remote participant (§7.4, §8.3): a
  * reaction's key is one path segment, verified, stored and removed as written,
- * and only a message's author deletes it there.
+ * and only a message's author deletes it there: the other participant, whose
+ * inbox holds it, gets `403` (§7.4: no `moderate` in a DM).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -61,7 +62,7 @@ describe("a reaction's key", () => {
   ])("%j is one segment, stored and removed as written", async (key) => {
     const path = `/api/federation/dms/${dmId}/messages/${msgId}/reactions/${encodeURIComponent(key)}`;
     const put = await signedRawTo(fed.b, alice, "PUT", path, undefined);
-    expect(put.status).toBe(200);
+    expect(put.status).toBe(201);
     expect(await put.json()).toMatchObject({ key, author: alice.actor });
     expect(keys()).toEqual([key]);
     expect((await signedRawTo(fed.b, alice, "DELETE", path, undefined)).status).toBe(204);
@@ -74,9 +75,10 @@ describe("deleting on the holding provider", () => {
   const live = () =>
     fed.b.db.sqlite.query("SELECT id FROM dm_messages WHERE deleted_at IS NULL").values();
 
-  // The signer names the inbox: their counterparty's, which holds what they wrote.
-  test("the recipient finds no such message in the author's inbox", async () => {
-    expect((await signedTo(fed.b, bob, "DELETE", path())).status).toBe(404);
+  test("the recipient, a participant who did not write it, may not delete it (403)", async () => {
+    const res = await signedTo(fed.b, bob, "DELETE", path());
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ errorCode: "forbidden" });
     expect(live()).toEqual([[msgId]]);
   });
 

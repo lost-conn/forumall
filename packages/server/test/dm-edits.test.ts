@@ -108,7 +108,7 @@ describe("DM edit/delete — local counterparty path", () => {
     bobWs.close();
   });
 
-  test("a non-author cannot EDIT a received message (403); the inbox owner may still delete it", async () => {
+  test("a participant who is not the author may neither edit nor delete it (403)", async () => {
     const b = boot("dmedit-nonauthor");
     const alice = await register(b, "alice");
     const bob = await register(b, "bob");
@@ -120,8 +120,8 @@ describe("DM edit/delete — local counterparty path", () => {
     // bob → alice so bob has a conversation row too (participation for the route).
     await sendDm(b, bob, dmId, { text: "hi", clientMessageId: "na2" });
 
-    // bob (the recipient, NOT the author) cannot EDIT the message in his inbox —
-    // §7.1 edit is author-only (this gate is preserved from the original path).
+    // bob (the recipient, NOT the author) cannot EDIT the message in his inbox:
+    // only the original author edits or deletes a DM (§7.4, no `moderate`).
     const patch = await signedReq(b, bob, "PATCH", `/api/dms/${dmId}/messages/${msgId}`, {
       content: { mime: "text/plain", text: "hijacked" },
     });
@@ -133,10 +133,14 @@ describe("DM edit/delete — local counterparty path", () => {
       .items;
     expect(items.find((x) => x.id === msgId)?.content.text).toBe("mine");
 
-    // bob MAY delete his own inbox copy (delete-from-my-inbox semantics are
-    // preserved — only the FORWARDED / federation-ingest delete is author-only).
-    const del = await signedReq(b, bob, "DELETE", `/api/dms/${dmId}/messages/${msgId}`);
-    expect(del.status).toBe(204);
+    // Nor delete it, on either route (§7.4); it stays live.
+    for (const root of ["dms", "federation/dms"]) {
+      const del = await signedReq(b, bob, "DELETE", `/api/${root}/${dmId}/messages/${msgId}`);
+      expect(del.status).toBe(403);
+    }
+    const after = await signedReq(b, bob, "GET", `/api/dms/${dmId}/messages`);
+    const kept = ((await after.json()) as { items: { id: string; deletedAt?: string }[] }).items;
+    expect(kept.find((x) => x.id === msgId)?.deletedAt).toBeUndefined();
   });
 
   test("editing past the edit window is rejected (403)", async () => {

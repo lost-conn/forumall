@@ -153,7 +153,7 @@ describe("DM broadened read: sender can read back their sent messages (§7.4)", 
 });
 
 describe("DM delete (§7.1 tombstone on the stored copy)", () => {
-  test("bob deletes a received DM → tombstone (deletedAt set, content cleared)", async () => {
+  test("alice deletes the DM she sent → tombstone (deletedAt set, content cleared)", async () => {
     const b = boot("dm-delete");
     const alice = await registerUserWithKey(b, "alice");
     const bob = await registerUserWithKey(b, "bob");
@@ -162,7 +162,10 @@ describe("DM delete (§7.1 tombstone on the stored copy)", () => {
     const sent = await sendDm(b, alice, dmId, "delete me", "cmsg_d");
     const messageId = ((await sent.json()) as { id: string }).id;
 
-    const del = await signedReq(b, bob, "DELETE", `/api/dms/${dmId}/messages/${messageId}`);
+    // Only the author deletes (§7.4): bob, whose inbox holds it, gets 403.
+    const path = `/api/dms/${dmId}/messages/${messageId}`;
+    expect((await signedReq(b, bob, "DELETE", path)).status).toBe(403);
+    const del = await signedReq(b, alice, "DELETE", path);
     expect(del.status).toBe(204);
 
     // The tombstone remains in history: same id, content cleared, deletedAt set.

@@ -1,156 +1,68 @@
 /**
- * DM edit and delete routes (§7.4 "Edits & deletes", §7.1 rules):
- * `PATCH`/`DELETE /api/dms/{dmId}/messages/{messageId}`, applied to the copy this
- * provider holds. A message another provider holds is edited and deleted there.
+ * DM edit and delete routes (§7.4 "Edits & deletes", §8.3, the §7.1 rules):
+ * `PATCH`/`DELETE …/{dmId}/messages/{messageId}`, applied to the copy this
+ * provider holds. Mounted on both the `/api/dms` router and the
+ * `/api/federation/dms` one, which answer alike. A message another provider
+ * holds is edited and deleted there: no provider forwards (§7.4).
  */
-import { MessageSchema, canonicalAuthority } from "@forumall/shared";
+import { MessageSchema } from "@forumall/shared";
 import type { Hono } from "hono";
-import { getDmMessageRow } from "../provider/dms.ts";
 import { applyDmDelete, applyDmEdit } from "./dm-events.ts";
-import { requireParam, resolveLocalDmOwner } from "./dm-request.ts";
+import { locateDmMessage, requireParam } from "./dm-request.ts";
 import { AppError } from "./errors.ts";
 import { readJsonBodyOrUndefined } from "./json-body.ts";
+import { isJsonObject } from "./message-edit.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
-/** Register the edit (`PATCH`) and delete routes on the `/api/dms` router. */
+/**
+ * Register the edit (`PATCH`) and delete routes on a DM router.
+ *
+ * Only the original author may edit or delete; there is no `moderate` in a DM,
+ * so the other participant gets `403`, and a non-participant the `404` of an
+ * unknown `dmId` (§7.4). The §7.1 order, stopping at the first that answers:
+ *
+ *  1. `401` (the signature); for an edit, a body that is not a JSON object: `400`.
+ *  2. A non-participant, an unknown `dmId` or a missing message: `404`
+ *     (`locateDmMessage`), and for an edit a tombstone too.
+ *  3. Not the author, or (edit) the edit window has passed: `403`.
+ *  4. A delete of a tombstone: `204`, changing nothing and emitting no second
+ *     `dm.message`.
+ *  5. For an edit, the rest of the `MessageUpdate` rules: `400`.
+ */
 export function registerDmEditRoutes(router: Hono<AppBindings>): void {
   const signed = requireSignature();
 
-  // -- PATCH /{dmId}/messages/{messageId} (§7.1 edit) ---------------------
-  // Author-only + edit window (both enforced by `applyDmEdit`). Storage-follows-
-  // message (§8.3): a DM is stored ONLY in the recipient's inbox, so what decides
-  // whether the edit applies here is *where the message lives* — NOT whether the caller
-  // happens to own an inbox conversation row. Gating on the latter 404s an author
-  // who has only ever SENT in the conversation (they have no inbox row at all),
-  // even though their message is sitting right here in the recipient's inbox.
-  //
-  // Routing decision table (first match wins; DELETE below is identical):
-  //
-  //  | # | condition                                        | action                        |
-  //  |---|--------------------------------------------------|-------------------------------|
-  //  | a | a row for {dmId,messageId} in the CALLER's OWN    | apply here, owner = caller    |
-  //  |   | inbox (a received copy, or a self/same-node DM)   |                               |
-  //  | b | else a row on THIS node owned by the local user   | apply to that copy,           |
-  //  |   | `u` with deriveDmId(caller, u@authority)={dmId}   | AUTHOR-ONLY (only-sent case)  |
-  //  | c | else                                             | 404 — not stored here         |
-  //
-  // (b) cannot leak: the inbox owner is derived from the CALLER's own actor via
-  // the §8.3 dmId derivation, so it only ever resolves a conversation the caller
-  // is a participant of — a third party matches no case and falls through to (c).
-  // A message to a REMOTE counterparty is held by their provider, so it is (c):
-  // no provider forwards (§7.4), the author's client signs the request and sends
-  // it there (`dms-federation.ts`).
-  //
-  // Case (a) keys on the caller's OWN LOCAL INBOX (`dm_messages.owner`), so it
-  // applies ONLY to a caller that has a local handle. A REMOTE caller (§4.6) has no inbox here — their bare handle
-  // names a user of THEIR provider — so they skip straight to (b), which resolves
-  // the inbox from their FULL actor via the §8.3 dmId derivation. That keeps the
-  // only-sent remote author working exactly as before, while a remote handle can
-  // never select the like-named LOCAL user's inbox.
   router.patch("/:dmId/messages/:messageId", signed, async (c) => {
     const { db, config, hub } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
     const dmId = requireParam(c, "dmId");
     const messageId = requireParam(c, "messageId");
-    const authority = canonicalAuthority(config.domain);
 
-    // The `MessageUpdate` body is checked only once the message is found (else
-    // 404) and the caller is its author within the edit window (else 403), by
-    // `applyDmEdit`.
+    // A body that is not JSON (→ undefined) or not an object is 400 first.
     const body: unknown = await readJsonBodyOrUndefined(c);
-
-    // (a) The target lives in the caller's own LOCAL inbox.
-    const me = actor.localHandle;
-    const own = me !== undefined ? getDmMessageRow(db, me, dmId, messageId) : null;
-    if (me !== undefined && own) {
-      const message = applyDmEdit(db, config, hub, {
-        owner: me,
-        ownerActor: actor.actor,
-        dmId,
-        messageId,
-        actor: actor.actor,
-        body,
-        row: own,
-      });
-      return c.json(MessageSchema.parse(message));
+    if (!isJsonObject(body)) {
+      throw AppError.badRequest({ detail: "edit body must be a JSON object" });
     }
-
-    // (b) The target lives in a LOCAL counterparty's inbox — the caller SENT it.
-    const owner = resolveLocalDmOwner(db, config, actor.actor, dmId);
-    const row = owner !== null ? getDmMessageRow(db, owner, dmId, messageId) : null;
-    if (owner !== null && row) {
-      const message = applyDmEdit(db, config, hub, {
-        owner,
-        ownerActor: `${owner}@${authority}`,
-        dmId,
-        messageId,
-        actor: actor.actor,
-        body,
-        row,
-      });
-      return c.json(MessageSchema.parse(message));
-    }
-
-    // (c) Not stored here: no provider forwards it (§7.4).
-    throw AppError.notFound({ detail: "no such message" });
+    const held = locateDmMessage(db, config, actor, dmId, messageId);
+    if (!held) throw AppError.notFound({ detail: "no such message" });
+    const message = applyDmEdit(db, config, hub, { held, dmId, actor: actor.actor, body });
+    return c.json(MessageSchema.parse(message));
   });
 
-  // -- DELETE /{dmId}/messages/{messageId} (§7.1 tombstone) --------------
-  // Same storage-follows-message decision table as PATCH above. The two cases
-  // differ in WHO may tombstone: (a) the caller's own inbox copy may be deleted
-  // by its owner regardless of authorship (delete-from-my-inbox), while (b) a
-  // copy sitting in the counterparty's inbox is author-only — mirroring the
-  // federation ingest.
-  //
-  // Case (a) keys on the caller's OWN LOCAL INBOX (`dm_messages.owner`), so it
-  // applies ONLY to a caller that has a local handle. A REMOTE caller (§4.6) has no inbox here — their bare handle
-  // names a user of THEIR provider — so they skip straight to (b), which resolves
-  // the inbox from their FULL actor via the §8.3 dmId derivation. That keeps the
-  // only-sent remote author working exactly as before, while a remote handle can
-  // never select the like-named LOCAL user's inbox.
-  router.delete("/:dmId/messages/:messageId", signed, async (c) => {
+  router.delete("/:dmId/messages/:messageId", signed, (c) => {
     const { db, config, hub } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
     const dmId = requireParam(c, "dmId");
     const messageId = requireParam(c, "messageId");
-    const authority = canonicalAuthority(config.domain);
 
-    // (a) The target lives in the caller's own LOCAL inbox.
-    const me = actor.localHandle;
-    const own = me !== undefined ? getDmMessageRow(db, me, dmId, messageId) : null;
-    if (me !== undefined && own) {
-      applyDmDelete(db, hub, {
-        owner: me,
-        ownerActor: actor.actor,
-        dmId,
-        messageId,
-        actor: actor.actor,
-        row: own,
-        requireAuthor: false,
-      });
-      return c.body(null, 204);
-    }
-
-    // (b) The target lives in a LOCAL counterparty's inbox — the caller SENT it.
-    const owner = resolveLocalDmOwner(db, config, actor.actor, dmId);
-    const row = owner !== null ? getDmMessageRow(db, owner, dmId, messageId) : null;
-    if (owner !== null && row) {
-      applyDmDelete(db, hub, {
-        owner,
-        ownerActor: `${owner}@${authority}`,
-        dmId,
-        messageId,
-        actor: actor.actor,
-        row,
-        requireAuthor: true,
-      });
-      return c.body(null, 204);
-    }
-
-    // (c) Not stored here: no provider forwards it (§7.4).
-    throw AppError.notFound({ detail: "no such message" });
+    // Found and tombstoned in one synchronous step, so no other request can
+    // tombstone it in between (the repeated delete's no-op stays exact).
+    const held = locateDmMessage(db, config, actor, dmId, messageId);
+    if (!held) throw AppError.notFound({ detail: "no such message" });
+    applyDmDelete(db, hub, { held, dmId, actor: actor.actor });
+    return c.body(null, 204);
   });
 }

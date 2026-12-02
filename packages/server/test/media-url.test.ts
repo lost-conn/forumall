@@ -197,7 +197,7 @@ describe("every image field keeps its file, however the URL is spelled", () => {
       n++;
       const key = `k${n}`;
       const input = { dmId: "d", messageId: "m", author: alice.actor, key, image };
-      return `dm_reaction_image:${addDmReaction(b.db, input).id}`;
+      return `dm_reaction_image:${addDmReaction(b.db, input).reaction.id}`;
     },
   };
   for (const [name, show] of Object.entries(fields)) {

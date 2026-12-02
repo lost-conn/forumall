@@ -1,7 +1,7 @@
 /**
  * DM real-time events (§7.4): `dm.message` / `dm.reaction` / `dm.conversation`
- * payload builders and fan-out, and the stored-copy edit/delete that emit them
- * (§7.1 rules).
+ * payload builders and fan-out, and the held-copy edit/delete that emit them
+ * (§7.1 rules as §7.4 states them for a DM).
  */
 import {
   type Attachment,
@@ -19,7 +19,7 @@ import { tombstoneDmMessage, updateDmMessageFields } from "../provider/dm-edits.
 import { type DmMessageRecord, getDmConversationItem } from "../provider/dms.ts";
 import { isEditWindowOpen } from "../provider/edit-window.ts";
 import type { Hub } from "../provider/ws-hub.ts";
-import { domainOf } from "./dm-request.ts";
+import { type HeldDmMessage, domainOf } from "./dm-request.ts";
 import { AppError } from "./errors.ts";
 import { resolveMessageEdit } from "./message-edit.ts";
 
@@ -124,76 +124,66 @@ export function fanOutDmReaction(
 }
 
 /**
- * Apply an edit to a stored inbox DM, then fan `dm.message` ({@link publishDmMessage}).
- * Shared by the local PATCH path and the federation ingest so both enforce
- * identical §7.1 rules, in order: `row` is the pre-fetched stored row (already
- * asserted to exist, else the caller's 404); a 403 if the acting actor is not
- * the author or the edit window has passed; only then the `MessageUpdate`
- * `body` ({@link resolveMessageEdit}: 400 when it breaks a rule). A DM is never
- * an `article`, so article fields alone are a 400 and otherwise ignored.
+ * Apply an edit to a held DM, then fan `dm.message` ({@link publishDmMessage}),
+ * for both DM routers, in the §7.1 order after the 404 of a message not held
+ * (`dm-edit-routes.ts`): a tombstone is `404` as a missing message is; `403`
+ * unless the acting actor is the author within the edit window; only then the
+ * `MessageUpdate` `body` ({@link resolveMessageEdit}: `400` when it breaks a
+ * rule). A DM is never an `article`, so article fields alone are a `400` and
+ * otherwise ignored.
  */
 export function applyDmEdit(
   db: Db,
   config: Config,
   hub: Hub,
   args: {
-    owner: string;
-    ownerActor: string;
+    held: HeldDmMessage;
     dmId: string;
-    messageId: string;
     actor: string;
     /** The `MessageUpdate` body as received; checked after authorization. */
     body: unknown;
-    row: { author: string; editUntil: number; attachments: string };
   },
 ): Message {
-  if (args.row.author !== args.actor) {
+  const { held, dmId } = args;
+  const { row } = held;
+  if (row.deletedAt !== null) throw AppError.notFound({ detail: "no such message" });
+  if (row.author !== args.actor) {
     throw AppError.forbidden({ detail: "only the author may edit this message" });
   }
-  if (!isEditWindowOpen(args.row.editUntil)) {
+  if (!isEditWindowOpen(row.editUntil)) {
     throw AppError.forbidden({ detail: "the edit window for this message has passed" });
   }
   const target = {
     type: "message" as const,
-    attachments: JSON.parse(args.row.attachments) as Attachment[],
+    attachments: JSON.parse(row.attachments) as Attachment[],
     cover: null,
   };
   const edit = resolveMessageEdit(db, config, args.actor, target, args.body);
   if (edit.error) throw AppError.badRequest({ detail: edit.error.message });
-  const record = updateDmMessageFields(db, args.owner, args.dmId, args.messageId, edit.patch);
-  publishDmMessage(hub, { dmId: args.dmId, ownerActor: args.ownerActor, record });
+  const record = updateDmMessageFields(db, held.owner, dmId, row.id, edit.patch);
+  publishDmMessage(hub, { dmId, ownerActor: held.ownerActor, record });
   return record.message;
 }
 
 /**
- * Tombstone a stored inbox DM, then fan `dm.message` ({@link publishDmMessage}). Shared
- * by the local DELETE path and the federation ingest.
- *
- * `requireAuthor` controls the §7.1 authorization: it is `false` for the local
- * own-inbox path (the inbox owner may delete their OWN stored copy — preserving
- * the original DM-delete semantics where a recipient can tombstone a received
- * message in their inbox), and `true` for the federation-ingest path
- * (a sender deleting a message they SENT that lives in the counterparty's inbox
- * — only the ORIGINAL AUTHOR may do so; else 403).
+ * Tombstone a held DM, then fan `dm.message` ({@link publishDmMessage}), for
+ * both DM routers. Only the original author may delete (§7.4: no `moderate` in
+ * a DM, so the other participant, whose inbox holds the message, gets `403`).
+ * A message that is already a tombstone is left as it is and nothing is fanned
+ * out: a repeated delete succeeds without a second `dm.message` (§7.1, §7.4).
  */
 export function applyDmDelete(
   db: Db,
   hub: Hub,
-  args: {
-    owner: string;
-    ownerActor: string;
-    dmId: string;
-    messageId: string;
-    actor: string;
-    row: { author: string };
-    requireAuthor: boolean;
-  },
+  args: { held: HeldDmMessage; dmId: string; actor: string },
 ): void {
-  if (args.requireAuthor && args.row.author !== args.actor) {
+  const { held, dmId } = args;
+  if (held.row.author !== args.actor) {
     throw AppError.forbidden({ detail: "only the author may delete this message" });
   }
-  const record = tombstoneDmMessage(db, args.owner, args.dmId, args.messageId);
-  publishDmMessage(hub, { dmId: args.dmId, ownerActor: args.ownerActor, record });
+  if (held.row.deletedAt !== null) return;
+  const record = tombstoneDmMessage(db, held.owner, dmId, held.row.id);
+  publishDmMessage(hub, { dmId, ownerActor: held.ownerActor, record });
 }
 
 /** Render a conversation-list item as the wire `DmConversation` for `ownerActor`. */
