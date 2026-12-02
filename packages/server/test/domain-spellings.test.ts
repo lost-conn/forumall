@@ -324,9 +324,7 @@ describe("the owner of a group (§5.7)", () => {
         { user: BOB, role: "owner", due: "due" },
         { user: "cleo@far.test", role: "admin", due: null },
       ]);
-      expect(demoteFurtherOwners(db, DOMAIN).demoted).toEqual([
-        { groupId: "g", user: BOB, role: "admin" },
-      ]);
+      expect(demoteFurtherOwners(db, DOMAIN)).toEqual([{ groupId: "g", user: BOB, role: "admin" }]);
     }
   });
 
@@ -345,7 +343,7 @@ describe("the owner of a group (§5.7)", () => {
       addMember(db, "g", ANN, { role: second, ...mark("canonical") });
       respellDomain(db.sqlite, DOMAIN);
       expect(members(db)).toEqual([{ user: ANN, role: "owner", due: null }]);
-      expect(demoteFurtherOwners(db, DOMAIN).demoted).toEqual([]);
+      expect(demoteFurtherOwners(db, DOMAIN)).toEqual([]);
     }
   });
 
