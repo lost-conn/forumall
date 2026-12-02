@@ -33,6 +33,7 @@ import {
 import { Name } from "../shared/Name.tsx";
 import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { useChannelPlace } from "./channel-place-context.ts";
+import { rereadChannelMessage } from "./channel-reread.ts";
 import { addReactionCmd, removeReactionCmd, sendMessage } from "./chat-controller.ts";
 
 /** Local-part of an actor handle (full as fallback). */
@@ -147,7 +148,15 @@ export const ArticleReadingPane: Component<{
 
       {/* Body */}
       <div class="min-h-0 flex-1 overflow-auto px-6 py-6 fa-scroll">
-        <AttachmentLoadScope messageId={a().id} author={a().author} holder={place.host}>
+        <AttachmentLoadScope
+          messageId={a().id}
+          author={a().author}
+          holder={place.host}
+          reread={{
+            place: props.storeKey,
+            run: (o) => rereadChannelMessage(props.storeKey, a().id, o),
+          }}
+        >
           <div class="mx-auto max-w-3xl">
             <Show when={lineage()}>
               {(from) => (
@@ -256,7 +265,15 @@ export const ArticleReadingPane: Component<{
                         <Name class="font-mono text-[13px] text-ink" name={displayName(r.author)} />
                         <span class="fa-meta">{formatTime(r.createdAt)}</span>
                       </div>
-                      <AttachmentLoadScope messageId={r.id} author={r.author} holder={place.host}>
+                      <AttachmentLoadScope
+                        messageId={r.id}
+                        author={r.author}
+                        holder={place.host}
+                        reread={{
+                          place: props.storeKey,
+                          run: (o) => rereadChannelMessage(props.storeKey, r.id, o),
+                        }}
+                      >
                         <MessageContent message={r} class="text-sm text-ink" />
                       </AttachmentLoadScope>
                     </div>

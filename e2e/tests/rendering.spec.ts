@@ -12,8 +12,23 @@ import type { Page } from "@playwright/test";
 import { registerUser, uniqueHandle } from "../harness/auth.ts";
 import { expect, test } from "../harness/fixtures.ts";
 
-/** One user, owning a public group with an open `general` channel. */
+/** A 1x1 PNG. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+/**
+ * One user, owning a public group with an open `general` channel. The injected
+ * messages' attachments are at `/test-media/…`, served here as an image, so
+ * an image these tests let load is shown as one: which files load, and when,
+ * is their subject. A file that fails to load is re-read for a fresh `url`
+ * and then shown as a link (§5.8), `attachment-refresh.spec.ts`'s subject.
+ */
 async function userInChannel(page: Page, baseUrl: string): Promise<string> {
+  await page.route(/\/test-media\//, (route) =>
+    route.fulfill({ status: 200, contentType: "image/png", body: PNG }),
+  );
   await registerUser(page, baseUrl, uniqueHandle());
   await page.goto("/groups");
   await page.getByTestId("open-create-group").click();
@@ -128,7 +143,7 @@ test("attachment: references resolve to the message's own attachments; the rest 
 }) => {
   const channelId = await userInChannel(page, appServer.baseUrl);
   const local = localAuthor(appServer.baseUrl);
-  const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
+  const url = (name: string) => `${appServer.baseUrl}/test-media/${name}`;
   await inject(page, channelId, [
     {
       ...base("refs_1", 1, local),
@@ -195,7 +210,7 @@ test("attachment: a remote member's attachments in a local channel load only on 
   appServer,
 }) => {
   const channelId = await userInChannel(page, appServer.baseUrl);
-  const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
+  const url = (name: string) => `${appServer.baseUrl}/test-media/${name}`;
   const requested: string[] = [];
   page.on("request", (r) => requested.push(r.url()));
   await inject(page, channelId, [
@@ -236,7 +251,7 @@ test("attachment: a remote author's consent is per URL, not per id (§5.3)", asy
   appServer,
 }) => {
   const channelId = await userInChannel(page, appServer.baseUrl);
-  const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
+  const url = (name: string) => `${appServer.baseUrl}/test-media/${name}`;
   const requested: string[] = [];
   page.on("request", (r) => requested.push(r.url()));
   const author = "ann@remote.example";
@@ -284,7 +299,7 @@ test("attachment: a remote author's file loaded in the channel stays loaded in t
   appServer,
 }) => {
   const channelId = await userInChannel(page, appServer.baseUrl);
-  const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
+  const url = (name: string) => `${appServer.baseUrl}/test-media/${name}`;
   await inject(page, channelId, [
     {
       ...base("remote_art", 1, "ann@remote.example"),
@@ -314,7 +329,7 @@ test("article title and cover: title field, else a leading level-1 heading, else
 }) => {
   const channelId = await userInChannel(page, appServer.baseUrl);
   const local = localAuthor(appServer.baseUrl);
-  const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
+  const url = (name: string) => `${appServer.baseUrl}/test-media/${name}`;
   const img = (id: string) => ({ id, mime: "image/png", url: url(`${id}.png`), size: 1 });
   await inject(page, channelId, [
     {

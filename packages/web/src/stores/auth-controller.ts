@@ -31,12 +31,14 @@ import { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { baseUrlForHost } from "../lib/provider.ts";
 import { isSignedOut } from "../lib/sign-outs.ts";
 import { clearAttachmentConsent } from "./attachment-consent.ts";
+import { clearAttachmentRefreshes } from "./attachment-refresh.ts";
 import { closeRemotePlaces } from "./channel-places.ts";
 import { clearChat } from "./chat.ts";
 import { installDmConversationSync } from "./dm-conversation-sync.ts";
 import { clearDms } from "./dms.ts";
 import { clearFeed } from "./feed.ts";
 import { installGroupListSync } from "./group-list.ts";
+import { clearMessageRereads } from "./message-rereads.ts";
 import { clearNotificationPrefs, hydrateNotificationPrefs } from "./notification-prefs.ts";
 import {
   clearNotifications,
@@ -269,6 +271,8 @@ function clearAccount(): void {
   clearChat();
   clearFeed();
   clearAttachmentConsent();
+  clearAttachmentRefreshes();
+  clearMessageRereads();
   resetFollowCache();
   clearPresence();
   clearProfiles();

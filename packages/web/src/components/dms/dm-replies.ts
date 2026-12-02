@@ -11,6 +11,7 @@ import { fetchDmReplies } from "../../lib/dm-api.ts";
 import type { DmMessageRef } from "../../lib/dm-reference.ts";
 import { domainOf } from "../../lib/federation.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
+import { dmRereadScope, dmRereads } from "../../stores/message-rereads.ts";
 import { DM_COUNTERPARTY_HISTORY_TIMEOUT_MS } from "./dm-counterparty-history.ts";
 import { type DmCopyContext, foldDmPage } from "./dm-server-copies.ts";
 
@@ -42,7 +43,17 @@ export async function loadDmReplies(args: LoadDmRepliesArgs): Promise<void> {
       provider: parent.holder,
       ...(holder !== domainOf(copies.me) ? { timeoutMs: DM_COUNTERPARTY_HISTORY_TIMEOUT_MS } : {}),
     });
-    if (args.ownsStores()) foldDmPage(copies, holder, page.messages);
+    if (!args.ownsStores()) return;
+    // Where each reply was read, to re-read it there (§5.8, `dm-reread.ts`).
+    dmRereads.note(
+      dmRereadScope(copies.dmId, holder),
+      page.messages.map((m) => m.id),
+      {
+        listing: { kind: "replies", parentId: parent.id, provider: parent.holder },
+        direction: "forward",
+      },
+    );
+    foldDmPage(copies, holder, page.messages);
   };
   const results = await Promise.allSettled([
     read(args.home, domainOf(copies.me)),

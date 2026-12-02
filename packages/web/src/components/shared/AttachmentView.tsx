@@ -3,13 +3,14 @@
  * inline, everything else as a download link. Used by channel chat, the home
  * feed, and direct messages (all three via {@link AttachmentList}).
  *
- * Pure presentation: it only resolves the attachment URL (dev/test scheme
- * rewrite) and renders; it never fetches or mutates state, so reusing it across
- * surfaces can't regress any of them. Whether a media file may be fetched is
- * read from the message's `AttachmentLoadScope` (§5.3). The expanded (lightbox) view is NOT owned
- * here — this component only reports "expand me" through `onExpand`, and
- * {@link AttachmentList} owns the state, because the lightbox needs the whole
- * message's sibling attachments to page through.
+ * Presentation only: it resolves the attachment URL (dev/test scheme rewrite)
+ * and renders; it never fetches anything itself, so reusing it across surfaces
+ * can't regress any of them. Whether a media file may be fetched is read from
+ * the message's `AttachmentLoadScope` (§5.3), and an expired or failing `url`
+ * is refreshed through it (§5.8, `attachment-source.tsx`). The expanded
+ * (lightbox) view is NOT owned here — this component only reports "expand me"
+ * through `onExpand`, and {@link AttachmentList} owns the state, because the
+ * lightbox needs the whole message's sibling attachments to page through.
  */
 import type { Attachment } from "@forumall/shared";
 import { type Component, Match, Show, Switch } from "solid-js";
@@ -17,6 +18,7 @@ import { attachmentUrl } from "../../lib/attachment-url.ts";
 import { attachmentKind } from "../../lib/chat-api.ts";
 import { AttachmentPlaceholder } from "./AttachmentPlaceholder.tsx";
 import { useAttachmentLoading } from "./attachment-load-scope.tsx";
+import { AttachmentStatus, useAttachmentLink, useMediaSource } from "./attachment-source.tsx";
 
 /**
  * The 📎 download affordance. Used in three roles, which carry DIFFERENT testids
@@ -32,36 +34,45 @@ import { useAttachmentLoading } from "./attachment-load-scope.tsx";
  * The client never fetches the bytes itself to show them (no `blob:`/`data:`
  * URL, `srcdoc` or frame), so a file can never run as a page of the client's
  * origin (§5.8, lost-conn/ofscp#31). With no usable `url` it is a plain label.
+ * A click on an expired `url` re-reads the message first, and a file its
+ * holder says is gone says so ({@link useAttachmentLink}).
  */
-export const attachmentDownloadLink = (
-  attachment: Attachment,
-  url: string | null,
-  testid: string,
-): ReturnType<Component> => (
-  <Show
-    when={url}
-    fallback={
-      <span
-        class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs text-faint"
-        data-testid="attachment-unavailable"
+export const AttachmentDownloadLink: Component<{ attachment: Attachment; testid: string }> = (
+  props,
+) => {
+  const link = useAttachmentLink(() => props.attachment);
+  return (
+    <Show
+      when={link.state() !== "removed"}
+      fallback={<AttachmentStatus attachment={props.attachment} state="removed" />}
+    >
+      <Show
+        when={link.href()}
+        fallback={
+          <span
+            class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs text-faint"
+            data-testid="attachment-unavailable"
+          >
+            📎 {props.attachment.filename ?? props.attachment.id}
+          </span>
+        }
       >
-        📎 {attachment.filename ?? attachment.id}
-      </span>
-    }
-  >
-    {(href) => (
-      <a
-        href={href()}
-        target="_blank"
-        rel="noopener noreferrer"
-        class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs text-muted hover:text-ink"
-        data-testid={testid}
-      >
-        📎 {attachment.filename ?? attachment.id}
-      </a>
-    )}
-  </Show>
-);
+        {(href) => (
+          <a
+            href={href()}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs text-muted hover:text-ink"
+            data-testid={props.testid}
+            onClick={(e) => link.onClick(e)}
+          >
+            📎 {props.attachment.filename ?? props.attachment.id}
+          </a>
+        )}
+      </Show>
+    </Show>
+  );
+};
 
 /**
  * Render one attachment: images/video/audio inline, everything else as a
@@ -133,7 +144,10 @@ export const AttachmentView: Component<{ attachment: Attachment; onExpand?: () =
 /**
  * An attachment whose file may be fetched: the media inline, else the link.
  * `focusOnMount` says whether the element the reader acts on (the expand
- * button, the link, the player) takes focus as it appears.
+ * button, the link, the player) takes focus as it appears. A media file that
+ * is being refreshed, did not load here, or is gone shows that instead
+ * ({@link useMediaSource}, {@link AttachmentStatus}): a link to the file while
+ * it may still be there.
  */
 const AttachmentMedia: Component<{
   attachment: Attachment;
@@ -146,90 +160,136 @@ const AttachmentMedia: Component<{
   const focusTarget = (el: HTMLElement): void => {
     if (props.focusOnMount()) queueMicrotask(() => el.focus());
   };
-  const url = () => attachmentUrl(props.attachment);
+  const source = useMediaSource(() => props.attachment);
   const name = () => props.attachment.filename ?? props.attachment.id;
-  const kind = () => (url() === null ? "file" : attachmentKind(props.attachment));
+  const kind = () =>
+    attachmentUrl(props.attachment) === null ? "file" : attachmentKind(props.attachment);
+  const unavailable = () => {
+    const state = source.state();
+    return kind() !== "file" &&
+      (state === "refreshing" || state === "failed" || state === "removed")
+      ? state
+      : null;
+  };
 
   return (
-    <Switch fallback={attachmentDownloadLink(props.attachment, url(), "attachment-link")}>
-      <Match when={kind() === "image"}>
-        <Show
-          when={props.onExpand}
+    <Show
+      when={unavailable()}
+      fallback={
+        <Switch
           fallback={
-            <a
-              href={url() ?? undefined}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="attachment-image-link"
-              ref={focusTarget}
-            >
-              <img
-                src={url() ?? undefined}
-                alt={name()}
-                class="max-h-64 max-w-xs rounded-lg border border-border object-contain"
-                data-testid="attachment-image"
-              />
-            </a>
+            <AttachmentDownloadLink attachment={props.attachment} testid="attachment-link" />
           }
         >
-          <button
-            type="button"
-            class="block cursor-zoom-in rounded-lg focus:(outline outline-2 outline-accent outline-offset-1)"
-            onClick={() => props.onExpand?.()}
-            aria-label={`Expand ${name()}`}
-            data-testid="attachment-image-button"
-            ref={focusTarget}
-          >
-            <img
-              src={url() ?? undefined}
-              alt={name()}
-              class="max-h-64 max-w-xs rounded-lg border border-border object-contain"
-              data-testid="attachment-image"
-            />
-          </button>
-        </Show>
-      </Match>
-      <Match when={kind() === "video"}>
-        <div class="relative inline-block">
-          {/* biome-ignore lint/a11y/useMediaCaption: user-uploaded media has no caption track to attach; controls + accessible name + a fallback download link are provided instead. */}
-          <video
-            controls
-            preload="metadata"
-            playsinline
-            aria-label={name()}
-            class="max-h-64 max-w-xs rounded-lg border border-border"
-            data-testid="attachment-video"
-            ref={focusTarget}
-          >
-            <source src={url() ?? undefined} type={props.attachment.mime} />
-            {attachmentDownloadLink(props.attachment, url(), "attachment-fallback-link")}
-          </video>
-          <Show when={props.onExpand}>
-            <button
-              type="button"
-              class="absolute right-1 top-1 rounded-md border border-border bg-surface/80 px-1.5 py-0.5 text-xs text-muted hover:text-ink focus:(outline outline-2 outline-accent outline-offset-1)"
-              onClick={() => props.onExpand?.()}
-              aria-label={`Expand ${name()}`}
-              data-testid="attachment-video-expand"
-            >
-              ⤢
-            </button>
-          </Show>
-        </div>
-      </Match>
-      <Match when={kind() === "audio"}>
-        {/* biome-ignore lint/a11y/useMediaCaption: user-uploaded media has no caption track to attach; controls + accessible name + a fallback download link are provided instead. */}
-        <audio
-          ref={focusTarget}
-          controls
-          preload="metadata"
-          aria-label={name()}
-          data-testid="attachment-audio"
-        >
-          <source src={url() ?? undefined} type={props.attachment.mime} />
-          {attachmentDownloadLink(props.attachment, url(), "attachment-fallback-link")}
-        </audio>
-      </Match>
-    </Switch>
+          <Match when={kind() === "image" && source.url()}>
+            {(url) => (
+              <Show
+                when={props.onExpand}
+                fallback={
+                  <a
+                    href={url()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="attachment-image-link"
+                    ref={focusTarget}
+                  >
+                    <img
+                      src={url()}
+                      alt={name()}
+                      class="max-h-64 max-w-xs rounded-lg border border-border object-contain"
+                      data-testid="attachment-image"
+                      onError={() => source.failed()}
+                      onLoad={() => source.loaded()}
+                    />
+                  </a>
+                }
+              >
+                <button
+                  type="button"
+                  class="block cursor-zoom-in rounded-lg focus:(outline outline-2 outline-accent outline-offset-1)"
+                  onClick={() => props.onExpand?.()}
+                  aria-label={`Expand ${name()}`}
+                  data-testid="attachment-image-button"
+                  ref={focusTarget}
+                >
+                  <img
+                    src={url()}
+                    alt={name()}
+                    class="max-h-64 max-w-xs rounded-lg border border-border object-contain"
+                    data-testid="attachment-image"
+                    onError={() => source.failed()}
+                    onLoad={() => source.loaded()}
+                  />
+                </button>
+              </Show>
+            )}
+          </Match>
+          {/* A player is made anew for each `url`: changing a `<source>` does not reload it. */}
+          <Match when={kind() === "video" && source.url()} keyed>
+            {(url) => (
+              <div class="relative inline-block">
+                {/* biome-ignore lint/a11y/useMediaCaption: user-uploaded media has no caption track to attach; controls + accessible name + a fallback download link are provided instead. */}
+                <video
+                  controls
+                  preload="metadata"
+                  playsinline
+                  aria-label={name()}
+                  class="max-h-64 max-w-xs rounded-lg border border-border"
+                  data-testid="attachment-video"
+                  ref={focusTarget}
+                  onError={() => source.failed()}
+                  onLoadedMetadata={() => source.loaded()}
+                >
+                  <source src={url} type={props.attachment.mime} onError={() => source.failed()} />
+                  <AttachmentDownloadLink
+                    attachment={props.attachment}
+                    testid="attachment-fallback-link"
+                  />
+                </video>
+                <Show when={props.onExpand}>
+                  <button
+                    type="button"
+                    class="absolute right-1 top-1 rounded-md border border-border bg-surface/80 px-1.5 py-0.5 text-xs text-muted hover:text-ink focus:(outline outline-2 outline-accent outline-offset-1)"
+                    onClick={() => props.onExpand?.()}
+                    aria-label={`Expand ${name()}`}
+                    data-testid="attachment-video-expand"
+                  >
+                    ⤢
+                  </button>
+                </Show>
+              </div>
+            )}
+          </Match>
+          <Match when={kind() === "audio" && source.url()} keyed>
+            {(url) => (
+              // biome-ignore lint/a11y/useMediaCaption: user-uploaded media has no caption track to attach; controls + accessible name + a fallback download link are provided instead.
+              <audio
+                ref={focusTarget}
+                controls
+                preload="metadata"
+                aria-label={name()}
+                data-testid="attachment-audio"
+                onError={() => source.failed()}
+                onLoadedMetadata={() => source.loaded()}
+              >
+                <source src={url} type={props.attachment.mime} onError={() => source.failed()} />
+                <AttachmentDownloadLink
+                  attachment={props.attachment}
+                  testid="attachment-fallback-link"
+                />
+              </audio>
+            )}
+          </Match>
+        </Switch>
+      }
+    >
+      {(state) => (
+        <AttachmentStatus
+          attachment={props.attachment}
+          state={state()}
+          onRetry={() => source.retry()}
+        />
+      )}
+    </Show>
   );
 };

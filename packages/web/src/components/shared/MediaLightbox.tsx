@@ -16,9 +16,9 @@
 import type { Attachment } from "@forumall/shared";
 import { type Component, Show, onCleanup, onMount } from "solid-js";
 import { stepExpandIndex } from "../../lib/attachment-gallery.ts";
-import { attachmentUrl } from "../../lib/attachment-url.ts";
 import { attachmentKind } from "../../lib/chat-api.ts";
-import { attachmentDownloadLink } from "./AttachmentView.tsx";
+import { AttachmentDownloadLink } from "./AttachmentView.tsx";
+import { AttachmentStatus, useAttachmentLink, useMediaSource } from "./attachment-source.tsx";
 
 /**
  * True when a key event came from something with its own arrow-key semantics —
@@ -49,10 +49,6 @@ export const MediaLightbox: Component<{
   const name = () => {
     const att = current();
     return att ? (att.filename ?? att.id) : "";
-  };
-  const url = () => {
-    const att = current();
-    return att ? attachmentUrl(att) : null;
   };
   const step = (delta: number): void =>
     props.onIndex(stepExpandIndex(props.index, delta, props.items.length));
@@ -116,15 +112,7 @@ export const MediaLightbox: Component<{
             </span>
           </Show>
           <span class="flex-1" />
-          <a
-            href={url() ?? undefined}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="shrink-0 text-xs text-muted hover:text-ink"
-            data-testid="lightbox-original"
-          >
-            Open original
-          </a>
+          <Show when={current()}>{(att) => <OriginalLink attachment={att()} />}</Show>
           <button
             type="button"
             class="shrink-0 text-faint hover:text-ink"
@@ -154,32 +142,7 @@ export const MediaLightbox: Component<{
             data-lightbox-dismiss
           >
             <Show when={current()} keyed>
-              {(att) => (
-                <Show
-                  when={attachmentKind(att) === "video"}
-                  fallback={
-                    <img
-                      src={url() ?? undefined}
-                      alt={name()}
-                      class="max-h-[85vh] max-w-full object-contain"
-                      data-testid="lightbox-image"
-                    />
-                  }
-                >
-                  {/* biome-ignore lint/a11y/useMediaCaption: user-uploaded media has no caption track to attach; controls + accessible name + a fallback download link are provided instead. */}
-                  <video
-                    controls
-                    preload="metadata"
-                    playsinline
-                    aria-label={name()}
-                    class="max-h-[85vh] max-w-full"
-                    data-testid="lightbox-video"
-                  >
-                    <source src={url() ?? undefined} type={att.mime} />
-                    {attachmentDownloadLink(att, url(), "attachment-fallback-link")}
-                  </video>
-                </Show>
-              )}
+              {(att) => <Slide attachment={att} name={name()} />}
             </Show>
           </div>
           <Show when={props.items.length > 1}>
@@ -196,5 +159,94 @@ export const MediaLightbox: Component<{
         </div>
       </div>
     </dialog>
+  );
+};
+
+/**
+ * The header's "Open original" link to the current slide's file. An expired
+ * `url` is refreshed when clicked (§5.8, {@link useAttachmentLink}).
+ */
+const OriginalLink: Component<{ attachment: Attachment }> = (props) => {
+  const link = useAttachmentLink(() => props.attachment);
+  return (
+    <Show when={link.href()}>
+      {(href) => (
+        <a
+          href={href()}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="shrink-0 text-xs text-muted hover:text-ink"
+          data-testid="lightbox-original"
+          onClick={(e) => link.onClick(e)}
+        >
+          Open original
+        </a>
+      )}
+    </Show>
+  );
+};
+
+/**
+ * The current slide: the image or video, contain-fit. Its `url` is refreshed
+ * when it has expired or fails to load, and one that still fails is linked
+ * with a retry, as inline (§5.8, {@link useMediaSource}, {@link AttachmentStatus});
+ * a video is made anew for each `url`, since changing a `<source>` does not
+ * reload it.
+ */
+const Slide: Component<{ attachment: Attachment; name: string }> = (props) => {
+  const source = useMediaSource(() => props.attachment);
+  const unavailable = () => {
+    const state = source.state();
+    return state === "refreshing" || state === "failed" || state === "removed" ? state : null;
+  };
+  return (
+    <Show
+      when={unavailable()}
+      fallback={
+        <Show
+          when={attachmentKind(props.attachment) === "video"}
+          fallback={
+            <img
+              src={source.url() ?? undefined}
+              alt={props.name}
+              class="max-h-[85vh] max-w-full object-contain"
+              data-testid="lightbox-image"
+              onError={() => source.failed()}
+              onLoad={() => source.loaded()}
+            />
+          }
+        >
+          <Show when={source.url()} keyed>
+            {(url) => (
+              // biome-ignore lint/a11y/useMediaCaption: user-uploaded media has no caption track to attach; controls + accessible name + a fallback download link are provided instead.
+              <video
+                controls
+                preload="metadata"
+                playsinline
+                aria-label={props.name}
+                class="max-h-[85vh] max-w-full"
+                data-testid="lightbox-video"
+                onError={() => source.failed()}
+                onLoadedMetadata={() => source.loaded()}
+              >
+                <source src={url} type={props.attachment.mime} onError={() => source.failed()} />
+                <AttachmentDownloadLink
+                  attachment={props.attachment}
+                  testid="attachment-fallback-link"
+                />
+              </video>
+            )}
+          </Show>
+        </Show>
+      }
+    >
+      {(state) => (
+        <AttachmentStatus
+          attachment={props.attachment}
+          state={state()}
+          onRetry={() => source.retry()}
+        />
+      )}
+    </Show>
   );
 };

@@ -69,6 +69,7 @@ import {
   upsertConversation,
   upsertDmMessage,
 } from "../../stores/dms.ts";
+import { dmRereadScope, dmRereads } from "../../stores/message-rereads.ts";
 import { tabAccount } from "../../stores/session.ts";
 import {
   advanceTimelineHead,
@@ -77,9 +78,13 @@ import {
   timelineHeadFor,
 } from "../../stores/timeline-heads.ts";
 import { closedError, closedReason } from "../shared/open-session.ts";
-import { CounterpartyHistory } from "./dm-counterparty-history.ts";
+import {
+  CounterpartyHistory,
+  DM_COUNTERPARTY_HISTORY_TIMEOUT_MS,
+} from "./dm-counterparty-history.ts";
 import { hasUnsettledDmMutation } from "./dm-mutation-chain.ts";
 import { noteDmReactionEvent } from "./dm-reactions.ts";
+import { dmListingReader } from "./dm-reread.ts";
 import { type DmCopyContext, dmMessageOf, foldDmPage, retainDmCopy } from "./dm-server-copies.ts";
 
 /** History page size for the inbox backfill + each "load older" page. */
@@ -265,8 +270,38 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     holder: sentHolder,
     pageSize: DM_HISTORY_PAGE_SIZE,
     signal,
-    fold: (holder, messages) => foldDmPage(copies, holder, messages),
+    fold: (holder, messages, cursor) => {
+      dmRereads.note(
+        dmRereadScope(dmId, holder),
+        messages.map((m) => m.id),
+        { listing: { kind: "history" }, ...(cursor ? { cursor } : {}), direction: "backward" },
+      );
+      foldDmPage(copies, holder, messages);
+    },
   });
+  // A message can be re-read at its holder while the conversation is open
+  // (§5.8, `dm-reread.ts`): home, and the counterparty's provider when it is
+  // another one.
+  const unregisterReaders = [
+    dmRereads.register(dmRereadScope(dmId, home), {
+      read: dmListingReader(() => Promise.resolve(client), dmId),
+      apply: (m) => foldDmPage(copies, home, [m]),
+      signal,
+    }),
+    ...(dmRereadScope(dmId, sentHolder) === dmRereadScope(dmId, home)
+      ? []
+      : [
+          dmRereads.register(dmRereadScope(dmId, sentHolder), {
+            read: dmListingReader(
+              deps.counterpartyClient,
+              dmId,
+              DM_COUNTERPARTY_HISTORY_TIMEOUT_MS,
+            ),
+            apply: (m) => foldDmPage(copies, sentHolder, [m]),
+            signal,
+          }),
+        ]),
+  ];
   /** The latest read of that history failed (and was reported). */
   let counterpartyFailing = false;
   /** Read its next page; a failure is reported once per outage, never thrown. */
@@ -390,6 +425,11 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       }
     }
     olderCursor = page.nextCursor;
+    dmRereads.note(
+      dmRereadScope(dmId, home),
+      page.messages.map((m) => m.id),
+      { listing: { kind: "history" }, ...(cursor ? { cursor } : {}), direction: "backward" },
+    );
     return page.messages;
   };
 
@@ -523,6 +563,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     offReaction();
     offTyping();
     ws.unsubscribe([dmId]);
+    for (const unregister of unregisterReaders) unregister();
   };
   deps.signal?.addEventListener("abort", close, { once: true });
 

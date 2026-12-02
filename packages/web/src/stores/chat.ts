@@ -325,6 +325,22 @@ export function applyEdit(channelId: string, message: ChatMessage): void {
   upsertMessage(channelId, message);
 }
 
+/**
+ * Fold a re-read copy of a stored message (for a fresh attachment `url`, §5.8)
+ * into it, like any other copy. A message no longer in the timeline is left
+ * out: a re-read never adds one, out of its place.
+ */
+export function applyRereadCopy(channelId: string, message: ChatMessage): void {
+  setChat(
+    produce((s) => {
+      mergeMessage(
+        s.messages[channelId]?.find((m) => m.id === message.id),
+        message,
+      );
+    }),
+  );
+}
+
 /** Mark a message tombstoned (clear content, set deletedAt), preserving position. */
 export function tombstoneMessage(channelId: string, messageId: string, deletedAt: string): void {
   setChat(

@@ -18,7 +18,10 @@
  *      published to the store (`setOlderCursor`) so the view can page back,
  *      either from the "Load older" button or on a scroll to the top; the store
  *      de-dupes the history/live overlap by message id,
- *   4. record the channel's timeline head (`stores/timeline-heads.ts`) — the
+ *   4. register the channel's reader in `channelRereads`, so a rendered message
+ *      can be re-read for a fresh attachment `url` (§5.8, `channel-reread.ts`),
+ *      noting the page each older page and reply listing came from,
+ *   5. record the channel's timeline head (`stores/timeline-heads.ts`) — the
  *      newest message the timeline delivered, which auto-mark-read names (§7.7):
  *      every live or resumed create moves it, and the newest history page
  *      settles it; older pages and reply listings never touch it.
@@ -67,6 +70,7 @@ import {
   addOptimistic,
   addReactionAgg,
   applyEdit,
+  applyRereadCopy,
   cursorFor,
   dropOptimistic,
   markOptimisticFailed,
@@ -79,12 +83,14 @@ import {
   tombstoneMessage,
   upsertMessage,
 } from "../../stores/chat.ts";
+import { channelRereads } from "../../stores/message-rereads.ts";
 import {
   advanceTimelineHead,
   resetTimelineHead,
   settleTimelineHead,
 } from "../../stores/timeline-heads.ts";
 import { closedError, closedReason } from "../shared/open-session.ts";
+import { CHANNEL_HISTORY, channelListingReader } from "./channel-reread.ts";
 import { backfillReactions, noteLiveReaction } from "./reaction-backfill.ts";
 
 /**
@@ -268,11 +274,19 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   const since = cursorFor(storeKey);
   ws.subscribe([channelId], since ? { since: { [channelId]: since } } : {});
 
+  // The channel's messages can be re-read at its provider while it is open.
+  const unregisterReader = channelRereads.register(storeKey, {
+    read: channelListingReader(client, groupId, channelId),
+    apply: (m) => applyRereadCopy(storeKey, toChatMessage(m)),
+    signal,
+  });
+
   const close = (): void => {
     if (signal.aborted) return;
     lifetime.abort();
     deps.signal?.removeEventListener("abort", close);
     resetTimelineHead(storeKey);
+    unregisterReader();
     offCreated();
     offError();
     offUpdated();
@@ -331,10 +345,11 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   return {
     async loadOlder(applying: (apply: () => void) => void = (apply) => apply()): Promise<boolean> {
       if (!olderCursor || signal.aborted) return false;
+      const cursor = olderCursor;
       let older: MessagesPageResult;
       try {
         older = await fetchHistory(client, groupId, channelId, {
-          cursor: olderCursor,
+          cursor,
           limit: HISTORY_PAGE_SIZE,
           direction: "backward",
           signal,
@@ -349,6 +364,11 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
       // A backward page arrives NEWEST-first; reverse it so the block lands at
       // the front of the timeline in chronological order.
       olderCursor = older.nextCursor;
+      channelRereads.note(
+        storeKey,
+        older.messages.map((m) => m.id),
+        { listing: CHANNEL_HISTORY, cursor, direction: "backward" },
+      );
       applying(() => {
         prependHistory(
           storeKey,
@@ -493,6 +513,11 @@ export async function loadReplies(deps: {
     throw err;
   }
   if (signal?.aborted) return;
+  channelRereads.note(
+    storeKey,
+    page.messages.map((m) => m.id),
+    { listing: { kind: "replies", parentId: messageId }, direction: "forward" },
+  );
   for (const m of page.messages) upsertMessage(storeKey, toChatMessage(m));
   await backfillReactions(
     { client, groupId, channelId, storeKey, ...(signal ? { signal } : {}) },

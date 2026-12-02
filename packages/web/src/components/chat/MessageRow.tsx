@@ -32,6 +32,7 @@ import { Avatar } from "../social/Avatar.tsx";
 import { openUserProfile } from "../social/user-profile-store.ts";
 import { MessageBody } from "./MessageBody.tsx";
 import { useChannelPlace } from "./channel-place-context.ts";
+import { rereadChannelMessage } from "./channel-reread.ts";
 import {
   addReactionCmd,
   deleteMessage,
@@ -211,7 +212,16 @@ const MessageRow: Component<{
   };
 
   return (
-    <AttachmentLoadScope messageId={m().id} author={m().author} holder={props.holder}>
+    <AttachmentLoadScope
+      messageId={m().id}
+      author={m().author}
+      holder={props.holder}
+      reread={
+        stored()
+          ? { place: props.storeKey, run: (o) => rereadChannelMessage(props.storeKey, m().id, o) }
+          : undefined
+      }
+    >
       <div
         class="group/msg -mx-1.5 flex gap-[11px] rounded-md px-1.5 py-0.5 transition-colors duration-500"
         classList={{ "bg-accent/10 ring-1 ring-accent/30 duration-150": props.highlighted() }}
