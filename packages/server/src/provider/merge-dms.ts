@@ -263,7 +263,7 @@ function warnKeptInconsistentRow(r: { owner: string; dmId: string }): void {
  * to the existing one (§4.8.1): the existing preview (§7.4) and its store time
  * are kept, and the re-keyed row's fill in only when the existing row has none.
  */
-function upsertMergedConversation(
+export function upsertMergedConversation(
   db: Db,
   row: {
     owner: string;

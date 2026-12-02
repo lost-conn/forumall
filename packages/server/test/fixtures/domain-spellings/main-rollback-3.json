@@ -1,0 +1,164 @@
+{
+  "label": "main-rollback-3",
+  "domain": "bücher.test",
+  "users": [
+    {
+      "handle": "alice",
+      "actor": "alice@xn--bcher-kva.test",
+      "keyId": "dk_lUNGMF22VPORMncCtksSjQ",
+      "privateKey": "qCCYnGVVO7hRtEK2tGT9pEpCt9Xi+rz7RFkSgl4kRqI="
+    },
+    {
+      "handle": "bob",
+      "actor": "bob@xn--bcher-kva.test",
+      "keyId": "dk_JbcYbGbLUTZ_ncBsNhA0AA",
+      "privateKey": "uc8E4PIJCmwgnXw9aURGunK3OPoyJK8jif35hl3Eqm4="
+    },
+    {
+      "handle": "carol",
+      "actor": "carol@xn--bcher-kva.test",
+      "keyId": "dk_An8SnxcLRfqt4-0Ky09gPw",
+      "privateKey": "2Zw+kbd6NEy7eILa/qcH5u81fYhGsJtWMF9KkVR6VVs="
+    },
+    {
+      "handle": "alice2",
+      "actor": "alice2@xn--bcher-kva.test",
+      "keyId": "dk_5moqeiYaK0oqsYhxGA-sxQ",
+      "privateKey": "bJnI8txqupOorxwqmOrIZc75dmdUddWu2hGeDGT3W3I="
+    },
+    {
+      "handle": "bob2",
+      "actor": "bob2@xn--bcher-kva.test",
+      "keyId": "dk_bGJ4K5JkWtA26X5wkedFAg",
+      "privateKey": "z1j5Sams/QigATRfOWRTmMK9wgwC+SbEQGViz+iKEUY="
+    },
+    {
+      "handle": "carol2",
+      "actor": "carol2@xn--bcher-kva.test",
+      "keyId": "dk_DQYcGAy4xapuQXhgmGSyNg",
+      "privateKey": "9xySXzb42YjBteMt42Wr/TjA4wh/ulkCsBcyFS1IV7s="
+    }
+  ],
+  "expected": {
+    "inbox": {
+      "bob@xn--bcher-kva.test": {
+        "alice@xn--bcher-kva.test": 1,
+        "bob2@xn--bcher-kva.test": 1
+      },
+      "alice@xn--bcher-kva.test": {
+        "carol@xn--bcher-kva.test": 1,
+        "bob2@xn--bcher-kva.test": 1
+      },
+      "bob2@xn--bcher-kva.test": {
+        "alice2@xn--bcher-kva.test": 1
+      },
+      "alice2@xn--bcher-kva.test": {
+        "carol2@xn--bcher-kva.test": 1
+      },
+      "carol@xn--bcher-kva.test": {
+        "bob2@xn--bcher-kva.test": 1
+      }
+    },
+    "conversations": {
+      "bob@xn--bcher-kva.test": ["alice@xn--bcher-kva.test", "bob2@xn--bcher-kva.test"],
+      "alice@xn--bcher-kva.test": ["carol@xn--bcher-kva.test", "bob2@xn--bcher-kva.test"],
+      "bob2@xn--bcher-kva.test": ["alice2@xn--bcher-kva.test"],
+      "alice2@xn--bcher-kva.test": ["carol2@xn--bcher-kva.test"],
+      "carol@xn--bcher-kva.test": ["bob2@xn--bcher-kva.test"]
+    },
+    "roles": {
+      "grp_V6t-jwirCeBbmO9Nzwzqkg": {
+        "alice@xn--bcher-kva.test": "owner",
+        "bob@xn--bcher-kva.test": "admin",
+        "carol@xn--bcher-kva.test": "member"
+      },
+      "grp_yPhfSfN3VoA4X74jKyga0g": {
+        "alice2@xn--bcher-kva.test": "owner",
+        "bob2@xn--bcher-kva.test": "admin",
+        "carol2@xn--bcher-kva.test": "member"
+      }
+    }
+  },
+  "log": [
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as alice@bücher.test: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as carol@bücher.test: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/groups as alice@xn--bcher-kva.test: 201",
+    "POST /api/groups/{id}/channels as alice@xn--bcher-kva.test: 201",
+    "POST /api/groups/{id}/join as bob@xn--bcher-kva.test: 201",
+    "POST /api/groups/{id}/join as carol@xn--bcher-kva.test: 201",
+    "PATCH /api/groups/{id}/members/bob%40b%C3%BCcher.test as alice@xn--bcher-kva.test: 404 not_found no such member",
+    "PATCH /api/groups/{id}/members/bob%40xn--bcher-kva.test as alice@xn--bcher-kva.test: 200",
+    "POST /api/groups/{id}/invites as alice@xn--bcher-kva.test: 201",
+    "POST /api/invites/{id}/guest as -: 500 internal_error ",
+    "POST /api/groups/{id}/channels/{id}/messages as alice@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/groups/{id}/channels/{id}/messages as carol@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as bob@xn--bcher-kva.test: 404 not_found no such message",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as carol@xn--bcher-kva.test: 404 not_found no such message",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@xn--bcher-kva.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@xn--bcher-kva.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request invalid message body at mentions.0",
+    "POST /api/me/contacts as alice@xn--bcher-kva.test: 400 bad_request invalid request body",
+    "POST /api/me/contacts as carol@xn--bcher-kva.test: 400 bad_request invalid request body",
+    "GET /api/me/privacy as bob@xn--bcher-kva.test: 200",
+    "PUT /api/me/privacy as bob@xn--bcher-kva.test: 400 bad_request invalid privacy update request",
+    "-- upgraded, then the earlier version again",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as alice2@bücher.test: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as carol2@bücher.test: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/groups as alice2@xn--bcher-kva.test: 201",
+    "POST /api/groups/{id}/channels as alice2@xn--bcher-kva.test: 201",
+    "POST /api/groups/{id}/join as bob2@xn--bcher-kva.test: 201",
+    "POST /api/groups/{id}/join as carol2@xn--bcher-kva.test: 201",
+    "PATCH /api/groups/{id}/members/bob2%40b%C3%BCcher.test as alice2@xn--bcher-kva.test: 404 not_found no such member",
+    "PATCH /api/groups/{id}/members/bob2%40xn--bcher-kva.test as alice2@xn--bcher-kva.test: 200",
+    "POST /api/groups/{id}/invites as alice2@xn--bcher-kva.test: 201",
+    "POST /api/invites/{id}/guest as -: 500 internal_error ",
+    "POST /api/groups/{id}/channels/{id}/messages as alice2@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/groups/{id}/channels/{id}/messages as carol2@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as bob2@xn--bcher-kva.test: 404 not_found no such message",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as carol2@xn--bcher-kva.test: 404 not_found no such message",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@xn--bcher-kva.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol2@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol2@xn--bcher-kva.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@xn--bcher-kva.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@xn--bcher-kva.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@xn--bcher-kva.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@xn--bcher-kva.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@xn--bcher-kva.test: 201",
+    "POST /api/me/contacts as alice2@xn--bcher-kva.test: 400 bad_request invalid request body",
+    "POST /api/me/contacts as carol2@xn--bcher-kva.test: 400 bad_request invalid request body",
+    "GET /api/me/privacy as bob2@xn--bcher-kva.test: 200",
+    "PUT /api/me/privacy as bob2@xn--bcher-kva.test: 400 bad_request invalid privacy update request"
+  ]
+}

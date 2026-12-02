@@ -214,6 +214,15 @@ export function runMigrations(
 
   const newlyApplied: string[] = [];
   for (const m of list) {
+    if (m.id === m0036DmConversationsCanonicalCounterparty.id && ctx.respell?.(sqlite) === false) {
+      if (applied.has(m.id)) continue;
+      // Its pointer hygiene would delete what the step had to move first.
+      (ctx.onDeferred ?? ((id, reason) => console.warn(`[migrate] ${id} deferred: ${reason}`)))(
+        m.id,
+        "the actors stored under another spelling of DOMAIN could not be rewritten first",
+      );
+      continue;
+    }
     if (applied.has(m.id)) continue;
     try {
       sqlite.transaction(() => {

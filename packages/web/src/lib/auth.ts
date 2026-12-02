@@ -28,7 +28,7 @@
  * Logout (§4.7): revoke THIS device's key on the server (so its credential is
  * dead immediately), then wipe the private seed locally and clear the session.
  */
-import { apiPath, generateKeyPair, publicKeyFromPrivate } from "@forumall/shared";
+import { apiPath, canonicalActor, generateKeyPair, publicKeyFromPrivate } from "@forumall/shared";
 import type { KeyStore } from "./key-store.ts";
 import { keyStore as defaultKeyStore } from "./key-store.ts";
 import { OfscpClient } from "./ofscp-client.ts";
@@ -85,7 +85,10 @@ export function loadSession(): StoredSession | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredSession>;
     if (!parsed.actor || !parsed.host || !parsed.keyId || !parsed.handle) return null;
-    return parsed as StoredSession;
+    // Earlier versions of the server named their guests under DOMAIN as it was
+    // written, and refuse such a spelling as a signer: §2.2 has one form to send.
+    const actor = canonicalActor(parsed.actor) ?? parsed.actor;
+    return { ...(parsed as StoredSession), actor };
   } catch {
     return null;
   }
@@ -315,17 +318,18 @@ export async function redeemGuest(input: GuestRedeemInput): Promise<GuestRedeemR
   );
   const body = res.data;
 
-  // The server returns the canonical actor (`guest…@host`). Derive the local
-  // handle from it for the session descriptor.
-  const at = body.actor.lastIndexOf("@");
-  const handle = body.profile?.handle ?? (at > 0 ? body.actor.slice(0, at) : body.actor);
+  // The server returns the guest's actor (`guest…@host`); see `loadSession` for its
+  // spelling. Derive the local handle from it for the session descriptor.
+  const actor = canonicalActor(body.actor) ?? body.actor;
+  const at = actor.lastIndexOf("@");
+  const handle = body.profile?.handle ?? (at > 0 ? actor.slice(0, at) : actor);
 
   // Persist the private seed under the server-assigned key id, build the signing
   // client, and persist a restorable session.
   await store.setKey(body.key_id, privateKey);
-  const client = anon.withIdentity({ actor: body.actor, keyId: body.key_id, privateKey });
+  const client = anon.withIdentity({ actor, keyId: body.key_id, privateKey });
   const session: StoredSession = {
-    actor: body.actor,
+    actor,
     host: input.host,
     keyId: body.key_id,
     handle,

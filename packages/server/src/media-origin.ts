@@ -62,7 +62,7 @@ function isLoopbackAddress(host: string): boolean {
 /** A dot, in any spelling IDNA maps to one, that ends the host of `host[:port]`. */
 const TRAILING_DOT = /[.\u3002\uff0e\uff61](?::\d*)?$/;
 
-/** Whether `domain`, the value of `DOMAIN`, is this machine. */
+/** Whether `domain` (`DOMAIN`) is this machine. */
 function isLocalDomain(domain: string): boolean {
   const host = hostOf(canonicalAuthority(domain));
   return isLocalhostName(host) || isLoopbackAddress(host);
@@ -228,11 +228,6 @@ function parseTrimmed(
     return { error: `${quoted(given)} ${why}is not a host name with an optional port` };
   }
   const own = canonicalAuthority(domain);
-  if (!isCanonicalAuthority(own)) {
-    return {
-      error: `cannot be compared with DOMAIN (${quoted(domain)}), which is not a host name`,
-    };
-  }
   if (isLoopbackAddress(host)) {
     return {
       error:
