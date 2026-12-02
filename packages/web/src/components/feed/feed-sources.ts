@@ -7,10 +7,13 @@
  * refs on its host: beside its follow, one stored under an older spelling that
  * names a group the channel is not in. Such refs are ONE feed channel with each
  * ref as a possible source: one that cannot be read must not stand in for, or
- * prune, one that can. A ref that names no local id on its host (§2.2), such as one
- * an old row can hold, is no channel and has no feed channel.
+ * prune, one that can. A feed channel's key is its store key in the chat views
+ * too (`scopedKey`, `lib/channel-place.ts`). A ref that names no local id on its
+ * host (§2.2), such as one an old row can hold, is no channel and has no feed
+ * channel.
  */
 import { type Follow, LocalIdSchema } from "@forumall/shared";
+import { scopedKey } from "../../lib/channel-place.ts";
 import { channelIdFromRef, followGroupId, hostForRef } from "../../lib/feed-api.ts";
 import type { FollowedChannel } from "../../stores/feed.ts";
 
@@ -30,7 +33,7 @@ export function feedSources(
   const sources = new Map<string, FollowedChannel[]>(
     follows.flatMap((f): [string, FollowedChannel[]][] => {
       const id = feedChannelId(f);
-      return id === null ? [] : [[feedKey(hostForRef(f.channel, homeHost), id, homeHost), []]];
+      return id === null ? [] : [[scopedKey(hostForRef(f.channel, homeHost), id, homeHost), []]];
     }),
   );
   for (const follow of derivedFirst) {
@@ -41,7 +44,7 @@ export function feedSources(
     const channelId = feedChannelId(follow);
     if (channelId === null) continue;
     const host = hostForRef(follow.channel, homeHost);
-    const key = feedKey(host, channelId, homeHost);
+    const key = scopedKey(host, channelId, homeHost);
     sources.get(key)?.push({
       key,
       channelId,
@@ -51,15 +54,6 @@ export function feedSources(
     });
   }
   return sources;
-}
-
-/**
- * The `key` of a feed channel: the bare id for a home channel, which the chat
- * views store it under too, and `{host}/{id}` for a remote one. A remote key
- * therefore never equals a home one: no `id` here holds a `/` ({@link feedChannelId}).
- */
-function feedKey(host: string, channelId: string, homeHost: string): string {
-  return host === homeHost ? channelId : `${host}/${channelId}`;
 }
 
 /**

@@ -81,18 +81,32 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Key messages by (holding provider, `id`) and reply parents by (`reference.provider`, `reference.id`), never merging or de-duplicating messages or DM events across providers; set `reference.provider` on a DM reply whose parent another provider holds, and still show a reply whose parent it cannot resolve (§7.1, §7.2, §7.4)",
     level: "client-must",
-    covers: ["packages/web/test/dm-reference.test.ts", "e2e/tests/federation.spec.ts"],
+    covers: [
+      "packages/web/test/dm-reference.test.ts",
+      "packages/web/test/channel-place.test.ts",
+      "packages/web/test/chat-store-key.test.ts",
+      "packages/web/test/feed-hosts.test.ts",
+      "e2e/tests/remote-channel.spec.ts",
+      "e2e/tests/federation.spec.ts",
+    ],
     status: "partial",
-    note: "Keying not implemented: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` and DM reactions are keyed by bare `reference.id`; a reply's parent and replies are matched by bare id (`packages/web/src/components/dms/DmMessageRow.tsx`). Channel stores key by bare `channelId` (`ChatState`, `packages/web/src/stores/chat.ts`). A reply whose parent is unresolved is untested.",
+    note: "DMs not keyed yet: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` and DM reactions are keyed by bare `reference.id`; a reply's parent and replies are matched by bare id (`packages/web/src/components/dms/DmMessageRow.tsx`). A reply whose parent is unresolved is untested.",
     context:
-      'A DM reply names the parent\'s provider when another provider holds it, and the reply listing asks for that parent (`dm-reference.ts`). A reply whose parent is not loaded still renders, quoting "a message" (`packages/web/src/components/shared/ReplyQuote.tsx:28`).',
+      "Channels are keyed by provider: a channel's messages, reactions, cursors and pending sends live under its store key (`placeKey`: bare id at home, `{host}/{id}` elsewhere, `lib/channel-place.ts`), and a reply's or reaction's parent is (`reference.provider`, `reference.id`), never one of the channel's messages when another provider is named (`lib/reply-parent.ts`, `chat/thread-index.ts`). A DM reply names the parent's provider when another provider holds it, and the reply listing asks for that parent (`dm-reference.ts`). A reply whose parent is not loaded still renders, quoting \"a message\" (`packages/web/src/components/shared/ReplyQuote.tsx:28`).",
   },
   {
     item: "For remote channels, open the real-time WebSocket to the channel's home provider (not the user's own) and complete the §7.1 handshake there (§8.5)",
     level: "client-must",
-    covers: ["e2e/tests/federation.spec.ts", "packages/web/test/ofscp-ws.test.ts"],
-    status: "partial",
-    note: "Behaviour gap: only the home feed opens a per-host socket; the chat view always uses the home socket and the groups route is home-only, so a remote channel can be read live only in the feed, and cannot be opened or posted to.",
+    covers: [
+      "e2e/tests/remote-channel.spec.ts",
+      "e2e/tests/federation.spec.ts",
+      "packages/web/test/channel-place.test.ts",
+      "packages/web/test/ofscp-ws.test.ts",
+      "packages/web/test/feed-hosts.test.ts",
+    ],
+    status: "covered",
+    context:
+      "A remote channel's screen (`/remote/{host}/{groupId}/{channelId}`, reached from the home feed) and the feed both lease the one socket per provider (`lib/ws-leases.ts`), opened to the channel's provider with the handshake signed for its authority (`openRemotePlace`); history, sends, replies and typing go there. `remote-channel.spec.ts` asserts the socket's host, its `authenticate` and `subscribe`, and a post reaching the channel's own users live.",
   },
   {
     item: "Compose the home feed client-side by reading each followed channel live from its source (§7.6); do not rely on a server-compiled feed",
@@ -143,13 +157,14 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-must",
     covers: [
       "packages/web/test/media-upload.test.ts",
+      "e2e/tests/remote-channel.spec.ts",
       "e2e/tests/chat.spec.ts",
       "e2e/tests/dms.spec.ts",
     ],
     status: "partial",
-    note: "Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a composer's upload is untested for a remote channel and for a DM to a user on another provider; the chat view always uses the home socket, so a remote channel cannot be posted to (unit U15).",
+    note: "Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a DM composer's upload to a user on another provider is untested (the DM half, unit UC3).",
     context:
-      "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider.",
+      "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider. A remote channel's composer uploads to the home provider with the channel's provider as `target` (`remote-channel.spec.ts` reads the request's host and its `target` part).",
   },
   {
     item: "Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)",

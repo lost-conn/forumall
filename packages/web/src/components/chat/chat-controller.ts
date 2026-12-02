@@ -58,6 +58,7 @@ import { mentionedActors } from "../../lib/mentions.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../../lib/ofscp-ws.ts";
 import { optimisticId } from "../../lib/optimistic-id.ts";
+import { heldBy } from "../../lib/reply-parent.ts";
 import type { ChatMessage } from "../../stores/chat.ts";
 import {
   addOptimistic,
@@ -92,7 +93,7 @@ import { backfillReactions, noteLiveReaction } from "./reaction-backfill.ts";
  * (Module-level so a channel re-open's fresh listeners still resolve in-flight
  * sends; entries are short-lived and removed on first match.)
  */
-const pendingSends = new Map<string, { channelId: string; clientMessageId: string }>();
+const pendingSends = new Map<string, { storeKey: string; clientMessageId: string }>();
 
 /** History page size for the initial + "load older" loads. */
 export const HISTORY_PAGE_SIZE = 50;
@@ -202,7 +203,7 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     // commit order (live, or a resume replay up to now), so it is the newest.
     const duplicateAnswer = correlationId !== undefined && data.cursor === undefined;
     const pending = correlationId ? pendingSends.get(correlationId) : undefined;
-    if (pending && pending.channelId === storeKey) {
+    if (pending && pending.storeKey === storeKey) {
       pendingSends.delete(correlationId as string);
       reconcileOptimistic(storeKey, pending.clientMessageId, canonical);
     } else {
@@ -217,7 +218,7 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   const offError = ws.on("error", (e: WsEnvelope) => {
     const correlationId = e.correlationId;
     const pending = correlationId ? pendingSends.get(correlationId) : undefined;
-    if (!pending || pending.channelId !== storeKey) return;
+    if (!pending || pending.storeKey !== storeKey) return;
     pendingSends.delete(correlationId as string);
     markOptimisticFailed(storeKey, pending.clientMessageId);
   });
@@ -238,6 +239,9 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     const data = (e as WsReactionAdded).data;
     if (data.channelId !== channelId) return;
     const reaction = data.reaction as Reaction;
+    // A reaction is stored with its message (§7.1): one naming a message of
+    // another provider is about none of this channel's.
+    if (heldBy(reaction.reference, ws.host) === undefined) return;
     noteLiveReaction(storeKey, reaction.reference.id, reaction.key, reaction.author);
     addReactionAgg(storeKey, reaction);
   });
@@ -363,6 +367,8 @@ export interface SendArgs {
   ws: OfscpWsClient;
   groupId: string;
   channelId: string;
+  /** The channel's store key ({@link OpenChannelDeps.storeKey}); the channel id by default. */
+  storeKey?: string;
   author: string;
   text: string;
   mime?: string;
@@ -389,9 +395,10 @@ export interface SendArgs {
  */
 export function sendMessage(args: SendArgs): string {
   const { ws, groupId, channelId, author, text, mime, type, reference, attachments, tags } = args;
+  const storeKey = args.storeKey ?? channelId;
   const kind = type ?? "message";
   const clientMessageId = args.clientMessageId ?? newClientMessageId();
-  addOptimistic(channelId, {
+  addOptimistic(storeKey, {
     id: optimisticId(clientMessageId),
     author,
     type: kind,
@@ -427,11 +434,11 @@ export function sendMessage(args: SendArgs): string {
       // `sentFrameId` is assigned and the entry set below is the one removed.
       onUndelivered: () => {
         pendingSends.delete(sentFrameId);
-        markOptimisticFailed(channelId, clientMessageId);
+        markOptimisticFailed(storeKey, clientMessageId);
       },
     },
   );
-  pendingSends.set(sentFrameId, { channelId, clientMessageId });
+  pendingSends.set(sentFrameId, { storeKey, clientMessageId });
   return clientMessageId;
 }
 
@@ -450,10 +457,13 @@ export async function loadReplies(deps: {
   client: OfscpClient;
   groupId: string;
   channelId: string;
+  /** The channel's store key ({@link OpenChannelDeps.storeKey}); the channel id by default. */
+  storeKey?: string;
   messageId: string;
   signal?: AbortSignal;
 }): Promise<void> {
   const { client, groupId, channelId, messageId, signal } = deps;
+  const storeKey = deps.storeKey ?? channelId;
   if (signal?.aborted) return;
   let page: MessagesPageResult;
   try {
@@ -466,9 +476,9 @@ export async function loadReplies(deps: {
     throw err;
   }
   if (signal?.aborted) return;
-  for (const m of page.messages) upsertMessage(channelId, toChatMessage(m));
+  for (const m of page.messages) upsertMessage(storeKey, toChatMessage(m));
   await backfillReactions(
-    { client, groupId, channelId, ...(signal ? { signal } : {}) },
+    { client, groupId, channelId, storeKey, ...(signal ? { signal } : {}) },
     page.messages.map((m) => m.id),
   );
 }
@@ -483,18 +493,20 @@ export function retrySend(args: {
   ws: OfscpWsClient;
   groupId: string;
   channelId: string;
+  /** The channel's store key ({@link OpenChannelDeps.storeKey}); the channel id by default. */
+  storeKey?: string;
   clientMessageId: string;
 }): void {
   const { ws, groupId, channelId, clientMessageId } = args;
-  const echo = messagesFor(channelId).find(
-    (m) => m.failed && m.clientMessageId === clientMessageId,
-  );
+  const storeKey = args.storeKey ?? channelId;
+  const echo = messagesFor(storeKey).find((m) => m.failed && m.clientMessageId === clientMessageId);
   if (!echo) return;
-  dropOptimistic(channelId, clientMessageId);
+  dropOptimistic(storeKey, clientMessageId);
   sendMessage({
     ws,
     groupId,
     channelId,
+    storeKey,
     author: echo.author,
     text: echo.content.text ?? "",
     mime: echo.content.mime,

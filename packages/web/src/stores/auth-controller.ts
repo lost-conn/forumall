@@ -31,6 +31,7 @@ import { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { baseUrlForHost } from "../lib/provider.ts";
 import { isSignedOut } from "../lib/sign-outs.ts";
 import { clearAttachmentConsent } from "./attachment-consent.ts";
+import { closeRemotePlaces } from "./channel-places.ts";
 import { clearChat } from "./chat.ts";
 import { clearDms, installDmConversationSync } from "./dms.ts";
 import { clearFeed } from "./feed.ts";
@@ -253,11 +254,13 @@ async function endedElsewhere(): Promise<void> {
 onSignInEndedElsewhere(() => void endedElsewhere());
 
 /**
- * Tear down the live WS and every account store. The local DM sent-store
+ * Tear down the live WS (home and every other provider's) and every account store. The local DM sent-store
  * (localStorage) is intentionally preserved so re-login restores the sender's
  * own history.
  */
 function clearAccount(): void {
+  // The sockets to other providers authenticate as this account (§8.5).
+  closeRemotePlaces();
   clearDms();
   // A failed post kept here would offer the next account to retry it.
   clearChat();

@@ -15,6 +15,17 @@ export function dmPath(dmId: string): string {
   return isPathSegment(dmId) ? apiPath`/dms/${dmId}` : "/dms";
 }
 
+/**
+ * The screen of one channel on another provider (§8.5): its provider's
+ * authority, its group and its id, each one segment; Home for any that no path
+ * can carry.
+ */
+export function remoteChannelPath(host: string, groupId: string, channelId: string): string {
+  return [host, groupId, channelId].every(isPathSegment)
+    ? apiPath`/remote/${host}/${groupId}/${channelId}`
+    : "/";
+}
+
 /** The redeem screen of an invite (§5.6: the token is opaque). */
 export function invitePath(token: string): string {
   return apiPath`/invite/${token}`;

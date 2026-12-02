@@ -1,7 +1,11 @@
 /**
  * Channels + messages store (P8 chat UI). Holds the per-channel message timeline
- * the chat cards render, keyed by channel id, plus reactions, typing indicators,
- * a lightweight channel index, and history-paging cursors.
+ * the chat cards render, plus reactions, typing indicators, a lightweight channel
+ * index, and history-paging cursors, keyed by the channel's store key: the bare
+ * channel id for a home channel, `{host}/{id}` for a remote one (`placeKey`,
+ * `lib/channel-place.ts`). Every message of a channel is held by the channel's
+ * provider (§7.2), so within one key a message `id` names one message: messages
+ * are keyed by (holding provider, id) and never merged across providers (§7.1).
  *
  * The WS client feeds this via `on("message.created" | "message.updated" |
  * "message.deleted" | "reaction.added" | "reaction.removed" | "channel.typing")`
@@ -9,7 +13,7 @@
  * the timeline and the reactions endpoint backfills reaction history.
  *
  * ## De-dupe + optimistic echo
- * The timeline is de-duped by message `id`. A locally-composed message gets an
+ * The timeline is de-duped by message `id` within its key. A locally-composed message gets an
  * OPTIMISTIC entry keyed by its `clientMessageId` (a temporary `id`); when the
  * canonical `message.created` with the same `clientMessageId` arrives we replace
  * the optimistic entry in place rather than appending a duplicate. History +
@@ -35,8 +39,12 @@ export interface ChatMessage {
   type?: string;
   content: { mime?: string; text?: string };
   attachments?: Attachment[];
-  /** §5.3 reply pointer: `{ type: "reply", id: <parent message id> }`. */
-  reference?: { type: string; id: string };
+  /**
+   * §5.3 reply pointer: `{ type: "reply", id, provider? }`. The parent is
+   * (`provider`, `id`), relative to the provider holding this message (§7.2):
+   * read it with `heldBy` (`lib/reply-parent.ts`), never by `id` alone.
+   */
+  reference?: { type: string; id: string; provider?: string };
   /** Advisory count of replies to this message (§7.2), when the server sends it. */
   replyCount?: number;
   /** §5.3 tags (article topics; a `promoted-from:#channel` lineage marker). */

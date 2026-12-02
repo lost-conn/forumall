@@ -5,6 +5,7 @@
  */
 import type { Component, JSX } from "solid-js";
 import { SettingsShell } from "../components/SettingsShell.tsx";
+import { RemoteChannelPage } from "../components/chat/RemoteChannelPage.tsx";
 import { DmsPage as DmsPageImpl } from "../components/dms/DmsPage.tsx";
 import { DiscoverPage } from "../components/feed/DiscoverPage.tsx";
 import { HomeFeed } from "../components/feed/HomeFeed.tsx";
@@ -37,6 +38,9 @@ export const LoginPage: Component = () => (
 
 /** Groups & channels screen (P8): browse, create, manage, membership, invites. */
 export const GroupsRoutePage: Component = () => <GroupsPage />;
+
+/** One channel on another provider (§8.5), opened from the home feed. */
+export const RemoteChannelRoutePage: Component = () => <RemoteChannelPage />;
 
 /** Direct messages screen (§7.4 / §8.3): conversation list + live thread. */
 export const DmsPage: Component = () => <DmsPageImpl />;

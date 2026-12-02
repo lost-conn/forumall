@@ -22,6 +22,7 @@ import {
   HomePage,
   LoginPage,
   NotFoundPage,
+  RemoteChannelRoutePage,
   SettingsPage,
 } from "./routes/pages";
 import { doRestore } from "./stores/auth-controller";
@@ -128,6 +129,7 @@ export const App: Component = () => {
             <Route path="/discover" component={DiscoverRoutePage} />
             <Route path="/login" component={LoginPage} />
             <Route path="/groups/:groupId?" component={GroupsRoutePage} />
+            <Route path="/remote/:host/:groupId/:channelId" component={RemoteChannelRoutePage} />
             <Route path="/dms/:dmId?" component={DmsPage} />
             <Route path="/contacts" component={ContactsRoutePage} />
             <Route path="/settings" component={SettingsPage} />

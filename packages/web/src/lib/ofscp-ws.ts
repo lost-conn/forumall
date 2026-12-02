@@ -517,32 +517,3 @@ export class OfscpWsClient {
     ws.send(JSON.stringify(frame));
   }
 }
-
-/**
- * Registry of one WS client per provider host (home + foreign). The home-feed /
- * federation cards open a client per host through here and reuse it.
- */
-export class OfscpWsRegistry {
-  private readonly clients = new Map<string, OfscpWsClient>();
-
-  /** Get (or create) the client for a host, configured with `config`. */
-  get(config: OfscpWsConfig): OfscpWsClient {
-    let client = this.clients.get(config.host);
-    if (!client) {
-      client = new OfscpWsClient(config);
-      this.clients.set(config.host, client);
-    }
-    return client;
-  }
-
-  /** An already-open client for a host, if any. */
-  peek(host: string): OfscpWsClient | undefined {
-    return this.clients.get(host);
-  }
-
-  /** Close + drop every client (logout / teardown). */
-  closeAll(): void {
-    for (const c of this.clients.values()) c.close();
-    this.clients.clear();
-  }
-}

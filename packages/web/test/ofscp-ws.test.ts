@@ -24,7 +24,9 @@ import { migrate } from "@forumall/server/src/db/migrate.ts";
 import type { Hub } from "@forumall/server/src/provider/ws-hub.ts";
 
 import { OfscpClient } from "../src/lib/ofscp-client.ts";
-import { OfscpWsClient, OfscpWsRegistry } from "../src/lib/ofscp-ws.ts";
+import { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
+import { WsLeases } from "../src/lib/ws-leases.ts";
+import { until } from "./helpers/fake-ws.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 const DOMAIN = "providera.test";
@@ -52,7 +54,7 @@ interface Booted {
 }
 
 const booted: Booted[] = [];
-const registries: OfscpWsRegistry[] = [];
+const leaseSets: WsLeases[] = [];
 
 function boot(name: string): Booted {
   const base = loadConfig({
@@ -83,7 +85,7 @@ function boot(name: string): Booted {
 }
 
 afterEach(() => {
-  for (const r of registries.splice(0)) r.closeAll();
+  for (const l of leaseSets.splice(0)) l.closeAll();
   for (const b of booted.splice(0)) b.server.stop(true);
 });
 
@@ -266,21 +268,63 @@ describe("OfscpWsClient loss of access (#15)", () => {
   });
 });
 
-describe("OfscpWsRegistry (one client per host)", () => {
-  test("returns the same client for a host and a fresh one per host", async () => {
-    const b = boot("ws-registry");
+describe("WsLeases (one shared client per provider, §8.5)", () => {
+  test("leases share one connected client per host and close it with the last lease", async () => {
+    const b = boot("ws-leases");
     const alice = await registerUser(b, "alice");
-    const registry = new OfscpWsRegistry();
-    registries.push(registry);
+    const leases = new WsLeases();
+    leaseSets.push(leases);
 
     const cfg = { host: DOMAIN, url: b.wsUrl, autoReconnect: false, ...alice };
-    const c1 = registry.get(cfg);
-    const c2 = registry.get(cfg);
-    expect(c1).toBe(c2);
-    expect(registry.peek(DOMAIN)).toBe(c1);
-    expect(registry.peek("other.example")).toBeUndefined();
-
-    await c1.connect();
+    const first = new AbortController();
+    const second = new AbortController();
+    const l1 = leases.lease(cfg, first.signal);
+    const l2 = leases.lease(cfg, second.signal);
+    const c1 = l1.client;
+    expect(c1).toBe(l2.client);
+    expect(leases.size).toBe(1);
+    // The first lease opened it: the §7.1 handshake completes on its own, and
+    // both leases learn when it has.
+    await l1.connected;
     expect(c1.state).toBe("connected");
+    await l2.connected;
+
+    first.abort();
+    expect(c1.state).toBe("connected");
+    second.abort();
+    expect(leases.size).toBe(0);
+    await until(() => c1.state === "closed");
+
+    // A later lease gets a fresh connection.
+    const third = new AbortController();
+    const l3 = leases.lease(cfg, third.signal);
+    expect(l3.client).not.toBe(c1);
+    await l3.connected;
+    expect(l3.client.state).toBe("connected");
+    third.abort();
+  });
+
+  test("an ended lease is refused, and another identity gets its own client", async () => {
+    const b = boot("ws-leases-identity");
+    const alice = await registerUser(b, "alice");
+    const bob = await registerUser(b, "bob");
+    const leases = new WsLeases();
+    leaseSets.push(leases);
+    const ended = new AbortController();
+    ended.abort();
+    const cfg = { host: DOMAIN, url: b.wsUrl, autoReconnect: false };
+    expect(() => leases.lease({ ...cfg, ...alice }, ended.signal)).toThrow();
+    expect(leases.size).toBe(0);
+
+    const held = new AbortController();
+    const a = leases.lease({ ...cfg, ...alice }, held.signal);
+    const o = leases.lease({ ...cfg, ...bob }, held.signal);
+    expect(a.client).not.toBe(o.client);
+    expect(leases.size).toBe(2);
+    leases.closeAll();
+    expect(leases.size).toBe(0);
+    // Releasing after closeAll touches nothing.
+    held.abort();
+    expect(leases.size).toBe(0);
   });
 });

@@ -18,7 +18,7 @@ import {
   activeFollows,
   clearFeed,
   feed,
-  feedItemGroupPath,
+  feedItemPath,
   mergedTimeline,
   setFollows,
 } from "../src/stores/feed.ts";
@@ -286,19 +286,23 @@ describe("one channel id on several providers", () => {
     ).toEqual(["evil.test"]);
     homeUntouched();
 
-    // Ending the remote one leaves the home one as it is.
+    // Ending the remote one leaves the home one as it is, and closes the
+    // remote provider's socket: no channel uses it any more.
     list = [home];
     await h.refresh();
     expect(texts()).toEqual([line(HOME)]);
     expect(homeSubscribed).toEqual([CH]);
     homeUntouched();
+    await until(() => sockets[0]?.readyState === 3);
 
-    // Following it again resumes from its own cursor, not the home channel's.
+    // Following it again opens a new socket there, and resumes from the
+    // channel's own cursor, not the home channel's.
     list = [remote("evil.test"), home];
     await h.refresh();
-    const subscribes = () => sockets[0]?.sent.filter((f) => f.type === "subscribe") ?? [];
-    await until(() => subscribes().length === 2);
-    expect(subscribes()[1]?.data).toEqual({ channels: [CH], since: { [CH]: cursor(901) } });
+    const subscribes = () => sockets[1]?.sent.filter((f) => f.type === "subscribe") ?? [];
+    await until(() => subscribes().length === 1);
+    expect(sockets.map((s) => s.host)).toEqual(["evil.test", "evil.test"]);
+    expect(subscribes()[0]?.data).toEqual({ channels: [CH], since: { [CH]: cursor(901) } });
   });
 
   test("refs on one host fall back in order, and another host's never stand in", async () => {
@@ -315,15 +319,15 @@ describe("one channel id on several providers", () => {
   });
 });
 
-test("only a home item links to its group: the groups route is the home provider's", async () => {
+test("a home item links to its group, a remote one to its channel's own screen", async () => {
   list = [remote("evil.test"), home];
   await start();
   await until(() => mergedTimeline().length === 2);
-  const paths = mergedTimeline().map((m) => [m.host, feedItemGroupPath(m, HOME)]);
+  const paths = mergedTimeline().map((m) => [m.host, feedItemPath(m, HOME)]);
   expect(new Map(paths as [string, string | null][])).toEqual(
     new Map([
       [HOME, `/groups/${G}`],
-      ["evil.test", null],
+      ["evil.test", `/remote/evil.test/${G}/${CH}`],
     ]),
   );
 });

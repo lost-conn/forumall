@@ -1,4 +1,4 @@
-import { clientForHost } from "../../lib/federation.ts";
+import { type ChannelPlace, openRemotePlace } from "../../lib/channel-place.ts";
 import { fetchFollows } from "../../lib/feed-api.ts";
 import { fetchChannel, fetchGroup } from "../../lib/groups-api.ts";
 import { keyStore } from "../../lib/key-store.ts";
@@ -21,17 +21,16 @@ import type { OfscpClient } from "../../lib/ofscp-client.ts";
  *      PRUNED from the feed (it drops out of the timeline; the follow row remains
  *      on the server until the user unfollows).
  *
- * ## Sources: local now, per-host registry for federation later
- * Each followed channel is read+subscribed against ITS source provider's WS. The
- * home provider's channels use the live session WS; a foreign (remote) channel —
- * not produced in this local run, but supported for a future federation run —
- * gets its own authenticated WS via the {@link OfscpWsRegistry}, keyed by host.
+ * ## Sources
+ * Each followed channel is read+subscribed against ITS source provider (§8.5).
+ * The home provider's channels use the live session WS; a remote channel is read
+ * through a client signed for its provider and the tab's one shared socket to
+ * that provider (`stores/channel-places.ts`), leased while the channel is open.
  * Channels open independently, and `startFeed()` resolves once the list is read:
  * a provider that never answers holds up nothing but its own channels.
  */
-import { OfscpWsRegistry } from "../../lib/ofscp-ws.ts";
 import type { OfscpWsClient } from "../../lib/ofscp-ws.ts";
-import { baseUrlForHost } from "../../lib/provider.ts";
+import { remoteLeases } from "../../stores/channel-places.ts";
 import { upsertChannel } from "../../stores/chat.ts";
 import {
   type FollowedChannel,
@@ -42,9 +41,6 @@ import {
 } from "../../stores/feed.ts";
 import { openChannel } from "../chat/chat-controller.ts";
 import { feedSources } from "./feed-sources.ts";
-
-/** Per-host WS registry for foreign sources (federation-ready). */
-const registry = new OfscpWsRegistry();
 
 /** A running feed: the open per-channel handles + a teardown. */
 export interface FeedHandle {
@@ -90,39 +86,25 @@ interface OpenFollow {
 export async function startFeed(deps: FeedDeps): Promise<FeedHandle> {
   const open = new Map<string, OpenFollow>();
 
-  /** Resolve the WS client for a source host (session WS for home; registry else). */
-  async function wsForHost(host: string, signal: AbortSignal): Promise<OfscpWsClient> {
-    if (host === deps.homeHost) return deps.homeWs;
-    // Foreign source (federation): an authenticated per-host client signed by the
-    // home key (the peer resolves it via §8.5 step 3 / §4.6).
-    const privateKey = await keyStore.getKey(deps.keyId);
-    if (!privateKey) throw new Error("device private key missing");
-    // Closed meanwhile: a registry client made now would outlive `closeAll()`.
-    signal.throwIfAborted();
-    const base = baseUrlForHost(host);
-    const ws = registry.get({
-      host,
-      actor: deps.actor,
-      keyId: deps.keyId,
-      privateKey,
-      url: `${base.replace(/^http/, "ws")}/api/ws`,
-    });
-    if (ws.state === "idle" || ws.state === "closed") {
-      await ws.connect().catch(() => undefined);
-    }
-    return ws;
-  }
-
   /**
-   * Resolve the signing client for a source host's REST reads (history/metadata).
-   * Home → the session client; a peer → a per-host client signed by the home key,
-   * with `authority = host` (the peer resolves the key via §4.6).
+   * The source host's place for one channel's lifetime: the home session's
+   * client and socket, or a client signed for the peer and the tab's shared
+   * socket to it (§8.5), leased until `signal` ends.
    */
-  async function clientForSource(host: string): Promise<OfscpClient> {
-    if (host === deps.homeHost) return deps.client;
-    const privateKey = await keyStore.getKey(deps.keyId);
-    if (!privateKey) throw new Error("device private key missing");
-    return clientForHost(host, { actor: deps.actor, keyId: deps.keyId, privateKey });
+  async function placeOf(host: string, signal: AbortSignal): Promise<ChannelPlace> {
+    if (host === deps.homeHost) {
+      return { host: deps.homeHost, client: deps.client, ws: deps.homeWs, home: true };
+    }
+    return openRemotePlace(
+      host,
+      {
+        actor: deps.actor,
+        keyId: deps.keyId,
+        loadKey: (id) => keyStore.getKey(id),
+        leases: remoteLeases,
+      },
+      signal,
+    );
   }
 
   /**
@@ -136,11 +118,11 @@ export async function startFeed(deps: FeedDeps): Promise<FeedHandle> {
     if (!groupId) return false;
     const { signal } = entry.lifetime;
     try {
-      const ws = await wsForHost(f.host, signal);
-      const client = await clientForSource(f.host);
+      const place = await placeOf(f.host, signal);
+      const { client } = place;
       await openChannel({
         client,
-        ws,
+        ws: place.ws,
         groupId,
         channelId: f.channelId,
         storeKey: f.key,
@@ -210,7 +192,6 @@ export async function startFeed(deps: FeedDeps): Promise<FeedHandle> {
   function close(): void {
     for (const entry of open.values()) entry.lifetime.abort();
     open.clear();
-    registry.closeAll();
   }
   deps.signal.addEventListener("abort", close, { once: true });
 

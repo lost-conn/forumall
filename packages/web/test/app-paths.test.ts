@@ -1,7 +1,14 @@
 /** Screen paths and route parameters are inverse, whatever the value (`lib/app-paths.ts`). */
 import { describe, expect, test } from "bun:test";
 import { UnsafePathError } from "@forumall/shared";
-import { dmPath, groupPath, invitePath, isReadablePath, routeParam } from "../src/lib/app-paths.ts";
+import {
+  dmPath,
+  groupPath,
+  invitePath,
+  isReadablePath,
+  remoteChannelPath,
+  routeParam,
+} from "../src/lib/app-paths.ts";
 
 describe.each([
   ["/groups/", groupPath],
@@ -35,4 +42,26 @@ test.each(["%", "%zz", "%FF", "a%2"])("%j is malformed: no value, no screen", (r
 test("an absent parameter stays absent; a well-formed path is readable", () => {
   expect(routeParam(undefined)).toBeUndefined();
   expect(isReadablePath("/invite/a%2Fb%25")).toBe(true);
+});
+
+describe("a remote channel's screen", () => {
+  test.each([
+    ["providerb.com", "grp_1", "chn_1"],
+    ["[::1]:8443", "a/b", "é ?#"],
+  ])("%j %j %j are three segments, each read back once-decoded", (host, groupId, channelId) => {
+    const path = remoteChannelPath(host, groupId, channelId);
+    const { pathname } = new URL(path, "https://providera.com");
+    expect(path).toBe(pathname);
+    const [empty, remote, ...segments] = pathname.split("/");
+    expect([empty, remote, segments.length]).toEqual(["", "remote", 3]);
+    expect(segments.map(routeParam)).toEqual([host, groupId, channelId]);
+  });
+
+  test.each([
+    ["", "grp_1", "chn_1"],
+    ["providerb.com", "..", "chn_1"],
+    ["providerb.com", "grp_1", "."],
+  ])("%j %j %j has no screen of its own: Home", (host, groupId, channelId) => {
+    expect(remoteChannelPath(host, groupId, channelId)).toBe("/");
+  });
 });
