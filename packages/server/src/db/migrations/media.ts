@@ -173,3 +173,21 @@ export const m0049MediaLifecycle: Migration = {
     retainUnaccounted0049(sqlite, ctx.domain);
   },
 };
+
+export const m0054MediaTreatedRemote: Migration = {
+  // What the §5.8 checks treat as a remote upload for want of a recorded target,
+  // apart from `retained`, which only says what is never removed and is not
+  // changed here. It is every upload 0049 retained, except one that has a
+  // thumbnail or is one: `thumbnail_id` came with `target` (0048), and only an
+  // upload's own INSERT has ever set it, together with that upload's `target`
+  // and its thumbnail's. So those had their target recorded, and NULL is local.
+  id: "0054_media_treated_remote",
+  up: (sqlite) => {
+    sqlite.exec(`
+      ALTER TABLE media ADD COLUMN treated_remote INTEGER NOT NULL DEFAULT 0;
+      UPDATE media SET treated_remote = 1
+       WHERE retained = 1 AND target IS NULL AND thumbnail_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM media AS p WHERE p.thumbnail_id = media.id);
+    `);
+  },
+};

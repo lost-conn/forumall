@@ -21,6 +21,7 @@ import { formatFullTime, formatTime } from "../../lib/time.ts";
 import { type DmMessage, dmReactionsFor, upsertDmMessage } from "../../stores/dms.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
 import { session, sessionClient } from "../../stores/session.ts";
+import { holdSignIn } from "../../stores/sign-in-hold.ts";
 import { BodyContent, TrailingAttachments, useParsedBody } from "../shared/BodyContent.tsx";
 import { EditMessageForm } from "../shared/EditMessageForm.tsx";
 import { MessageStatus } from "../shared/MessageStatus.tsx";
@@ -88,19 +89,24 @@ export const DmMessageRow: Component<{
     const client = sessionClient();
     const me = session.actor;
     if (!client || !me) return;
+    // Like every action of this row, the click's own conversation and sign-in:
+    // after an await, `props` names the conversation that is open by then.
+    const dmId = props.dmId;
+    const store = props.sentStore();
+    const signIn = holdSignIn();
     setActionError(null);
     // Asked of the home provider, which may hold replies to a parent held by the
     // counterparty's provider (one of my own messages).
-    void fetchDmReplies(client, props.dmId, m().id, {
+    void fetchDmReplies(client, dmId, m().id, {
       limit: 50,
       provider: dmHolder(m(), me, props.counterparty),
     })
       .then((page) => {
-        const store = props.sentStore();
+        if (!signIn.ownsStores()) return;
         for (const r of page.messages) {
-          if (store) retainServerCopy(store, props.dmId, me, r);
+          if (store) retainServerCopy(store, dmId, me, r);
           if (r.deletedAt) continue;
-          upsertDmMessage(props.dmId, {
+          upsertDmMessage(dmId, {
             id: r.id,
             author: r.author,
             content: r.content,
@@ -121,24 +127,29 @@ export const DmMessageRow: Component<{
     const client = sessionClient();
     const me = session.actor;
     if (!client || !me) return;
+    const dmId = props.dmId;
+    const message = m();
+    const has = myReactionKeys().has(key);
+    const signIn = holdSignIn();
     setActionError(null);
     // Storage-follows-message (§8.3), same routing as the edit/delete below —
     // but keyed on WHO WROTE this message, since either participant may react to
     // either side's: a message the caller SENT lives on the RECIPIENT's provider,
     // one they RECEIVED lives in their own inbox on the home provider.
     // Called NOW, as `editDm` is below: toggles are ordered as they are made.
-    const mine = m().author === me;
-    const remote = remoteHolderOf(m(), me, props.counterparty);
+    const mine = message.author === me;
+    const remote = remoteHolderOf(message, me, props.counterparty);
     void toggleDmReaction({
       client,
       deliveryClient: mine ? resolveDeliveryClient(props.counterparty) : null,
-      dmId: props.dmId,
-      messageId: m().id,
-      messageAuthor: m().author,
+      dmId,
+      messageId: message.id,
+      messageAuthor: message.author,
       me,
       key,
       unicode,
-      has: myReactionKeys().has(key),
+      has,
+      signIn,
     }).catch((err) => setActionError(dmChangeNotice(err, "reaction", remote)));
   };
 
@@ -218,18 +229,22 @@ export const DmMessageRow: Component<{
     // second time (see `retrySendDm`).
     const resend = resendOf(m());
     if (!client || !store || !me || !resend) return;
-    const counterparty = props.counterparty;
+    // Whose message it is, for whom and in which conversation is settled here: a
+    // retry that re-read them after the key read could send it to someone else.
+    const { dmId, counterparty } = props;
+    const signIn = holdSignIn();
     setActionError(null);
     void resolveDeliveryClient(counterparty)
       .then((deliveryClient) =>
         retrySendDm({
           client,
           ...(deliveryClient ? { deliveryClient } : {}),
-          dmId: props.dmId,
+          dmId,
           me,
           counterparty,
           ...resend,
           sentStore: store,
+          signIn,
         }),
       )
       .catch((err) => {

@@ -30,6 +30,7 @@ import {
   uploadMedia,
 } from "./helpers/media-upload.ts";
 import { type Booted, boot as bootIn, registerUserWithKey } from "./helpers/provider-harness.ts";
+import { bootTestTimeout, spawnServer } from "./helpers/server-process.ts";
 
 let tmp: string;
 const booted: Booted[] = [];
@@ -309,54 +310,45 @@ describe("upload body limit before buffering", () => {
 });
 
 describe("the real entry point (src/index.ts)", () => {
-  test("serves with maxRequestBodySize: an oversized body is refused while it is read", async () => {
-    // Bun's default (128 MiB) would let this body through to the app, whose own
-    // 413 is problem+json: Bun's, sent before the app runs, has no body.
-    const limit = 1024 * 1024; // MAX_UPLOAD_BYTES=0: the JSON limit is the larger
-    const reserved = Bun.serve({ port: 0, fetch: () => new Response() });
-    const port = String(reserved.port);
-    await reserved.stop(true);
-    const dataDir = join(tmp, "entry");
-    const server = Bun.spawn(["bun", "run", join(import.meta.dir, "..", "src", "index.ts")], {
-      cwd: tmp,
-      env: {
-        ...process.env,
-        PORT: port,
-        DOMAIN: `localhost:${port}`,
-        DATA_DIR: dataDir,
-        DB_PATH: join(dataDir, "forumall.sqlite"),
-        MEDIA_DIR: join(dataDir, "media"),
-        MAX_UPLOAD_BYTES: "0",
-        WS_MAX_FRAME_BYTES: "1024",
-      },
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    try {
-      const origin = `http://localhost:${port}`;
-      const healthy = () =>
-        fetch(`${origin}/api/health`).then(
-          (res) => res.ok,
-          () => false,
-        );
-      while (!(await healthy())) {
-        expect(server.exitCode).toBeNull();
-        await Bun.sleep(50);
+  test(
+    "serves with maxRequestBodySize: an oversized body is refused while it is read",
+    async () => {
+      // Bun's default (128 MiB) would let this body through to the app, whose own
+      // 413 is problem+json: Bun's, sent before the app runs, has no body.
+      const limit = 1024 * 1024; // MAX_UPLOAD_BYTES=0: the JSON limit is the larger
+      const dataDir = join(tmp, "entry");
+      const { proc: server, port } = spawnServer({
+        cwd: tmp,
+        env: {
+          ...process.env,
+          DOMAIN: "localhost",
+          DATA_DIR: dataDir,
+          DB_PATH: join(dataDir, "forumall.sqlite"),
+          MEDIA_DIR: join(dataDir, "media"),
+          MAX_UPLOAD_BYTES: "0",
+          WS_MAX_FRAME_BYTES: "1024",
+        },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      try {
+        const origin = `http://127.0.0.1:${await port}`;
+        const post = (size: number) =>
+          fetch(`${origin}/api/auth/register`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: new Uint8Array(size).fill(0x20),
+          });
+        const within = await post(limit);
+        expect(within.status).toBe(400); // blank JSON, read and judged by the route
+        const over = await post(limit + 1);
+        expect(over.status).toBe(413);
+        expect(over.headers.get("content-type") ?? "").not.toStartWith("application/problem+json");
+      } finally {
+        server.kill("SIGKILL");
+        await server.exited;
       }
-      const post = (size: number) =>
-        fetch(`${origin}/api/auth/register`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: new Uint8Array(size).fill(0x20),
-        });
-      const within = await post(limit);
-      expect(within.status).toBe(400); // blank JSON, read and judged by the route
-      const over = await post(limit + 1);
-      expect(over.status).toBe(413);
-      expect(over.headers.get("content-type") ?? "").not.toStartWith("application/problem+json");
-    } finally {
-      server.kill("SIGKILL");
-      await server.exited;
-    }
-  }, 30_000);
+    },
+    bootTestTimeout(1),
+  );
 });

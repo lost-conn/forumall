@@ -62,7 +62,7 @@ export type BootFn = (
   name: string,
   timings?: Partial<WsTimings>,
   env?: Record<string, string>,
-  deps?: Pick<AppDeps, "mintChallengeNonce" | "wsTimers">,
+  deps?: Pick<AppDeps, "mintChallengeNonce" | "wsTimers" | "nonceStore" | "federationFetch">,
 ) => Booted;
 
 /**
@@ -120,6 +120,9 @@ export interface Signer {
   actor: string;
   handle: string;
 }
+
+/** What signing a handshake takes of a {@link Signer}. */
+export type WsSigner = Pick<Signer, "keyId" | "privateKey" | "actor">;
 
 export function http(b: Booted, path: string, init: RequestInit): Promise<Response> {
   return fetch(`http://${b.server.hostname}:${b.server.port}${path}`, init);
@@ -360,7 +363,7 @@ export async function connectAndChallenge(b: Booted): Promise<{ client: WsClient
 /** Sign + send an `authenticate` over a given challenge nonce. */
 export function sendAuthenticate(
   client: WsClient,
-  signer: Signer,
+  signer: WsSigner,
   nonce: string,
   over: { signWith?: string; id?: string } = {},
 ): void {
@@ -379,7 +382,7 @@ export function sendAuthenticate(
 }
 
 /** Full happy-path connect → authenticate, resolving once `authenticated`. */
-export async function connectAuthenticated(b: Booted, signer: Signer): Promise<WsClient> {
+export async function connectAuthenticated(b: Booted, signer: WsSigner): Promise<WsClient> {
   const { client, nonce } = await connectAndChallenge(b);
   sendAuthenticate(client, signer, nonce);
   await client.ofType("authenticated");

@@ -15,6 +15,10 @@ temp dir. Nothing is shared between tests except the one-per-worker web build.
   when an event lands at an awkward moment. Frames are held back
   (`harness/held-frames.ts`) to put the page in that state on purpose.
 - `tests/dms.spec.ts` — §7.4 / §8.3 direct messages across two users.
+- `tests/send-identity.spec.ts` — opening another conversation, or switching
+  account, between a click and the request it signs (`harness/held-key-reads.ts`);
+  `tests/send-identity-sign-ins.spec.ts` — the same with a second tab signing in
+  or out, or the account signing in again.
 - `tests/social.spec.ts` — profiles / follows / social graph.
 - `tests/feed.spec.ts` — home + discover feed (the discover feed is gated, see
   `ENABLE_DISCOVER_FEED` below).

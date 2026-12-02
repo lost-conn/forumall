@@ -17,7 +17,7 @@
  */
 import type { Attachment } from "@forumall/shared";
 import { type Uploader, retargetUploads } from "../../lib/pending-uploads.ts";
-import { session } from "../../stores/session.ts";
+import { type SignInHold, holdSignIn } from "../../stores/sign-in-hold.ts";
 import { inTime } from "./dm-delivery.ts";
 import { DM_UNCONFIRMED_SEND_NOTICE, DmUnconfirmedError } from "./dm-errors.ts";
 import type { DmDraftKey, DmOutbox, DmReplyTarget } from "./dm-outbox.ts";
@@ -44,8 +44,16 @@ export interface DmComposeDeps<Client> {
   stopTyping(): void;
   /** Look up the client the message is delivered through. Called at the submit. */
   resolveClient(open: DmOpen): Promise<Client>;
-  /** Send the prepared message, showing its echo synchronously. */
-  send(message: DmSubmission, client: Client, attachments: Attachment[]): Promise<unknown>;
+  /**
+   * Send the prepared message, showing its echo synchronously. `signIn` is the
+   * one held at the submit.
+   */
+  send(
+    message: DmSubmission,
+    client: Client,
+    attachments: Attachment[],
+    signIn: SignInHold,
+  ): Promise<unknown>;
   onSent(): void;
   /** Bound on the re-upload of attachments, in ms. Default {@link DM_REUPLOAD_TIMEOUT_MS}. */
   reuploadTimeoutMs?: number;
@@ -70,6 +78,8 @@ export function createDmCompose<Client>(deps: DmComposeDeps<Client>): { submit()
       outbox.update(open, { error: DM_STILL_PREPARING_NOTICE });
       return;
     }
+    // The sign-in this message is sent for, whoever is signed in by the time it is.
+    const signIn = holdSignIn();
     deps.stopTyping();
     const taken = outbox.take(open);
 
@@ -86,15 +96,17 @@ export function createDmCompose<Client>(deps: DmComposeDeps<Client>): { submit()
     };
 
     const dispatch = async (client: Client): Promise<void> => {
-      if (session.actor !== open.me) {
-        outbox.putBack(open, "You signed out before this message was sent.", uploads);
+      try {
+        signIn.assertActive();
+      } catch (err) {
+        outbox.putBack(open, messageOf(err), uploads);
         return;
       }
       const message = { ...open, text, replyTo: taken.replyTo };
       const attachments = uploads.map((u) => u.attachment);
       let sending: Promise<unknown>;
       try {
-        sending = deps.send(message, client, attachments);
+        sending = deps.send(message, client, attachments, signIn);
       } catch (err) {
         outbox.putBack(open, messageOf(err), uploads);
         return;

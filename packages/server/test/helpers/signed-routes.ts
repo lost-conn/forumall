@@ -69,6 +69,10 @@ export class RecordingNonceStore implements NonceStore {
     return this.#inner.has(keyId, nonce);
   }
 
+  isFull(): boolean {
+    return this.#inner.isFull();
+  }
+
   remember(keyId: string, nonce: string, ttlMs: number): boolean {
     this.remembered.push(`${keyId} ${nonce}`);
     return this.#inner.remember(keyId, nonce, ttlMs);
@@ -80,6 +84,8 @@ let appSeq = 0;
 export interface FreshAppOptions {
   /** Keep the replay warm-up (§4.5 "Restarts"): T₀ = boot, on the real clock. */
   readonly warmup?: boolean;
+  /** The replay store to use, e.g. a small one (default: one with room, per `warmup`). */
+  readonly store?: InMemoryNonceStore;
   /** Federation policy env (default: deny {@link DENIED}). */
   readonly policy?: Record<string, string>;
 }
@@ -103,7 +109,7 @@ export function freshApp(tmp: string, opts: FreshAppOptions = {}) {
     return Promise.resolve(new Response("unexpected", { status: 500 }));
   };
   const nonces = new RecordingNonceStore(
-    new InMemoryNonceStore(opts.warmup === true ? {} : { startedAt: 0 }),
+    opts.store ?? new InMemoryNonceStore(opts.warmup === true ? {} : { startedAt: 0 }),
   );
   const app = createApp(config, { db, federationFetch, nonceStore: nonces });
   return { app, db, config, calls, nonces };

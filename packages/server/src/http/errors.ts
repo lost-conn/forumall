@@ -44,6 +44,10 @@ export const ERROR_CODE_REGISTRY = {
     status: 403,
     meaning: "Authenticated, but not permitted (including federation policy, OFSCP §8).",
   },
+  federation_denied: {
+    status: 403,
+    meaning: "Refused by this provider's federation allow/deny policy (OFSCP §8).",
+  },
   registration_closed: {
     status: 403,
     meaning: "This provider does not accept self-registration (OFSCP §4.1.1).",

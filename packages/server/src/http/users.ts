@@ -43,7 +43,13 @@ import { isProviderAdmin } from "../provider/admin.ts";
 import { claimGuestAccount } from "../provider/claim.ts";
 import { listGroupList, publishGroupListDiff } from "../provider/group-list.ts";
 import { buildUserProfile, getUserRow, updateUserProfile } from "../provider/guests.ts";
-import { hostedMediaRowForUrl, isLocalUpload } from "../provider/media.ts";
+import {
+  hostedMediaRowForUrl,
+  isLocalUpload,
+  mediaUrl,
+  remoteUploadReason,
+} from "../provider/media.ts";
+import { fanOutMemberUpdated, publishDemotions } from "../provider/member-updated.ts";
 import { groupIdsReadableBy } from "../provider/membership.ts";
 import { mergeGuestIntoAccount } from "../provider/merge.ts";
 import {
@@ -58,6 +64,7 @@ import { canView } from "../provider/visibility.ts";
 import { assertCanonicalActorField } from "./canonical-fields.ts";
 import { AppError } from "./errors.ts";
 import { readJsonBody } from "./json-body.ts";
+import { refuseControlCharacters } from "./names.ts";
 import {
   optionalSignature,
   requireLocalActor,
@@ -177,12 +184,16 @@ export function createMeUserRouter() {
       });
     }
 
+    refuseControlCharacters("displayName", parsed.data.displayName);
+
     const guestHandle = requireLocalHandle(c);
     const result = claimGuestAccount(db, config, guestHandle, {
       newHandle: parsed.data.handle,
       password: parsed.data.password,
       ...(parsed.data.displayName !== undefined ? { displayName: parsed.data.displayName } : {}),
     });
+
+    publishDemotions(c.var.hub, db, result.demoted);
 
     // Sockets authenticated as the guest actor now name an identity that no
     // longer exists; close them (4003) so the client re-authenticates as the
@@ -223,11 +234,16 @@ export function createMeUserRouter() {
       targetHandle: parsed.data.handle,
       password: parsed.data.password,
     });
+    publishDemotions(c.var.hub, db, result.demoted);
     // The guest account is deleted: end its sockets (4003), as for a claim.
     terminateHandleSessions(c.var.hub, guestHandle, "account merged");
     // The target's group list gained what the guest brought (§5.7 My groups).
     const host = canonicalAuthority(config.domain);
     const groupList = listGroupList(db, host, result.handle);
+    // Where the target became the owner: for that member only (§5.7).
+    for (const { groupId, member } of result.promoted) {
+      fanOutMemberUpdated(c.var.hub, db, groupId, member);
+    }
     publishGroupListDiff(c.var.hub, result.actor, result.groupListBefore, groupList);
 
     const profile = buildUserProfile(db, canonicalAuthority(config.domain), result.handle);
@@ -256,14 +272,18 @@ export function createMeUserRouter() {
       });
     }
 
+    refuseControlCharacters("displayName", parsed.data.displayName);
+
     // §6.3: `null` removes the avatar; a NEW URL must be an image this provider
     // hosts (one its own `POST /api/media` returned) as a local upload (a
     // remote upload is for messages on another provider, §5.8 *Target*) —
-    // anything else is a 400.
+    // anything else is a 400. It is stored as the URL issued for it now: the one
+    // sent may be under a former DOMAIN or media origin, and an avatar's `url`
+    // must be stable.
     // Re-sending the avatar already stored is not a change: it is grandfathered,
     // so an avatar set before this check existed (e.g. an external URL) does not
     // block saving the rest of the profile.
-    const { avatar } = parsed.data;
+    let { avatar } = parsed.data;
     if (typeof avatar === "string" && avatar !== current.avatar) {
       const hosted = hostedMediaRowForUrl(db, config, avatar);
       if (!hosted) {
@@ -276,13 +296,13 @@ export function createMeUserRouter() {
       }
       if (!isLocalUpload(hosted)) {
         throw AppError.badRequest({
-          detail:
-            "avatar must be uploaded with this provider as its target (it is a remote upload)",
+          detail: `avatar must not be ${remoteUploadReason(hosted)}`,
         });
       }
+      avatar = mediaUrl(config, hosted.id);
     }
 
-    updateUserProfile(db, handle, parsed.data);
+    updateUserProfile(db, handle, { ...parsed.data, avatar });
 
     const host = canonicalAuthority(config.domain);
     const profile = buildUserProfile(db, host, handle);

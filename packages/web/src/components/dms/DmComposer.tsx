@@ -113,7 +113,7 @@ export const DmComposer: Component<{
       const deliveryClient = await resolveDeliveryClient(counterparty);
       return { client, sentStore, deliveryClient };
     },
-    send({ dmId, me, counterparty, text, replyTo }, sender, attachments) {
+    send({ dmId, me, counterparty, text, replyTo }, sender, attachments, signIn) {
       const { client, sentStore, deliveryClient } = sender;
       return sendDm({
         client,
@@ -126,6 +126,7 @@ export const DmComposer: Component<{
         ...(attachments.length > 0 ? { attachments } : {}),
         ...(replyTo ? { reference: dmReplyReference(replyTo, me, counterparty) } : {}),
         sentStore,
+        signIn,
       });
     },
     // Read now: after a wait the thread may be closed, and its props unreadable.

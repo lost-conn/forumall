@@ -12,6 +12,7 @@
     "test:all": "bun run test && bun run test:e2e",
     "lint": "biome check .",
     "format": "biome format --write .",
+    "operator": "bun run packages/server/src/operator/cli.ts",
     "conformance:render": "bun run packages/server/test/checklist/write-conformance.ts"
   },
   "devDependencies": {

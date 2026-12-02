@@ -2,7 +2,8 @@
  * The media host (`MEDIA_ORIGIN` and `FORMER_MEDIA_ORIGINS`, spec §5.8): the
  * same process, told apart by the request's `Host`, serving uploads and nothing
  * else. Every other path there (the web client, the API, the WebSocket endpoint,
- * discovery) is a `404`, so no page can run on an origin that serves files.
+ * discovery) is a `404`, so no page can run on an origin that serves files. It
+ * is not the provider's own authority, so `X-OFSCP-*` headers mean nothing there.
  */
 import type { Context, MiddlewareHandler } from "hono";
 
@@ -16,12 +17,24 @@ const UPLOAD_PATH = /^\/api\/media\/[^/]+$/;
 /**
  * Whether this request came for a media host. One that names no host (HTTP/1.0
  * allows it) did not, whatever its request line says: the whole server answers
- * it, and redirects an upload. `c.req.url` is not read, since without a `Host`
- * it is not a URL.
+ * it, and redirects an upload. The host of `c.req.url` is not read: without a
+ * usable `Host` it says nothing (`request-url.ts`).
  */
 export function onMediaHost(c: Context<AppBindings>): boolean {
   const host = c.req.header("host");
   return host !== undefined && isMediaHost(c.var.config, host);
+}
+
+/**
+ * `check`, a signature check, where the request may be a signed one (§5.8): a
+ * media host ignores every `X-OFSCP-*` header, so there it is skipped, with no
+ * §4.5, no federation policy and no nonce recorded. Any other `Host` counts as
+ * the provider's own authority, since a proxy may rewrite the header.
+ */
+export function exceptOnMediaHost(
+  check: MiddlewareHandler<AppBindings>,
+): MiddlewareHandler<AppBindings> {
+  return (c, next) => (onMediaHost(c) ? next() : check(c, next));
 }
 
 /**

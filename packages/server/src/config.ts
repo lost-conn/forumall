@@ -10,7 +10,12 @@ import { join } from "node:path";
 import { canonicalAuthority } from "@forumall/shared";
 import { z } from "zod";
 
-import { parseFormerMediaOrigins, parseMediaOrigin } from "./media-origin.ts";
+import {
+  isBlankMediaOrigin,
+  mediaOriginSpellings,
+  parseFormerMediaOrigins,
+  parseMediaOrigin,
+} from "./media-origin.ts";
 
 /** Coerce a possibly-undefined env string into a positive int port. */
 const PortSchema = z.coerce.number().int().min(1).max(65535);
@@ -50,7 +55,7 @@ const RawEnvFields = z.object({
    * uploads and nothing else, told apart by `Host` (§5.8; `media-origin.ts`).
    * Unset or blank → uploads are served under DOMAIN.
    */
-  MEDIA_ORIGIN: blankAsUnset(z.string().optional()),
+  MEDIA_ORIGIN: z.string().optional(),
   /**
    * Former values of MEDIA_ORIGIN, separated by spaces: they keep serving
    * uploads, and nothing else. See `media-origin.ts`.
@@ -62,6 +67,11 @@ const RawEnvFields = z.object({
   MEDIA_DIR: z.string().min(1).optional(),
   /** Override for the sqlite file; defaults to `${DATA_DIR}/forumall.sqlite`. */
   DB_PATH: z.string().min(1).optional(),
+  /**
+   * Directory of the operator's control socket (`operator/control-socket.ts`),
+   * accessible to the server's user only; defaults to `${DATA_DIR}/operator`.
+   */
+  OPERATOR_SOCKET_DIR: blankAsUnset(z.string().min(1).optional()),
   /**
    * Maximum attachment upload size in bytes, advertised in discovery as
    * `capabilities.limits.maxUploadBytes` (§3.1, §6) and enforced on upload.
@@ -348,7 +358,11 @@ function resolveDomain(raw: { DOMAIN?: string | undefined; PORT: number }): {
 
 /** {@link RawEnvFields} plus the checks that span more than one variable. */
 const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
-  const former = parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, resolveDomain(raw).domain);
+  const former = parseFormerMediaOrigins(
+    raw.FORMER_MEDIA_ORIGINS,
+    raw.MEDIA_ORIGIN,
+    resolveDomain(raw).domain,
+  );
   if (former.error !== undefined) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -356,8 +370,10 @@ const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
       message: former.error,
     });
   }
-  if (raw.MEDIA_ORIGIN !== undefined) {
-    const { error } = parseMediaOrigin(raw.MEDIA_ORIGIN, resolveDomain(raw).domain);
+  const { domain } = resolveDomain(raw);
+  if (raw.MEDIA_ORIGIN !== undefined && !isBlankMediaOrigin(raw.MEDIA_ORIGIN, domain)) {
+    const elsewhere = mediaOriginSpellings(undefined, raw.FORMER_MEDIA_ORIGINS, domain);
+    const { error } = parseMediaOrigin(raw.MEDIA_ORIGIN, domain, elsewhere);
     if (error !== undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["MEDIA_ORIGIN"], message: error });
     }
@@ -455,6 +471,8 @@ export interface Config {
   /** Origins uploads were issued on before; still media hosts. See `media-origin.ts`. */
   readonly formerMediaOrigins: readonly string[];
   readonly dataDir: string;
+  /** Directory of the operator's control socket (`operator/control-socket.ts`). */
+  readonly operatorSocketDir: string;
   readonly mediaDir: string;
   readonly dbPath: string;
   /**
@@ -568,6 +586,7 @@ export function loadConfig(env: Env = process.env): Config {
   const dataDir = raw.DATA_DIR;
   const mediaDir = raw.MEDIA_DIR ?? join(dataDir, "media");
   const dbPath = raw.DB_PATH ?? join(dataDir, "forumall.sqlite");
+  const operatorSocketDir = raw.OPERATOR_SOCKET_DIR ?? join(dataDir, "operator");
   const { domain, domainIsDefault } = resolveDomain(raw);
   const mediaOrigin =
     raw.MEDIA_ORIGIN !== undefined ? parseMediaOrigin(raw.MEDIA_ORIGIN, domain).origin : undefined;
@@ -581,9 +600,11 @@ export function loadConfig(env: Env = process.env): Config {
     domainIsDefault,
     ...(mediaOrigin !== undefined ? { mediaOrigin } : {}),
     formerMediaOrigins: Object.freeze([
-      ...(parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, domain).origins ?? []),
+      ...(parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, raw.MEDIA_ORIGIN, domain).origins ??
+        []),
     ]),
     dataDir,
+    operatorSocketDir,
     mediaDir,
     dbPath,
     webDir,

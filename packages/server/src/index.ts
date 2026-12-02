@@ -17,8 +17,10 @@ import { openDb } from "./db/index.ts";
 import { migrate, migrationDomain } from "./db/migrate.ts";
 import { installShutdown } from "./lib/shutdown.ts";
 import { mediaAuthority } from "./media-origin.ts";
+import { startControlSocket } from "./operator/control-socket.ts";
 import { warnOfUnsettledGroups } from "./provider/group-ownership-report.ts";
 import { MediaSweeper } from "./provider/media-sweeper.ts";
+import { settleFurtherOwners } from "./provider/owner-demotions.ts";
 import { getProviderSigningKey } from "./provider/signing-key.ts";
 import { FsStorage } from "./provider/storage.ts";
 
@@ -91,6 +93,8 @@ const applied = migrate(db, {
 if (applied.length > 0) {
   console.log(`[server] applied migrations: ${applied.join(", ")}`);
 }
+// The members who are due to lose role `owner` (§5.7), before anyone can connect.
+settleFurtherOwners(db, migrationDomain(config));
 
 // Create the media directory up front so a fresh install's first upload (and any
 // backup script) finds it already present. FsStorage also creates it lazily, but
@@ -154,13 +158,16 @@ const mediaSweeper = new MediaSweeper(db, new FsStorage(config.mediaDir), {
 });
 mediaSweeper.start(config.mediaSweepIntervalSeconds * 1000);
 
+// The operator's commands (`operator/cli.ts`): a local socket, nothing on the network.
+const controlSocket = await startControlSocket({ config, db, hub: app.__hub });
+
 // Shutdown (§7.1 "Close codes"): close every WebSocket with 1001 so clients
 // know to reconnect, then stop the server. A stop that outlasts its grace
 // period, or a second signal, is forced (see lib/shutdown.ts).
 installShutdown({
   closeWebSockets: () => app.__closeWebSockets(),
-  stop: (force) => {
+  stop: async (force) => {
     mediaSweeper.stop();
-    return server.stop(force);
+    await Promise.all([controlSocket?.stop(), server.stop(force)]);
   },
 });

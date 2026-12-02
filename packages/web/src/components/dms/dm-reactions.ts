@@ -15,6 +15,7 @@ import {
 } from "../../lib/dm-api.ts";
 import { type OfscpClient, wasNotApplied } from "../../lib/ofscp-client.ts";
 import { addDmReactionAgg, removeDmReactionAgg } from "../../stores/dms.ts";
+import { type SignInHold, holdSignIn } from "../../stores/sign-in-hold.ts";
 import { DmUnconfirmedError } from "./dm-errors.ts";
 import { DM_MUTATION_TIMEOUT_MS, type DmDeliveryClient, changeTarget } from "./dm-target.ts";
 
@@ -41,6 +42,8 @@ export interface DmReactionArgs {
   has: boolean;
   /** Bound on the request, in ms. Default {@link DM_MUTATION_TIMEOUT_MS}. */
   timeoutMs?: number;
+  /** The sign-in that asked for it, held at the click (see `SendDmArgs.signIn`). */
+  signIn?: SignInHold;
 }
 
 /** The unsettled toggles of one (message, key). */
@@ -104,9 +107,15 @@ export function noteDmReactionEvent(
  * since the client has no event stream from it. When the home provider holds it,
  * its `dm.reaction` confirms the toggle instead, whether it arrives before the
  * failure or after it.
+ *
+ * Nothing is sent once the sign-in that asked for it has ended (a
+ * `SignedOutError`), and nothing is shown after that: a logout emptied the
+ * stores, so there is nothing to take back.
  */
 export async function toggleDmReaction(args: DmReactionArgs): Promise<void> {
   const { dmId, messageId, me, key, unicode, has } = args;
+  const signIn = args.signIn ?? holdSignIn();
+  signIn.assertActive();
   const add = !has;
   const show = (reacted: boolean): void => {
     if (reacted) addDmReactionAgg(dmId, optimisticReaction(messageId, me, key, unicode));
@@ -132,9 +141,13 @@ export async function toggleDmReaction(args: DmReactionArgs): Promise<void> {
   try {
     await turn;
     const resolved = await target;
+    signIn.assertActive();
     if (!resolved.ok) throw resolved.error;
     own.event = undefined;
-    const limit = { timeoutMs: args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS };
+    const limit = {
+      timeoutMs: args.timeoutMs ?? DM_MUTATION_TIMEOUT_MS,
+      ...(signIn.signal ? { retrySignal: signIn.signal } : {}),
+    };
     const request = add ? apiAddDmReaction : apiRemoveDmReaction;
     try {
       await request(resolved.holder, dmId, messageId, key, limit);
@@ -149,7 +162,7 @@ export async function toggleDmReaction(args: DmReactionArgs): Promise<void> {
     release();
     if (own.unsettled === 0) {
       toggles.delete(id);
-      show(own.known);
+      if (signIn.isCurrent()) show(own.known);
     }
   }
 }

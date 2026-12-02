@@ -7,7 +7,7 @@
  */
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import { type StoredSession, isStoredSession } from "../lib/auth.ts";
+import { type StoredSession, isSignedOut, isStoredSession } from "../lib/auth.ts";
 import type { OfscpClient } from "../lib/ofscp-client.ts";
 import type { OfscpWsClient, WsConnectionState } from "../lib/ofscp-ws.ts";
 import type { ProviderInfo } from "../lib/provider.ts";
@@ -81,6 +81,8 @@ let activeStored: StoredSession | null = null;
 /** One sign-in, from its adoption until logout or the next one. */
 interface SignIn {
   readonly end: AbortController;
+  /** Aborted by a logout or another sign-in here, not by another tab's login. */
+  readonly signedOut: AbortController;
   readonly stored: StoredSession;
   /** Whether storage held it when adopted: only then does its absence mean anything. */
   readonly persisted: boolean;
@@ -104,14 +106,34 @@ export function sessionSignal(): () => AbortSignal {
   return () => signalOf(current);
 }
 
-/** Abort the current sign-in's signal: whatever runs on its behalf stops. */
+function signedOutSignalOf({ signedOut, stored }: SignIn): AbortSignal {
+  if (!signedOut.signal.aborted && isSignedOut(stored)) signedOut.abort();
+  return signedOut.signal;
+}
+
+/**
+ * Like {@link sessionSignal}, for what the user asked for in this tab: another
+ * tab's login, which replaces the stored session, does not abort it. This tab is
+ * still signed in as its own account, with its own key. A logout of that key in
+ * any tab does.
+ */
+export function signedOutSignal(): () => AbortSignal {
+  const current = signIn;
+  if (!current) throw new Error("not authenticated");
+  return () => signedOutSignalOf(current);
+}
+
+/** Abort the current sign-in's signals: whatever runs on its behalf stops. */
 export function endSessionWork(): void {
   signIn?.end.abort();
+  signIn?.signedOut.abort();
 }
 
 // Another tab's logout also stops what is waiting for an answer.
 globalThis.addEventListener?.("storage", () => {
-  if (signIn) signalOf(signIn);
+  if (!signIn) return;
+  signalOf(signIn);
+  signedOutSignalOf(signIn);
 });
 
 /** The current signing-capable client, or null when logged out. */
@@ -138,6 +160,7 @@ export function setSessionAuth(args: {
   endSessionWork();
   signIn = {
     end: new AbortController(),
+    signedOut: new AbortController(),
     stored: args.stored,
     persisted: isStoredSession(args.stored),
   };

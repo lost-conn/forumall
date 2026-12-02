@@ -37,10 +37,18 @@
  * - An edit of unknown outcome may still reach the provider after a later one
  *   was confirmed. Nothing orders the two there, so the later edit's caller is
  *   told ({@link DmMutation.mayBeReplaced}).
+ * - A chain is one account's: another account of the same page, the message's
+ *   other participant say, neither waits for it nor settles to its versions. A
+ *   mutation settling while another account is signed in installs nothing in
+ *   the thread, only in its own account's sent store. The same account signed in
+ *   again has hydrated its thread from that store, as unsettled
+ *   (`dm-controller.ts`): it settles there like in the first sign-in's thread.
  */
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { type LocalVersion, localVersionOf } from "../../lib/merge-message.ts";
 import { type DmVersion, dmVersionOf, settleDmMessage } from "../../stores/dms.ts";
+import { session } from "../../stores/session.ts";
+import { holdSignIn } from "../../stores/sign-in-hold.ts";
 import { mayBeReplacedLate, noteLateEdit } from "./dm-late-edits.ts";
 
 /** The fields `editDm` / `deleteDm` read off the current message. */
@@ -91,9 +99,9 @@ interface Chain {
 
 const chains = new Map<string, Chain>();
 
-/** The {@link chains} key of a message. */
+/** The {@link chains} key of a message, for the signed-in account. */
 function chainKey(dmId: string, messageId: string): string {
-  return `${dmId}\u0000${messageId}`;
+  return `${session.actor ?? ""}\u0000${dmId}\u0000${messageId}`;
 }
 
 /** Whether a mutation of the message is begun and not yet settled. */
@@ -114,6 +122,7 @@ export function beginDmMutation(args: {
   const { id, author, createdAt, clientMessageId } = args.message;
   const message = { author, dmId, id };
   const key = chainKey(dmId, id);
+  const signIn = holdSignIn();
   let chain = chains.get(key);
   if (chain === undefined) {
     // Detached now: `message` may be the thread's stored object, which the
@@ -168,7 +177,8 @@ export function beginDmMutation(args: {
         return;
       }
       chains.delete(key);
-      const installed = settleDmMessage(dmId, id, own.settled) ?? own.settled;
+      const installed =
+        (signIn.ownsStores() ? settleDmMessage(dmId, id, own.settled) : null) ?? own.settled;
       sentStore.restore(dmId, {
         id,
         author,

@@ -32,7 +32,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "An unreferenced local upload is removed (no short-lived URLs). Someone else's upload shown as an avatar or icon counts. Of the image fields of its own, which a provider MAY count, a group role's `icon` is counted; free text and `metadata` are not. Uploads from before references were kept that cannot be fully accounted for are kept for good (migration 0049).",
   },
   {
-    item: "Serve attachments from an origin other than the web client's (§5.8)",
+    item: "Serve attachments from an origin other than that of the web client the provider serves or configures, or, with no such client, from an origin that serves no client (§5.8)",
     level: "provider-should",
     covers: [
       "packages/server/test/media-origin.test.ts",
@@ -43,7 +43,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "Opt-in: with `MEDIA_ORIGIN` set, attachments are issued under and served from that origin only, and nothing else is served there; `FORMER_MEDIA_ORIGINS` keeps serving the URLs issued on earlier ones, also once it is unset. Unset (the default), they are on the web client's own origin.",
+      "Opt-in: with `MEDIA_ORIGIN` set, attachments are issued under and served from that origin only, and nothing else is served there; `FORMER_MEDIA_ORIGINS` keeps serving the URLs issued on earlier ones, also once it is unset. Unset (the default), they are on the web client's own origin. The web client meant is the one Forumall serves, at `DOMAIN`; a `MEDIA_ORIGIN` equal to its origin is refused at boot (`media-origin-config.test.ts`), and the media host serves no client (`media-origin.test.ts`).",
   },
   {
     item: "Give `article` messages a longer edit window than chat, or none (§7.1)",
@@ -78,11 +78,12 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/guest-merge-join-requests.test.ts",
       "packages/server/test/guest-merge.test.ts",
       "packages/server/test/ws-access-revocation.test.ts",
+      "packages/server/test/guest-owner-upgrade.test.ts",
     ],
     status: "partial",
-    note: "A merge of a guest owner into a target who is already a member (ofscp#52) is wrong: `mergeGroupMembers` (`provider/merge.ts`) keeps the target's role, so the group's `owner` is the target but no member has role `owner`, and no `member.updated` is sent. A merge of a guest owner into a non-member target moves the membership with its role, and a claim renames it; no test covers either for an owner. From ofscp#54, all missing and untested (unit U39): a guest with role `owner` who is not in the group's `owner` field is not demoted to `guest` before a claim or merge, so a claim, or a merge into a target who is not a member, carries the role over; and a merge is not refused with `409` (after the target's `401`) while the ownership is disputed.",
+    note: "A guest with role `owner` beside the owner is demoted before its claim or merge (§4.8.1, §5.7) only under the current `DOMAIN`: a membership under a former `DOMAIN` keeps the role, and a later boot demotes it to `admin` rather than `guest`. No ownership is carried over from it. ofscp#59 (Q97) rules that it is demoted to `guest`, before the claim or merge, when the records show it to be that guest (unit U39). The rest is met.",
     context:
-      'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially.',
+      'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially. Guest owners, and guests with role `owner` beside the owner or in a dispute: `guest-owner-upgrade.test.ts`.',
   },
   {
     item: "Offer a notification feed with mentions (answering `seen` or `read` whose `ids` is present but not an array of strings with `400`, after the remote-actor `403`), per-scope notification settings, and Web Push (§10.1–§10.3)",
@@ -99,11 +100,12 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/shared/test/push.test.ts",
       "packages/shared/test/push-preview.test.ts",
     ],
-    status: "partial",
-    note: "Behaviour gap (ofscp#55, unit U37): Forumall sets no maximum on `ids` (a MAY), so a request with any number of strings is to be answered `200`, but each id is one SQL variable (`markSeen` and `markRead`, `packages/server/src/provider/notifications-feed.ts`) and a body within the JSON limit can hold more than SQLite allows: 349,000 empty strings are `500`. Untested, as is a request with 100 ids (met), the smallest maximum allowed.",
+    status: "covered",
+    context:
+      "Forumall sets no maximum on `ids` (a MAY): `notifications-mark.test.ts` marks with 100 ids and with as many as the JSON body limit allows (about 349,000).",
   },
   {
-    item: "For Web Push subscriptions: reject a denied host with `403` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",
+    item: "For Web Push subscriptions: reject a denied host with `403` `federation_denied` after the `400` checks, and compare endpoints in converted form; after the `403` check, answer `409` to a subscribe for another user's endpoint unless `keys.auth` matches the stored one as decoded bytes, whether or not it has a recorded device key; treat a re-subscribe as a registration that moves the subscription to the signing device key; at a per-user bound, evict the least recently registered until any addition (subscribe, takeover or merge, which keeps registration times) fits; delete a device key's subscriptions when it is revoked, sending nothing more to them, and move them to the new actor on a guest claim or merge; delete, or never send to, a subscription with no recorded key (§4.7.1, §4.8.1, §10.3)",
     level: "provider-may",
     covers: [
       "packages/server/test/push-subscriptions.test.ts",
@@ -111,7 +113,8 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/canonical-authority.test.ts",
       "packages/server/test/push.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "Behaviour gap (ofscp#57, unit U45): a denied host's `403` carries `forbidden`, not `federation_denied` (`packages/server/src/http/push.ts`; asserted as `forbidden` by `push-subscriptions.test.ts`, as a bare `403` by `canonical-authority.test.ts`). The rest is met and tested.",
     context:
       "A non-canonical endpoint host is rejected rather than converted at subscribe (§2.2 allows either). There is no per-user bound (a MAY), so nothing is evicted. Migration `0052_push_subscriptions_device_key` deletes the subscriptions registered before device keys were recorded; a row without a key cannot be stored since. Sends to a revoked key are stopped in `push-recheck.test.ts`.",
   },
@@ -171,9 +174,9 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/message-edit-dm.test.ts",
     ],
     status: "partial",
-    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:154`, asserted as intended by `dm-edits.test.ts:111`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
+    note: "Behaviour gap: the inbox owner may delete a message they did not author (`requireAuthor: false`, `packages/server/src/http/dm-edit-routes.ts:132`, asserted as intended by `dm-edits.test.ts:111`); `applyDmEdit` never checks `deletedAt`, so a tombstone can be edited (`packages/server/src/http/dm-events.ts:135`); and a repeated `DELETE` fans out `dm.message` again (`dm-events.ts:196`). Untested: the tombstone `PATCH` and the repeated `DELETE`.",
     context:
-      "Edits are author-only within the edit window (`dm-edits.test.ts:111`, `:142`); a third party gets `404` (`:328`). There is no `moderate` path.",
+      "Edits are author-only within the edit window (`dm-edits.test.ts:111`, `:142`); a third party gets `404` (`:327`). There is no `moderate` path.",
   },
   {
     item: "Support DM typing for any participant (no `post` grant), answering a non-participant `not_found`, sending no acknowledgement of a successful `typing.start` and nothing for a `typing.stop` with no active `start` (§7.4)",

@@ -16,7 +16,8 @@ import { eq } from "drizzle-orm";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import { type MediaRow, media } from "../db/schema.ts";
-import { hostedPrefix, mediaUrlPrefix } from "../media-origin.ts";
+import { mediaUrlPrefix, servedAuthorities } from "../media-origin.ts";
+import { hostedUrl, ownAuthorities } from "./media-url.ts";
 import { type FormPart, singlePart, textValue } from "./multipart.ts";
 
 /** `id` prefix per the §5.8 wire examples (`att_…`). */
@@ -257,6 +258,7 @@ export function insertMediaRow(db: Db, input: StoreMediaInput): MediaRow {
     target: input.target ?? null,
     thumbnailId: input.thumbnailId ?? null,
     retained: false,
+    treatedRemote: false,
     released: false,
     releasedAt: null,
     ownerUsed: false,
@@ -267,18 +269,16 @@ export function insertMediaRow(db: Db, input: StoreMediaInput): MediaRow {
 }
 
 /**
- * The `media` row behind `url` when `url` is exactly a URL this provider hosts
- * (the `url` its own `POST /api/media` returned, {@link mediaUrl}, now or before
- * a media origin was set); `null` for any other URL, including one on another
- * host or an unknown id. Backs the §6.3 avatar check; `media-url.ts` recognises any other spelling.
+ * The `media` row behind `url` when it is the URL of an upload stored here,
+ * under any authority uploads are served or have been issued under and however
+ * it is spelt ({@link hostedUrl}), with no query or fragment; else `null`. Backs the §6.3
+ * avatar check.
  */
 export function hostedMediaRowForUrl(db: Db, config: Config, url: string): MediaRow | null {
-  const prefix = hostedPrefix(config, url);
-  if (prefix === undefined) return null;
-  const id = url.slice(prefix.length);
-  // A bare id only: no further path, query or fragment.
-  if (id.length === 0 || /[/?#]/.test(id)) return null;
-  return getMediaRow(db, id);
+  const own = new Set([...ownAuthorities(db), ...servedAuthorities(config)]);
+  const hosted = hostedUrl(db, url, own);
+  if (hosted === null || /[?#]/.test(hosted.url)) return null;
+  return getMediaRow(db, hosted.id);
 }
 
 /** The raw `media` row for `id`, or `null` if unknown. */
@@ -287,12 +287,32 @@ export function getMediaRow(db: Db, id: string): MediaRow | null {
 }
 
 /**
- * Whether `row` is a **local** upload (§5.8 *Target*): its target is this
- * provider. Only a local upload may appear in a message this provider holds
- * or in a profile it hosts.
+ * Whether `row` is a **local** upload (§5.8 *Target*): its recorded target is
+ * this provider, or it has no recorded target and is, by the one-time decision
+ * of migrations 0049 and 0054, treated as local. Only a local upload may appear
+ * in a message this provider holds or become a user's avatar.
+ *
+ * All of them have a NULL `target`; `treatedRemote` is the decision (0054), and
+ * no later upload has it. `retained` is not read: it also protects from removal
+ * uploads that are local.
+ *
+ * **Deviation:** an upload for this provider stored between 0048 and 0049, with
+ * no thumbnail and not accounted for by 0049, is treated as remote although its
+ * target was recorded and is this provider. Its row is like that of one stored
+ * before 0048; only comparing its time with the ledger's could tell them apart,
+ * which trusts the clocks of two boots. It must be uploaded again to be posted.
  */
 export function isLocalUpload(row: MediaRow): boolean {
-  return row.target === null;
+  return row.target === null && !row.treatedRemote;
+}
+
+/** What the refused `row`, not a local upload, is, and what its uploader can do. */
+export function remoteUploadReason(row: MediaRow): string {
+  const use =
+    row.target !== null
+      ? `for messages on ${row.target}`
+      : "stored before this provider tracked where uploads are used, so it may be in use on another";
+  return `a remote upload (${use}); upload it again with this provider as its target`;
 }
 
 /** The fields of the hosted `Attachment` for `row`, without its thumbnail. */

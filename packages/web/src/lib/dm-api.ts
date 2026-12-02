@@ -98,6 +98,8 @@ export interface SendDmMessageOptions {
    * fresh id is minted only when the caller has none.
    */
   clientMessageId?: string;
+  /** See {@link RequestOptions.retrySignal}. */
+  retrySignal?: AbortSignal;
 }
 
 /**
@@ -127,7 +129,7 @@ export async function sendDmMessage(
     },
     // `clientMessageId` is the idempotency key (a duplicate returns the existing
     // message, §7.1), so a re-signed retry after a 503 cannot double-send.
-    { idempotent: true },
+    { idempotent: true, ...(opts.retrySignal ? { retrySignal: opts.retrySignal } : {}) },
   );
   return { message: res.data, clientMessageId };
 }
@@ -187,7 +189,7 @@ export async function addDmReaction(
   dmId: string,
   messageId: string,
   key: string,
-  opts: Pick<RequestOptions, "timeoutMs"> = {},
+  opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<void> {
   const path =
     target.route === "federation"
@@ -202,7 +204,7 @@ export async function removeDmReaction(
   dmId: string,
   messageId: string,
   key: string,
-  opts: Pick<RequestOptions, "timeoutMs"> = {},
+  opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<void> {
   const path =
     target.route === "federation"
@@ -222,7 +224,7 @@ export async function editDmMessage(
   messageId: string,
   content: { mime: string; text: string },
   mentions: string[],
-  opts: Pick<RequestOptions, "timeoutMs"> = {},
+  opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<Message> {
   // An edit replaces the fields it carries wholesale → safe to resend after a 503.
   const path =
@@ -242,7 +244,7 @@ export async function deleteDmMessage(
   target: DmHolderTarget,
   dmId: string,
   messageId: string,
-  opts: Pick<RequestOptions, "timeoutMs"> = {},
+  opts: Pick<RequestOptions, "timeoutMs" | "retrySignal"> = {},
 ): Promise<void> {
   const path =
     target.route === "federation"

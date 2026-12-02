@@ -222,6 +222,7 @@ describe("PUT /api/me/groups/{groupRef}", () => {
       '"member"',
       '{"role":1}',
       '{"role":null}',
+      '{"role":""}',
       "\uFEFF",
       '\uFEFF{"role":"member"}',
       // {"role":"<invalid UTF-8>"}: a lenient decoder would make it a string.
@@ -241,6 +242,10 @@ describe("PUT /api/me/groups/{groupRef}", () => {
     // A PUT without a role records no hint, so the last recorded one stays.
     const kept = await signedReq(b, alice, "PUT", refPath(REMOTE), {});
     expect(await kept.json()).toMatchObject({ role: "mod" });
+    // Nor does one refused: an empty role does not clear the hint.
+    const before = await list(b, alice);
+    await expectStatus(signedReq(b, alice, "PUT", refPath(REMOTE), { role: "" }), 400);
+    expect(await list(b, alice)).toEqual(before);
   });
 
   test("a hosted group: the derived entry for a member, else 404; never a pointer", async () => {

@@ -9,7 +9,9 @@
  *    immediate `member` (201 Member); `request` → pending `JoinRequest` (202,
  *    idempotent while pending); `invite` → 403 (redeem an invite, §5.6).
  *  - `POST /leave` (signed): remove own membership (204). The owner MUST transfer
- *    ownership first, else 409.
+ *    ownership first, else 409. While the ownership is disputed, 409 for the
+ *    user in the `owner` field and for every `owner`, whom a role change or kick
+ *    answers with 403 (`provider/group-ownership.ts`).
  *  - `GET /members` (signed): paginated `{ items, page: { nextCursor } }`
  *    (§7.2). Visible to members; for public/discoverable groups also to any
  *    signed non-member. NOT an anonymous-reader route (§4.5, §5.7): unsigned →
@@ -40,17 +42,17 @@
  */
 import { type Context, Hono } from "hono";
 
-import { JoinRequestsPageSchema, type Member } from "@forumall/shared";
+import { JoinRequestsPageSchema, trimWhiteSpace } from "@forumall/shared";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
-import { listChannelRows } from "../provider/channels.ts";
 import { publishMembershipListChange } from "../provider/group-list.ts";
+import { isGroupOwner, isHeldByOwnership } from "../provider/group-ownership.ts";
 import { getGroupRow, rowToGroup } from "../provider/groups.ts";
+import { fanOutMemberUpdated } from "../provider/member-updated.ts";
 import {
   approveJoinRequest,
   denyJoinRequest,
   getJoinRequestRow,
   getMemberRow,
-  isGroupOwner,
   listMembersPage,
   listPendingJoinRequestsPage,
   markJoinRequestApproved,
@@ -63,7 +65,6 @@ import {
 } from "../provider/membership.ts";
 import { canActor, getMembership, isKnownRole, roleHoldsAll } from "../provider/permissions.ts";
 import { effectiveJoinPolicy } from "../provider/tiers.ts";
-import type { Hub } from "../provider/ws-hub.ts";
 import { AppError } from "./errors.ts";
 import { joinGroup } from "./group-join.ts";
 import {
@@ -73,6 +74,7 @@ import {
   refuseGuestRoleChange,
 } from "./guest-binding.ts";
 import { readJsonBody } from "./json-body.ts";
+import { refuseControlCharacters } from "./names.ts";
 import { pageQuery } from "./page-query.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
@@ -84,32 +86,6 @@ import type { AppBindings } from "./types.ts";
  * (emoji) gets the same 64.
  */
 const MAX_DISPLAY_NAME_OVERRIDE = 64;
-
-/**
- * Fan out a `member.updated` event for a group-scoped membership change so live
- * member lists and chat author names re-render (§5.7): to every live
- * subscription to a channel of the group and to the affected member's own
- * connections, ONE frame per connection however many of those channels it is
- * subscribed to. A channel subscriber gets it only when `GET …/members` would
- * list the member to it ({@link memberListVisibleTo}); the affected member's
- * own connections always do.
- */
-function fanOutMemberUpdated(
-  hub: Hub,
-  db: AppBindings["Variables"]["db"],
-  groupId: string,
-  member: Member,
-): void {
-  const tier = getGroupRow(db, groupId)?.tier;
-  hub.publishToChannelsAndActors(
-    {
-      channelIds: listChannelRows(db, groupId).map((channel) => channel.id),
-      subscriberMay: (actor) => tier !== undefined && memberListVisibleTo(db, groupId, tier, actor),
-      actors: [member.user],
-    },
-    { type: "member.updated", data: { groupId, member } },
-  );
-}
 
 /** Default page size for the member listing (§7.2). */
 const DEFAULT_PAGE_SIZE = 50;
@@ -157,13 +133,15 @@ export function createMembershipRouter() {
     if (!actor) throw AppError.unauthorized(); // unreachable
     const groupId = requireParam(c, "groupId");
 
-    if (!getGroupRow(db, groupId)) throw AppError.notFound({ detail: "no such group" });
+    const group = getGroupRow(db, groupId);
+    if (!group) throw AppError.notFound({ detail: "no such group" });
 
     const membership = getMemberRow(db, groupId, actor.actor);
     if (!membership) throw AppError.notFound({ detail: "you are not a member of this group" });
 
-    // The owner must transfer ownership before leaving (§5.7).
-    if (membership.role === "owner") {
+    // The owner must transfer ownership before leaving (§5.7). While the ownership
+    // is disputed, neither the user in the `owner` field nor any `owner` can leave.
+    if (isHeldByOwnership(db, group, membership)) {
       throw AppError.conflict({
         detail: "the owner must transfer ownership before leaving",
       });
@@ -260,8 +238,9 @@ export function createMembershipRouter() {
     }
 
     // Demoting the current owner via a non-`owner` role change would leave the
-    // group ownerless — reject (ownership leaves only via an owner transfer).
-    if (targetRow.role === "owner") {
+    // group ownerless — reject (ownership leaves only via an owner transfer). So is
+    // any role change of a member whom a disputed ownership holds in place.
+    if (isHeldByOwnership(db, groupRow, targetRow)) {
       throw AppError.forbidden({
         detail: "the owner's role can only change by transferring ownership to another member",
       });
@@ -319,7 +298,8 @@ export function createMembershipRouter() {
     const target = decodeUserRef(requireParam(c, "userRef"));
 
     const raw = await readJsonBody(c);
-    // `displayNameOverride`: a non-empty string sets it; null/absent/empty clears it.
+    // `displayNameOverride`: a string sets it, trimmed; null, absent, empty or
+    // only whitespace clears it. The trimmed value is the one checked (§5.7).
     const value =
       raw && typeof raw === "object"
         ? (raw as { displayNameOverride?: unknown }).displayNameOverride
@@ -328,7 +308,7 @@ export function createMembershipRouter() {
     if (value == null || value === "") {
       nickname = null;
     } else if (typeof value === "string") {
-      const trimmed = value.trim();
+      const trimmed = trimWhiteSpace(value);
       if (trimmed.length === 0) {
         nickname = null;
       } else if ([...trimmed].length > MAX_DISPLAY_NAME_OVERRIDE) {
@@ -336,6 +316,7 @@ export function createMembershipRouter() {
           detail: `displayNameOverride must be ${MAX_DISPLAY_NAME_OVERRIDE} characters or fewer`,
         });
       } else {
+        refuseControlCharacters("displayNameOverride", trimmed);
         nickname = trimmed;
       }
     } else {
@@ -395,8 +376,8 @@ export function createMembershipRouter() {
     const targetRow = getMemberRow(db, groupId, target);
     if (!targetRow) throw AppError.notFound({ detail: "no such member" });
 
-    // The owner can never be kicked.
-    if (targetRow.role === "owner") {
+    // The owner can never be kicked, nor a member whom a disputed ownership holds.
+    if (isHeldByOwnership(db, groupRow, targetRow)) {
       throw AppError.forbidden({ detail: "the owner cannot be removed" });
     }
 

@@ -24,6 +24,7 @@ import { PROMOTE_TAG_PREFIX } from "../../lib/promote-tag.ts";
 import type { ChatMessage } from "../../stores/chat.ts";
 import { displayNameForInGroup } from "../../stores/profiles.ts";
 import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { holdSignIn } from "../../stores/sign-in-hold.ts";
 import { Icon, type IconName } from "../Icon.tsx";
 import { AttachmentChips } from "../shared/AttachmentChips.tsx";
 import { ReplyContextPill } from "../shared/ReplyContextPill.tsx";
@@ -211,8 +212,10 @@ export const ChatComposer: Component<{
     const body = text().trim();
     if (body.length === 0 && pendingAttachments().length === 0) return;
     setSendError(null);
-    // Capture the destination now: the attachments may need uploading again
+    // Capture the destination and the sender now: the attachments may need uploading again
     // first, and the composer outlives a switch of channel.
+    const signIn = holdSignIn();
+    const author = session.actor ?? "";
     const gid = groupId();
     const cid = channelId();
     const target = props.replyTarget();
@@ -222,11 +225,12 @@ export const ChatComposer: Component<{
         preparing = false;
       })
       .then((atts) => {
+        signIn.assertActive();
         sendMessage({
           ws,
           groupId: gid,
           channelId: cid,
-          author: session.actor ?? "",
+          author,
           text: body,
           type: k,
           mime: COMPOSED_MIME,
