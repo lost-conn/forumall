@@ -323,17 +323,24 @@ in the database their `group_members.owner_demotion` is `done`.
 Someone with the handle of a guest account may be that guest or a remote user of the
 same name. Only this provider's own records tell: such a member becomes `guest` when
 
-- it is under your `DOMAIN`, and some guest's first membership (the one it was created
-  with) shows that guests were created under it; or
-- it is under the address its guest was created under, as that guest's first
-  membership shows it, and this provider is recorded to have had that address (every
-  `DOMAIN` it ran under since the version that added media references, migration
-  `0049`, and every `MEDIA_ORIGIN`).
+- it is under your `DOMAIN` (in any spelling of it): whoever it was when it joined,
+  that address is now the guest account's; or
+- it is under the address its guest was created under: the one address, among those
+  of that guest's first memberships (the ones it was created with), that this provider
+  is recorded to have had (every `DOMAIN` it ran under since the version that added
+  media references, migration `0049`, and every `MEDIA_ORIGIN`). When they show two
+  such addresses, neither is the guest's.
 
 Every other one becomes `admin`, also when the records cannot tell (`DOMAIN` not
 configured, or a former `DOMAIN` from before `0049`): nobody keeps role `owner` for
 that. The log names them like the others, and the group's owner can change their
 role, as with any other member.
+
+**Check `DOMAIN` before this upgrade.** The first boot judges every one of them once,
+for good. If it runs with a mistyped or missing `DOMAIN`, a guest created under the
+real one (which was then never recorded) is not shown to be a guest and becomes
+`admin`, and stays so once `DOMAIN` is corrected, although a guest account's role is
+always `guest`. The group's owner can then change that member's role to `guest`.
 
 A guest is demoted the same way **before it becomes a full account** by a claim or a
 merge: afterwards it is no guest account, and nothing would show that its memberships

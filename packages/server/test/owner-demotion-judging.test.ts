@@ -173,6 +173,24 @@ const CASES: Case[] = [
     },
     roles: { "gina@old.test": "admin", "gina@p.test": "guest" },
   },
+  // Two possible former homes are no home, whichever was stored first.
+  ...(
+    [
+      ["old.test", "older.test"],
+      ["older.test", "old.test"],
+    ] as const
+  ).map(([first, second]) => ({
+    what: `founding memberships under two former DOMAINs, ${first} stored first, none under the current one`,
+    setup: (db: Db) => {
+      recordAuthorities(db, "old.test", "older.test");
+      provenGuest(db, "gina", first);
+      db.sqlite.exec(
+        `INSERT INTO group_members (group_id, user, role, joined_at) VALUES ('home-gina', 'gina@${second}', 'guest', ${CREATED})`,
+      );
+      furtherOwners(db, ["gina@old.test", "owner"], ["gina@older.test", "owner"]);
+    },
+    roles: { "gina@old.test": "admin", "gina@older.test": "admin" } as Case["roles"],
+  })),
   {
     what: "an attacker joined right after a guest, who then left",
     setup: (db) => {

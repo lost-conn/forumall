@@ -69,7 +69,8 @@ export interface RoleChange {
   readonly member: Member;
   /**
    * The member's group-list entry (§5.7 My groups); `null` for a membership under a
-   * former DOMAIN, which is nobody's list here.
+   * former DOMAIN, or under another spelling of the current one, which is nobody's
+   * list here.
    */
   readonly entry: GroupPointer | null;
 }
@@ -80,7 +81,9 @@ export interface RoleChange {
  * `owner-demotions.ts` does this on boot; here it is done before a claim or merge,
  * in the same transaction, so that a guest whose demotion is still due carries no
  * ownership over: afterwards the account is no guest, and the boot would demote to
- * `admin` what is left. `guest` is the actor under the current DOMAIN `host`. Its
+ * `admin` what is left. `guest` is the actor under the current DOMAIN `host`;
+ * a membership under another spelling of that authority is the guest's too, as on
+ * boot (`guestJudge` compares canonical authorities). Its
  * membership under the DOMAIN the guest was created under, when the records show
  * one ({@link recordedGuestHome}), is demoted too, but not moved by the claim or
  * merge: nobody can sign as that actor any more.
@@ -94,7 +97,10 @@ export function demoteGuestBesideOwner(db: Db, host: string, guest: string): Rol
        AND substr(m.user, 1, instr(m.user, '@') - 1) = ${handle}
      ORDER BY g.id, m.user`);
   return beside
-    .filter(({ user }) => user === guest || (home !== null && authorityOf(user) === home))
+    .filter(({ user }) => {
+      const authority = authorityOf(user);
+      return authority === authorityOf(guest) || (home !== null && authority === home);
+    })
     .map(({ id, user }) => changeRole(db, host, id, user, "guest"));
 }
 
@@ -138,6 +144,8 @@ function changeRole(
   role: "guest" | "owner",
 ): RoleChange {
   const member = setMemberRole(db, groupId, user, role);
-  const entry = authorityOf(user) === host ? hostedGroupEntry(db, host, user, groupId) : null;
+  // A group list holds the memberships of `{handle}@{host}` as spelled (`listGroupList`).
+  const entry =
+    user.slice(user.indexOf("@") + 1) === host ? hostedGroupEntry(db, host, user, groupId) : null;
   return { groupId, member, entry };
 }

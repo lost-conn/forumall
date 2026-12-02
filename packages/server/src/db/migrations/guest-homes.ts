@@ -124,6 +124,12 @@ function homeAmong(
  * DOMAIN it ran under (the localhost fallback included) and each MEDIA_ORIGIN, as
  * `migrate` records them in `media_authorities` and never forgets them. A DOMAIN is
  * recorded only from the version that began doing so (migration 0049) on.
+ *
+ * The media origins only widen the set, harmlessly: no guest was ever created under
+ * one (an actor is always under DOMAIN), so no guest's founding membership is under
+ * it unless someone else made it, and a founding membership under any recorded
+ * authority beside the guest's own leaves the guest without a home
+ * ({@link recordedGuestHome}), never with a wrong one.
  */
 function recordedAuthorities(sqlite: Database): Set<string> {
   const rows = sqlite

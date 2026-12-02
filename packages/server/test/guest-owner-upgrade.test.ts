@@ -352,6 +352,32 @@ describe("a guest's membership under a former DOMAIN (§5.7, ofscp#59)", () => {
     });
   }
 
+  for (const [how, run] of [
+    ["claim", claim],
+    ["merge", merge],
+  ] as const) {
+    test(`${how}: one under another spelling of the current DOMAIN is the guest's, as on boot`, async () => {
+      const b = await setup(`spelling-${how}`);
+      const spelled = `${b.guest.handle}@${DOMAIN}:443`;
+      b.db.drizzle
+        .update(groupMembers)
+        .set({ user: spelled, role: "owner", ownerDemotion: "due" })
+        .where(eq(groupMembers.user, b.guest.actor))
+        .run();
+      const aliceWs = await connect(b, b.alice, true);
+      const guestWs = await connect(b, b.guest);
+
+      expect((await run(b)).status).toBe(200);
+      // Demoted to `guest` first; had it been left `owner`, the boot after the
+      // claim or merge (no guest account any more) would make it `admin`.
+      expect(roleOf(b, spelled)).toBe("guest");
+      expect((await updated(aliceWs)).member).toMatchObject({ user: spelled, role: "guest" });
+      expect(demoteFurtherOwners(b.db, DOMAIN)).toEqual([]);
+      // Nobody's group list holds that spelling.
+      expect(await guestWs.none((f) => f.type === "groups.updated", 250)).toBe(true);
+    });
+  }
+
   test("not recorded: the claim leaves it, and the boot demotes it to `admin`", async () => {
     const b = await setup("former-unrecorded");
     const former = createdUnderFormer(b, false);
