@@ -29,6 +29,7 @@ import {
 } from "../provider/notification-prefs.ts";
 import { AppError } from "./errors.ts";
 import { readJsonBody } from "./json-body.ts";
+import { readQuery } from "./query-params.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -97,11 +98,12 @@ export function createMeNotificationSettingsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const scopeType = asScopeType(c.req.query("scopeType") ?? "");
+    const query = readQuery(c, ["scopeType", "scopeId"]);
+    const scopeType = asScopeType(query.scopeType ?? "");
     if (!scopeType) {
       throw AppError.badRequest({ detail: "scopeType must be one of: group, channel" });
     }
-    const scopeId = c.req.query("scopeId") ?? "";
+    const scopeId = query.scopeId ?? "";
     assertScopeIdShape(scopeType, scopeId);
 
     const cleared = clearPref(db, requireLocalHandle(c), scopeType, scopeId.trim());
