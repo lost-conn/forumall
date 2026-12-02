@@ -26,9 +26,27 @@ export function remoteChannelPath(host: string, groupId: string, channelId: stri
     : "/";
 }
 
+/**
+ * The screen of one group on another provider (§5.7 "My groups"): its
+ * provider's authority and its id, each one segment; Home for either that no
+ * path can carry.
+ */
+export function remoteGroupPath(host: string, groupId: string): string {
+  return [host, groupId].every(isPathSegment) ? apiPath`/remote/${host}/${groupId}` : "/";
+}
+
 /** The redeem screen of an invite (§5.6: the token is opaque). */
 export function invitePath(token: string): string {
   return apiPath`/invite/${token}`;
+}
+
+/**
+ * The screen, in the client of the user's home provider, that joins with an
+ * invite of the provider at `host` (§5.6, §8.2). A join link (`/invite/{token}`)
+ * is a page of the provider that issued it; this one is the home client's.
+ */
+export function remoteInvitePath(host: string, token: string): string {
+  return apiPath`/invite/${host}/${token}`;
 }
 
 /** The value of a route parameter, decoded exactly once; `undefined` if absent or malformed. */

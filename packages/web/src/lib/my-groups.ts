@@ -13,6 +13,7 @@ import {
 } from "@forumall/shared";
 import { domainOf } from "./federation.ts";
 import { type OfscpClient, OfscpHttpError, type RequestOptions } from "./ofscp-client.ts";
+import { RemovalsUnderWay } from "./pointer-removals.ts";
 import { type Standing, isProviderNotFound, readRemoteGroup } from "./remote-membership.ts";
 
 /** How long a remote provider may take to answer about one group. */
@@ -33,6 +34,12 @@ export interface OwnRemovals {
 export interface ListChanges {
   /** Grows with every change told of, and with every (re)connect, which may hide some. */
   count(): number;
+  /**
+   * Count a change this client made itself and refreshes the list for (a join:
+   * a no-op pointer `PUT` emits no `groups.updated`, §5.7), so that a check of
+   * a departure under way is abandoned.
+   */
+  add(): void;
 }
 
 /** Everything the list is read and changed with, all of one signed-in identity. */
@@ -42,6 +49,8 @@ export interface GroupListSession {
   /** Clients for the other providers, signing as `home`'s actor. */
   readonly clientFor: ClientForHost;
   readonly ownRemovals: OwnRemovals;
+  /** This client's pointer `DELETE`s under way, which a `PUT` of the pointer waits for. */
+  readonly removals: RemovalsUnderWay;
   readonly changes: ListChanges;
   /** Aborted once the sign-in is over: asking looks whether another tab ended it. */
   readonly signal: () => AbortSignal;
@@ -91,15 +100,26 @@ export async function fetchGroupList(
   return splitGroupList(res.data.groups, domainOf(home.actor));
 }
 
-/** Remove the pointer to a remote group from the user's list. */
+/** The key of the pointer to `uri` in the signed-in user's list, for {@link RemovalsUnderWay}. */
+export function pointerKey({ home }: GroupListSession, uri: string): string {
+  if (!home.actor) throw new Error("not authenticated");
+  return RemovalsUnderWay.key(home.actor, uri);
+}
+
+/**
+ * Remove the pointer to a remote group from the user's list. The `DELETE` is
+ * counted as under way from this call on, synchronously, until it is answered.
+ */
 export async function forgetGroup(
-  { home, ownRemovals }: GroupListSession,
+  session: GroupListSession,
   ref: GroupObjectRef,
   opts?: RequestOptions,
 ): Promise<void> {
+  const { home, ownRemovals, removals } = session;
+  const key = pointerKey(session, ref.uri);
   ownRemovals.expect(ref.uri);
   try {
-    await home.delete(apiPath`/api/me/groups/${ref.uri}`, opts);
+    await removals.run(key, () => home.delete(apiPath`/api/me/groups/${ref.uri}`, opts));
   } catch (err) {
     ownRemovals.forget(ref.uri);
     throw err;
@@ -143,14 +163,20 @@ async function leaveAtProvider(
   }
 }
 
-/** Leave a remote group at its provider, then remove its pointer at home (§5.7). */
+/**
+ * Leave a remote group at its provider, then remove its pointer at home (§5.7).
+ * Each request is bounded by `timeoutMs`: a rejoin in this tab waits for the
+ * pointer's `DELETE` (`recordGroupPointer`), so an unanswered one must not hold it
+ * up for as long as the browser would wait. A `DELETE` that runs out of time is an
+ * unknown outcome, failed like any other (`TimeoutError`).
+ */
 export async function leaveRemoteGroup(
   session: GroupListSession,
   ref: GroupObjectRef,
   timeoutMs = REMOTE_GROUP_TIMEOUT_MS,
 ): Promise<void> {
   await leaveAtProvider(await session.clientFor(ref.authority), ref, timeoutMs);
-  await forgetGroup(session, ref);
+  await forgetGroup(session, ref, { timeoutMs });
 }
 
 /** Answers that ask for another try later (`401`: a skewed clock, most likely). */
@@ -170,7 +196,8 @@ export function offersListRemoval(err: unknown): boolean {
  * Take a group that could not be left off the list. Leaving is tried once more; if
  * that still fails (other than as {@link offersListRemoval} excludes), the pointer
  * is removed only if `accept`, told to the user then, says so: they may still be a
- * member. Returns whether the pointer was removed.
+ * member. Returns whether the pointer was removed. Each request is bounded by
+ * `timeoutMs`, as in {@link leaveRemoteGroup}.
  */
 export async function removeRemoteGroup(
   session: GroupListSession,
@@ -184,6 +211,6 @@ export async function removeRemoteGroup(
     if (!offersListRemoval(err)) throw err;
     if (!accept()) return false;
   }
-  await forgetGroup(session, ref);
+  await forgetGroup(session, ref, { timeoutMs });
   return true;
 }

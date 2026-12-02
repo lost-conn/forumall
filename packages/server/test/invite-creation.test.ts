@@ -173,15 +173,22 @@ describe("Invite tokens (§5.6)", () => {
     expect(JSON.stringify(raw)).not.toContain(invite.token);
   });
 
-  test("the join-link page is sent with `Referrer-Policy: no-referrer`", async () => {
-    const { app, config } = freshApp("join-link-page");
-    await Bun.write(join(config.webDir, "index.html"), "<!doctype html><title>SPA</title>");
+  test.each([
+    ["this provider's", "/invite/tok_secret", "join-link-page"],
+    ["another provider's, opened at home", "/invite/b.example/tok_secret", "remote-link-page"],
+    ["another provider's on a port", "/invite/b.example:8443/tok_secret", "remote-port-page"],
+  ])(
+    "the join-link page of %s invite is sent with `Referrer-Policy: no-referrer`",
+    async (_what, path, name) => {
+      const { app, config } = freshApp(name);
+      await Bun.write(join(config.webDir, "index.html"), "<!doctype html><title>SPA</title>");
 
-    const res = await app.request("/invite/tok_secret");
-    expect(res.status).toBe(200);
-    expect(await res.text()).toContain("SPA");
-    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
-  });
+      const res = await app.request(path);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain("SPA");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    },
+  );
 });
 
 describe("migration 0043 (invite tokens → digests)", () => {

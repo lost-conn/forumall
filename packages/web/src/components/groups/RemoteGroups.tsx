@@ -1,5 +1,7 @@
+import { A } from "@solidjs/router";
 import { useQuery, useQueryClient } from "@tanstack/solid-query";
 import { type Component, For, Show, createSignal } from "solid-js";
+import { remoteGroupPath } from "../../lib/app-paths.ts";
 import {
   type RemoteGroup,
   leaveRemoteGroup,
@@ -10,7 +12,8 @@ import { isolatedName } from "../../lib/names.ts";
 import { groupListSession } from "../../stores/provider-client.ts";
 /**
  * The signed-in user's spaces on other providers (spec §5.7 "My groups"), from
- * the membership pointers kept at home: where each one lives, and leaving it.
+ * the membership pointers kept at home: where each one lives, opening it
+ * (`RemoteGroupPage`), and leaving it.
  */
 import { Name } from "../shared/Name.tsx";
 import { groupsKeys, remoteGroupsQuery } from "./queries.ts";
@@ -79,10 +82,13 @@ export const RemoteGroups: Component = () => {
                 data-group-uri={entry.ref.uri}
               >
                 <span class="min-w-0 flex-1">
-                  <Name
-                    class="block truncate font-display text-sm font-bold tracking-tight"
-                    name={nameOf(entry)}
-                  />
+                  <A
+                    class="block truncate font-display text-sm font-bold tracking-tight hover:text-accent"
+                    href={remoteGroupPath(entry.ref.authority, entry.ref.groupId)}
+                    data-testid="open-remote-group"
+                  >
+                    <Name name={nameOf(entry)} />
+                  </A>
                   <span class="eyebrow">
                     {entry.ref.authority}
                     <Show when={!entry.group}> (unreachable)</Show>

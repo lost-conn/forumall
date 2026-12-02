@@ -2,7 +2,7 @@
 import { clientForHost } from "../lib/federation.ts";
 import { keyStore } from "../lib/key-store.ts";
 import type { GroupListSession } from "../lib/my-groups.ts";
-import { listChanges, ownRemovals } from "./group-list.ts";
+import { listChanges, ownRemovals, removalsUnderWay } from "./group-list.ts";
 import { session, sessionClient, signedOutSignal } from "./session.ts";
 
 /**
@@ -16,6 +16,7 @@ export function groupListSession(): GroupListSession {
   return {
     home,
     ownRemovals,
+    removals: removalsUnderWay,
     changes: listChanges,
     signal: signedOutSignal(),
     clientFor: async (host) => {

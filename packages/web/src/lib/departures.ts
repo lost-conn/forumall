@@ -11,6 +11,8 @@
  * the home provider's handling of the DELETE; and, at a provider without
  * `membership` (a SHOULD, §5.5), one while the member list is read or just after it
  * that is not on the list's first page, or is between that page and the group read.
+ * A rejoin in this client is safe from its own DELETE: its PUT waits for that to be
+ * answered (`pointer-removals.ts`).
  */
 import {
   type GroupListRef,

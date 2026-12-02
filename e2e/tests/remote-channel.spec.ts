@@ -9,13 +9,14 @@
  * as its `target` (the provider that will hold the message, §5.8), and bob sees
  * it. Her reply names bob's message by its id at B, and bob sees it quoted.
  *
- * The cross-provider join has no UI yet (UC2b), so it goes through the
- * `__forumall_federation` hook, signed with alice's home key as the product
- * signs.
+ * The setup (bob's group, alice's join of an open group and her follow) goes
+ * through the `__forumall_federation` hook, signed with each home key as the
+ * product signs; joining with an invite in the UI is `remote-group-join.spec.ts`.
  */
 import type { Browser, Page, Request, WebSocket } from "@playwright/test";
 import { registerUser, uniqueHandle } from "../harness/auth.ts";
 import { compose, rowWith } from "../harness/chat.ts";
+import { fed } from "../harness/federation.ts";
 import { type BootedServer, expect, test } from "../harness/fixtures.ts";
 
 const PNG = Buffer.from(
@@ -31,33 +32,6 @@ async function userOn(
   const page = await context.newPage();
   const { actor } = await registerUser(page, server.baseUrl, uniqueHandle());
   return { page, actor };
-}
-
-/** A signed request from `page`'s session to `host`, through the in-browser hook. */
-async function fed(
-  page: Page,
-  host: string,
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<{ status: number; body: unknown }> {
-  return page.evaluate(
-    async (args) => {
-      const hook = (
-        globalThis as unknown as {
-          __forumall_federation?: (
-            host: string,
-            method: string,
-            path: string,
-            body?: unknown,
-          ) => Promise<{ status: number; body: unknown }>;
-        }
-      ).__forumall_federation;
-      if (!hook) throw new Error("__forumall_federation hook missing");
-      return hook(args.host, args.method, args.path, args.body);
-    },
-    { host, method, path, body },
-  );
 }
 
 /** The frames `page` sends on its sockets to `host`, parsed. */
