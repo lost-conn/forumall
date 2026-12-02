@@ -163,6 +163,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     covers: [
       "packages/web/test/media-upload.test.ts",
       "packages/web/test/dm-compose.test.ts",
+      "packages/web/test/composer-upload.test.ts",
       "packages/web/test/reaction-sends.test.ts",
       "e2e/tests/remote-channel.spec.ts",
       "e2e/tests/dm-upload-target.spec.ts",
@@ -171,7 +172,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider (`retargetUploads`: `media-upload.test.ts`; the DM composer's send, `dm-compose.test.ts`). A remote channel's composer and a DM composer writing to a user on another provider both upload to the home provider with the holding provider as `target` (`remote-channel.spec.ts`, `dm-upload-target.spec.ts` read the request's host and its `target` part; the DM then reaches the recipient's provider with that upload). Reaction images: the client offers none, so no reaction it sends carries an `image` and the clauses on its target and reuse hold vacuously; `reaction-sends.test.ts` pins that every reaction it sends (`reaction.add`, the DM `PUT`) has exactly its listed fields and that nothing else in its source sends one.",
+      "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider (`retargetUploads`: `media-upload.test.ts`; the DM composer's send, `dm-compose.test.ts`; the shared composer hook's `attachmentsForSend`, `composer-upload.test.ts`). A channel composer's target is its place's host, fixed for the composer's life (`ChatView` reads its place once, and each channel view has its own composer and pending uploads), so its uploads always match and none is uploaded again; only a DM composer's target changes, with the conversation. A remote channel's composer and a DM composer writing to a user on another provider both upload to the home provider with the holding provider as `target` (`remote-channel.spec.ts`, `dm-upload-target.spec.ts` read the request's host and its `target` part; the DM then reaches the recipient's provider with that upload). Reaction images: the client offers none, so no reaction it sends carries an `image` and the clauses on its target and reuse hold vacuously; `reaction-sends.test.ts` pins that every reaction it sends (`reaction.add`, the DM `PUT`) has exactly its listed fields, that the sending functions take exactly their listed parameters (a type check run by `bun run typecheck`), and that nothing else in its source sends one.",
   },
   {
     item: "Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)",
