@@ -132,7 +132,6 @@ export const AUTH_SIGNING: readonly ChecklistEntry[] = [
       "packages/server/test/dm-replies.test.ts",
       "packages/server/test/dm-reaction-order.test.ts",
       "packages/server/test/replay-store-capacity.test.ts",
-      "packages/server/test/problem-registry.test.ts",
     ],
     status: "covered",
     context:
