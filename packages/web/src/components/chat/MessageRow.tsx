@@ -23,6 +23,7 @@ import { EditMessageForm } from "../shared/EditMessageForm.tsx";
 import { MessageStatus } from "../shared/MessageStatus.tsx";
 import { ReactionBar, ReactionPicker } from "../shared/Reactions.tsx";
 import { ReplyQuote } from "../shared/ReplyQuote.tsx";
+import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { Avatar } from "../social/Avatar.tsx";
 import { openUserProfile } from "../social/user-profile-store.ts";
 import { MessageBody } from "./MessageBody.tsx";
@@ -42,6 +43,8 @@ export const MessageNode: Component<{
   message: ChatMessage;
   channelId: string;
   groupId: string;
+  /** The authority holding the channel's messages (§5.3); `null` when unknown. */
+  holder: string | null;
   canModerate: boolean;
   canPromote: boolean;
   byId: Accessor<Map<string, ChatMessage>>;
@@ -83,6 +86,7 @@ export const MessageNode: Component<{
         message={m()}
         channelId={props.channelId}
         groupId={props.groupId}
+        holder={props.holder}
         canModerate={props.canModerate}
         canPromote={props.canPromote}
         highlighted={() => props.highlightId() === m().id}
@@ -103,6 +107,7 @@ const MessageRow: Component<{
   message: ChatMessage;
   channelId: string;
   groupId: string;
+  holder: string | null;
   canModerate: boolean;
   canPromote: boolean;
   highlighted: () => boolean;
@@ -188,141 +193,143 @@ const MessageRow: Component<{
   };
 
   return (
-    <div
-      class="group/msg -mx-1.5 flex gap-[11px] rounded-md px-1.5 py-0.5 transition-colors duration-500"
-      classList={{ "bg-accent/10 ring-1 ring-accent/30 duration-150": props.highlighted() }}
-      data-testid="message-row"
-      data-message-id={m().id}
-      data-message-type={m().type ?? "message"}
-      data-message-highlighted={props.highlighted() ? "1" : undefined}
-      data-pending={m().pending ? "1" : undefined}
-    >
-      <button
-        type="button"
-        class="fa-ava transition-colors hover:border-accent"
-        aria-label={`${displayNameForInGroup(m().author, props.groupId)} profile`}
-        onClick={() => openUserProfile(m().author)}
+    <AttachmentLoadScope messageId={m().id} author={m().author} holder={props.holder}>
+      <div
+        class="group/msg -mx-1.5 flex gap-[11px] rounded-md px-1.5 py-0.5 transition-colors duration-500"
+        classList={{ "bg-accent/10 ring-1 ring-accent/30 duration-150": props.highlighted() }}
+        data-testid="message-row"
+        data-message-id={m().id}
+        data-message-type={m().type ?? "message"}
+        data-message-highlighted={props.highlighted() ? "1" : undefined}
+        data-pending={m().pending ? "1" : undefined}
       >
-        <Avatar
-          actor={m().author}
-          initials={initialsFor(displayNameForInGroup(m().author, props.groupId))}
-        />
-      </button>
-      <div class="flex min-w-0 flex-1 flex-col gap-1">
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            class="fa-msg__name hover:underline"
-            data-testid="message-author"
-            onClick={() => openUserProfile(m().author)}
-          >
-            {displayNameForInGroup(m().author, props.groupId)}
-          </button>
-          <span class="fa-meta">{formatTime(m().createdAt)}</span>
-          <Show when={m().editedAt && !isDeleted()}>
-            <span class="fa-meta" data-testid="message-edited">
-              (edited)
-            </span>
-          </Show>
-          <MessageStatus
-            pending={m().pending}
-            failed={m().failed}
-            onRetry={() => {
-              const w = ws();
-              const clientMessageId = m().clientMessageId;
-              if (w && clientMessageId) {
-                retrySend({
-                  ws: w,
-                  groupId: props.groupId,
-                  channelId: props.channelId,
-                  clientMessageId,
-                });
-              }
-            }}
+        <button
+          type="button"
+          class="fa-ava transition-colors hover:border-accent"
+          aria-label={`${displayNameForInGroup(m().author, props.groupId)} profile`}
+          onClick={() => openUserProfile(m().author)}
+        >
+          <Avatar
+            actor={m().author}
+            initials={initialsFor(displayNameForInGroup(m().author, props.groupId))}
           />
+        </button>
+        <div class="flex min-w-0 flex-1 flex-col gap-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="fa-msg__name hover:underline"
+              data-testid="message-author"
+              onClick={() => openUserProfile(m().author)}
+            >
+              {displayNameForInGroup(m().author, props.groupId)}
+            </button>
+            <span class="fa-meta">{formatTime(m().createdAt)}</span>
+            <Show when={m().editedAt && !isDeleted()}>
+              <span class="fa-meta" data-testid="message-edited">
+                (edited)
+              </span>
+            </Show>
+            <MessageStatus
+              pending={m().pending}
+              failed={m().failed}
+              onRetry={() => {
+                const w = ws();
+                const clientMessageId = m().clientMessageId;
+                if (w && clientMessageId) {
+                  retrySend({
+                    ws: w,
+                    groupId: props.groupId,
+                    channelId: props.channelId,
+                    clientMessageId,
+                  });
+                }
+              }}
+            />
 
-          {/* Message actions — always visible on touch; hover-revealed on desktop. */}
-          <Show when={!isDeleted()}>
-            <span class="ml-auto flex items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover/msg:opacity-100">
-              <button
-                type="button"
-                class="btn-action"
-                data-testid="reply-button"
-                disabled={!stored()}
-                onClick={() => props.onReply()}
-              >
-                Reply
-              </button>
-              <Show when={props.canPromote && (m().type ?? "message") === "message"}>
-                <button
-                  type="button"
-                  class="btn-action-secondary"
-                  data-testid="promote-button"
-                  title="Promote this message to an article"
-                  onClick={() => props.onPromote()}
-                >
-                  Promote
-                </button>
-              </Show>
-              <ReactionPicker
-                disabled={!stored()}
-                onPick={(key, unicode) => toggleReaction(key, unicode)}
-              />
-              <Show when={isAuthor()}>
+            {/* Message actions — always visible on touch; hover-revealed on desktop. */}
+            <Show when={!isDeleted()}>
+              <span class="ml-auto flex items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover/msg:opacity-100">
                 <button
                   type="button"
                   class="btn-action"
-                  data-testid="edit-message"
+                  data-testid="reply-button"
                   disabled={!stored()}
-                  onClick={startEdit}
+                  onClick={() => props.onReply()}
                 >
-                  Edit
+                  Reply
                 </button>
-              </Show>
-              <Show when={isAuthor() || props.canModerate}>
-                <button
-                  type="button"
-                  class="btn-action-danger"
-                  data-testid="delete-message"
+                <Show when={props.canPromote && (m().type ?? "message") === "message"}>
+                  <button
+                    type="button"
+                    class="btn-action-secondary"
+                    data-testid="promote-button"
+                    title="Promote this message to an article"
+                    onClick={() => props.onPromote()}
+                  >
+                    Promote
+                  </button>
+                </Show>
+                <ReactionPicker
                   disabled={!stored()}
-                  onClick={doDelete}
-                >
-                  Delete
-                </button>
-              </Show>
-            </span>
-          </Show>
+                  onPick={(key, unicode) => toggleReaction(key, unicode)}
+                />
+                <Show when={isAuthor()}>
+                  <button
+                    type="button"
+                    class="btn-action"
+                    data-testid="edit-message"
+                    disabled={!stored()}
+                    onClick={startEdit}
+                  >
+                    Edit
+                  </button>
+                </Show>
+                <Show when={isAuthor() || props.canModerate}>
+                  <button
+                    type="button"
+                    class="btn-action-danger"
+                    data-testid="delete-message"
+                    disabled={!stored()}
+                    onClick={doDelete}
+                  >
+                    Delete
+                  </button>
+                </Show>
+              </span>
+            </Show>
+          </div>
+
+          <Switch>
+            <Match when={isDeleted()}>
+              <p class="text-sm italic text-faint" data-testid="message-tombstone">
+                message deleted
+              </p>
+            </Match>
+            <Match when={editing()}>
+              <EditMessageForm
+                value={editText()}
+                onInput={setEditText}
+                onSubmit={submitEdit}
+                onCancel={() => setEditing(false)}
+                error={editError()}
+              />
+            </Match>
+            <Match when={true}>
+              <MessageBody message={m()} onOpenArticle={props.onOpenArticle} />
+            </Match>
+          </Switch>
+
+          {/* Reactions */}
+          <ReactionBar
+            reactions={props.reactions}
+            myKeys={myReactionKeys}
+            onToggle={toggleReaction}
+            resolveName={(a) => displayNameForInGroup(a, props.groupId)}
+          />
         </div>
-
-        <Switch>
-          <Match when={isDeleted()}>
-            <p class="text-sm italic text-faint" data-testid="message-tombstone">
-              message deleted
-            </p>
-          </Match>
-          <Match when={editing()}>
-            <EditMessageForm
-              value={editText()}
-              onInput={setEditText}
-              onSubmit={submitEdit}
-              onCancel={() => setEditing(false)}
-              error={editError()}
-            />
-          </Match>
-          <Match when={true}>
-            <MessageBody message={m()} onOpenArticle={props.onOpenArticle} />
-          </Match>
-        </Switch>
-
-        {/* Reactions */}
-        <ReactionBar
-          reactions={props.reactions}
-          myKeys={myReactionKeys}
-          onToggle={toggleReaction}
-          resolveName={(a) => displayNameForInGroup(a, props.groupId)}
-        />
       </div>
-    </div>
+    </AttachmentLoadScope>
   );
 };
 

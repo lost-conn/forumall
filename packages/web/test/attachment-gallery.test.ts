@@ -22,6 +22,30 @@ function att(id: string, mime: string): Attachment {
   return { id, mime, url: `https://example.com/${id}`, size: 1 };
 }
 
+/** Every attachment may load (an author local to the message's provider). */
+const all = (): boolean => true;
+
+describe("only attachments that may load are slides (§5.3)", () => {
+  const list = [
+    att("1", "image/png"),
+    att("2", "video/mp4"),
+    att("3", "image/jpeg"),
+    att("4", "image/gif"),
+  ];
+  const loaded = (ids: string[]) => (a: Attachment) => ids.includes(a.id);
+
+  test("an attachment the reader has not loaded is not a slide", () => {
+    expect(expandableAttachments(list, loaded(["1", "4"])).map((a) => a.id)).toEqual(["1", "4"]);
+    expect(expandableAttachments(list, () => false)).toEqual([]);
+  });
+
+  test("positions count only loaded slides; a deferred one has none", () => {
+    const mayLoad = loaded(["1", "3"]);
+    expect(expandableIndexOf(list, att("3", "image/jpeg"), mayLoad)).toBe(1);
+    expect(expandableIndexOf(list, att("2", "video/mp4"), mayLoad)).toBe(-1);
+  });
+});
+
 describe("isExpandableAttachment", () => {
   test("images and video expand", () => {
     expect(isExpandableAttachment(att("a", "image/png"))).toBe(true);
@@ -46,15 +70,15 @@ describe("expandableAttachments", () => {
       att("4", "application/pdf"),
       att("5", "image/jpeg"),
     ];
-    expect(expandableAttachments(list).map((a) => a.id)).toEqual(["1", "3", "5"]);
+    expect(expandableAttachments(list, all).map((a) => a.id)).toEqual(["1", "3", "5"]);
   });
 
   test("a list with nothing expandable yields no slides", () => {
-    expect(expandableAttachments([att("1", "audio/ogg"), att("2", "text/plain")])).toEqual([]);
+    expect(expandableAttachments([att("1", "audio/ogg"), att("2", "text/plain")], all)).toEqual([]);
   });
 
   test("an empty list yields an empty list", () => {
-    expect(expandableAttachments([])).toEqual([]);
+    expect(expandableAttachments([], all)).toEqual([]);
   });
 });
 
@@ -68,21 +92,28 @@ describe("expandableIndexOf", () => {
 
   test("maps an attachment to its position among the SLIDES, not the full list", () => {
     // "3" is the 3rd attachment but only the 2nd slide — the audio was skipped.
-    expect(expandableIndexOf(list, list[2] as Attachment)).toBe(1);
-    expect(expandableIndexOf(list, list[3] as Attachment)).toBe(2);
-    expect(expandableIndexOf(list, list[0] as Attachment)).toBe(0);
+    expect(expandableIndexOf(list, list[2] as Attachment, all)).toBe(1);
+    expect(expandableIndexOf(list, list[3] as Attachment, all)).toBe(2);
+    expect(expandableIndexOf(list, list[0] as Attachment, all)).toBe(0);
   });
 
   test("a non-expandable attachment has no slide (-1)", () => {
-    expect(expandableIndexOf(list, list[1] as Attachment)).toBe(-1);
+    expect(expandableIndexOf(list, list[1] as Attachment, all)).toBe(-1);
   });
 
   test("matches by id, so a re-fetched message object still resolves", () => {
-    expect(expandableIndexOf(list, att("4", "image/jpeg"))).toBe(2);
+    expect(expandableIndexOf(list, att("4", "image/jpeg"), all)).toBe(2);
   });
 
   test("an attachment that is not in the list at all is -1", () => {
-    expect(expandableIndexOf(list, att("99", "image/png"))).toBe(-1);
+    expect(expandableIndexOf(list, att("99", "image/png"), all)).toBe(-1);
+  });
+
+  test("an item of a message that repeats an id opens its own slide", () => {
+    const first: Attachment = { ...att("x", "image/png"), url: "https://b.example/1.png" };
+    const second: Attachment = { ...att("x", "image/png"), url: "https://b.example/2.png" };
+    expect(expandableIndexOf([first, second], second, all)).toBe(1);
+    expect(expandableIndexOf([first, second], first, all)).toBe(0);
   });
 });
 

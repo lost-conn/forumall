@@ -56,8 +56,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 | Provider SHOULD | 4 | 4 | 0 | 0 |
 | Provider MAY (optional) | 13 | 9 | 4 | 0 |
 | Client MUST | 17 | 10 | 5 | 2 |
-| Client SHOULD | 10 | 3 | 4 | 3 |
-| **Total** | 112 | 86 | 21 | 5 |
+| Client SHOULD | 10 | 4 | 3 | 3 |
+| **Total** | 112 | 87 | 20 | 5 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -379,10 +379,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 5. **partial**: Name the DM recipient in `to`, record a conversation pointer at the home provider after a cross-provider send, and read sent history from the counterparty's provider (§7.4)
     - Tests: `e2e/tests/dms.spec.ts`, `e2e/tests/federation.spec.ts`
     - Note: Behaviour gap: sent history is never read from the counterparty's provider, so a second device has none for a cross-provider DM. Untested: `to` on the wire and the home pointer after a cross-provider send.
-6. **partial**: Not load remote content a message body names, or the attachments of an author on another provider than the message's, without a user action (§5.3)
-    - Tests: `packages/web/test/content-markdown.test.ts`, `e2e/tests/rendering.spec.ts`
-    - Note: Attachments of authors on other providers auto-load (`<img>`/`<video>`/`<audio>`) with no user action.
-    - Context: A body-named remote image renders as a link to it and is never loaded (asserted in the browser); `text/html` `<img>` without `data-attachment` renders as its alt text.
+6. **covered**: Not load remote content a message body names, or the attachments of an author on another provider than the message's, without a user action (§5.3)
+    - Tests: `packages/web/test/content-markdown.test.ts`, `e2e/tests/rendering.spec.ts`, `packages/web/test/attachment-loading.test.ts`, `packages/web/test/attachment-gallery.test.ts`, `e2e/tests/remote-author-attachments.spec.ts`
+    - Context: A body-named remote image renders as a link to it and is never loaded (asserted in the browser); `text/html` `<img>` without `data-attachment` renders as its alt text. An attachment whose author is not homed on the provider holding the message (a channel's provider; a DM's recipient's, so every cross-provider DM, sent or received) is a placeholder naming the file, its type, size and host, and is fetched only after its own Load click, by neither the inline view nor the lightbox before that (asserted in the browser across two providers); it stays loaded across new copies of the message. There is no setting to load them automatically.
 7. **covered**: Set `mentions` on messages that mention users (§5.3), and in a DM write `@handle@domain` (or set `mentions`) for a user who is not on the recipient's home provider, since a bare `@handle` there names a user of that provider (§10.1)
     - Tests: `packages/web/test/mentions.test.ts`, `packages/web/test/chat-controller.test.ts`, `packages/web/test/dm-send.test.ts`, `packages/web/test/dm-mutations.test.ts`
     - Context: Channel and DM creates and edits set `mentions` from the text (an edit resends them, `[]` when none remain, since §7.1 keeps a field an edit omits). A bare `@handle` names a user of the provider hosting the message (§10.1); for a DM this client takes that to be the recipient's provider, which holds the message.
