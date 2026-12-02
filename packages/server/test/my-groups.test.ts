@@ -270,11 +270,13 @@ describe("PUT /api/me/groups/{groupRef}", () => {
     expect(await ws.none(isUpdate)).toBe(true);
   });
 
-  test("a denied provider is 403, after the 400 checks; removal is still allowed", async () => {
+  test("a denied provider is 403 federation_denied, after the 400 checks; removal is still allowed", async () => {
     const b = boot("denied", undefined, { FEDERATION_DENY: "evil.example" });
     const alice = await registerUserWithKey(b, "alice");
     const evil = "https://EVIL.example:443/api/groups/grp_1";
-    await expectStatus(signedReq(b, alice, "PUT", refPath(evil)), 403);
+    const denied = await signedReq(b, alice, "PUT", refPath(evil));
+    expect(denied.status).toBe(403);
+    expect(((await denied.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
     await expectStatus(signedReq(b, alice, "PUT", refPath(evil), { role: 1 }), 400);
     await expectStatus(signedRawReq(b, alice, "PUT", refPath(evil), " "), 400);
     expect(await list(b, alice)).toEqual([]);

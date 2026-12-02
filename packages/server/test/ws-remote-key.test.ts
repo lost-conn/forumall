@@ -601,10 +601,10 @@ describe("remote WS handshake failures mirror REST (§7.1 Authentication)", () =
     await expectHandshakeRefused(await sendAliceAuthenticate(h), "unauthorized", 401);
   });
 
-  test("a federation-denied provider → 403 forbidden, close 4001, no fetch", async () => {
+  test("a federation-denied provider → 403 federation_denied, close 4001, no fetch", async () => {
     const h = boot();
     (h.config.federationDeny as string[]).push(REMOTE);
-    await expectHandshakeRefused(await sendAliceAuthenticate(h), "forbidden", 403);
+    await expectHandshakeRefused(await sendAliceAuthenticate(h), "federation_denied", 403);
     expect(h.fetches).toBe(0);
   });
 });

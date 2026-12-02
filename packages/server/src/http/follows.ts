@@ -138,7 +138,7 @@ export function createMeFollowsRouter() {
       }
     } else if (!isProviderAllowed(config, target.authority)) {
       // §8: the remote host (canonical, checked above) must be allowed.
-      throw AppError.forbidden({ detail: "federation with that provider is not allowed" });
+      throw AppError.federationDenied({ detail: "federation with that provider is not allowed" });
     }
 
     const key = followKey(db, actor.actor, target);

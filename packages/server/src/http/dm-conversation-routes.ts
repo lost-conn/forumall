@@ -97,7 +97,7 @@ export function createMeDmsRouter() {
       withDomain !== canonicalAuthority(config.domain) &&
       !isProviderAllowed(config, withDomain)
     ) {
-      throw AppError.forbidden({ detail: "federation with that provider is not allowed" });
+      throw AppError.federationDenied({ detail: "federation with that provider is not allowed" });
     }
 
     const handle = requireLocalHandle(c);

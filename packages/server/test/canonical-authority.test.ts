@@ -390,6 +390,7 @@ describe("inbound identities naming a denied provider are refused before any fet
     });
     const res = await app.request("/api/test/provider-ping", { method: "POST", headers });
     expect(res.status).toBe(403);
+    expect(((await res.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
     expect(spy.calls).toEqual([]);
   });
 
@@ -426,6 +427,7 @@ describe("stored provider authorities: rejected if non-canonical, refused if den
       channel: `https://${DENIED}/api/groups/grp_x/channels/chn_x`,
     });
     expect(denied.status).toBe(403);
+    expect(((await denied.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
     // A canonical, allowed remote channel is still followable.
     const ok = await signedJson(app, alice, "POST", "/api/me/follows", {
       channel: "https://b.test/api/groups/grp_x/channels/chn_x",
@@ -451,6 +453,7 @@ describe("stored provider authorities: rejected if non-canonical, refused if den
       events: ["message.created"],
     });
     expect(denied.status).toBe(403);
+    expect(((await denied.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
   });
 
   test("push endpoint on a spelling of the denied provider → 400 / 403", async () => {
@@ -471,6 +474,7 @@ describe("stored provider authorities: rejected if non-canonical, refused if den
       keys,
     });
     expect(denied.status).toBe(403);
+    expect(((await denied.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
   });
 
   test("DM pointer `with` naming a non-canonical actor → 400", async () => {
