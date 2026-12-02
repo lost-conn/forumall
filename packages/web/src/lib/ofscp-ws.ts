@@ -24,6 +24,7 @@
  * `on(type, cb)` to feed the channel/message/presence stores.
  */
 import { type WsEnvelope, rfc3339Timestamp, signWsAuthenticate } from "@forumall/shared";
+import { recordFederationDenied } from "./federation-denied.ts";
 
 /** Connection lifecycle, surfaced for UI (a connection-status indicator). */
 export type WsConnectionState =
@@ -148,6 +149,8 @@ export class OfscpWsClient {
    * reply yet, in send order (re-queued if the connection drops first).
    */
   private readonly unanswered = new Map<string, OutboxEntry>();
+  /** The frame id of the last `authenticate` sent, to recognise the answer to it. */
+  private authenticateId: string | null = null;
 
   constructor(config: OfscpWsConfig) {
     this.config = config;
@@ -283,6 +286,18 @@ export class OfscpWsClient {
         }
         this.dispatch(frame);
         return;
+      case "error":
+        // A `federation_denied` answering our `authenticate` makes the provider
+        // known to send that code (§5.7 "My groups").
+        if (
+          frame.correlationId !== undefined &&
+          frame.correlationId === this.authenticateId &&
+          (frame.data as { code?: unknown } | undefined)?.code === "federation_denied"
+        ) {
+          recordFederationDenied(this.config.host);
+        }
+        this.dispatch(frame);
+        return;
       default:
         this.advanceCursor(frame);
         this.dispatch(frame);
@@ -298,8 +313,9 @@ export class OfscpWsClient {
       challengeNonce,
       timestamp,
     });
+    this.authenticateId = nextFrameId("auth");
     this.sendRaw({
-      id: nextFrameId("auth"),
+      id: this.authenticateId,
       type: "authenticate",
       ts: rfc3339Timestamp(),
       data: { actor: this.config.actor, keyId: this.config.keyId, timestamp, signature },

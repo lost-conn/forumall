@@ -1,3 +1,5 @@
+import { type Component, Show, createEffect, createSignal } from "solid-js";
+import { resolveAttachmentUrl } from "../../lib/chat-api.ts";
 /**
  * GroupAvatar (Overboard "Group avatars") — a group's avatar image when one is
  * set, falling back to the initial of the group name otherwise.
@@ -10,8 +12,7 @@
  *
  * The caller controls size/shape via `class` (merged onto the round slot).
  */
-import { type Component, Show, createEffect, createSignal } from "solid-js";
-import { resolveAttachmentUrl } from "../../lib/chat-api.ts";
+import { nameInitials } from "../../lib/names.ts";
 
 export const GroupAvatar: Component<{
   /** Group display name — first letter is the initials fallback. */
@@ -31,7 +32,7 @@ export const GroupAvatar: Component<{
     src();
     setFailed(false);
   });
-  const initials = () => (props.name || "?").slice(0, 1).toUpperCase();
+  const initials = () => nameInitials(props.name);
 
   return (
     <span

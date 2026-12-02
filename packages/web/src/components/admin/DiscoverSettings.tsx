@@ -1,3 +1,7 @@
+import { apiPath } from "@forumall/shared";
+import { type Component, For, Show, createResource, createSignal } from "solid-js";
+import { nameInitials } from "../../lib/names.ts";
+import { sessionClient } from "../../stores/session.ts";
 /**
  * Admin-curated discover settings (Forumall extension, admin-only).
  *
@@ -13,9 +17,7 @@
  * `session.isAdmin` by the parent `SettingsShell`; the server enforces it (403)
  * regardless.
  */
-import { apiPath } from "@forumall/shared";
-import { type Component, For, Show, createResource, createSignal } from "solid-js";
-import { sessionClient } from "../../stores/session.ts";
+import { Name } from "../shared/Name.tsx";
 
 interface GroupSummary {
   id: string;
@@ -164,15 +166,12 @@ const GroupRow: Component<{
       data-group={props.group.id}
     >
       <span class="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-md border-[1.5px] border-border-strong bg-surface-2 text-sm text-faint">
-        <Show
-          when={props.group.avatar}
-          fallback={(props.group.name || "?").slice(0, 1).toUpperCase()}
-        >
+        <Show when={props.group.avatar} fallback={nameInitials(props.group.name)}>
           <img src={props.group.avatar} alt="" class="h-full w-full object-cover" />
         </Show>
       </span>
       <div class="min-w-0 flex-1">
-        <div class="truncate text-sm font-medium text-ink">{props.group.name}</div>
+        <Name class="block truncate text-sm font-medium text-ink" name={props.group.name} />
         <Show when={props.group.description}>
           <p class="truncate text-xs text-faint">{props.group.description}</p>
         </Show>

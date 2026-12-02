@@ -14,15 +14,18 @@ import {
   createMemo,
   createSignal,
 } from "solid-js";
+import { isolatedName, nameInitials } from "../../lib/names.ts";
 import { isStoredId } from "../../lib/optimistic-id.ts";
 import { formatTime } from "../../lib/time.ts";
 import { type ChatMessage, type ReactionGroup, reactionsFor } from "../../stores/chat.ts";
-import { displayNameForInGroup, initialsFor } from "../../stores/profiles.ts";
+import { displayNameForInGroup } from "../../stores/profiles.ts";
 import { session, sessionWs } from "../../stores/session.ts";
 import { EditMessageForm } from "../shared/EditMessageForm.tsx";
 import { MessageStatus } from "../shared/MessageStatus.tsx";
+import { Name } from "../shared/Name.tsx";
 import { ReactionBar, ReactionPicker } from "../shared/Reactions.tsx";
 import { ReplyQuote } from "../shared/ReplyQuote.tsx";
+import { TypingNames } from "../shared/TypingNames.tsx";
 import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { Avatar } from "../social/Avatar.tsx";
 import { openUserProfile } from "../social/user-profile-store.ts";
@@ -206,12 +209,12 @@ const MessageRow: Component<{
         <button
           type="button"
           class="fa-ava transition-colors hover:border-accent"
-          aria-label={`${displayNameForInGroup(m().author, props.groupId)} profile`}
+          aria-label={`${isolatedName(displayNameForInGroup(m().author, props.groupId))} profile`}
           onClick={() => openUserProfile(m().author)}
         >
           <Avatar
             actor={m().author}
-            initials={initialsFor(displayNameForInGroup(m().author, props.groupId))}
+            initials={nameInitials(displayNameForInGroup(m().author, props.groupId))}
           />
         </button>
         <div class="flex min-w-0 flex-1 flex-col gap-1">
@@ -222,7 +225,7 @@ const MessageRow: Component<{
               data-testid="message-author"
               onClick={() => openUserProfile(m().author)}
             >
-              {displayNameForInGroup(m().author, props.groupId)}
+              <Name name={displayNameForInGroup(m().author, props.groupId)} />
             </button>
             <span class="fa-meta">{formatTime(m().createdAt)}</span>
             <Show when={m().editedAt && !isDeleted()}>
@@ -340,14 +343,7 @@ const MessageRow: Component<{
 export const TypingLine: Component<{ actors: string[]; groupId: string }> = (props) => (
   <Show when={props.actors.length > 0}>
     <div class="px-[18px] py-1 text-xs text-faint" data-testid="typing-indicator">
-      {typingText(props.actors, props.groupId)}
+      <TypingNames names={props.actors.map((a) => displayNameForInGroup(a, props.groupId))} />
     </div>
   </Show>
 );
-
-function typingText(actors: string[], groupId: string): string {
-  const names = actors.map((a) => displayNameForInGroup(a, groupId));
-  if (names.length === 1) return `${names[0]} is typing…`;
-  if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
-  return `${names.length} people are typing…`;
-}

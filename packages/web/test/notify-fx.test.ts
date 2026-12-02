@@ -114,6 +114,10 @@ describe("notifyEligible — the desktop-notification set (mirrors Web Push)", (
   });
 });
 
+/** A name as a notification shows it: isolated (§5.1.1, `lib/names.ts`). */
+const isolated = (name: string) =>
+  `${String.fromCodePoint(0x2068)}${name}${String.fromCodePoint(0x2069)}`;
+
 describe("notifyContentFor — mirrors the server push payloads (coalesce by tag)", () => {
   test("a DM carries the author + body preview + dm: tag + /dms route", () => {
     const out = notifyContentFor({
@@ -124,7 +128,7 @@ describe("notifyContentFor — mirrors the server push payloads (coalesce by tag
       text: "  hello   there  ",
     });
     expect(out).toEqual({
-      title: "alice",
+      title: isolated("alice"),
       body: "hello there",
       tag: "dm:dm_x",
       targetUrl: "/dms/dm_x",
@@ -140,7 +144,7 @@ describe("notifyContentFor — mirrors the server push payloads (coalesce by tag
       notifType: "mention",
     });
     expect(out).toEqual({
-      title: "New mention from bob",
+      title: `New mention from ${isolated("bob")}`,
       body: "",
       tag: "chan:grp_9",
       targetUrl: "/groups/grp_9",
@@ -155,7 +159,7 @@ describe("notifyContentFor — mirrors the server push payloads (coalesce by tag
       groupId: "grp_9",
       notifType: "reply",
     });
-    expect(out.title).toBe("New reply from bob");
+    expect(out.title).toBe(`New reply from ${isolated("bob")}`);
   });
 });
 

@@ -1,3 +1,29 @@
+import { type Contact, canonicalActor } from "@forumall/shared";
+import {
+  type Component,
+  For,
+  Show,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+} from "solid-js";
+import { clientForHost, domainOf, isLocalActor } from "../../lib/federation.ts";
+import { keyStore } from "../../lib/key-store.ts";
+import { nameInitials } from "../../lib/names.ts";
+import type { OfscpClient } from "../../lib/ofscp-client.ts";
+import { OfscpHttpError } from "../../lib/ofscp-client.ts";
+import {
+  type ContactMirrorAction,
+  acceptContact,
+  fetchContacts,
+  mirrorContactEvent,
+  removeContact,
+  requestContact,
+} from "../../lib/social-api.ts";
+import { refreshPresenceSnapshots, subscribePresence } from "../../stores/presence-controller.ts";
+import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { EmptyState } from "../shared/EmptyState.tsx";
 /**
  * Contacts screen (P8, §6.7). Lists the caller's established contacts and their
  * pending requests (incoming + outgoing), with the full state machine:
@@ -13,32 +39,7 @@
  * local accept flips both rows). Each row shows a live presence dot for the
  * contact, subscribed while the screen is mounted.
  */
-import { type Contact, canonicalActor } from "@forumall/shared";
-import {
-  type Component,
-  For,
-  Show,
-  createMemo,
-  createResource,
-  createSignal,
-  onCleanup,
-} from "solid-js";
-import { clientForHost, domainOf, isLocalActor } from "../../lib/federation.ts";
-import { keyStore } from "../../lib/key-store.ts";
-import type { OfscpClient } from "../../lib/ofscp-client.ts";
-import { OfscpHttpError } from "../../lib/ofscp-client.ts";
-import {
-  type ContactMirrorAction,
-  acceptContact,
-  fetchContacts,
-  mirrorContactEvent,
-  removeContact,
-  requestContact,
-} from "../../lib/social-api.ts";
-import { refreshPresenceSnapshots, subscribePresence } from "../../stores/presence-controller.ts";
-import { initialsFor } from "../../stores/profiles.ts";
-import { session, sessionClient, sessionWs } from "../../stores/session.ts";
-import { EmptyState } from "../shared/EmptyState.tsx";
+import { Name } from "../shared/Name.tsx";
 import { PresenceDot } from "./PresenceDot.tsx";
 
 function clientOrThrow() {
@@ -323,13 +324,15 @@ const ContactRow: Component<{ contact: Contact; children: import("solid-js").JSX
     data-direction={props.contact.direction ?? ""}
   >
     <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-surface-2 text-xs font-semibold text-muted">
-      {initialsFor(props.contact.user, 2)}
+      {nameInitials(props.contact.user, 2)}
     </span>
     <div class="min-w-0 flex-1">
       <div class="flex items-center gap-2">
-        <span class="truncate text-sm text-ink font-mono" data-testid="contact-handle">
-          {props.contact.user}
-        </span>
+        <Name
+          class="truncate text-sm text-ink font-mono"
+          testid="contact-handle"
+          name={props.contact.user}
+        />
         <PresenceDot actor={props.contact.user} />
       </div>
     </div>

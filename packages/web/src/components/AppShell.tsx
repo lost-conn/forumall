@@ -12,6 +12,7 @@ import {
 } from "solid-js";
 import { groupPath } from "../lib/app-paths.ts";
 import { resolveAttachmentUrl } from "../lib/chat-api";
+import { isolatedName, nameInitials } from "../lib/names.ts";
 import { brandIconUrl, brandName } from "../stores/branding";
 import { groupListRevision } from "../stores/group-list";
 import { displayNameFor, warmProfile } from "../stores/profiles";
@@ -28,7 +29,7 @@ import { UserProfileCard } from "./social/UserProfileCard";
 
 /** First-letter fallback for the signed-in user's avatar. */
 function meInitial(actor: string): string {
-  return displayNameFor(actor).slice(0, 1).toUpperCase();
+  return nameInitials(displayNameFor(actor));
 }
 
 /** Phone bottom-tab + space-rail nav targets (icon-driven). */
@@ -97,7 +98,7 @@ export const AppShell: ParentComponent = (props) => {
               return (
                 <A
                   href={groupPath(grp.id)}
-                  title={grp.name}
+                  title={isolatedName(grp.name)}
                   class="fa-ava fa-ava--rail relative transition-colors"
                   classList={{ "fa-ava--phosphor": active() }}
                   data-testid="my-group-item"
@@ -216,7 +217,7 @@ const RailGroupAvatar: Component<{ name: string; avatar?: string }> = (props) =>
     setFailed(false);
   });
   return (
-    <Show when={src() && !failed()} fallback={props.name.slice(0, 1).toUpperCase()}>
+    <Show when={src() && !failed()} fallback={nameInitials(props.name)}>
       <img
         src={src()}
         alt=""

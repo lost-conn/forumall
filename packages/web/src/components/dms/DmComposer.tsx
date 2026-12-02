@@ -6,6 +6,7 @@
 import { type Component, Show, createEffect, createMemo, on, onCleanup, untrack } from "solid-js";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
+import { isolatedName } from "../../lib/names.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
 import { sessionClient, sessionWs, tabAccount } from "../../stores/session.ts";
 import { Icon } from "../Icon.tsx";
@@ -182,7 +183,7 @@ export const DmComposer: Component<{
           class="max-h-40 min-h-6 flex-1 resize-none bg-transparent text-sm text-ink outline-none placeholder:text-faint"
           rows={1}
           data-testid="dm-composer-input"
-          placeholder={`Message ${props.counterparty ? displayNameFor(props.counterparty) : "…"}…`}
+          placeholder={`Message ${props.counterparty ? isolatedName(displayNameFor(props.counterparty)) : "…"}…`}
           value={draft()?.text ?? ""}
           onInput={(e) => onType(e.currentTarget.value)}
           onBlur={stopTyping}

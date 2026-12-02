@@ -54,6 +54,7 @@ import { unreadCountFor } from "../../stores/read-markers.ts";
 import { session, sessionClient, sessionWs, tabAccount } from "../../stores/session.ts";
 import { Icon, type IconName } from "../Icon.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
+import { Name } from "../shared/Name.tsx";
 import { UnreadBadge } from "../shared/UnreadBadge.tsx";
 import { trackNewestRead } from "../shared/read-tracking.ts";
 import { Avatar } from "../social/Avatar.tsx";
@@ -300,9 +301,10 @@ const ConversationRow: Component<{ conv: DmConversationSummary; active: boolean 
     <span class="min-w-0 flex-1">
       <span class="flex items-center gap-1.5" data-testid="dm-conv-name">
         <PresenceDot actor={props.conv.counterparty} />
-        <span class="min-w-0 flex-1 truncate font-body text-[13.5px] font-semibold text-ink">
-          {displayNameFor(props.conv.counterparty)}
-        </span>
+        <Name
+          class="min-w-0 flex-1 truncate font-body text-[13.5px] font-semibold text-ink"
+          name={displayNameFor(props.conv.counterparty)}
+        />
         <span class="inline-flex items-center gap-1 font-mono text-[10px] text-faint">
           <Icon name="at" size={10} />
           direct
@@ -511,7 +513,7 @@ const ThreadView: Component<{
             class="font-display text-base font-semibold tracking-tight text-ink"
             data-testid="dm-thread-name"
           >
-            {counterparty() ? displayNameFor(counterparty()) : props.dmId}
+            {counterparty() ? <Name name={displayNameFor(counterparty())} /> : props.dmId}
           </h2>
           <Show when={counterparty() && isRemoteActor(counterparty())}>
             <span class="fa-handle text-accent">@{domainOf(counterparty())}</span>
