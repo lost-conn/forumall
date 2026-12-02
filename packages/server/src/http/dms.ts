@@ -2,9 +2,10 @@
  * Direct-message routers (spec §7.4, §8.3) — the map of where each part lives.
  *
  *  - `POST /api/federation/dms/{dmId}/messages` — the single DM send path
- *    (user-signed), plus the federation edit/delete/reaction ingest:
- *    `dms-federation.ts`. The recipient's home provider stores the message in
- *    the LOCAL recipient's inbox and emits `dm.message`. NO sender copy (§8.3).
+ *    (user-signed): `dms-federation.ts`, which also mounts the edit/delete and
+ *    reaction routes below under `/api/federation/dms` (§8.3). The
+ *    recipient's home provider stores the message in the LOCAL recipient's
+ *    inbox and emits `dm.message`. NO sender copy (§8.3).
  *  - `GET /api/me/dms` (conversation list) and `PUT /api/me/dms/{dmId}`
  *    (conversation pointer): `dm-conversation-routes.ts`.
  *  - `GET /api/dms/{dmId}/messages` and `…/{messageId}/replies` — paged
@@ -22,10 +23,10 @@
  * another provider (§7.4).
  *
  * ## Non-participants
- * A caller who is not a participant of an existing conversation gets exactly
- * the answer an unknown `dmId` gets on every DM path: `404` over REST,
- * `not_found` on a WS subscribe — so a third party cannot learn that two other
- * users talk.
+ * A caller who is not a participant (`isDmCallerParticipant`; for a path naming
+ * a message, `locateDmMessage`) gets exactly the answer an unknown `dmId` gets
+ * on every DM path: `404` over REST, `not_found` on a WS subscribe — so a third
+ * party cannot learn that two other users talk.
  *
  * ## Recipient resolution (§8.3 `{dmId}` verification)
  * The recipient (inbox owner) is the LOCAL user `u` such that
@@ -40,11 +41,11 @@ import { MessagesPageSchema, canonicalAuthority } from "@forumall/shared";
 import { Hono } from "hono";
 import { listDmMessages } from "../provider/dm-history.ts";
 import { listDmReplies, withDmReactions } from "../provider/dm-reactions.ts";
-import { type DmViewer, isDmThreadParticipant } from "../provider/dms.ts";
+import type { DmViewer } from "../provider/dms.ts";
 import { resolveHoldingProvider } from "../provider/reference-provider.ts";
 import { registerDmEditRoutes } from "./dm-edit-routes.ts";
 import { registerDmReactionRoutes } from "./dm-reaction-routes.ts";
-import { dmViewerOf, requireParam } from "./dm-request.ts";
+import { dmViewerOf, isDmCallerParticipant, requireParam } from "./dm-request.ts";
 import { AppError } from "./errors.ts";
 import { PAGE_PARAMS, pageOf, pageQuery } from "./page-query.ts";
 import { readQuery } from "./query-params.ts";
@@ -73,10 +74,10 @@ export function createDmsRouter() {
     const dmId = requireParam(c, "dmId");
     const viewer: DmViewer = dmViewerOf(actor);
 
-    // Participation: the caller must own a local inbox row for dmId, OR be named
-    // as the counterparty of some local inbox row for dmId (covers an only-sent /
-    // cross-provider sender with no inbox here). A true non-participant → 404.
-    if (!isDmThreadParticipant(db, dmId, viewer, canonicalAuthority(config.domain))) {
+    // Participation (§7.4): by derivation where the other actor is local, so a
+    // participant with nothing stored yet gets an empty page; else by the
+    // caller's own conversation row. A non-participant → the unknown-dmId 404.
+    if (!isDmCallerParticipant(db, config, actor, dmId)) {
       throw AppError.notFound({ detail: "no such conversation" });
     }
 
@@ -109,7 +110,7 @@ export function createDmsRouter() {
     const viewer: DmViewer = dmViewerOf(actor);
     const authority = canonicalAuthority(config.domain);
 
-    if (!isDmThreadParticipant(db, dmId, viewer, authority)) {
+    if (!isDmCallerParticipant(db, config, actor, dmId)) {
       throw AppError.notFound({ detail: "no such conversation" });
     }
 

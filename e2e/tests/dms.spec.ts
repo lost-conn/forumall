@@ -448,6 +448,13 @@ test("edit + delete: A edits then deletes their own DM → BOTH author and recip
   const bSeedById = b.locator(`[data-testid="dm-message"][data-message-id="${seedId}"]`);
   await expect(bSeedById).toContainText(seedA, { timeout: 10_000 });
 
+  // Only the author edits or deletes a DM (§7.4): the message B received offers
+  // its other actions, but neither of those.
+  await bSeedById.hover();
+  await expect(bSeedById.getByTestId("dm-reply-button")).toBeVisible();
+  await expect(bSeedById.getByTestId("dm-edit-message")).toHaveCount(0);
+  await expect(bSeedById.getByTestId("dm-delete-message")).toHaveCount(0);
+
   // A edits their own message.
   await aSeedById.hover();
   await aSeedById.getByTestId("dm-edit-message").click();

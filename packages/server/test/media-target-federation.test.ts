@@ -147,7 +147,7 @@ describe("a reaction's image (§5.8 Target): its target is the provider holding 
     for (const att of [right, wrong]) {
       const path = `/api/federation/dms/${dmId}/messages/${id}/reactions/${att.id}`;
       const res = await sendTo(fed.a, bob, "PUT", path, { image: att.url });
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(201);
       // B does not see A's reaction: only the target tells it that one is in use.
       expect(await res.json()).toMatchObject({ image: att.url });
     }

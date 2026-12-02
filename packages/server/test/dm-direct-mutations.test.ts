@@ -61,7 +61,9 @@ describe.each([...OPERATIONS])("%s …/messages/{messageId}%s", (method, suffix,
     received = [];
   });
 
-  test("the home provider: 404, whatever the body, and it sends nothing", async () => {
+  // An edit whose body is not a JSON object is 400 before anything else (§7.1
+  // step 1: it depends on the request alone); any other request is the 404.
+  test("the home provider: 404 (an edit's non-object body: 400), and it sends nothing", async () => {
     const handle = fed.b.app.fetch;
     fed.b.server.reload({
       fetch: (req) => {
@@ -73,8 +75,11 @@ describe.each([...OPERATIONS])("%s …/messages/{messageId}%s", (method, suffix,
     const path = `/api/dms/${dmId}/messages/${msgId}${suffix}`;
     for (const sent of [body, "not json", '{"unicode":5,"content":5}']) {
       const res = await signedRawTo(fed.a, alice, method, path, sent);
-      expect(res.status).toBe(404);
-      expect(await res.json()).toMatchObject({ errorCode: "not_found" });
+      const answer =
+        method === "PATCH" && sent === "not json"
+          ? { status: 400, errorCode: "bad_request" }
+          : { status: 404, errorCode: "not_found" };
+      expect({ status: res.status, ...(await res.json()) }).toMatchObject(answer);
     }
     expect(received).toEqual([]);
     expect(stateAtB()).toEqual(before);

@@ -186,7 +186,7 @@ describe("a request that defines no body ignores one (accepted ruling Q72, lost-
     async (_label, body) => {
       const message = `/api/federation/dms/${await dmMessage()}`;
       const reaction = `${message}/reactions/k`;
-      expect((await raw(alice, "PUT", reaction)).status).toBe(200);
+      expect((await raw(alice, "PUT", reaction)).status).toBe(201);
       expect((await raw(alice, "DELETE", reaction, body)).status).toBe(204);
       expect((await raw(alice, "DELETE", message, body)).status).toBe(204);
     },
