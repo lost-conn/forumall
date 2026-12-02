@@ -12,7 +12,12 @@ import {
   DmUnconfirmedError,
   dmChangeNotice,
 } from "../src/components/dms/dm-errors.ts";
-import { LATE_EDIT_MS } from "../src/components/dms/dm-late-edits.ts";
+import {
+  LATE_EDIT_MS,
+  forgetLateEdit,
+  mayBeReplacedLate,
+  noteLateEdit,
+} from "../src/components/dms/dm-late-edits.ts";
 import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
 import { sendDm } from "../src/components/dms/dm-send.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
@@ -30,6 +35,7 @@ import {
   tombstoneDmMessage,
   upsertDmMessage,
 } from "../src/stores/dms.ts";
+import { clearSession, setSessionAuth } from "../src/stores/session.ts";
 import { DM, memBackend, sent } from "./helpers/dm-fixtures.ts";
 import {
   CREATED,
@@ -69,12 +75,21 @@ function scripted(...answers: Response[]) {
 let backend: ReturnType<typeof memBackend>;
 let sentStore: DmSentStore;
 let tab: ReturnType<typeof stubTabStorage>;
+const ACCOUNT = { actor: ME, host: "h.example", keyId: "k" };
+/** Sign in as `account`, as the auth controller does. */
+const signIn = (account = ACCOUNT) =>
+  setSessionAuth({
+    client: new OfscpClient({ baseUrl: "https://h" }),
+    stored: { ...account, handle: "a", deviceName: "d" },
+  });
 afterEach(() => {
+  clearSession();
   tab.restore();
   setSystemTime();
 });
 beforeEach(() => {
   tab = stubTabStorage();
+  signIn();
   clearDms();
   backend = memBackend();
   sentStore = new DmSentStore(ME, backend);
@@ -327,16 +342,70 @@ describe("a confirmed edit after one of unknown outcome", () => {
   });
 
   test("every edit is told, until the provider would refuse the lost one", async () => {
-    const start = Date.now();
+    const start = Date.parse(CREATED);
+    setSystemTime(start);
     await lost();
     const told = { mayBeReplaced: true as const };
     expect(await edit(scripted(ok("C")).client, "C")).toEqual(told);
     expect(await edit(scripted(ok("D")).client, "D")).toEqual(told);
     await reload(sentStore);
-    setSystemTime(start + LATE_EDIT_MS - 1000);
+    // Twice the §4.5 skew after the lost request was sent, on this clock.
+    setSystemTime(start + 599_000);
     expect(await edit(scripted(ok("E")).client, "E")).toEqual(told);
-    setSystemTime(start + LATE_EDIT_MS + 60_000);
+    setSystemTime(start + 600_000);
     expect(await edit(scripted(ok("F")).client, "F")).toBeUndefined();
+  });
+  test.each([["in the page"], ["after a reload"]])(
+    "a lost edit is not told of once its time is over, %s",
+    async (where) => {
+      const start = Date.parse(CREATED);
+      setSystemTime(start);
+      await lost();
+      if (where === "after a reload") await reload(sentStore);
+      // The kept edit is still the message's version, with when it was sent.
+      expect(shown().localVersion?.attemptedAt).toBe(start);
+      setSystemTime(start + 24 * 3600_000);
+      expect(await edit(scripted(ok("C")).client, "C")).toBeUndefined();
+      setSystemTime(start + 24 * 3600_000 + 590_000);
+      expect(await edit(scripted(ok("D")).client, "D")).toBeUndefined();
+    },
+  );
+  test("each lost edit is told of, not only the latest", async () => {
+    await lost();
+    await edit(scripted(new Response("", { status: 502 })).client, "C");
+    expect(await edit(scripted(ok("C")).client, "C")).toEqual({ mayBeReplaced: true });
+  });
+  test("an edit answered is not told of", async () => {
+    const { client, requests } = heldClient();
+    const first = edit(client, "B");
+    await until(() => requests.length === 1);
+    // While it is unanswered, it may still land: noted from the moment it is sent.
+    expect(mayBeReplacedLate(ACCOUNT, { dmId: DM, id: "m1" }, "C")).toBe(true);
+    requests[0]?.answer(200, stored("B", E1));
+    await first;
+    expect(await edit(scripted(ok("C")).client, "C")).toBeUndefined();
+  });
+  test("a refused edit is not told of", async () => {
+    await edit(scripted(problem(403, "forbidden")).client, "B");
+    expect(await edit(scripted(ok("C")).client, "C")).toBeUndefined();
+  });
+  test("another sign-in is not told of this one's edits in the tab", () => {
+    const message = { dmId: DM, id: "m1" };
+    noteLateEdit(ACCOUNT, message, "B", Date.now());
+    expect(mayBeReplacedLate(ACCOUNT, message, "C")).toBe(true);
+    expect(mayBeReplacedLate({ ...ACCOUNT, keyId: "k2" }, message, "C")).toBe(false);
+    expect(mayBeReplacedLate({ ...ACCOUNT, actor: "eve@h.example" }, message, "C")).toBe(false);
+  });
+  test("forgetting one request leaves another with the same text", () => {
+    const message = { dmId: DM, id: "m1" };
+    const now = Date.now();
+    noteLateEdit(ACCOUNT, message, "B", now - 1000);
+    noteLateEdit(ACCOUNT, message, "B", now);
+    forgetLateEdit(ACCOUNT, message, "B", now);
+    expect(mayBeReplacedLate(ACCOUNT, message, "C")).toBe(true);
+    forgetLateEdit(ACCOUNT, message, "B", now - 1000);
+    expect(mayBeReplacedLate(ACCOUNT, message, "C")).toBe(false);
+    expect(tab.keys()).toEqual([]);
   });
   test("another message's edits are not", async () => {
     await lost();
@@ -345,16 +414,31 @@ describe("a confirmed edit after one of unknown outcome", () => {
     const { client } = scripted(Response.json({ ...stored("C", E1), id: "m2" }, { headers: {} }));
     expect(await editDm({ ...args(client), message: m2, text: "C" })).toBeUndefined();
   });
-  test("an unconfirmed edit the retained copy holds counts", async () => {
+  test("an unconfirmed edit the retained copy holds counts, for a later sign-in too", async () => {
     sentStore.append(DM, {
       id: "m1",
       author: ME,
       content: { text: "B" },
       createdAt: CREATED,
-      localVersion: {},
+      localVersion: { attemptedAt: Date.now() - 1000 },
     });
+    signIn({ ...ACCOUNT, keyId: "k2" });
     await reload(sentStore);
     expect(await edit(scripted(ok("C")).client, "C")).toEqual({ mayBeReplaced: true });
+  });
+  test("a retained edit never sent, or sent too long ago, does not", async () => {
+    for (const localVersion of [{}, { attemptedAt: Date.now() - LATE_EDIT_MS }]) {
+      sentStore.restore(DM, {
+        id: "m1",
+        author: ME,
+        content: { text: "B" },
+        createdAt: CREATED,
+        clientMessageId: "c1",
+        localVersion,
+      });
+      await reload(sentStore);
+      expect(await edit(scripted(ok("C")).client, "C")).toBeUndefined();
+    }
   });
 });
 

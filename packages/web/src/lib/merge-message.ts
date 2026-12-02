@@ -68,6 +68,14 @@ export interface LocalVersion {
    * installed.
    */
   unsettled?: true;
+  /**
+   * When the request that made this edit was sent (ms since the epoch, the
+   * client's clock), once it was: an edit kept with an unknown outcome may land
+   * until the provider would refuse that request (`dm-late-edits.ts`).
+   * Persisted; it plays no part in ordering, and a new edit based on this copy
+   * does not inherit it ({@link localVersionOf}).
+   */
+  attemptedAt?: number;
 }
 
 /** The fields that order two copies of one message (see {@link isOlderCopy}). */
@@ -85,6 +93,15 @@ export interface MessageVersion {
 export function localVersionOf(current: MessageVersion): LocalVersion {
   const basedOn = current.localVersion ? current.localVersion.basedOn : current.editedAt;
   return basedOn !== undefined ? { basedOn } : {};
+}
+
+/** A copy of `version` without the in-memory `unsettled` marker. */
+export function detachedLocalVersion(version: LocalVersion): LocalVersion {
+  const { basedOn, attemptedAt } = version;
+  return {
+    ...(basedOn !== undefined ? { basedOn } : {}),
+    ...(attemptedAt !== undefined ? { attemptedAt } : {}),
+  };
 }
 
 /**

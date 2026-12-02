@@ -20,7 +20,7 @@ import { isStoredId } from "../../lib/optimistic-id.ts";
 import { formatFullTime, formatTime } from "../../lib/time.ts";
 import { type DmMessage, dmReactionsFor, upsertDmMessage } from "../../stores/dms.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
-import { session, sessionClient } from "../../stores/session.ts";
+import { session, sessionClient, tabAccount } from "../../stores/session.ts";
 import { holdSignIn } from "../../stores/sign-in-hold.ts";
 import { BodyContent, TrailingAttachments, useParsedBody } from "../shared/BodyContent.tsx";
 import { EditMessageForm } from "../shared/EditMessageForm.tsx";
@@ -40,6 +40,7 @@ import { deleteDm, editDm } from "./dm-mutations.ts";
 import { toggleDmReaction } from "./dm-reactions.ts";
 import { resendOf, retrySendDm } from "./dm-send.ts";
 import { retainServerCopy } from "./dm-sent-copies.ts";
+import { discardUnsentDm } from "./dm-unsent.ts";
 import { isRemoteActor } from "./remote-actor.ts";
 
 export const DmMessageRow: Component<{
@@ -262,6 +263,14 @@ export const DmMessageRow: Component<{
       });
   };
 
+  /** Give up on a failed send: its row goes, and is not shown again. */
+  const discard = (): void => {
+    const account = tabAccount();
+    const { clientMessageId } = m();
+    if (account === null || clientMessageId === undefined) return;
+    discardUnsentDm(account, props.dmId, clientMessageId);
+  };
+
   return (
     <li
       class="group/dm -mx-1.5 flex flex-col gap-1 rounded-md px-1.5 transition-colors duration-500"
@@ -430,6 +439,7 @@ export const DmMessageRow: Component<{
             pending={m().pending}
             failed={m().failed}
             onRetry={retry}
+            onDiscard={discard}
             testidPrefix="dm-"
             pendingColor="text-accent"
           />

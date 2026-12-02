@@ -9,8 +9,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { DmUnconfirmedError } from "../src/components/dms/dm-errors.ts";
 import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
-import { type OfscpClient, OfscpHttpError } from "../src/lib/ofscp-client.ts";
+import { OfscpClient, OfscpHttpError } from "../src/lib/ofscp-client.ts";
 import { clearDms, tombstoneDmMessage, upsertDmMessage } from "../src/stores/dms.ts";
+import { clearSession, setSessionAuth } from "../src/stores/session.ts";
 import { DM, memBackend, sent } from "./helpers/dm-fixtures.ts";
 import {
   CREATED,
@@ -54,9 +55,17 @@ let client: OfscpClient;
 let requests: Held[];
 
 let tab: ReturnType<typeof stubTabStorage>;
-afterEach(() => tab.restore());
+afterEach(() => {
+  clearSession();
+  tab.restore();
+});
 beforeEach(() => {
   tab = stubTabStorage();
+  // The sign-in whose tab notes what may land late (`dm-late-edits.ts`).
+  setSessionAuth({
+    client: new OfscpClient({ baseUrl: "https://h" }),
+    stored: { actor: ME, host: "h.example", keyId: "k", handle: "a", deviceName: "d" },
+  });
   clearDms();
   quota = quotaBackend();
   sentStore = new DmSentStore(ME, quota.backend);
@@ -102,7 +111,7 @@ describe("a settle keeps the row's object", () => {
     expect(await pending).toBeInstanceOf(DmUnconfirmedError);
     expect(shown()).toBe(row);
     expect(row.content.text).toBe("one");
-    expect(row.localVersion).toEqual({});
+    expect(row.localVersion).toEqual({ attemptedAt: expect.any(Number) });
   });
 
   test("a rejected delete un-tombstones the same object", async () => {

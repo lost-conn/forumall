@@ -1,58 +1,173 @@
 /**
- * The user's sends no answer has confirmed, per account and conversation, kept
- * from the moment the echo is shown until the provider has the message. The echo
- * itself lives in the thread store, which a logout or reload empties: opening the
- * conversation shows it again ({@link restoreUnsentDms}), to be retried under its
- * original `clientMessageId`, which cannot deliver it twice.
+ * The user's sends no answer has confirmed, per sign-in and conversation, kept
+ * in the tab (`lib/tab-storage.ts`) from the moment the echo is shown until the
+ * provider is known to have the message: its answer, or a copy of the message
+ * that carries the send's `clientMessageId` (live or on a history page,
+ * {@link confirmUnsentDm}). The echo itself lives in the thread store, which a
+ * logout or reload empties: opening the conversation shows it again
+ * ({@link restoreUnsentDms}), to be retried under its original
+ * `clientMessageId`, which cannot deliver it twice, or discarded
+ * ({@link discardUnsentDm}). A logout removes them.
  */
 import type { DmSentStore } from "../../lib/dm-store.ts";
-import { readTabJson, writeTab } from "../../lib/tab-storage.ts";
-import { type DmMessage, addDmOptimistic, dmThread, markDmFailed } from "../../stores/dms.ts";
+import { type TabAccount, readTabJson, writeTab } from "../../lib/tab-storage.ts";
+import {
+  type DmMessage,
+  addDmOptimistic,
+  dmThread,
+  dropDmOptimistic,
+  markDmFailed,
+} from "../../stores/dms.ts";
+import { DM_RESTORED_SEND_NOTICE, dmRefusedSendNotice } from "./dm-errors.ts";
+import type { DmServerCopy } from "./dm-sent-copies.ts";
 
 /** An echo, which always has its send's id. */
 export type DmEcho = DmMessage & { clientMessageId: string };
 
-const storageKey = (me: string, dmId: string): string =>
-  `forumall:dm-unsent:${encodeURIComponent(me)}:${dmId}`;
-
-function unsent(me: string, dmId: string): DmEcho[] {
-  const stored = readTabJson(storageKey(me, dmId));
-  return Array.isArray(stored) ? (stored as DmEcho[]) : [];
+/** A kept send. */
+interface Unsent {
+  echo: DmEcho;
+  /** Why the provider refused its latest attempt, once it has. */
+  refusal?: string;
+  /**
+   * An earlier attempt had an unknown outcome, so a refusal of a later one
+   * (a retry) does not show that the provider lacks the message.
+   */
+  uncertain?: true;
 }
 
-function store(me: string, dmId: string, echoes: DmEcho[]): void {
-  writeTab(storageKey(me, dmId), echoes.length === 0 ? null : JSON.stringify(echoes));
+const nameOf = (dmId: string): string => `dm-unsent:${dmId}`;
+
+function unsent(account: TabAccount, dmId: string): Unsent[] {
+  const stored = readTabJson(account, nameOf(dmId));
+  if (!Array.isArray(stored)) return [];
+  return (stored as Partial<Unsent>[]).flatMap((entry) =>
+    typeof entry?.echo?.clientMessageId === "string"
+      ? [
+          {
+            echo: entry.echo,
+            ...(typeof entry.refusal === "string" ? { refusal: entry.refusal } : {}),
+            ...(entry.uncertain === true ? { uncertain: true as const } : {}),
+          },
+        ]
+      : [],
+  );
 }
 
-export function rememberUnsentDm(me: string, dmId: string, echo: DmEcho): void {
-  const others = unsent(me, dmId).filter((e) => e.clientMessageId !== echo.clientMessageId);
-  store(me, dmId, [...others, echo]);
+function store(account: TabAccount, dmId: string, entries: Unsent[]): void {
+  writeTab(account, nameOf(dmId), entries.length === 0 ? null : JSON.stringify(entries));
 }
 
-export function forgetUnsentDm(me: string, dmId: string, clientMessageId: string): void {
-  const others = unsent(me, dmId).filter((e) => e.clientMessageId !== clientMessageId);
-  store(me, dmId, others);
+/**
+ * Keep a send from the moment its echo is shown. A retry replaces its entry,
+ * remembering whether an earlier attempt may have gone through: one that the
+ * provider did not refuse.
+ */
+export function rememberUnsentDm(account: TabAccount, dmId: string, echo: DmEcho): void {
+  const all = unsent(account, dmId);
+  const earlier = all.find((e) => e.echo.clientMessageId === echo.clientMessageId);
+  const others = all.filter((e) => e !== earlier);
+  const uncertain = earlier !== undefined && (earlier.uncertain || earlier.refusal === undefined);
+  store(account, dmId, [...others, { echo, ...(uncertain ? { uncertain: true as const } : {}) }]);
+}
+
+export function forgetUnsentDm(account: TabAccount, dmId: string, clientMessageId: string): void {
+  const all = unsent(account, dmId);
+  const others = all.filter((e) => e.echo.clientMessageId !== clientMessageId);
+  if (others.length !== all.length) store(account, dmId, others);
+}
+
+/**
+ * The provider refused the send's latest attempt (`reason`): shown again, it
+ * says so rather than that the send may have gone through, unless an earlier
+ * attempt may have. The retry stays offered either way.
+ */
+export function refuseUnsentDm(
+  account: TabAccount,
+  dmId: string,
+  clientMessageId: string,
+  reason: string,
+): void {
+  const all = unsent(account, dmId);
+  if (!all.some((e) => e.echo.clientMessageId === clientMessageId)) return;
+  store(
+    account,
+    dmId,
+    all.map((e) => (e.echo.clientMessageId === clientMessageId ? { ...e, refusal: reason } : e)),
+  );
+}
+
+/** The user gives up on a failed send: its row and its entry go. */
+export function discardUnsentDm(account: TabAccount, dmId: string, clientMessageId: string): void {
+  dropDmOptimistic(dmId, clientMessageId);
+  forgetUnsentDm(account, dmId, clientMessageId);
+}
+
+/**
+ * A server copy of a message, live or on a page. When it carries the
+ * `clientMessageId` of a send of `account`'s that no answer confirmed, the
+ * provider has that message: it is retained as the send's answer would have
+ * (`lib/dm-store.ts`), and no longer kept as unsent. The caller folds the copy
+ * into the thread, where it takes the echo's place.
+ */
+export function confirmUnsentDm(
+  account: TabAccount,
+  dmId: string,
+  sentStore: DmSentStore,
+  copy: DmServerCopy & { clientMessageId?: string },
+): void {
+  const { clientMessageId } = copy;
+  if (clientMessageId === undefined || copy.author !== account.actor) return;
+  if (!unsent(account, dmId).some((e) => e.echo.clientMessageId === clientMessageId)) return;
+  const deleted = copy.deletedAt !== undefined;
+  sentStore.append(dmId, {
+    id: copy.id,
+    author: copy.author,
+    createdAt: copy.createdAt,
+    content: deleted ? { mime: "text/plain", text: "" } : copy.content,
+    ...(!deleted && copy.attachments && copy.attachments.length > 0
+      ? { attachments: copy.attachments }
+      : {}),
+    ...(!deleted && copy.reference ? { reference: copy.reference } : {}),
+    ...(copy.editedAt !== undefined ? { editedAt: copy.editedAt } : {}),
+    ...(deleted ? { deletedAt: copy.deletedAt } : {}),
+    clientMessageId,
+  });
+  forgetUnsentDm(account, dmId, clientMessageId);
 }
 
 /**
  * Show the conversation's unconfirmed sends that its thread does not, each with
- * its retry; forget the ones that turned out to be delivered. Whether any was
- * shown again.
+ * its retry; forget the ones that turned out to be delivered. What to tell the
+ * user of those shown again: that they may have gone through, or, when the
+ * provider refused every one of them, why. `null` when none was shown.
  */
-export function restoreUnsentDms(me: string, dmId: string, sentStore: DmSentStore): boolean {
-  let shown = false;
-  for (const echo of unsent(me, dmId)) {
+export function restoreUnsentDms(
+  account: TabAccount,
+  dmId: string,
+  sentStore: DmSentStore,
+): string | null {
+  const shown: Unsent[] = [];
+  for (const entry of unsent(account, dmId)) {
+    const { echo } = entry;
     const { clientMessageId } = echo;
     const row = dmThread(dmId).find((m) => m.clientMessageId === clientMessageId);
     const delivered =
       (row !== undefined && !row.pending && !row.failed) ||
       sentStore.list(dmId).some((m) => m.clientMessageId === clientMessageId);
-    if (delivered) forgetUnsentDm(me, dmId, clientMessageId);
+    if (delivered) forgetUnsentDm(account, dmId, clientMessageId);
     else if (row === undefined) {
       addDmOptimistic(dmId, echo);
       markDmFailed(dmId, clientMessageId);
-      shown = true;
+      shown.push(entry);
     }
   }
-  return shown;
+  if (shown.length === 0) return null;
+  const refused = shown.flatMap((e) =>
+    e.refusal !== undefined && e.uncertain !== true ? [e.refusal] : [],
+  );
+  const last = refused.at(-1);
+  return refused.length === shown.length && last !== undefined
+    ? dmRefusedSendNotice(last)
+    : DM_RESTORED_SEND_NOTICE;
 }

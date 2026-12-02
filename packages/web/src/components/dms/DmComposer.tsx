@@ -9,14 +9,13 @@ import { dmReplyReference } from "../../lib/dm-reference.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
-import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { sessionClient, sessionWs, tabAccount } from "../../stores/session.ts";
 import { Icon } from "../Icon.tsx";
 import { AttachmentChips } from "../shared/AttachmentChips.tsx";
 import { ReplyContextPill } from "../shared/ReplyContextPill.tsx";
 import { type UploadSlot, useComposerTyping, useComposerUpload } from "../shared/composer.ts";
 import { createDmCompose } from "./dm-compose.ts";
 import { resolveDeliveryClient } from "./dm-delivery.ts";
-import { DM_RESTORED_SEND_NOTICE } from "./dm-errors.ts";
 import { type DmDraft, type DmDraftKey, dmOutbox } from "./dm-outbox.ts";
 import { sendDm } from "./dm-send.ts";
 import {
@@ -33,12 +32,21 @@ export const DmComposer: Component<{
   sentStore: () => DmSentStore | null;
   onSent: () => void;
 }> = (props) => {
-  // The draft is the account's in this conversation (`dm-outbox.ts`), not the
+  // The draft is the sign-in's in this conversation (`dm-outbox.ts`), not the
   // composer's, which outlives neither a closed thread nor a logout.
   const key = createMemo(
-    (): DmDraftKey | null => (session.actor ? { me: session.actor, dmId: props.dmId } : null),
+    (): DmDraftKey | null => {
+      const account = tabAccount();
+      return account && { account, dmId: props.dmId };
+    },
     null,
-    { equals: (a, b) => a?.me === b?.me && a?.dmId === b?.dmId },
+    {
+      equals: (a, b) =>
+        a?.dmId === b?.dmId &&
+        a?.account.actor === b?.account.actor &&
+        a?.account.host === b?.account.host &&
+        a?.account.keyId === b?.account.keyId,
+    },
   );
   const draft = (): DmDraft | null => {
     const k = key();
@@ -113,8 +121,14 @@ export const DmComposer: Component<{
       const deliveryClient = await resolveDeliveryClient(counterparty);
       return { client, sentStore, deliveryClient };
     },
-    send({ dmId, me, counterparty, text, replyTo }, sender, attachments, signIn) {
+    send(
+      { dmId, account, counterparty, text, replyTo, clientMessageId },
+      sender,
+      attachments,
+      signIn,
+    ) {
       const { client, sentStore, deliveryClient } = sender;
+      const me = account.actor;
       return sendDm({
         client,
         ...(deliveryClient ? { deliveryClient } : {}),
@@ -127,6 +141,7 @@ export const DmComposer: Component<{
         ...(replyTo ? { reference: dmReplyReference(replyTo, me, counterparty) } : {}),
         sentStore,
         signIn,
+        clientMessageId,
       });
     },
     // Read now: after a wait the thread may be closed, and its props unreadable.
@@ -138,9 +153,8 @@ export const DmComposer: Component<{
     on(key, (k) => {
       const sentStore = props.sentStore();
       if (!k || !sentStore) return;
-      if (restoreUnsentDms(k.me, k.dmId, sentStore)) {
-        dmOutbox.update(k, { error: DM_RESTORED_SEND_NOTICE });
-      }
+      const notice = restoreUnsentDms(k.account, k.dmId, sentStore);
+      if (notice !== null) dmOutbox.update(k, { error: notice });
     }),
   );
 

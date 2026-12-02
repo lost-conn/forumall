@@ -11,6 +11,7 @@ import { type StoredSession, isSignedOut, isStoredSession } from "../lib/auth.ts
 import type { OfscpClient } from "../lib/ofscp-client.ts";
 import type { OfscpWsClient, WsConnectionState } from "../lib/ofscp-ws.ts";
 import type { ProviderInfo } from "../lib/provider.ts";
+import type { TabAccount } from "../lib/tab-storage.ts";
 
 export interface SessionState {
   /** Authenticated actor `handle@host`, or null when logged out. */
@@ -144,6 +145,15 @@ export function sessionClient(): OfscpClient | null {
 /** The current home-provider WS client, or null. */
 export function sessionWs(): OfscpWsClient | null {
   return activeWs;
+}
+
+/**
+ * The signed-in account and its device key, which own what is kept in the tab
+ * for it (`lib/tab-storage.ts`); `null` when nobody is signed in. Reactive.
+ */
+export function tabAccount(): TabAccount | null {
+  const { actor, host, keyId } = session;
+  return actor !== null && host !== null && keyId !== null ? { actor, host, keyId } : null;
 }
 
 /** The full stored-session descriptor (actor/host/keyId/handle/deviceName). */

@@ -168,7 +168,7 @@ describe("two rapid edits of one DM", () => {
     await second;
 
     expect(shown().content.text).toBe("two");
-    expect(shown().localVersion).toEqual({ basedOn: E1 });
+    expect(shown().localVersion).toEqual({ basedOn: E1, attemptedAt: expect.any(Number) });
     // The first edit's copy is the base: it cannot undo the kept edit…
     upsertDmMessage(DM, echo("one", E1));
     expect(shown().content.text).toBe("two");

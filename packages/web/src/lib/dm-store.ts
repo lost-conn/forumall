@@ -21,7 +21,7 @@
  * simple; a future migration to IndexedDB (mirroring `key-store.ts`) can swap the
  * backend without touching callers.
  */
-import { type LocalVersion, mergeCanonical } from "./merge-message.ts";
+import { type LocalVersion, detachedLocalVersion, mergeCanonical } from "./merge-message.ts";
 
 /** A locally-retained sent DM message (a subset of the canonical §5.3 Message). */
 export interface SentDmMessage {
@@ -209,13 +209,37 @@ export class DmSentStore {
    * (`lib/merge-message.ts`). For an edit still pending after an earlier edit
    * of the message was confirmed: the provider applies it over the confirmed
    * version. A no-op when the entry is missing, is not a local edit, or is a
-   * tombstone.
+   * tombstone. When its request was sent is kept.
    */
   rebaseLocalEdit(dmId: string, messageId: string, localVersion: LocalVersion): void {
     const list = this.list(dmId);
     const entry = list.find((m) => m.id === messageId);
     if (!entry || entry.localVersion === undefined || entry.deletedAt !== undefined) return;
-    entry.localVersion = localVersion;
+    const { attemptedAt } = entry.localVersion;
+    entry.localVersion = {
+      ...detachedLocalVersion(localVersion),
+      ...(attemptedAt !== undefined ? { attemptedAt } : {}),
+    };
+    this.store.write(this.storageKey(dmId), JSON.stringify(list));
+  }
+
+  /**
+   * Record that the request of the retained unconfirmed local edit to `text`
+   * was sent at `attemptedAt` (`LocalVersion.attemptedAt`). A no-op when the
+   * entry is missing, is not a local edit, is a tombstone, or is another edit
+   * (a later one, made before this request's turn came).
+   */
+  markEditAttempted(
+    dmId: string,
+    messageId: string,
+    text: string | undefined,
+    attemptedAt: number,
+  ): void {
+    const list = this.list(dmId);
+    const entry = list.find((m) => m.id === messageId);
+    if (!entry || entry.localVersion === undefined || entry.deletedAt !== undefined) return;
+    if (entry.content.text !== text) return;
+    entry.localVersion = { ...detachedLocalVersion(entry.localVersion), attemptedAt };
     this.store.write(this.storageKey(dmId), JSON.stringify(list));
   }
 

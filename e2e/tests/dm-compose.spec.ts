@@ -231,7 +231,9 @@ test("a reload while a DM is prepared: it is in the composer again", async ({
   await submit(alice.page, "reloaded");
   await alice.page.reload();
   await expect(composer(alice.page)).toHaveValue("reloaded", { timeout: 15_000 });
-  await expect(alice.page.getByTestId("dm-composer-error")).toContainText("reloaded before");
+  await expect(alice.page.getByTestId("dm-composer-error")).toContainText(
+    "still being prepared when the page was reloaded",
+  );
   await composer(alice.page).press("Enter");
   await delivered(alice).toEqual(["reloaded"]);
   expect(alice.posts[0]).toContain("n.txt");
@@ -264,7 +266,7 @@ test("a reload while a DM is being sent: it is shown with its retry, which sends
   await done(alice);
 });
 
-test("a logout while a DM is prepared: it waits for that account, and no other", async ({
+test("a logout while a DM is prepared: it is never sent, and gone with the sign-in's drafts", async ({
   browser,
   twoProviders,
 }) => {
@@ -292,8 +294,12 @@ test("a logout while a DM is prepared: it waits for that account, and no other",
   await form.waitFor({ state: "visible", timeout: 15_000 });
   await signIn(handle, "tab-login");
   await open(page, dmId);
-  await expect(composer(page)).toHaveValue("signed out over");
-  await expect(page.getByTestId("dm-composer-error")).toContainText("signed out");
+  // A logout removes the tab's drafts of that sign-in (`lib/tab-storage.ts`).
+  await expect(composer(page)).toHaveValue("");
+  await expect(page.getByTestId("dm-composer-error")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.includes("dm-draft"))),
+  ).toEqual([]);
   expect(alice.posts.length).toBe(0);
   await done(alice);
 });

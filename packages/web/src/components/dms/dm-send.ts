@@ -25,7 +25,7 @@ import {
 } from "../../stores/dms.ts";
 import { type SignInHold, holdSignIn } from "../../stores/sign-in-hold.ts";
 import { DmUnconfirmedError } from "./dm-errors.ts";
-import { forgetUnsentDm, rememberUnsentDm } from "./dm-unsent.ts";
+import { forgetUnsentDm, refuseUnsentDm, rememberUnsentDm } from "./dm-unsent.ts";
 
 export interface SendDmArgs {
   /** The home signing client (the sender's own provider) — used as the default. */
@@ -116,7 +116,9 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
     clientMessageId,
   };
   addDmOptimistic(dmId, echo);
-  rememberUnsentDm(me, dmId, echo);
+  // Kept for the sign-in that sends it, while nothing confirms it (`dm-unsent.ts`).
+  const account = signIn.account?.actor === me ? signIn.account : undefined;
+  if (account !== undefined) rememberUnsentDm(account, dmId, echo);
   try {
     sentStore.rememberCounterparty(dmId, counterparty);
   } catch {
@@ -160,7 +162,7 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
       createdAt: message.createdAt,
       clientMessageId,
     });
-    forgetUnsentDm(me, dmId, clientMessageId);
+    if (account !== undefined) forgetUnsentDm(account, dmId, clientMessageId);
     // Record the conversation pointer on our HOME provider (§7.4) so the
     // conversation lists on our other devices too. For a same-provider DM the
     // provider already did this on delivery; repeating it is idempotent.
@@ -189,6 +191,9 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
     // The provider refused or declined it, so nothing was stored — mark the echo
     // failed and offer the retry, which re-sends under this same id.
     markDmFailed(dmId, clientMessageId);
+    if (account !== undefined) {
+      refuseUnsentDm(account, dmId, clientMessageId, err instanceof Error ? err.message : "");
+    }
     throw err;
   }
 }

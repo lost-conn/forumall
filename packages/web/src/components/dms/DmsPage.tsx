@@ -51,7 +51,7 @@ import { unseenCountFor } from "../../stores/notifications.ts";
 import { subscribePresence } from "../../stores/presence-controller.ts";
 import { displayNameFor, warmProfile, warmProfiles } from "../../stores/profiles.ts";
 import { unreadCountFor } from "../../stores/read-markers.ts";
-import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { session, sessionClient, sessionWs, tabAccount } from "../../stores/session.ts";
 import { Icon, type IconName } from "../Icon.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { UnreadBadge } from "../shared/UnreadBadge.tsx";
@@ -333,9 +333,8 @@ const ThreadView: Component<{
   const [error, setError] = createSignal<string | null>(null);
   // The reply context is part of the conversation's draft.
   const replyTo = ({ id, author }: DmMessage): void => {
-    if (session.actor) {
-      dmOutbox.update({ me: session.actor, dmId: props.dmId }, { replyTo: { id, author } });
-    }
+    const account = tabAccount();
+    if (account) dmOutbox.update({ account, dmId: props.dmId }, { replyTo: { id, author } });
   };
 
   const counterparty = createMemo(() => {

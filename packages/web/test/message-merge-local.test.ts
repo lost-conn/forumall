@@ -189,9 +189,15 @@ describe("editDm: the provider's confirmation replaces the local edit", () => {
       sentStore,
     });
     const pending = first(dmThread(DM));
-    expect(pending.localVersion).toEqual({ basedOn: SERVER_EDIT_1 });
+    expect(pending.localVersion).toEqual({
+      basedOn: SERVER_EDIT_1,
+      attemptedAt: FAST_CLOCK.getTime(),
+    });
     expect(Date.parse(pending.editedAt ?? "")).toBe(FAST_CLOCK.getTime());
-    expect(first(sentStore.list(DM)).localVersion).toEqual({ basedOn: SERVER_EDIT_1 });
+    expect(first(sentStore.list(DM)).localVersion).toEqual({
+      basedOn: SERVER_EDIT_1,
+      attemptedAt: FAST_CLOCK.getTime(),
+    });
 
     // A stale history page (the base version) loses to the pending local edit…
     upsertDmMessage(DM, original());

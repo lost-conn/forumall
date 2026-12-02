@@ -22,6 +22,7 @@ import { drain } from "./helpers/dm-held.ts";
 import { stubTabStorage } from "./helpers/tab-storage.ts";
 
 const ALICE = "alice@h.test";
+const ACCOUNT = { actor: ALICE, host: "h.test", keyId: "k" };
 const file = (id: string, target = "b.test"): PendingUpload => ({
   file: new File(["x"], id),
   attachment: { id } as unknown as Attachment,
@@ -37,8 +38,8 @@ const signIn = (actor = ALICE, client = new OfscpClient({ baseUrl: "https://h.te
     stored: { actor, host: "h.test", keyId: "k", handle: "me", deviceName: "t" },
   });
 
-const BOB = { me: ALICE, dmId: "dm_b", counterparty: "bob@b.test", target: "b.test" };
-const CAROL = { me: ALICE, dmId: "dm_c", counterparty: "carol@c.test", target: "c.test" };
+const BOB = { account: ACCOUNT, dmId: "dm_b", counterparty: "bob@b.test", target: "b.test" };
+const CAROL = { account: ACCOUNT, dmId: "dm_c", counterparty: "carol@c.test", target: "c.test" };
 
 let outbox: DmOutbox;
 /** The open thread; `undefined` once it is closed, when reading it throws as a disposed prop does. */
@@ -354,7 +355,7 @@ describe("another conversation is opened meanwhile", () => {
 
   test("a draft stays in the conversation it was written in", () => {
     expect(draft(CAROL).text).toBe("");
-    expect(draft({ ...BOB, me: "mallory@h.test" }).text).toBe("");
+    expect(draft({ ...BOB, account: { ...ACCOUNT, actor: "mallory@h.test" } }).text).toBe("");
   });
 
   test("a refused send is not reported there", async () => {
@@ -378,7 +379,10 @@ describe("the user logs out meanwhile", () => {
     expect(sends.length).toBe(0);
     expect(draft()).toMatchObject({ text: "first ", error: expect.stringContaining("signed out") });
     expect(ids(draft().uploads)).toEqual(["one"]);
-    expect(draft({ ...BOB, me: "dave@h.test" })).toMatchObject({ text: "", uploads: [] });
+    expect(draft({ ...BOB, account: { ...ACCOUNT, actor: "dave@h.test" } })).toMatchObject({
+      text: "",
+      uploads: [],
+    });
   });
 });
 
@@ -432,6 +436,76 @@ describe("the page is reloaded", () => {
     tab.full = false;
     write("");
     expect(createDmOutbox().draft(BOB).text).toBe("");
+  });
+});
+
+describe("a copy of the tab (duplicated, or opened by it) while a message is prepared", () => {
+  /** The copy: this tab's storage as it is now, in a page of its own. */
+  const copyTab = (): (() => void) => {
+    const copy = stubTabStorage(tab.items);
+    reload();
+    return () => copy.restore();
+  };
+  const sentIds = () => sends.map((s) => s.message.clientMessageId);
+
+  test("sends it under the original's id: the provider stores it once", async () => {
+    compose.submit();
+    const back = copyTab();
+    try {
+      expect(draft()).toMatchObject({ text: "first ", error: DM_INTERRUPTED_NOTICE });
+      compose.submit();
+      for (const l of lookups) l.resolve();
+      await drain();
+      expect(texts()).toEqual(["first", "first"]);
+      expect(new Set(sentIds()).size).toBe(1);
+    } finally {
+      back();
+    }
+  });
+
+  test("changed first, it is another message, with an id of its own", async () => {
+    compose.submit();
+    const back = copyTab();
+    try {
+      write("first, and more");
+      compose.submit();
+      for (const l of lookups) l.resolve();
+      await drain();
+      expect(texts()).toEqual(["first", "first, and more"]);
+      expect(new Set(sentIds()).size).toBe(2);
+    } finally {
+      back();
+    }
+  });
+});
+
+describe("a message given back by its preparation", () => {
+  test("keeps its id when sent unchanged, which a copy may have sent", () => {
+    const taken = outbox.take(BOB);
+    outbox.putBack(BOB, "no key", taken.uploads);
+    expect(outbox.take(BOB).clientMessageId).toBe(taken.clientMessageId);
+  });
+  test("is another message once more is written", () => {
+    const taken = outbox.take(BOB);
+    outbox.putBack(BOB, "no key", taken.uploads);
+    write("first and more");
+    expect(outbox.take(BOB).clientMessageId).not.toBe(taken.clientMessageId);
+  });
+  test("a reload keeps that id too", () => {
+    const taken = outbox.take(BOB);
+    outbox.putBack(BOB, "no key", taken.uploads);
+    reload();
+    expect(outbox.take(BOB).clientMessageId).toBe(taken.clientMessageId);
+  });
+  test("each new message has an id of its own", () => {
+    const one = outbox.take(BOB);
+    outbox.release(BOB);
+    write("first ");
+    expect(outbox.take(BOB).clientMessageId).not.toBe(one.clientMessageId);
+  });
+  test("with nothing taken (a logout removed it), only why is said", () => {
+    outbox.putBack(BOB, "no key", [file("x")]);
+    expect(draft()).toEqual({ text: "first ", uploads: [], replyTo: null, error: "no key" });
   });
 });
 

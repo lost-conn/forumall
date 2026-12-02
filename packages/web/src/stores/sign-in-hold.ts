@@ -4,7 +4,8 @@
  * later (after a key read, an upload, an answer) is decided by this hold and
  * never by re-reading `session`, which may be somebody else's by then.
  */
-import { session, sessionClient, signedOutSignal } from "./session.ts";
+import type { TabAccount } from "../lib/tab-storage.ts";
+import { session, sessionClient, signedOutSignal, tabAccount } from "./session.ts";
 
 /** An operation's sign-in ended before the operation sent anything. */
 export class SignedOutError extends Error {
@@ -15,6 +16,11 @@ export class SignedOutError extends Error {
 }
 
 export interface SignInHold {
+  /**
+   * The sign-in's device key and account, which own what it keeps in the tab
+   * (`lib/tab-storage.ts`). `undefined` when nobody was signed in.
+   */
+  readonly account: TabAccount | undefined;
   /**
    * Aborted when the sign-in ends: at a logout (in any tab that shares it) or
    * another sign-in in this tab. Another tab's login does not end it.
@@ -44,6 +50,7 @@ export function holdSignIn(): SignInHold {
   const look = actor !== null ? signedOutSignal() : null;
   const isCurrent = (): boolean => sessionClient() === client;
   return {
+    account: tabAccount() ?? undefined,
     signal: look?.(),
     assertActive() {
       if (look?.().aborted || !isCurrent()) throw new SignedOutError();

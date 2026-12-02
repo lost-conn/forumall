@@ -23,6 +23,7 @@ import { createStore, produce } from "solid-js/store";
 import { compareByCursorThenId } from "../lib/cursor.ts";
 import {
   type LocalVersion,
+  detachedLocalVersion,
   isOlderCopy,
   localVersionOf,
   mergeCanonical,
@@ -194,7 +195,7 @@ export function dmVersionOf(m: DmVersion): DmVersion {
     ...(m.attachments && m.attachments.length > 0 ? { attachments: [...m.attachments] } : {}),
     ...(m.reference ? { reference: { ...m.reference } } : {}),
     ...(m.editedAt !== undefined ? { editedAt: m.editedAt } : {}),
-    ...(m.localVersion !== undefined ? { localVersion: localVersionOf(m) } : {}),
+    ...(m.localVersion !== undefined ? { localVersion: detachedLocalVersion(m.localVersion) } : {}),
     ...(m.deletedAt !== undefined ? { deletedAt: m.deletedAt } : {}),
     ...(m.unconfirmedDelete ? { unconfirmedDelete: true as const } : {}),
   };

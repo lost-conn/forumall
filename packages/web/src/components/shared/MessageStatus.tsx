@@ -1,8 +1,9 @@
 /**
  * MessageStatus — the optimistic-send status affordance on a message row: a
  * "sending…" label while the local echo is unconfirmed, or a "failed — retry"
- * button when delivery failed. Shared by ChatView and DmsPage, which differ only
- * in the pending-label tint (cyan vs accent) and the testid prefix.
+ * button when delivery failed, with a "discard" button where the row offers one
+ * (`onDiscard`). Shared by ChatView and DmsPage, which differ only in the
+ * pending-label tint (cyan vs accent), the testid prefix and the discard.
  *
  * A message is only ever pending OR failed (never both), so at most one child
  * renders; the wrapper renders nothing when the message is settled.
@@ -13,6 +14,8 @@ export const MessageStatus: Component<{
   pending?: boolean;
   failed?: boolean;
   onRetry: () => void;
+  /** Removes a failed message's row, when given. */
+  onDiscard?: () => void;
   /** Prepended to the pending/retry testids, e.g. "dm-". Default "". */
   testidPrefix?: string;
   /** Tailwind text color for the "sending…" label. Default "text-cyan". */
@@ -39,6 +42,18 @@ export const MessageStatus: Component<{
           >
             failed — retry
           </button>
+          <Show when={props.onDiscard}>
+            {(onDiscard) => (
+              <button
+                type="button"
+                class="text-[10px] text-muted underline"
+                data-testid={tid("message-discard")}
+                onClick={() => onDiscard()()}
+              >
+                discard
+              </button>
+            )}
+          </Show>
         </Show>
       </div>
     </Show>

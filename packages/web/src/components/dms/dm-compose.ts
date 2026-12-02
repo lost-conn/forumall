@@ -14,6 +14,8 @@
  *   message is sent whether or not its thread is still open.
  * - A submit whose preparation fails sent nothing: what it took goes back into
  *   its own conversation's draft, in front of anything written since.
+ * - The message is sent under the `clientMessageId` it was given when taken, so
+ *   a copy of the tab that sends it too cannot deliver it twice.
  */
 import type { Attachment } from "@forumall/shared";
 import { type Uploader, retargetUploads } from "../../lib/pending-uploads.ts";
@@ -33,6 +35,8 @@ export interface DmOpen extends DmDraftKey {
 export interface DmSubmission extends DmOpen {
   text: string;
   replyTo: DmReplyTarget | null;
+  /** Its §7.1 idempotency key, given when it was taken (`dm-outbox.ts`). */
+  clientMessageId: string;
 }
 
 export interface DmComposeDeps<Client> {
@@ -102,7 +106,12 @@ export function createDmCompose<Client>(deps: DmComposeDeps<Client>): { submit()
         outbox.putBack(open, messageOf(err), uploads);
         return;
       }
-      const message = { ...open, text, replyTo: taken.replyTo };
+      const message = {
+        ...open,
+        text,
+        replyTo: taken.replyTo,
+        clientMessageId: taken.clientMessageId,
+      };
       const attachments = uploads.map((u) => u.attachment);
       let sending: Promise<unknown>;
       try {

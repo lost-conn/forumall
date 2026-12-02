@@ -49,7 +49,7 @@ import { type LocalVersion, localVersionOf } from "../../lib/merge-message.ts";
 import { type DmVersion, dmVersionOf, settleDmMessage } from "../../stores/dms.ts";
 import { session } from "../../stores/session.ts";
 import { holdSignIn } from "../../stores/sign-in-hold.ts";
-import { mayBeReplacedLate, noteLateEdit } from "./dm-late-edits.ts";
+import { forgetLateEdit, mayBeReplacedLate, noteLateEdit } from "./dm-late-edits.ts";
 
 /** The fields `editDm` / `deleteDm` read off the current message. */
 export interface DmMessageLike extends DmVersion {
@@ -64,8 +64,11 @@ export interface DmMessageLike extends DmVersion {
 export type DmMutationOutcome =
   /** The provider applied it; `version` is its stored copy. */
   | { kind: "confirmed"; version: DmVersion }
-  /** Unknown outcome (or an answer that is not the message): keep `version`. */
-  | { kind: "unconfirmed"; version: DmVersion }
+  /**
+   * Unknown outcome (or an answer that is not the message): keep `version`.
+   * `attemptedAt` is when the request was sent, if it was.
+   */
+  | { kind: "unconfirmed"; version: DmVersion; attemptedAt?: number }
   /** A definitive refusal: the mutation did not land. */
   | { kind: "rejected" };
 
@@ -80,6 +83,13 @@ export interface DmMutation {
    * could still land over this one (`dm-late-edits.ts`). Meaningful once the request was answered.
    */
   mayBeReplaced(text: string): boolean;
+  /**
+   * The request of an edit to `text` is being sent, at `attemptedAt` (ms since
+   * the epoch): note it as one that may land late (`dm-late-edits.ts`) until its
+   * outcome is known, and record the time in the sent store's copy if that copy
+   * is this edit. Call it at most once, right before the request.
+   */
+  attempted(text: string | undefined, attemptedAt: number): void;
   /**
    * Record how the request ended. When no other mutation of the message is
    * unsettled, installs the settled version in the thread and the sent store.
@@ -120,16 +130,20 @@ export function beginDmMutation(args: {
 }): DmMutation {
   const { dmId, sentStore } = args;
   const { id, author, createdAt, clientMessageId } = args.message;
-  const message = { author, dmId, id };
+  const message = { dmId, id };
   const key = chainKey(dmId, id);
   const signIn = holdSignIn();
+  const { account } = signIn;
   let chain = chains.get(key);
   if (chain === undefined) {
     // Detached now: `message` may be the thread's stored object, which the
     // optimistic apply merges into in place.
+    // A kept edit of unknown outcome, from this sign-in or an earlier one:
+    // noted for what is left of its time.
     const { localVersion, content, deletedAt } = args.message;
-    if (localVersion !== undefined && deletedAt === undefined) {
-      noteLateEdit(message, content.text);
+    const attemptedAt = localVersion?.attemptedAt;
+    if (account !== undefined && attemptedAt !== undefined && deletedAt === undefined) {
+      noteLateEdit(account, message, content.text, attemptedAt);
     }
     chain = {
       settled: dmVersionOf(args.message),
@@ -146,25 +160,46 @@ export function beginDmMutation(args: {
     release = resolve;
   });
   let settled = false;
+  /** The request {@link DmMutation.attempted} noted. */
+  let attempt: { text: string | undefined; at: number } | null = null;
 
   return {
     basedOn: localVersionOf(own.settled),
     turn,
-    mayBeReplaced: (text) => mayBeReplacedLate(message, text),
+    mayBeReplaced: (text) => account !== undefined && mayBeReplacedLate(account, message, text),
+    attempted(text, attemptedAt) {
+      attempt = { text, at: attemptedAt };
+      if (account !== undefined) noteLateEdit(account, message, text, attemptedAt);
+      try {
+        sentStore.markEditAttempted(dmId, id, text, attemptedAt);
+      } catch {
+        // Full storage: only this sign-in, through its note, knows of the request.
+      }
+    },
     settle(outcome) {
       if (settled) throw new Error("a DM mutation settles once");
       settled = true;
+      // An answer says whether the request landed: it will not land late.
+      if (outcome.kind !== "unconfirmed" && attempt !== null && account !== undefined) {
+        forgetLateEdit(account, message, attempt.text, attempt.at);
+      }
       if (outcome.kind === "confirmed") {
         own.settled = dmVersionOf(outcome.version);
       } else if (outcome.kind === "unconfirmed") {
         const version = dmVersionOf(outcome.version);
-        if (version.deletedAt === undefined) noteLateEdit(message, version.content.text);
-        // A kept edit is ordered by the version it was sent over; a tombstone
-        // is terminal and needs no order.
+        const { attemptedAt } = outcome;
+        // A kept edit is ordered by the version it was sent over, and keeps when
+        // its request was sent; a tombstone is terminal and needs no order.
         own.settled =
           version.deletedAt !== undefined
             ? version
-            : { ...version, localVersion: localVersionOf(own.settled) };
+            : {
+                ...version,
+                localVersion: {
+                  ...localVersionOf(own.settled),
+                  ...(attemptedAt !== undefined ? { attemptedAt } : {}),
+                },
+              };
       }
       own.unsettled -= 1;
       release();

@@ -55,6 +55,9 @@ export interface StoredSession {
   deviceName: string;
 }
 
+/** The device key a sign-in signs with, which a logout revokes ({@link isSignedOut}). */
+export type SignInKey = Pick<StoredSession, "host" | "keyId">;
+
 /** The result of a successful auth flow: a signing-capable client + session. */
 export interface AuthResult {
   client: OfscpClient;
@@ -99,7 +102,7 @@ export function isStoredSession(session: StoredSession): boolean {
   return stored?.keyId === session.keyId && stored.actor === session.actor;
 }
 
-const signOutId = ({ host, keyId }: StoredSession): string => `${host} ${keyId}`;
+const signOutId = ({ host, keyId }: SignInKey): string => `${host} ${keyId}`;
 
 function signedOutIds(): string[] {
   try {
@@ -115,7 +118,7 @@ function signedOutIds(): string[] {
  * the same as {@link isStoredSession} being false: another tab's login replaces
  * the persisted session without ending this one, whose key stays valid.
  */
-export function isSignedOut(session: StoredSession): boolean {
+export function isSignedOut(session: SignInKey): boolean {
   return signedOutIds().includes(signOutId(session));
 }
 

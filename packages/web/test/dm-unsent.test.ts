@@ -1,26 +1,41 @@
 /**
  * Sends no answer has confirmed (`dm-unsent.ts`): shown again, with their retry,
- * after a logout or reload emptied the thread.
+ * after a logout or reload emptied the thread, until the provider is known to
+ * have them.
  */
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { Message, WsEnvelope } from "@forumall/shared";
+import { openConversation } from "../src/components/dms/dm-controller.ts";
+import { DM_RESTORED_SEND_NOTICE, dmRefusedSendNotice } from "../src/components/dms/dm-errors.ts";
 import { resendOf, retrySendDm, sendDm } from "../src/components/dms/dm-send.ts";
-import { restoreUnsentDms } from "../src/components/dms/dm-unsent.ts";
+import { discardUnsentDm, restoreUnsentDms } from "../src/components/dms/dm-unsent.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
+import type { OfscpClient } from "../src/lib/ofscp-client.ts";
+import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
 import { clearDms, dmThread, upsertDmMessage } from "../src/stores/dms.ts";
+import { clearSession, setSessionAuth } from "../src/stores/session.ts";
+import { clearTimelineHeads } from "../src/stores/timeline-heads.ts";
 import { DM, memBackend } from "./helpers/dm-fixtures.ts";
 import { CREATED, ME, heldClient, until } from "./helpers/dm-held.ts";
 import { stubTabStorage } from "./helpers/tab-storage.ts";
+
+const ACCOUNT = { actor: ME, host: "h.example", keyId: "k" };
 
 let tab: ReturnType<typeof stubTabStorage>;
 let sentStore: DmSentStore;
 let held: ReturnType<typeof heldClient>;
 beforeEach(() => {
   clearDms();
+  clearTimelineHeads();
   tab = stubTabStorage();
   sentStore = new DmSentStore(ME, memBackend());
   held = heldClient();
+  setSessionAuth({ client: held.client, stored: { ...ACCOUNT, handle: "a", deviceName: "d" } });
 });
-afterEach(() => tab.restore());
+afterEach(() => {
+  clearSession();
+  tab.restore();
+});
 
 const args = () => ({
   client: held.client,
@@ -35,17 +50,28 @@ const send = async (text = "hi") => {
   await until(() => held.requests.length === before + 1);
   return { sending, request: held.requests[before] };
 };
+/** Retry the conversation's failed echo; its request, held. */
+const retry = async () => {
+  const echo = dmThread(DM).find((m) => m.failed);
+  const resend = echo && resendOf(echo);
+  if (!resend) throw new Error("no retry");
+  const before = held.requests.length;
+  const sending = retrySendDm({ ...args(), ...resend }).catch((e: unknown) => e);
+  await until(() => held.requests.length === before + 1);
+  return { sending, request: held.requests[before] };
+};
 const answer = { id: "m9", author: ME, content: { text: "hi" }, createdAt: CREATED };
 /** As a logout or reload does. */
 const lose = () => clearDms();
-const restore = () => restoreUnsentDms(ME, DM, sentStore);
+const restore = () => restoreUnsentDms(ACCOUNT, DM, sentStore);
 const rows = () => dmThread(DM).map((m) => [m.content.text, m.pending, m.failed]);
+const refused = (errorCode = "x") => ({ title: "Not allowed here", errorCode });
 
 test("a send out at the reload is back with its retry, under its own id", async () => {
   await send();
   const id = dmThread(DM)[0]?.clientMessageId;
   lose();
-  expect(restore()).toBe(true);
+  expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
   expect(rows()).toEqual([["hi", false, true]]);
   const echo = dmThread(DM)[0];
   const resend = echo && resendOf(echo);
@@ -57,19 +83,75 @@ test("a send out at the reload is back with its retry, under its own id", async 
   await retried.catch(() => {});
 });
 
-test.each([
-  ["refused", 403, true],
-  ["declined", 503, true],
-  ["of unknown outcome", 502, undefined],
-])("a send %s is kept too", async (_name, status, failed) => {
-  const { sending, request } = await send();
-  request?.answer(status, { errorCode: status === 503 ? "service_unavailable" : "x" });
-  await sending;
-  expect(dmThread(DM)[0]?.failed).toBe(failed as true);
-  expect(restore()).toBe(false);
-  expect(dmThread(DM).length).toBe(1);
+describe("a send is kept, and said to be", () => {
+  test.each([
+    ["refused", 403, true],
+    ["declined", 503, true],
+  ])("%s: not delivered, and why", async (_name, status, failed) => {
+    const { sending, request } = await send();
+    request?.answer(status, status === 503 ? { errorCode: "service_unavailable" } : refused());
+    const err = await sending;
+    expect(dmThread(DM)[0]?.failed).toBe(failed as true);
+    expect(restore()).toBeNull();
+    expect(dmThread(DM).length).toBe(1);
+    lose();
+    expect(restore()).toBe(dmRefusedSendNotice((err as Error).message));
+    expect(rows()).toEqual([["hi", false, true]]);
+  });
+
+  test("of unknown outcome: it may have gone through", async () => {
+    const { sending, request } = await send();
+    request?.answer(502, {});
+    await sending;
+    lose();
+    expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
+  });
+
+  test("refused when retried after an attempt of unknown outcome: it may have gone through", async () => {
+    await send();
+    lose();
+    restore();
+    const retried = await retry();
+    retried.request?.answer(403, refused());
+    await retried.sending;
+    lose();
+    expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
+  });
+
+  test("refused again when retried after a refusal: not delivered", async () => {
+    const first = await send();
+    first.request?.answer(403, refused());
+    await first.sending;
+    const retried = await retry();
+    retried.request?.answer(403, refused());
+    const err = await retried.sending;
+    lose();
+    expect(restore()).toBe(dmRefusedSendNotice((err as Error).message));
+  });
+
+  test("one refused and one unknown: they may have gone through", async () => {
+    const one = await send("one");
+    await send("two");
+    one.request?.answer(403, refused());
+    await one.sending;
+    lose();
+    expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
+  });
+});
+
+test("a retry of a retry is one send, shown once", async () => {
+  const first = await send();
+  first.request?.answer(403, refused());
+  await first.sending;
+  for (let i = 0; i < 2; i += 1) {
+    const retried = await retry();
+    retried.request?.answer(403, refused());
+    await retried.sending;
+  }
+  // One entry in the tab, however often it was retried.
+  expect([...tab.items.values()].map((v) => (JSON.parse(v) as unknown[]).length)).toEqual([1]);
   lose();
-  expect(restore()).toBe(true);
+  restore();
   expect(rows()).toEqual([["hi", false, true]]);
 });
 
@@ -102,17 +184,40 @@ test.each([["the thread"], ["the sent store"]])(
     lose();
     if (where === "the thread") upsertDmMessage(DM, { ...answer, clientMessageId });
     else sentStore.append(DM, { ...answer, clientMessageId });
-    expect(restore()).toBe(false);
+    expect(restore()).toBeNull();
     expect(dmThread(DM).some((m) => m.failed)).toBe(false);
     expect(tab.keys()).toEqual([]);
   },
 );
 
-test("is another account's and conversation's to see nothing of", async () => {
+test("discarded, its row goes and does not come back", async () => {
+  const kept = await send("kept");
+  await send("dropped");
+  kept.request?.answer(403, refused());
+  await kept.sending;
+  lose();
+  restore();
+  const dropped = dmThread(DM).find((m) => m.content.text === "dropped");
+  discardUnsentDm(ACCOUNT, DM, dropped?.clientMessageId as string);
+  expect(rows()).toEqual([["kept", false, true]]);
+  lose();
+  restore();
+  expect(rows()).toEqual([["kept", false, true]]);
+});
+
+test("is another sign-in's and conversation's to see nothing of", async () => {
   await send();
   lose();
-  expect(restoreUnsentDms("other@h.example", DM, sentStore)).toBe(false);
-  expect(restoreUnsentDms(ME, "dm_other", sentStore)).toBe(false);
+  expect(restoreUnsentDms({ ...ACCOUNT, actor: "other@h.example" }, DM, sentStore)).toBeNull();
+  expect(restoreUnsentDms({ ...ACCOUNT, keyId: "k2" }, DM, sentStore)).toBeNull();
+  expect(restoreUnsentDms(ACCOUNT, "dm_other", sentStore)).toBeNull();
+  expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
+});
+
+test("nobody signed in: nothing is kept", async () => {
+  clearSession();
+  await send();
+  expect(tab.keys()).toEqual([]);
 });
 
 test("a full local storage does not keep the message from being sent", async () => {
@@ -122,4 +227,74 @@ test("a full local storage does not keep the message from being sent", async () 
   const { request } = await send();
   expect(request?.method).toBe("POST");
   expect(rows()).toEqual([["hi", true, undefined]]);
+});
+
+describe("a copy of the message that carries its id confirms it", () => {
+  /** A conversation opened with this history, and its live `dm.message`. */
+  async function opened(history: Message[]) {
+    const listeners = new Set<(e: WsEnvelope) => void>();
+    const ws = {
+      on(type: string, cb: (e: WsEnvelope) => void) {
+        if (type === "dm.message") listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+      subscribe() {},
+      unsubscribe() {},
+    } as unknown as OfscpWsClient;
+    const client = {
+      async get(path: string) {
+        const items = path.startsWith(`/api/dms/${DM}/messages`) ? history : [];
+        return { data: { items, page: { nextCursor: null } } };
+      },
+    } as unknown as OfscpClient;
+    const handle = await openConversation({
+      client,
+      ws,
+      dmId: DM,
+      me: ME,
+      counterparty: "bob@b.test",
+      sentStore,
+    });
+    const live = (message: Message) => {
+      for (const cb of listeners) {
+        cb({ type: "dm.message", ts: CREATED, data: { dmId: DM, message } } as WsEnvelope);
+      }
+    };
+    return { handle, live };
+  }
+  /** A send whose answer was lost, shown again after a reload. */
+  const lostAnswer = async () => {
+    const { sending, request } = await send();
+    request?.answer(502, {});
+    await sending;
+    const clientMessageId = dmThread(DM)[0]?.clientMessageId as string;
+    lose();
+    restore();
+    return { ...answer, content: { mime: "text/markdown", text: "hi" }, clientMessageId };
+  };
+
+  test.each([["on a history page"], ["live"]])(
+    "%s: one row, kept, never shown again",
+    async (how) => {
+      const copy = (await lostAnswer()) as Message;
+      const { handle, live } = await opened(how === "live" ? [] : [copy]);
+      if (how === "live") live(copy);
+      expect(rows()).toEqual([["hi", false, false]]);
+      expect(sentStore.list(DM).map((m) => [m.id, m.clientMessageId])).toEqual([
+        ["m9", copy.clientMessageId],
+      ]);
+      handle.close();
+      lose();
+      expect(restore()).toBeNull();
+      expect(tab.keys()).toEqual([]);
+    },
+  );
+
+  test("another author's copy with the same id confirms nothing", async () => {
+    const copy = { ...(await lostAnswer()), author: "bob@b.test" } as Message;
+    const { handle } = await opened([copy]);
+    handle.close();
+    lose();
+    expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
+  });
 });

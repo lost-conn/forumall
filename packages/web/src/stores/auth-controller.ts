@@ -27,6 +27,7 @@ import type { KeyStore } from "../lib/key-store.ts";
 import { keyStore as defaultKeyStore } from "../lib/key-store.ts";
 import { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { baseUrlForHost } from "../lib/provider.ts";
+import { purgeSignedOut } from "../lib/tab-storage.ts";
 import { clearChat } from "./chat.ts";
 import { clearDms, installDmConversationSync } from "./dms.ts";
 import { clearFeed } from "./feed.ts";
@@ -189,6 +190,9 @@ export async function doLogout(opts: { keyStore?: KeyStore } = {}): Promise<bool
   if (client && stored) {
     revoked = await authLogout(client, stored, { keyStore: store });
   }
+  // What the sign-in kept in the tab (drafts, unsent messages, `lib/tab-storage.ts`)
+  // goes with it; the other tabs remove theirs when they see the logout recorded.
+  purgeSignedOut();
   // A page opened before the session was dropped may have subscribed again.
   void releaseSignedOut();
   // Tear down the live WS + reactive state. The local DM sent-store (localStorage)

@@ -52,7 +52,9 @@ interface DmMutationArgs {
  * an unknown outcome (aborted, network drop, timeout, 5xx; thrown as
  * {@link DmUnconfirmedError}), or rejected for an answer that says it was not
  * applied ({@link wasNotApplied}) and for any failure before the request was
- * sent (it certainly did not land), a sign-out while it waited included.
+ * sent (it certainly did not land), a sign-out while it waited included. An
+ * unconfirmed outcome carries when the request was sent (`attemptedAt`, also
+ * given to `send`).
  */
 async function runDmMutation(steps: {
   mutation: DmMutation;
@@ -62,6 +64,7 @@ async function runDmMutation(steps: {
   send(
     holder: DmHolderTarget,
     opts: Pick<RequestOptions, "retrySignal">,
+    attemptedAt: number,
   ): Promise<DmMutationOutcome>;
 }): Promise<void> {
   const { mutation } = steps;
@@ -73,18 +76,21 @@ async function runDmMutation(steps: {
     const target = await steps.target;
     signIn.assertActive();
     if (!target.ok) throw target.error;
+    const attemptedAt = Date.now();
     try {
       outcome = await steps.send(
         target.holder,
         signIn.signal ? { retrySignal: signIn.signal } : {},
+        attemptedAt,
       );
+      if (outcome.kind === "unconfirmed") outcome = { ...outcome, attemptedAt };
     } catch (err) {
       // Unknown outcome: the server may well have applied it, so KEEP the
       // optimistic state — see {@link DmUnconfirmedError} for why a wrong
       // revert is the worse failure. A refusal did NOT land: the rejected
       // settle rewinds both stores to the version before it.
       if (wasNotApplied(err)) throw err;
-      outcome = { kind: "unconfirmed", version: steps.kept };
+      outcome = { kind: "unconfirmed", version: steps.kept, attemptedAt };
       throw new DmUnconfirmedError(err);
     }
   } finally {
@@ -162,7 +168,8 @@ export async function editDm(
       });
       sentStore.append(dmId, { ...identity, ...edited, localVersion: mutation.basedOn });
     },
-    async send(holder, opts) {
+    async send(holder, opts, attemptedAt) {
+      mutation.attempted(text, attemptedAt);
       // §5.3 `mentions` is authoritative and §7.1 keeps a field the edit omits,
       // so resend it recomputed from the new text (`[]` once it names nobody). A
       // bare `@handle` names a user of the provider holding the message.

@@ -1,9 +1,10 @@
-/** A `sessionStorage` of the test's own (bun has none). */
-export function stubTabStorage() {
+/** A `sessionStorage` of the test's own (bun has none), as a copy of `from` when given. */
+export function stubTabStorage(from?: ReadonlyMap<string, string>) {
   const before = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
-  const items = new Map<string, string>();
+  const items = new Map<string, string>(from);
   const stub = {
     full: false,
+    items: items as ReadonlyMap<string, string>,
     keys: () => [...items.keys()],
     restore(): void {
       if (before) Object.defineProperty(globalThis, "sessionStorage", before);
@@ -21,6 +22,10 @@ export function stubTabStorage() {
       removeItem: (key: string) => {
         items.delete(key);
       },
+      get length() {
+        return items.size;
+      },
+      key: (index: number) => [...items.keys()][index] ?? null,
     },
   });
   return stub;
