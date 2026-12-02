@@ -81,11 +81,17 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Key messages by (holding provider, `id`) and reply parents by (`reference.provider`, `reference.id`), never merging or de-duplicating messages or DM events across providers; set `reference.provider` on a DM reply whose parent another provider holds, and still show a reply whose parent it cannot resolve (§7.1, §7.2, §7.4)",
     level: "client-must",
-    covers: ["packages/web/test/dm-reference.test.ts", "e2e/tests/federation.spec.ts"],
+    covers: [
+      "packages/web/test/dm-reference.test.ts",
+      "packages/web/test/dm-two-providers.test.ts",
+      "packages/web/test/dm-counterparty-history.test.ts",
+      "e2e/tests/dm-two-providers.spec.ts",
+      "e2e/tests/federation.spec.ts",
+    ],
     status: "partial",
-    note: "Keying not implemented: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` and DM reactions are keyed by bare `reference.id`; a reply's parent and replies are matched by bare id (`packages/web/src/components/dms/DmMessageRow.tsx`). Channel stores key by bare `channelId` (`ChatState`, `packages/web/src/stores/chat.ts`). A reply whose parent is unresolved is untested.",
+    note: "Channel half not met: channel stores key by bare `channelId` (`ChatState`, `packages/web/src/stores/chat.ts`), and a channel reply whose parent is unresolved is untested. The DM half is met: every DM message, echo, reaction, mutation and reply parent is keyed by (holder, `id`) (`packages/web/src/lib/dm-reference.ts`, `packages/web/src/stores/dms.ts`).",
     context:
-      'A DM reply names the parent\'s provider when another provider holds it, and the reply listing asks for that parent (`dm-reference.ts`). A reply whose parent is not loaded still renders, quoting "a message" (`packages/web/src/components/shared/ReplyQuote.tsx:28`).',
+      "A DM reply names the parent's holder as `provider` when that is not the recipient's provider, and the replies listing is asked at both providers for (holder, id) (`dm-replies.ts`). A reply whose parent is not loaded renders, quoting \"a message\" (`packages/web/src/components/shared/ReplyQuote.tsx:28`; e2e `dm-two-providers.spec.ts`, with a parent id that another provider uses).",
   },
   {
     item: "For remote channels, open the real-time WebSocket to the channel's home provider (not the user's own) and complete the §7.1 handshake there (§8.5)",
@@ -236,9 +242,14 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Name the DM recipient in `to`, record a conversation pointer at the home provider after a cross-provider send, and read sent history from the counterparty's provider (§7.4)",
     level: "client-should",
-    covers: ["e2e/tests/dms.spec.ts", "e2e/tests/federation.spec.ts"],
-    status: "partial",
-    note: "Behaviour gap: sent history is never read from the counterparty's provider, so a second device has none for a cross-provider DM. Untested: `to` on the wire and the home pointer after a cross-provider send.",
+    covers: [
+      "packages/web/test/dm-send.test.ts",
+      "packages/web/test/dm-counterparty-history.test.ts",
+      "e2e/tests/dm-two-providers.spec.ts",
+      "e2e/tests/dms.spec.ts",
+      "e2e/tests/federation.spec.ts",
+    ],
+    status: "covered",
   },
   {
     item: "Not load remote content a message body names, or the attachments of an author on another provider than the message's, without a user action (§5.3)",

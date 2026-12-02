@@ -36,6 +36,11 @@ const message = (text: string, author = ALICE) => ({
   content: { mime: "text/plain", text },
   createdAt: CREATED,
 });
+/** Where these tests' messages are held: both participants are on one provider (§7.4). */
+const HOST = "h.example";
+const M1 = { holder: HOST, id: "m1" } as const;
+/** `message` as the thread shows it. */
+const shownMessage = (text: string, author = ALICE) => ({ ...message(text, author), holder: HOST });
 
 /** Sign `actor` in with a client of its own, as the auth controller does. */
 function signIn(actor: string): OfscpClient {
@@ -100,6 +105,7 @@ const reactionArgs = (client: OfscpClient, has: boolean) => ({
   client,
   dmId: DM,
   messageId: "m1",
+  holder: HOST,
   messageAuthor: ALICE,
   me: ALICE,
   key: "+1",
@@ -158,7 +164,11 @@ describe("a send", () => {
 
   test("a retry of an ended sign-in leaves the failed echo and sends nothing", async () => {
     const { client, requests } = heldClient();
-    addDmOptimistic(DM, { ...message("hello"), id: optimisticId("c1"), clientMessageId: "c1" });
+    addDmOptimistic(DM, {
+      ...shownMessage("hello"),
+      id: optimisticId("c1"),
+      clientMessageId: "c1",
+    });
     markDmFailed(DM, "c1");
     const hold = holdSignIn();
     endSessionWork();
@@ -222,7 +232,7 @@ describe("a Retry-After wait a logout overtakes ends without another attempt", (
   const edit = (client: OfscpClient) => ({
     client,
     dmId: DM,
-    message: message("old"),
+    message: shownMessage("old"),
     me: ALICE,
     sentStore: aliceStore,
   });
@@ -244,7 +254,7 @@ describe("edits and deletes", () => {
   const mutation = (client: OfscpClient) => ({
     client,
     dmId: DM,
-    message: message("old"),
+    message: shownMessage("old"),
     me: ALICE,
     sentStore: aliceStore,
   });
@@ -262,7 +272,7 @@ describe("edits and deletes", () => {
   ] as const) {
     test(`${name}: waiting for its key at the logout, it is not sent and is undone`, async () => {
       const { client, requests } = heldClient();
-      upsertDmMessage(DM, { ...message("old"), mine: true });
+      upsertDmMessage(DM, { ...shownMessage("old"), mine: true });
       aliceStore.append(DM, message("old"));
       let keyRead = (_: null): void => {};
       const done = start(
@@ -287,7 +297,7 @@ describe("edits and deletes", () => {
     await tick();
     logout();
     signIn(BOB);
-    upsertDmMessage(DM, message("as bob has it"));
+    upsertDmMessage(DM, shownMessage("as bob has it"));
     requests[0]?.answer(200, { ...message("new"), editedAt: "2026-11-27T10:05:00Z" });
     await done;
     expect(dmThread(DM).map((m) => m.content.text)).toEqual(["as bob has it"]);
@@ -301,17 +311,17 @@ describe("edits and deletes", () => {
     await tick();
     logout();
     signIn(BOB);
-    expect(hasUnsettledDmMutation(DM, "m1")).toBe(false);
+    expect(hasUnsettledDmMutation(DM, M1)).toBe(false);
     const sentStore = new DmSentStore(BOB, memBackend());
     const deleted = deleteDm({ ...mutation(bobs.client), me: BOB, sentStore });
     await tick();
     expect(bobs.requests.map((r) => r.method)).toEqual(["DELETE"]);
     alices.requests[0]?.answer(403);
     await edited;
-    expect(hasUnsettledDmMutation(DM, "m1")).toBe(true);
+    expect(hasUnsettledDmMutation(DM, M1)).toBe(true);
     bobs.requests[0]?.answer(204);
     await deleted;
-    expect(hasUnsettledDmMutation(DM, "m1")).toBe(false);
+    expect(hasUnsettledDmMutation(DM, M1)).toBe(false);
   });
 
   test("the same account signed in again still waits for its earlier edit", async () => {
@@ -342,19 +352,19 @@ describe("reactions", () => {
     const toggled = toggleDmReaction({ ...reactionArgs(client, false), signIn: hold });
     expect(await failureNow(toggled)).toBeInstanceOf(SignedOutError);
     expect(requests).toEqual([]);
-    expect(dmReactionsFor(DM, "m1")).toEqual([]);
+    expect(dmReactionsFor(DM, M1)).toEqual([]);
   });
 
   test("a removal refused after a switch puts nothing back in the next account's thread", async () => {
     const { client, requests } = heldClient();
-    addDmReactionAgg(DM, reaction({ author: ALICE }));
+    addDmReactionAgg(DM, HOST, reaction({ author: ALICE }));
     const toggled = failure(toggleDmReaction(reactionArgs(client, true)));
     await tick();
     logout();
     signIn(BOB);
     requests[0]?.answer(403);
     await toggled;
-    expect(dmReactionsFor(DM, "m1")).toEqual([]);
+    expect(dmReactionsFor(DM, M1)).toEqual([]);
   });
 
   test("an add refused after a switch removes nothing from the next account's thread", async () => {
@@ -363,9 +373,9 @@ describe("reactions", () => {
     await tick();
     logout();
     signIn(BOB);
-    addDmReactionAgg(DM, reaction({ author: ALICE }));
+    addDmReactionAgg(DM, HOST, reaction({ author: ALICE }));
     requests[0]?.answer(403);
     await toggled;
-    expect(dmReactionsFor(DM, "m1").map((g) => g.authors)).toEqual([[ALICE]]);
+    expect(dmReactionsFor(DM, M1).map((g) => g.authors)).toEqual([[ALICE]]);
   });
 });

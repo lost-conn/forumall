@@ -43,7 +43,7 @@ function unsent(account: TabAccount, dmId: string): Unsent[] {
   const stored = readTabJson(account, nameOf(dmId));
   if (!Array.isArray(stored)) return [];
   return (stored as Partial<Unsent>[]).flatMap((entry) =>
-    typeof entry?.echo?.clientMessageId === "string"
+    typeof entry?.echo?.clientMessageId === "string" && typeof entry.echo.holder === "string"
       ? [
           {
             echo: entry.echo,
@@ -109,7 +109,8 @@ export function discardUnsentDm(account: TabAccount, dmId: string, clientMessage
 }
 
 /**
- * A server copy of a message, live or on a page. When it carries the
+ * A server copy of a message, live or on a page, that `holder` served. When it
+ * is held where the send went and carries the
  * `clientMessageId` of a send of `account`'s that no answer confirmed, the
  * provider has that message: it is retained as the send's answer would have
  * (`lib/dm-store.ts`), and no longer kept as unsent. The caller folds the copy
@@ -119,11 +120,15 @@ export function confirmUnsentDm(
   account: TabAccount,
   dmId: string,
   sentStore: DmSentStore,
+  holder: string,
   copy: DmServerCopy & { clientMessageId?: string },
 ): void {
   const { clientMessageId } = copy;
   if (clientMessageId === undefined || copy.author !== account.actor) return;
-  if (!unsent(account, dmId).some((e) => e.echo.clientMessageId === clientMessageId)) return;
+  const kept = unsent(account, dmId).some(
+    (e) => e.echo.clientMessageId === clientMessageId && e.echo.holder === holder,
+  );
+  if (!kept) return;
   const deleted = copy.deletedAt !== undefined;
   sentStore.append(dmId, {
     id: copy.id,
@@ -200,7 +205,12 @@ function restore(
   for (const entry of unsent(account, dmId)) {
     const { echo } = entry;
     const { clientMessageId } = echo;
-    const row = dmThread(dmId).find((m) => m.clientMessageId === clientMessageId);
+    const row = dmThread(dmId).find(
+      (m) =>
+        m.clientMessageId === clientMessageId &&
+        m.author === echo.author &&
+        m.holder === echo.holder,
+    );
     const delivered =
       (row !== undefined && !row.pending && !row.failed) ||
       sentStore.list(dmId).some((m) => m.clientMessageId === clientMessageId);

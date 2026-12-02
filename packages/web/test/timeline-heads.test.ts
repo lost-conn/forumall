@@ -18,7 +18,7 @@ import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
 import { clearChat, messagesFor } from "../src/stores/chat.ts";
 import { clearDms, dmThread } from "../src/stores/dms.ts";
 import { clearTimelineHeads, timelineHeadFor } from "../src/stores/timeline-heads.ts";
-import { DM, memBackend } from "./helpers/dm-fixtures.ts";
+import { DM, SAME_PROVIDER, memBackend } from "./helpers/dm-fixtures.ts";
 
 const G = "g1";
 const CH = "ch1";
@@ -237,6 +237,7 @@ describe("DM timeline head (received messages only)", () => {
       me: ME,
       counterparty: BOB,
       sentStore: new DmSentStore(ME, memBackend()),
+      ...SAME_PROVIDER,
     });
     return { handle, emit };
   }
@@ -301,6 +302,7 @@ describe("DM timeline head (received messages only)", () => {
       me: ME,
       counterparty: BOB,
       sentStore: new DmSentStore(ME, memBackend()),
+      ...SAME_PROVIDER,
     });
     await settle();
     emit(
@@ -326,7 +328,7 @@ describe("DM timeline head (received messages only)", () => {
     const { client, pending } = fakeClient({});
     const { ws, emit } = fakeWs();
     const sentStore = new DmSentStore(ME, memBackend());
-    const deps = { client, ws, me: ME, counterparty: BOB, sentStore };
+    const deps = { client, ws, me: ME, counterparty: BOB, sentStore, ...SAME_PROVIDER };
     const outcomes: string[] = [];
     const events = (name: string) => ({
       opened: () => outcomes.push(name),

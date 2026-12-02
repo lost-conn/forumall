@@ -47,11 +47,14 @@ const clientFor = (host: string, answer: Answer) =>
     }) as unknown as typeof fetch,
   });
 
-const seed = (author: string) => {
+/** `m1` as one of my messages to bob@b.test, which his provider holds (§7.4). */
+const SENT_M1 = { holder: "b.test", id: "m1" };
+
+const seed = (author: string, holder: string) => {
   const sentStore = new DmSentStore(me, memBackend());
-  const message = { ...identity, author, content: original };
+  const message = { ...identity, holder, author, content: original };
   upsertDmMessage(DM, { ...message, mine: author === me });
-  if (author === me) sentStore.append(DM, message);
+  if (author === me) sentStore.append(DM, { ...identity, author, content: original });
   return { sentStore, message };
 };
 
@@ -69,8 +72,11 @@ async function run(
   deliveryClient: OfscpClient | undefined,
   answer: Answer,
 ) {
-  const { sentStore, message } = seed(author);
-  if (change === "unreact") addDmReactionAgg(DM, reaction({ author: me, key: "heart" }));
+  // Mine is held where it was delivered: bob's provider, or mine without a
+  // delivery client (a local counterparty); a received one is held by mine.
+  const holder = author === me && deliveryClient ? "b.test" : "h.test";
+  const { sentStore, message } = seed(author, holder);
+  if (change === "unreact") addDmReactionAgg(DM, holder, reaction({ author: me, key: "heart" }));
   const args = { client: clientFor("h.test", answer), deliveryClient, dmId: DM, me };
   const request =
     change === "edit"
@@ -80,6 +86,7 @@ async function run(
         : toggleDmReaction({
             ...args,
             messageId: "m1",
+            holder,
             messageAuthor: author,
             key: "heart",
             has: change === "unreact",
@@ -141,13 +148,13 @@ describe.each(REFUSALS)("the remote provider %s", (_name, answer, notice) => {
   test("a refused reaction is taken back", async () => {
     const { error } = await run("react", me, clientFor("b.test", answer), done);
     expect(dmChangeNotice(error, "reaction", "b.test")).toContain(notice);
-    expect(dmReactionsFor(DM, "m1")).toEqual([]);
+    expect(dmReactionsFor(DM, SENT_M1)).toEqual([]);
   });
   test("a refused removal puts the reaction back", async () => {
     const { error } = await run("unreact", me, clientFor("b.test", answer), done);
     expect(error).not.toBeInstanceOf(DmUnconfirmedError);
     expect(dmChangeNotice(error, "reaction", "b.test")).toContain(notice);
-    expect(dmReactionsFor(DM, "m1").map((g) => g.authors)).toEqual([[me]]);
+    expect(dmReactionsFor(DM, SENT_M1).map((g) => g.authors)).toEqual([[me]]);
   });
 });
 
@@ -166,12 +173,12 @@ describe.each(UNKNOWN)("the remote provider %s: the outcome is unknown", (_name,
   test("a reaction is taken back as unconfirmed", async () => {
     const { error } = await run("react", me, clientFor("b.test", answer), done);
     expect(dmChangeNotice(error, "reaction", "b.test")).toContain("with b.test. Please try again");
-    expect(dmReactionsFor(DM, "m1")).toEqual([]);
+    expect(dmReactionsFor(DM, SENT_M1)).toEqual([]);
   });
   test("a removal is taken back as unconfirmed", async () => {
     const { error } = await run("unreact", me, clientFor("b.test", answer), done);
     expect(error).toBeInstanceOf(DmUnconfirmedError);
-    expect(dmReactionsFor(DM, "m1").map((g) => g.authors)).toEqual([[me]]);
+    expect(dmReactionsFor(DM, SENT_M1).map((g) => g.authors)).toEqual([[me]]);
   });
 });
 
@@ -194,7 +201,7 @@ test.each([...CHANGES])(
 );
 
 test("a delivery client that never resolves: rejected in time, unsent", async () => {
-  const { sentStore, message } = seed(me);
+  const { sentStore, message } = seed(me, "b.test");
   const error = await editDm({
     client: clientFor("h.test", done),
     deliveryClient: new Promise<never>(() => {}),
@@ -211,7 +218,7 @@ test("a delivery client that never resolves: rejected in time, unsent", async ()
 });
 
 test("received: an unresolvable delivery client does not matter", async () => {
-  const { sentStore, message } = seed("bob@b.test");
+  const { sentStore, message } = seed("bob@b.test", "h.test");
   const deliveryClient = Promise.reject(new Error("no key"));
   const client = clientFor("h.test", done);
   await deleteDm({ client, deliveryClient, dmId: DM, message, me, sentStore });

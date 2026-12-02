@@ -13,9 +13,14 @@
  * entry holds the user's latest edit or delete, which a server copy must not
  * replace: the thread keeps that copy aside (`DmMessage.serverCopy`) and the
  * mutation's settle installs the winner in both stores.
+ *
+ * The sent store holds the caller's messages, which the counterparty's provider
+ * holds (§7.4), so only a copy from that provider is one of them: a message of
+ * the same `id` that another provider served is another message.
  */
 import type { Message } from "@forumall/shared";
 import type { DmSentStore } from "../../lib/dm-store.ts";
+import { domainOf } from "../../lib/federation.ts";
 import { hasUnsettledDmMutation } from "./dm-mutation-chain.ts";
 
 /** The fields of a server copy the sent store keeps. */
@@ -24,14 +29,27 @@ export type DmServerCopy = Pick<
   "id" | "author" | "content" | "createdAt" | "attachments" | "reference" | "editedAt" | "deletedAt"
 >;
 
-/** Merge a server copy of a DM message into the sent store, if `me` wrote it. */
+/** Where a server copy came from, and whose conversation it is of. */
+export interface DmCopySource {
+  me: string;
+  counterparty: string;
+  /** The provider that served the copy (§7.4: the one holding it). */
+  holder: string;
+}
+
+/**
+ * Merge a server copy of a DM message into the sent store, if `me` wrote it and
+ * it came from the provider holding `me`'s messages: the counterparty's.
+ */
 export function retainServerCopy(
   sentStore: DmSentStore,
   dmId: string,
-  me: string,
+  source: DmCopySource,
   copy: DmServerCopy,
 ): void {
-  if (copy.author !== me || hasUnsettledDmMutation(dmId, copy.id)) return;
+  const { me, counterparty, holder } = source;
+  if (copy.author !== me || holder !== domainOf(counterparty)) return;
+  if (hasUnsettledDmMutation(dmId, { holder, id: copy.id })) return;
   const deleted = copy.deletedAt !== undefined;
   sentStore.mergeCopy(dmId, {
     id: copy.id,

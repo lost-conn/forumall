@@ -35,8 +35,12 @@ import { newClientMessageId } from "../../lib/chat-api.ts";
 import type { PendingUpload } from "../../lib/pending-uploads.ts";
 import { type TabAccount, onTabPurge, readTabJson, writeTab } from "../../lib/tab-storage.ts";
 
-/** The message a reply is to, as much of it as a send needs. */
+/**
+ * The message a reply is to, as much of it as a send needs: its (holder, `id`)
+ * for the reply's `reference` (§7.2, §7.4), its author for the composer.
+ */
 export interface DmReplyTarget {
+  holder: string;
   id: string;
   author: string;
 }
@@ -246,6 +250,7 @@ function nothingWritten(message: DmWritten): boolean {
 function sameMessage(a: DmWritten, b: DmWritten): boolean {
   return (
     a.text === b.text &&
+    a.replyTo?.holder === b.replyTo?.holder &&
     a.replyTo?.id === b.replyTo?.id &&
     a.uploads.length === b.uploads.length &&
     a.uploads.every((upload, i) => upload.attachment.id === b.uploads[i]?.attachment.id)
@@ -277,6 +282,15 @@ function written(value: Partial<DmWritten> | null | undefined): DmWritten {
     uploads: (Array.isArray(value?.uploads) ? value.uploads : []).map(
       ({ attachment, target }: PendingUpload) => ({ attachment, target }),
     ),
-    replyTo: value?.replyTo ?? null,
+    replyTo: replyTarget(value?.replyTo),
   };
+}
+
+/** The reply target in a stored value, or `null` without a whole one. */
+function replyTarget(value: Partial<DmReplyTarget> | null | undefined): DmReplyTarget | null {
+  const { holder, id, author } = value ?? {};
+  if (typeof holder !== "string" || typeof id !== "string" || typeof author !== "string") {
+    return null;
+  }
+  return { holder, id, author };
 }

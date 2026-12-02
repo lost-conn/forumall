@@ -4,12 +4,20 @@
  * the provider stores it and as a live `dm.message` copy, and accessors for the
  * thread's and the sent store's copies of it.
  */
+import type { DmMessageRef } from "../../src/lib/dm-reference.ts";
 import type { DmSentStore } from "../../src/lib/dm-store.ts";
 import { OfscpClient } from "../../src/lib/ofscp-client.ts";
-import { type DmMessage, dmThread } from "../../src/stores/dms.ts";
+import { type DmMessage, dmMessage } from "../../src/stores/dms.ts";
 import { DM } from "./dm-fixtures.ts";
 
 export const ME = "alice@h.example";
+/**
+ * The provider holding the message `m1`: the recipient's, here the caller's own
+ * (both participants on one provider).
+ */
+export const HOLDER = "h.example";
+/** The message the tests mutate, as (holder, id). */
+export const M1 = { holder: HOLDER, id: "m1" } as const;
 export const CREATED = "2026-11-27T10:00:00Z";
 /** The provider's stamps on the first and second edit. */
 export const E1 = "2026-11-27T10:05:00Z";
@@ -114,6 +122,7 @@ export function stored(text: string, editedAt?: string): Record<string, unknown>
 export function echo(text: string, editedAt: string): DmMessage {
   return {
     id: "m1",
+    holder: HOLDER,
     author: ME,
     content: { mime: "text/markdown", text },
     createdAt: CREATED,
@@ -122,9 +131,9 @@ export function echo(text: string, editedAt: string): DmMessage {
   };
 }
 
-/** The thread's copy of the message. */
-export function shown(): DmMessage {
-  const m = dmThread(DM).find((x) => x.id === "m1");
+/** The thread's copy of the message (`m1` by default). */
+export function shown(ref: DmMessageRef = M1): DmMessage {
+  const m = dmMessage(DM, ref);
   if (m === undefined) throw new Error("message not in the thread");
   return m;
 }

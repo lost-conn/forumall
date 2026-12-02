@@ -20,11 +20,17 @@ import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
 import { clearDms, dmThread, upsertDmMessage } from "../src/stores/dms.ts";
 import { clearSession, setSessionAuth } from "../src/stores/session.ts";
 import { clearTimelineHeads } from "../src/stores/timeline-heads.ts";
-import { DM, memBackend } from "./helpers/dm-fixtures.ts";
+import { DM, SAME_PROVIDER, memBackend } from "./helpers/dm-fixtures.ts";
 import { CREATED, ME, heldClient, until } from "./helpers/dm-held.ts";
 import { stubTabStorage } from "./helpers/tab-storage.ts";
 
 const ACCOUNT = { actor: ME, host: "h.example", keyId: "k" };
+/**
+ * The counterparty shares the caller's provider, which holds the caller's
+ * messages and sends their live copies (§7.4).
+ */
+const BOB = "bob@h.example";
+const HOLDER = "h.example";
 
 let tab: ReturnType<typeof stubTabStorage>;
 let sentStore: DmSentStore;
@@ -46,7 +52,7 @@ const args = () => ({
   client: held.client,
   dmId: DM,
   me: ME,
-  counterparty: "bob@b.test",
+  counterparty: BOB,
   sentStore,
 });
 const send = async (text = "hi") => {
@@ -187,7 +193,7 @@ test.each([["the thread"], ["the sent store"]])(
     await send();
     const clientMessageId = dmThread(DM)[0]?.clientMessageId as string;
     lose();
-    if (where === "the thread") upsertDmMessage(DM, { ...answer, clientMessageId });
+    if (where === "the thread") upsertDmMessage(DM, { ...answer, holder: HOLDER, clientMessageId });
     else sentStore.append(DM, { ...answer, clientMessageId });
     expect(restore()).toBeNull();
     expect(dmThread(DM).some((m) => m.failed)).toBe(false);
@@ -266,8 +272,9 @@ describe("a copy of the message that carries its id confirms it", () => {
       ws,
       dmId: DM,
       me: ME,
-      counterparty: "bob@b.test",
+      counterparty: BOB,
       sentStore,
+      ...SAME_PROVIDER,
     });
     const live = (message: Message) => {
       for (const cb of listeners) {
@@ -327,7 +334,7 @@ describe("a copy of the message that carries its id confirms it", () => {
       handle.close();
     });
     test("is not, while the send is not confirmed", async () => {
-      const copy = { ...(await lostAnswer(shownAgain)), author: "bob@b.test" } as Message;
+      const copy = { ...(await lostAnswer(shownAgain)), author: BOB } as Message;
       const { handle } = await opened([copy]);
       expect(said).toBe(DM_RESTORED_SEND_NOTICE);
       handle.close();
@@ -347,7 +354,7 @@ describe("a copy of the message that carries its id confirms it", () => {
   });
 
   test("another author's copy with the same id confirms nothing", async () => {
-    const copy = { ...(await lostAnswer()), author: "bob@b.test" } as Message;
+    const copy = { ...(await lostAnswer()), author: BOB } as Message;
     const { handle } = await opened([copy]);
     handle.close();
     lose();

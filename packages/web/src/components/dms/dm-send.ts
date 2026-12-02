@@ -100,7 +100,8 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
   const content = { mime: mime ?? "text/plain", text };
   // §5.3: the users the text names. The message is held by the recipient's
   // provider, so a bare `@handle` names a user there.
-  const mentions = mentionedActors(text, domainOf(counterparty));
+  const holder = domainOf(counterparty);
+  const mentions = mentionedActors(text, holder);
   const createdAt = new Date().toISOString();
 
   // The single id for this logical send: echo key + §7.1 idempotency key. A retry
@@ -108,6 +109,8 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
   const clientMessageId = args.clientMessageId ?? newClientMessageId();
   const echo = {
     id: optimisticId(clientMessageId),
+    // The recipient's provider will hold it (§7.4), and answers with its copy.
+    holder,
     author: me,
     content,
     ...(attachments.length > 0 ? { attachments } : {}),
@@ -139,6 +142,7 @@ export async function sendDm(args: SendDmArgs): Promise<string> {
     if (signIn.ownsStores()) {
       upsertDmMessage(dmId, {
         id: message.id,
+        holder,
         author: message.author,
         content: message.content,
         ...(message.attachments && message.attachments.length > 0

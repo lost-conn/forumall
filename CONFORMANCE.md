@@ -56,8 +56,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 | Provider SHOULD | 4 | 4 | 0 | 0 |
 | Provider MAY (optional) | 13 | 11 | 2 | 0 |
 | Client MUST | 17 | 14 | 3 | 0 |
-| Client SHOULD | 10 | 7 | 2 | 1 |
-| **Total** | 112 | 101 | 10 | 1 |
+| Client SHOULD | 10 | 8 | 1 | 1 |
+| **Total** | 112 | 102 | 9 | 1 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -329,9 +329,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 6. **covered**: Derive `dmId` per §7.4 (no sender copy is stored server-side)
     - Tests: `packages/shared/test/dm.test.ts`, `packages/shared/test/conformance.test.ts`, `packages/web/test/dm-store.test.ts`, `e2e/tests/dms.spec.ts`, `e2e/tests/federation.spec.ts`
 7. **partial**: Key messages by (holding provider, `id`) and reply parents by (`reference.provider`, `reference.id`), never merging or de-duplicating messages or DM events across providers; set `reference.provider` on a DM reply whose parent another provider holds, and still show a reply whose parent it cannot resolve (§7.1, §7.2, §7.4)
-    - Tests: `packages/web/test/dm-reference.test.ts`, `e2e/tests/federation.spec.ts`
-    - Note: Keying not implemented: `DmMessage` records no holding provider (`packages/web/src/stores/dms.ts`), so a thread mixing received messages (home ids) with retained sent ones (counterparty ids) is de-duplicated and replaced by bare `id` and DM reactions are keyed by bare `reference.id`; a reply's parent and replies are matched by bare id (`packages/web/src/components/dms/DmMessageRow.tsx`). Channel stores key by bare `channelId` (`ChatState`, `packages/web/src/stores/chat.ts`). A reply whose parent is unresolved is untested.
-    - Context: A DM reply names the parent's provider when another provider holds it, and the reply listing asks for that parent (`dm-reference.ts`). A reply whose parent is not loaded still renders, quoting "a message" (`packages/web/src/components/shared/ReplyQuote.tsx:28`).
+    - Tests: `packages/web/test/dm-reference.test.ts`, `packages/web/test/dm-two-providers.test.ts`, `packages/web/test/dm-counterparty-history.test.ts`, `e2e/tests/dm-two-providers.spec.ts`, `e2e/tests/federation.spec.ts`
+    - Note: Channel half not met: channel stores key by bare `channelId` (`ChatState`, `packages/web/src/stores/chat.ts`), and a channel reply whose parent is unresolved is untested. The DM half is met: every DM message, echo, reaction, mutation and reply parent is keyed by (holder, `id`) (`packages/web/src/lib/dm-reference.ts`, `packages/web/src/stores/dms.ts`).
+    - Context: A DM reply names the parent's holder as `provider` when that is not the recipient's provider, and the replies listing is asked at both providers for (holder, id) (`dm-replies.ts`). A reply whose parent is not loaded renders, quoting "a message" (`packages/web/src/components/shared/ReplyQuote.tsx:28`; e2e `dm-two-providers.spec.ts`, with a parent id that another provider uses).
 8. **partial**: For remote channels, open the real-time WebSocket to the channel's home provider (not the user's own) and complete the §7.1 handshake there (§8.5)
     - Tests: `e2e/tests/federation.spec.ts`, `packages/web/test/ofscp-ws.test.ts`
     - Note: Behaviour gap: only the home feed opens a per-host socket; the chat view always uses the home socket and the groups route is home-only, so a remote channel can be read live only in the feed, and cannot be opened or posted to.
@@ -374,9 +374,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `e2e/tests/groups.spec.ts`, `e2e/tests/feed.spec.ts`, `e2e/tests/chat.spec.ts`
 4. **covered**: Handle federation latency + retries
     - Tests: `packages/web/test/ofscp-client-retry.test.ts`, `packages/web/test/ofscp-ws-outbox.test.ts`
-5. **partial**: Name the DM recipient in `to`, record a conversation pointer at the home provider after a cross-provider send, and read sent history from the counterparty's provider (§7.4)
-    - Tests: `e2e/tests/dms.spec.ts`, `e2e/tests/federation.spec.ts`
-    - Note: Behaviour gap: sent history is never read from the counterparty's provider, so a second device has none for a cross-provider DM. Untested: `to` on the wire and the home pointer after a cross-provider send.
+5. **covered**: Name the DM recipient in `to`, record a conversation pointer at the home provider after a cross-provider send, and read sent history from the counterparty's provider (§7.4)
+    - Tests: `packages/web/test/dm-send.test.ts`, `packages/web/test/dm-counterparty-history.test.ts`, `e2e/tests/dm-two-providers.spec.ts`, `e2e/tests/dms.spec.ts`, `e2e/tests/federation.spec.ts`
 6. **covered**: Not load remote content a message body names, or the attachments of an author on another provider than the message's, without a user action (§5.3)
     - Tests: `packages/web/test/content-markdown.test.ts`, `e2e/tests/rendering.spec.ts`, `packages/web/test/attachment-loading.test.ts`, `packages/web/test/attachment-gallery.test.ts`, `e2e/tests/remote-author-attachments.spec.ts`
     - Context: A body-named remote image renders as a link to it and is never loaded (asserted in the browser); `text/html` `<img>` without `data-attachment` renders as its alt text. An attachment whose author is not homed on the provider holding the message (a channel's provider; a DM's recipient's, so every cross-provider DM, sent or received) is a placeholder naming the file, its type, size and host, and is fetched only after its own Load click, by neither the inline view nor the lightbox before that (asserted in the browser across two providers); it stays loaded across new copies of the message. There is no setting to load them automatically.

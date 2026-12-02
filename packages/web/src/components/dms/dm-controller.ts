@@ -7,7 +7,10 @@
  *   1. hydrate the merged thread with the newest window of this user's
  *      locally-retained SENT messages (the server keeps no sender copy — §8.3),
  *   2. backfill the most-recent page of RECEIVED history from the caller's inbox
- *      (`GET /api/dms/{dmId}/messages`, backward) into the same thread,
+ *      (`GET /api/dms/{dmId}/messages`, backward) into the same thread, and,
+ *      when the counterparty is on another provider, the most-recent page of
+ *      the caller's SENT history from there (`dm-counterparty-history.ts`):
+ *      each provider holds the messages addressed to its own user,
  *   3. subscribe over WS with the `dm_` id and fold incoming `dm.message`
  *      (received) events into the thread live,
  *   4. record the thread's timeline head (`stores/timeline-heads.ts`): the
@@ -15,7 +18,8 @@
  *      auto-mark-read names (§7.7). A newly delivered `dm.message` moves it and
  *      the newest inbox page settles it; replacements (edits, deletes), older
  *      pages and reply listings never touch it (see {@link isNewDelivery}).
- * The store de-dupes received + sent by `id` and orders by `createdAt`.
+ * The store keys every message by (holding provider, `id`) and orders by
+ * `createdAt`: messages from the two providers are never merged (§7.4).
  *
  * The conversation has one lifetime, ended by `close()` or by the caller's
  * `signal` (a view's {@link startDmSession}, `components/shared/open-session.ts`):
@@ -24,9 +28,10 @@
  * open therefore never touches state (the thread, its timeline head) owned by a
  * later open of the same conversation.
  *
- * History is WINDOWED on both sides rather than drained: `loadOlder()` on the
- * returned handle extends the inbox page AND the local sent window together (see
- * {@link sentWindow} for why they must move together).
+ * History is WINDOWED on every side rather than drained: `loadOlder()` on the
+ * returned handle extends the inbox page, the counterparty's sent page AND the
+ * local sent window together (see {@link sentWindow} for why they must move
+ * together).
  *
  * Sends live in `dm-send.ts`, reactions / edit / delete in `dm-mutations.ts`,
  * the typing signals in `dm-typing.ts`.
@@ -42,13 +47,14 @@ import type {
 import { untrack } from "solid-js";
 import { fetchDmMessages } from "../../lib/dm-api.ts";
 import type { DmSentStore, SentDmMessage } from "../../lib/dm-store.ts";
+import { domainOf } from "../../lib/federation.ts";
 import { localVersionOf } from "../../lib/merge-message.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../../lib/ofscp-ws.ts";
 import {
   addDmReactionAgg,
   applyDmEdit,
-  dmThread,
+  dmMessage,
   hasUnsettledDmCopy,
   removeDmReactionAgg,
   setDmOlderCursor,
@@ -65,11 +71,10 @@ import {
   timelineHeadFor,
 } from "../../stores/timeline-heads.ts";
 import { closedError, closedReason } from "../shared/open-session.ts";
-import { settleLateEdits } from "./dm-late-edits.ts";
+import { CounterpartyHistory } from "./dm-counterparty-history.ts";
 import { hasUnsettledDmMutation } from "./dm-mutation-chain.ts";
-import { hasUnsettledDmReaction, noteDmReactionEvent } from "./dm-reactions.ts";
-import { retainServerCopy } from "./dm-sent-copies.ts";
-import { confirmUnsentDm } from "./dm-unsent.ts";
+import { noteDmReactionEvent } from "./dm-reactions.ts";
+import { type DmCopyContext, dmMessageOf, foldDmPage, retainDmCopy } from "./dm-server-copies.ts";
 
 /** History page size for the inbox backfill + each "load older" page. */
 export const DM_HISTORY_PAGE_SIZE = 50;
@@ -126,6 +131,19 @@ export interface OpenConversationDeps {
   /** This user's local sent-store (scoped to `me`). */
   sentStore: DmSentStore;
   /**
+   * The client for the counterparty's provider, which holds the messages `me`
+   * sent (§7.4), signed by `me`'s home key; `null` when that is the home
+   * provider. Called when that history is first read, and again after a
+   * failure (`dm-counterparty-history.ts`).
+   */
+  counterpartyClient: () => Promise<OfscpClient | null>;
+  /**
+   * Told when reading that history fails while the conversation opens: the
+   * thread then shows only what this device retained of it, until a "load
+   * older" reads it again.
+   */
+  onCounterpartyError(err: unknown): void;
+  /**
    * Ends the conversation from outside, as `close()` does. A view passes it so
    * a switch can close the old conversation while it is still opening (before
    * there is a handle to close); the pending `openConversation` then rejects
@@ -136,8 +154,9 @@ export interface OpenConversationDeps {
 
 export interface ConversationHandle {
   /**
-   * Load the next OLDER window of the thread — one backward inbox page plus one
-   * more page of locally-retained sent messages. Returns whether more remain.
+   * Load the next OLDER window of the thread — one backward inbox page, one
+   * backward page of sent history at the counterparty's provider, plus one more
+   * page of locally-retained sent messages. Returns whether more remain.
    */
   loadOlder(): Promise<boolean>;
   /**
@@ -212,17 +231,11 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   // confirm (`dm-unsent.ts`).
   const signedIn = tabAccount();
   const account = signedIn?.actor === me ? signedIn : null;
-  /**
-   * A server copy, live or on a page: first the send it confirms and the late
-   * edits it settles (`dm-late-edits.ts`), then the sent store.
-   */
-  const retain = (m: Message): void => {
-    if (account !== null) {
-      confirmUnsentDm(account, dmId, sentStore, m);
-      if (m.author === me) settleLateEdits(account, { dmId, id: m.id }, m);
-    }
-    retainServerCopy(sentStore, dmId, me, m);
-  };
+  const copies: DmCopyContext = { dmId, me, counterparty, sentStore, account };
+  /** The home provider: it holds the messages `me` received, and its socket's events are its own. */
+  const home = domainOf(me);
+  /** The counterparty's provider: it holds the messages `me` sent. */
+  const sentHolder = domainOf(counterparty);
 
   // --- Paging state for this open conversation -----------------------------
   /** Next backward inbox page cursor; `null` once the inbox is fully paged. */
@@ -233,6 +246,15 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   let sentLimit = DM_HISTORY_PAGE_SIZE;
   /** Whether the local sent log still holds messages older than the window. */
   let sentHasMore = false;
+  /** The sent history the counterparty's provider holds (none when it is home). */
+  const counterpartyHistory = new CounterpartyHistory({
+    dmId,
+    client: deps.counterpartyClient,
+    holder: sentHolder,
+    pageSize: DM_HISTORY_PAGE_SIZE,
+    signal,
+    fold: (holder, messages) => foldDmPage(copies, holder, messages),
+  });
 
   /**
    * Fold the current sent window into the thread. A sent message the author
@@ -254,17 +276,19 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     });
     sentHasMore = window.length < all.length;
     for (const sent of window) {
-      const unsettled = untrack(() => hasUnsettledDmMutation(dmId, sent.id));
-      if (unsettled && untrack(() => hasUnsettledDmCopy(dmId, sent.id))) continue;
+      const ref = { holder: sentHolder, id: sent.id };
+      const unsettled = untrack(() => hasUnsettledDmMutation(dmId, ref));
+      if (unsettled && untrack(() => hasUnsettledDmCopy(dmId, ref))) continue;
       if (sent.deletedAt) {
         upsertDmMessage(dmId, {
           id: sent.id,
+          holder: sentHolder,
           author: sent.author,
           content: sent.content,
           createdAt: sent.createdAt,
           mine: true,
         });
-        tombstoneDmMessage(dmId, sent.id, sent.deletedAt, {
+        tombstoneDmMessage(dmId, ref, sent.deletedAt, {
           local: unsettled,
           unconfirmed: sent.unconfirmedDelete === true,
         });
@@ -272,6 +296,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       }
       upsertDmMessage(dmId, {
         id: sent.id,
+        holder: sentHolder,
         author: sent.author,
         content: sent.content,
         ...(sent.attachments && sent.attachments.length > 0
@@ -293,7 +318,11 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
 
   /** Publish the paging state the thread view renders its affordance from. */
   const publishOlderState = (): void => {
-    setDmOlderCursor(dmId, olderCursor, olderCursor !== null || sentHasMore);
+    setDmOlderCursor(
+      dmId,
+      olderCursor,
+      olderCursor !== null || sentHasMore || counterpartyHistory.hasMore,
+    );
   };
 
   /**
@@ -339,40 +368,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   };
 
   /** Fold a fetched inbox page into the thread (see {@link fetchReceivedPage}). */
-  const foldReceived = (messages: Message[]): void => {
-    for (const m of messages) {
-      // Upsert the message into the thread first (so it has a row + position),
-      // then tombstone in place when it's deleted. A tombstoned message the
-      // viewer never saw live (e.g. the author deleted a message they sent,
-      // which lands in THIS recipient's inbox as a tombstone) must still render
-      // its tombstone on backfill — tombstoning alone is a no-op if the row is
-      // absent, so the upsert-then-tombstone order is load-bearing.
-      upsertDmMessage(dmId, {
-        id: m.id,
-        author: m.author,
-        content: m.content,
-        ...(m.attachments && m.attachments.length > 0 ? { attachments: m.attachments } : {}),
-        ...(m.reference ? { reference: m.reference } : {}),
-        createdAt: m.createdAt,
-        ...(m.editedAt ? { editedAt: m.editedAt } : {}),
-        ...((m as { cursor?: string }).cursor ? { cursor: (m as { cursor?: string }).cursor } : {}),
-        // A copy of a send that no answer confirmed takes its echo's place.
-        ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
-        mine: m.author === me,
-      });
-      if (m.deletedAt) {
-        tombstoneDmMessage(dmId, m.id, m.deletedAt);
-      }
-      // A self/same-node DM's history holds the caller's own messages too.
-      retain(m);
-      // Fold the reactions the server embeds onto each inbox message.
-      for (const r of (m as { reactions?: Reaction[] }).reactions ?? []) {
-        // A page has no order among the caller's own unsettled toggles.
-        if (r.author === me && hasUnsettledDmReaction(me, dmId, m.id, r.key)) continue;
-        addDmReactionAgg(dmId, r);
-      }
-    }
-  };
+  const foldReceived = (messages: Message[]): void => foldDmPage(copies, home, messages);
 
   /**
    * The reference an edited, unheld delivery is compared with (see
@@ -381,7 +377,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   const deliveryReference = (): string | undefined => {
     const head = timelineHeadFor(dmId);
     if (head === undefined) return oldestReceivedAt;
-    return dmThread(dmId).find((x) => x.id === head)?.createdAt ?? oldestReceivedAt;
+    return dmMessage(dmId, { holder: home, id: head })?.createdAt ?? oldestReceivedAt;
   };
   /**
    * Edited, unheld received messages delivered before the newest inbox page
@@ -420,7 +416,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       mine,
       edited: m.editedAt !== undefined,
       deleted: m.deletedAt !== undefined,
-      held: dmThread(dmId).some((x) => x.id === m.id),
+      held: dmMessage(dmId, { holder: home, id: m.id }) !== undefined,
       createdAt: m.createdAt,
     };
     if (facts.edited && !firstPageSettled) {
@@ -435,22 +431,14 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     }
     // A copy of the caller's own message (an edit's confirmation, another
     // device's edit or delete) is what a reload must show: retain it.
-    retain(m);
+    retainDmCopy(copies, home, m);
     if (m.deletedAt) {
-      tombstoneDmMessage(dmId, m.id, m.deletedAt);
+      tombstoneDmMessage(dmId, { holder: home, id: m.id }, m.deletedAt);
       return;
     }
     const next = {
-      id: m.id,
-      author: m.author,
-      content: m.content,
-      ...(m.attachments && m.attachments.length > 0 ? { attachments: m.attachments } : {}),
-      ...(m.reference ? { reference: m.reference } : {}),
-      createdAt: m.createdAt,
-      ...(m.editedAt ? { editedAt: m.editedAt } : {}),
-      ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
+      ...dmMessageOf(m, home, me),
       ...(data.cursor ? { cursor: data.cursor } : {}),
-      mine,
     };
     if (m.editedAt) applyDmEdit(dmId, next);
     else upsertDmMessage(dmId, next);
@@ -466,23 +454,26 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   // 2b) `dm.reaction` — fold add/remove into the per-message reaction aggregate
   // (mirrors the chat store). The event is fanned to BOTH participants, so this
   // covers our own optimistic toggles being confirmed AND the counterparty's.
+  // It is about a message the home provider holds (§7.4 "Events from two
+  // providers"), never about a same-id message the counterparty's holds.
   const offReaction = ws.on("dm.reaction", (e: WsEnvelope) => {
     const data = (e as WsDmReaction).data;
     if (data.dmId !== dmId) return;
+    const target = { holder: home, id: data.messageId };
     const author = data.reaction?.author ?? data.author;
     const key = data.reaction?.key ?? data.key;
     // The caller's own, while toggles of it are unsettled: their settle decides.
     if (
       author === me &&
       key &&
-      noteDmReactionEvent(me, dmId, data.messageId, key, data.state === "added")
+      noteDmReactionEvent(me, dmId, target, key, data.state === "added")
     ) {
       return;
     }
     if (data.state === "added" && data.reaction) {
-      addDmReactionAgg(dmId, data.reaction as Reaction);
+      addDmReactionAgg(dmId, home, data.reaction as Reaction);
     } else if (data.state === "removed" && data.author && data.key) {
-      removeDmReactionAgg(dmId, data.messageId, data.key, data.author);
+      removeDmReactionAgg(dmId, target, data.key, data.author);
     }
   });
 
@@ -514,6 +505,21 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   // arrival order doesn't matter). Fetch → re-hydrate the sent side down to that
   // page's floor (no hole in the merged window) → fold the page last (the server
   // copy is authoritative), then publish the paging state.
+  //
+  // Alongside it, the newest page of the caller's SENT history at the
+  // counterparty's provider (§7.4): folded whenever it arrives, so a slow or
+  // unreachable peer delays nothing else, and a failure is reported and read
+  // again by the next "load older".
+  void counterpartyHistory.next().then(
+    () => {
+      if (!signal.aborted && firstPageSettled) publishOlderState();
+    },
+    (err: unknown) => {
+      if (signal.aborted) return;
+      deps.onCounterpartyError(err);
+      if (firstPageSettled) publishOlderState();
+    },
+  );
   let firstPage: Message[];
   try {
     firstPage = await fetchReceivedPage(null);
@@ -542,7 +548,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     const delivered = isNewDelivery({
       mine: false,
       edited: true,
-      deleted: dmThread(dmId).some((x) => x.id === e.id && x.deletedAt !== undefined),
+      deleted: dmMessage(dmId, { holder: home, id: e.id })?.deletedAt !== undefined,
       held: false,
       createdAt: e.createdAt,
       ...(reference !== undefined ? { reference } : {}),
@@ -554,11 +560,16 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
 
   return {
     async loadOlder(): Promise<boolean> {
-      // Extend BOTH windows by a page: one backward inbox page (when the inbox
-      // still has one) and one more page of local sent messages — a thread whose
-      // older half is entirely our own messages must still page back. Same
-      // fetch → hydrate → fold ordering as the initial load.
+      // Extend EVERY window by a page: one backward inbox page (when the inbox
+      // still has one), one backward page of sent history at the counterparty's
+      // provider (which folds itself), and one more page of local sent messages
+      // — a thread whose older half is entirely our own messages must still page
+      // back. Same fetch → hydrate → fold ordering as the initial load.
       if (signal.aborted) return false;
+      const sentRead = counterpartyHistory.next().then(
+        () => ({ ok: true as const }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
       let page: Message[];
       try {
         page = olderCursor ? await fetchReceivedPage(olderCursor) : [];
@@ -572,8 +583,11 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       sentLimit += DM_HISTORY_PAGE_SIZE;
       hydrateSent();
       foldReceived(page);
+      const sent = await sentRead;
+      if (signal.aborted) return false;
       publishOlderState();
-      return olderCursor !== null || sentHasMore;
+      if (!sent.ok) throw sent.error;
+      return olderCursor !== null || sentHasMore || counterpartyHistory.hasMore;
     },
     close,
   };

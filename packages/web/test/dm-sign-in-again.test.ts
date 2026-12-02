@@ -39,7 +39,7 @@ import {
 } from "../src/stores/session.ts";
 import { type SignInHold, SignedOutError, holdSignIn } from "../src/stores/sign-in-hold.ts";
 import { clearTimelineHeads } from "../src/stores/timeline-heads.ts";
-import { DM, memBackend, reaction } from "./helpers/dm-fixtures.ts";
+import { DM, SAME_PROVIDER, memBackend, reaction } from "./helpers/dm-fixtures.ts";
 import {
   E1,
   E2,
@@ -53,6 +53,8 @@ import {
 const HOST = "h.example";
 const ALICE = `alice@${HOST}`;
 const BOB = `bob@${HOST}`;
+/** The message the tests act on, as (holder, id): both are on one provider. */
+const M1 = { holder: HOST, id: "m1" } as const;
 const CREATED = "2026-11-27T10:00:00Z";
 const stored = (actor: string, keyId: string): StoredSession => ({
   actor,
@@ -146,7 +148,7 @@ const thread = () =>
   dmThread(DM).map((m) => (m.deletedAt !== undefined ? "deleted" : (m.content.text ?? "")));
 const kept = () =>
   sentStore.list(DM).map((m) => (m.deletedAt !== undefined ? "deleted" : (m.content.text ?? "")));
-const reactors = () => dmReactionsFor(DM, "m1").flatMap((g) => g.authors);
+const reactors = () => dmReactionsFor(DM, M1).flatMap((g) => g.authors);
 
 interface Ask {
   client: OfscpClient;
@@ -171,7 +173,7 @@ const mutation = ({ client, keyRead }: Ask) => ({
   client,
   deliveryClient: keyRead.then(() => null),
   dmId: DM,
-  message: message("old"),
+  message: { ...message("old"), holder: HOST },
   me: ALICE,
   sentStore,
 });
@@ -190,6 +192,7 @@ const reacting = ({ client, signIn }: Ask, has: boolean) => ({
   client,
   dmId: DM,
   messageId: "m1",
+  holder: HOST,
   messageAuthor: ALICE,
   me: ALICE,
   key: "+1",
@@ -197,11 +200,16 @@ const reacting = ({ client, signIn }: Ask, has: boolean) => ({
   signIn,
 });
 const storedMessage = (): void => {
-  upsertDmMessage(DM, { ...message("old"), mine: true });
+  upsertDmMessage(DM, { ...message("old"), holder: HOST, mine: true });
   sentStore.append(DM, message("old"));
 };
 const failedEcho = (): void => {
-  const echo = { ...message("hello"), id: optimisticId("c1"), clientMessageId: "c1" };
+  const echo = {
+    ...message("hello"),
+    id: optimisticId("c1"),
+    holder: HOST,
+    clientMessageId: "c1",
+  };
   addDmOptimistic(DM, echo);
   markDmFailed(DM, "c1");
 };
@@ -258,7 +266,7 @@ const REACT: Action = {
 const UNREACT: Action = {
   given: () => {
     storedMessage();
-    addDmReactionAgg(DM, reaction({ author: ALICE }));
+    addDmReactionAgg(DM, HOST, reaction({ author: ALICE }));
   },
   run: async (ask) => {
     await ask.keyRead;
@@ -508,6 +516,7 @@ async function open(me: string, history: Message[] = []) {
     me,
     counterparty: me === ALICE ? BOB : ALICE,
     sentStore: me === ALICE ? sentStore : new DmSentStore(me, memBackend()),
+    ...SAME_PROVIDER,
   });
   const live = (m: Message): void =>
     listeners.get("dm.message")?.({
@@ -628,7 +637,7 @@ describe("after a logout,", () => {
       logOutHere();
       signIn(next);
       const { handle, live } = await open(ALICE);
-      expect(hasUnsettledDmCopy(DM, "m1")).toBe(false);
+      expect(hasUnsettledDmCopy(DM, M1)).toBe(false);
       live(message("from my phone", { editedAt: E2 }));
       expect(thread()).toEqual([action === EDIT ? "from my phone" : "deleted"]);
       handle.close();
@@ -669,7 +678,7 @@ describe("after a logout,", () => {
       signIn(next);
       const { handle } = await open(ALICE, [message("old")]);
       // Asked for again in this sign-in, or not listed by the provider any more.
-      if (action === REACT) addDmReactionAgg(DM, reaction({ author: ALICE }));
+      if (action === REACT) addDmReactionAgg(DM, HOST, reaction({ author: ALICE }));
       const loaded = reactors();
       request.answer(403);
       await failed;

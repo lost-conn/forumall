@@ -16,12 +16,13 @@ import type { OfscpClient } from "../src/lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
 import { clearDms, upsertDmMessage } from "../src/stores/dms.ts";
 import { clearTimelineHeads } from "../src/stores/timeline-heads.ts";
-import { DM, memBackend, sent } from "./helpers/dm-fixtures.ts";
+import { DM, SAME_PROVIDER, memBackend, sent } from "./helpers/dm-fixtures.ts";
 import {
   CREATED,
   E1,
   E2,
   E3,
+  HOLDER,
   ME,
   echo,
   heldClient,
@@ -92,6 +93,7 @@ async function open(history: Message[] = []) {
     me: ME,
     counterparty: BOB,
     sentStore,
+    ...SAME_PROVIDER,
   });
   return { handle, dmMessage };
 }
@@ -154,6 +156,7 @@ describe("a reload mid-chain keeps the newer edit", () => {
     const { client, requests } = heldClient();
     upsertDmMessage(DM, {
       id: "m1",
+      holder: HOLDER,
       author: ME,
       content: { mime: "text/markdown", text: "original" },
       createdAt: CREATED,
@@ -173,7 +176,7 @@ describe("a reload mid-chain keeps the newer edit", () => {
 
     // A fresh thread from it: the first edit's server copy cannot replace it…
     clearDms();
-    upsertDmMessage(DM, { ...persisted, mine: true });
+    upsertDmMessage(DM, { ...persisted, holder: HOLDER, mine: true });
     upsertDmMessage(DM, echo("one", E1));
     expect(shown().content.text).toBe("two");
     // …while the second edit's own copy does.

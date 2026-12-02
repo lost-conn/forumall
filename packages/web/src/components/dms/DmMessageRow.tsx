@@ -13,8 +13,7 @@ import {
   createMemo,
   createSignal,
 } from "solid-js";
-import { fetchDmReplies } from "../../lib/dm-api.ts";
-import { dmHolder } from "../../lib/dm-reference.ts";
+import { dmMessageKey, dmReplyParent, sameDmMessage } from "../../lib/dm-reference.ts";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { isStoredId } from "../../lib/optimistic-id.ts";
 import { formatFullTime, formatTime } from "../../lib/time.ts";
@@ -38,11 +37,10 @@ import {
   DmUnconfirmedError,
   dmChangeNotice,
 } from "./dm-errors.ts";
-import { settleLateEdits } from "./dm-late-edits.ts";
 import { deleteDm, editDm } from "./dm-mutations.ts";
 import { toggleDmReaction } from "./dm-reactions.ts";
+import { loadDmReplies } from "./dm-replies.ts";
 import { resendOf, retrySendDm } from "./dm-send.ts";
-import { retainServerCopy } from "./dm-sent-copies.ts";
 import { discardUnsentDm } from "./dm-unsent.ts";
 import { isRemoteActor } from "./remote-actor.ts";
 
@@ -51,10 +49,13 @@ export const DmMessageRow: Component<{
   message: DmMessage;
   counterparty: string;
   sentStore: () => DmSentStore | null;
-  byId: Accessor<Map<string, DmMessage>>;
-  highlightId: Accessor<string | null>;
+  /** The thread's messages by `dmMessageKey`: (holder, id), §7.4. */
+  byKey: Accessor<Map<string, DmMessage>>;
+  /** The `dmMessageKey` of the message to highlight. */
+  highlightKey: Accessor<string | null>;
   onReply: (m: DmMessage) => void;
-  onJumpTo: (id: string) => void;
+  /** Jump to the message with this `dmMessageKey`. */
+  onJumpTo: (key: string) => void;
 }> = (props) => {
   const m = () => props.message;
   const mine = () => m().mine === true || m().author === session.actor;
@@ -67,7 +68,8 @@ export const DmMessageRow: Component<{
   const [editError, setEditError] = createSignal<string | null>(null);
   const [actionError, setActionError] = createSignal<string | null>(null);
 
-  const reactions = () => dmReactionsFor(props.dmId, m().id);
+  const key = () => dmMessageKey(m());
+  const reactions = () => dmReactionsFor(props.dmId, m());
   const myReactionKeys = createMemo(
     () =>
       new Set(
@@ -77,17 +79,24 @@ export const DmMessageRow: Component<{
       ),
   );
 
+  // The parent is (reference.provider, reference.id), the provider defaulting to
+  // the one holding this reply (§7.2, §7.4); one that is not loaded still shows
+  // the reply, quoting "a message".
   const replyParent = () => {
-    const pid = m().reference?.id;
-    return pid ? props.byId().get(pid) : undefined;
+    const parent = dmReplyParent(m());
+    return parent ? props.byKey().get(dmMessageKey(parent)) : undefined;
   };
 
   // Replies already flow into the DM timeline (they are inbox messages), but a
   // reply whose parent loaded in an earlier page may be outside the window. This
   // affordance ensures completeness: fetch this message's replies (§7.2) and fold
-  // them in (de-duped by id). Shown when at least one loaded message replies here.
+  // them in (keyed by holder and id). Shown when at least one loaded message
+  // replies here.
   const loadedReplies = createMemo(() =>
-    [...props.byId().values()].filter((x) => x.reference?.id === m().id),
+    [...props.byKey().values()].filter((x) => {
+      const parent = dmReplyParent(x);
+      return parent !== undefined && sameDmMessage(parent, m());
+    }),
   );
   const viewReplies = (): void => {
     const client = sessionClient();
@@ -95,41 +104,23 @@ export const DmMessageRow: Component<{
     if (!client || !me) return;
     // Like every action of this row, the click's own conversation and sign-in:
     // after an await, `props` names the conversation that is open by then.
-    const dmId = props.dmId;
+    const { dmId, counterparty } = props;
     const store = props.sentStore();
+    if (!store) return;
     const signIn = holdSignIn();
     // The sign-in whose late edits a copy of one of my messages settles.
-    const account = signIn.account?.actor === me ? signIn.account : undefined;
+    const account = signIn.account?.actor === me ? signIn.account : null;
     setActionError(null);
-    // Asked of the home provider, which may hold replies to a parent held by the
-    // counterparty's provider (one of my own messages).
-    void fetchDmReplies(client, dmId, m().id, {
-      limit: 50,
-      provider: dmHolder(m(), me, props.counterparty),
-    })
-      .then((page) => {
-        if (!signIn.ownsStores()) return;
-        for (const r of page.messages) {
-          if (account !== undefined && r.author === me) {
-            settleLateEdits(account, { dmId, id: r.id }, r);
-          }
-          if (store) retainServerCopy(store, dmId, me, r);
-          if (r.deletedAt) continue;
-          upsertDmMessage(dmId, {
-            id: r.id,
-            author: r.author,
-            content: r.content,
-            ...(r.attachments && r.attachments.length > 0 ? { attachments: r.attachments } : {}),
-            ...(r.reference ? { reference: r.reference } : {}),
-            createdAt: r.createdAt,
-            ...(r.editedAt ? { editedAt: r.editedAt } : {}),
-            mine: r.author === me,
-          });
-        }
-      })
-      .catch((err) =>
-        setActionError(err instanceof Error ? err.message : "Could not load replies."),
-      );
+    // Asked of both providers: each holds the replies addressed to its user.
+    void loadDmReplies({
+      copies: { dmId, me, counterparty, sentStore: store, account },
+      parent: { holder: m().holder, id: m().id },
+      home: client,
+      counterpartyClient: () => resolveDeliveryClient(counterparty),
+      ownsStores: () => signIn.ownsStores(),
+    }).catch((err) =>
+      setActionError(err instanceof Error ? err.message : "Could not load replies."),
+    );
   };
 
   const toggleReaction = (key: string, unicode: string): void => {
@@ -155,6 +146,7 @@ export const DmMessageRow: Component<{
       deliveryClient: mine ? resolveDeliveryClient(props.counterparty) : null,
       dmId,
       messageId: message.id,
+      holder: message.holder,
       messageAuthor: message.author,
       me,
       key,
@@ -286,21 +278,18 @@ export const DmMessageRow: Component<{
   return (
     // A DM is held by its recipient's provider (§8.3); whether its author's
     // attachments load by themselves is decided against that one (§5.3).
-    <AttachmentLoadScope
-      messageId={m().id}
-      author={m().author}
-      holder={session.actor === null ? null : dmHolder(m(), session.actor, props.counterparty)}
-    >
+    <AttachmentLoadScope messageId={m().id} author={m().author} holder={m().holder}>
       <li
         class="group/dm -mx-1.5 flex flex-col gap-1 rounded-md px-1.5 transition-colors duration-500"
         classList={{
           "items-end": mine(),
-          "bg-accent/10 ring-1 ring-accent/30 duration-150": props.highlightId() === m().id,
+          "bg-accent/10 ring-1 ring-accent/30 duration-150": props.highlightKey() === key(),
         }}
         data-testid="dm-message"
         data-message-id={m().id}
+        data-message-key={key()}
         data-mine={mine() ? "1" : "0"}
-        data-message-highlighted={props.highlightId() === m().id ? "1" : undefined}
+        data-message-highlighted={props.highlightKey() === key() ? "1" : undefined}
         data-pending={m().pending ? "1" : undefined}
       >
         <Show when={m().reference}>
@@ -308,7 +297,7 @@ export const DmMessageRow: Component<{
             parent={
               replyParent()
                 ? {
-                    id: (replyParent() as DmMessage).id,
+                    id: dmMessageKey(replyParent() as DmMessage),
                     authorName: displayNameFor((replyParent() as DmMessage).author),
                     text: (replyParent() as DmMessage).content.text ?? "",
                     deleted: (replyParent() as DmMessage).deletedAt !== undefined,

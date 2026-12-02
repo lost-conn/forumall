@@ -47,6 +47,8 @@ export async function fetchDmMessages(
     direction?: "backward" | "forward";
     /** Aborts the request (the open conversation it was made for ended). */
     signal?: AbortSignal;
+    /** Bounds the whole request (`RequestOptions.timeoutMs`). */
+    timeoutMs?: number;
   } = {},
 ): Promise<DmMessagesPageResult> {
   const params = new URLSearchParams();
@@ -56,7 +58,10 @@ export async function fetchDmMessages(
   const qs = params.toString();
   const res = await client.get<{ items: Message[]; page: { nextCursor?: string | null } }>(
     `${apiPath`/api/dms/${dmId}/messages`}${qs ? `?${qs}` : ""}`,
-    opts.signal ? { signal: opts.signal } : {},
+    {
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    },
   );
   return {
     messages: res.data.items ?? [],
@@ -153,6 +158,8 @@ export async function fetchDmReplies(
     provider?: string;
     /** Aborts the request (the open conversation it was made for ended). */
     signal?: AbortSignal;
+    /** Bounds the whole request (`RequestOptions.timeoutMs`). */
+    timeoutMs?: number;
   } = {},
 ): Promise<DmMessagesPageResult> {
   const params = new URLSearchParams();
@@ -163,6 +170,10 @@ export async function fetchDmReplies(
   const qs = params.toString();
   const res = await client.get<{ items: Message[]; page: { nextCursor?: string | null } }>(
     `${apiPath`/api/dms/${dmId}/messages/${messageId}/replies`}${qs ? `?${qs}` : ""}`,
+    {
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    },
   );
   return { messages: res.data.items ?? [], nextCursor: res.data.page?.nextCursor ?? null };
 }
