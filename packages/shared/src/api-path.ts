@@ -7,6 +7,8 @@
  * have no encoded spelling (the URL parser resolves `%2e%2e` like `..`).
  * {@link assertPathAsWritten} is the sender's check that URL parsing left the
  * path it was given alone, and {@link isSentAsParsed} that the transport will too.
+ * {@link withCaretEncoded} writes a `^` in a path as the current URL Standard
+ * does, which older parsers do not.
  */
 
 /**
@@ -69,4 +71,18 @@ export function assertPathAsWritten(url: URL, written: string): void {
   if (path !== url.pathname || !isSentAsParsed(url)) {
     throw new UnsafePathError("the path written is not the path that would be sent");
   }
+}
+
+/**
+ * `target` (a path, with any query and fragment) with every `^` in its path
+ * written `%5E`; the query and fragment are left as they are. The URL Standard
+ * percent-encodes `^` in a path, but parsers older than it leave it, so a signer
+ * that relied on its runtime's parser could send a `^` where the provider's
+ * parser reads `%5E`: §4.4.2 (*Targets*) has signers send it as `%5E`.
+ */
+export function withCaretEncoded(target: string): string {
+  const end = target.search(/[?#]/);
+  const path = end === -1 ? target : target.slice(0, end);
+  const rest = end === -1 ? "" : target.slice(end);
+  return `${path.replaceAll("^", "%5E")}${rest}`;
 }

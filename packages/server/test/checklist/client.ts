@@ -19,7 +19,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "`OfscpClient` signs the path and query of the URL as parsed and sends that URL (`packages/web/src/lib/ofscp-client.ts`). `urlOf` refuses, before anything is sent, a path that parsing would change (a dot segment, `%2e` included, or a character it encodes), a fragment, and a query other than one `URLSearchParams` writes, which encodes `'`, `^` and every other character parsing would (`ofscp-client.test.ts`). Paths built from values use `apiPath`, which refuses a `.` or `..` segment, so a reaction `key` of either is never sent (`api-path.test.ts`).",
+      "`OfscpClient` signs the path and query of the URL as parsed and sends that URL (`packages/web/src/lib/ofscp-client.ts`). `urlOf` writes a `^` in the path as `%5E` before parsing (`withCaretEncoded`, `packages/shared/src/api-path.ts`), as §4.4.2 requires since parsers older than the URL Standard leave it, so the path signed and sent is the same under any runtime; it refuses, before anything is sent, a path that parsing would still change (a dot segment, `%2e` included, or another character it encodes), a fragment, and a query other than one `URLSearchParams` writes, which encodes `'`, `^` and every other character parsing would (`ofscp-client.test.ts`, `api-path.test.ts`). Paths built from values use `apiPath`, which refuses a `.` or `..` segment, so a reaction `key` of either is never sent (`api-path.test.ts`).",
   },
   {
     item: "Never send a body on a `GET` or `HEAD` (§2.5)",
