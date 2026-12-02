@@ -19,6 +19,9 @@ temp dir. Nothing is shared between tests except the one-per-worker web build.
   account, between a click and the request it signs (`harness/held-key-reads.ts`);
   `tests/send-identity-sign-ins.spec.ts` — the same with a second tab signing in
   or out, or the account signing in again.
+- `tests/client-sessions.spec.ts` — one browser's tabs: a stale-tab guest claim, a
+  second Log out click, another tab's logout or claim (also with storage full),
+  and answers that arrive after their sign-in or Home page ended.
 - `tests/social.spec.ts` — profiles / follows / social graph.
 - `tests/feed.spec.ts` — home + discover feed (the discover feed is gated, see
   `ENABLE_DISCOVER_FEED` below).

@@ -185,8 +185,11 @@ test("another tab logging out of this tab's key, whoever signs in there next, en
   // The tab shares the sign-in once it has restored it.
   await tab.reload();
   await switchAccount(tab, other.handle);
+  // The logout ended this tab's sign-in too, which shows what a reload did then:
+  // nobody signed in. The login that came after it is the other tab's.
+  await expect(page.getByTestId("credentials-form")).toBeVisible({ timeout: 15_000 });
   await keys.release();
-  await expect(page.getByText("You signed out before this was sent.")).toBeVisible();
+  await settle(page);
   expect(writes).toEqual([]);
   expect(await inboxTexts(bob.page, bobDm)).toEqual(["stored"]);
   await closeAll(alice, bob, other);

@@ -11,6 +11,7 @@ import {
   type RemoteGroup,
   fetchRemoteGroups,
 } from "../src/lib/my-groups.ts";
+import { recordRebound, recordSignOut } from "../src/lib/sign-outs.ts";
 import { groupListSession } from "../src/stores/provider-client.ts";
 import { clearSession, setSessionAuth } from "../src/stores/session.ts";
 import {
@@ -239,10 +240,20 @@ describe("the app's session", () => {
 
   const ends: [string, () => void][] = [
     ["logout", clearSession],
-    ["another tab's logout", () => storage.delete(SESSION_KEY)],
-    ["another tab's sign-in", () => store(other)],
-    ["another tab's new key for the same user", () => store({ ...stored, keyId: "key_2" })],
-    ["another tab's account upgrade", () => store({ ...stored, actor: other.actor })],
+    [
+      "another tab's logout",
+      () => {
+        recordSignOut(stored);
+        storage.delete(SESSION_KEY);
+      },
+    ],
+    [
+      "another tab's account upgrade",
+      () => {
+        store({ ...stored, actor: other.actor });
+        recordRebound(stored);
+      },
+    ],
   ];
   for (const [what, end] of ends) {
     test(`${what} stops a check before its DELETE`, async () => {
@@ -263,12 +274,38 @@ describe("the app's session", () => {
     });
   }
 
+  // This tab's account, whose key still signs: the stored session is only the
+  // browser's choice for the next page loaded.
+  const goesOn: [string, () => void][] = [
+    ["another tab's sign-in", () => store(other)],
+    ["another tab's new key for the same user", () => store({ ...stored, keyId: "key_2" })],
+  ];
+  for (const [what, change] of goesOn) {
+    test(`${what} does not stop a check`, async () => {
+      const sent = script({
+        ...PAGED,
+        [get("g")]: () => {
+          change();
+          return NOT_FOUND();
+        },
+        [del("g")]: () => new Response(null, { status: 204 }),
+      });
+      store(stored);
+      const session = await adopt();
+      const shown: RemoteGroup[] = [{ ref: ref(HOST, "g"), group: null, standing: "gone" }];
+      await new DepartureChecks(TIMES).settle(session, shown);
+      expect(sent).toEqual([LIST, get("g"), del("g")]);
+      expect(session.signal().aborted).toBe(false);
+    });
+  }
+
   test("a storage event ends what is waiting for an answer", async () => {
     store(stored);
     const signal = (await adopt()).signal();
+    store(other);
     globalThis.dispatchEvent(new Event("storage"));
     expect(signal.aborted).toBe(false);
-    storage.delete(SESSION_KEY);
+    recordSignOut(stored);
     globalThis.dispatchEvent(new Event("storage"));
     expect(signal.aborted).toBe(true);
   });

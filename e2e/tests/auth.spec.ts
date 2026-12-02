@@ -171,6 +171,11 @@ test("register → restore on reload → device keys → logout (key revoked)", 
     credBefore as { keyRow: { keyId: string; privateKey: string }; session: string },
   );
 
+  // This browser logged out of that key, so it does not sign in with it again.
+  await page.reload();
+  await page.getByTestId("credentials-form").waitFor({ state: "visible", timeout: 15_000 });
+  // A browser that never heard of the logout (the credential copied elsewhere) would.
+  await page.evaluate(() => localStorage.removeItem("forumall.signed-out"));
   await page.reload();
   // The app restores a signing client (key + session present locally) and lands
   // "authenticated" client-side, but every signed call now 401s server-side.

@@ -45,6 +45,8 @@ export const HomeFeed: Component = () => {
   const [error, setError] = createSignal<string | null>(null);
   const [starting, setStarting] = createSignal(true);
   let handle: FeedHandle | null = null;
+  // Ends the feed on leaving Home, also while it is still starting.
+  const lifetime = new AbortController();
 
   onMount(() => {
     const client = sessionClient();
@@ -57,15 +59,21 @@ export const HomeFeed: Component = () => {
       setError("Not connected to your provider.");
       return;
     }
-    void startFeed({ client, homeWs: ws, homeHost: host, actor, keyId })
+    const { signal } = lifetime;
+    void startFeed({ client, homeWs: ws, homeHost: host, actor, keyId, signal })
       .then((h) => {
         handle = h;
       })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setStarting(false));
+      .catch((err) => {
+        if (!signal.aborted) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!signal.aborted) setStarting(false);
+      });
   });
 
   onCleanup(() => {
+    lifetime.abort();
     handle?.close();
     // The follow registry is session-scoped; reset on leaving Home so a return
     // re-reads it fresh (a logout also clears it via the session teardown).

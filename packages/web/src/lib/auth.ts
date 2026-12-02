@@ -34,12 +34,9 @@ import { keyStore as defaultKeyStore } from "./key-store.ts";
 import { OfscpClient } from "./ofscp-client.ts";
 import { baseUrlForHost } from "./provider.ts";
 import { registrationRefusalOf } from "./registration.ts";
+import { type DeviceKeyRef, isSignedOut, recordRebound, recordSignOut } from "./sign-outs.ts";
 
 export const SESSION_KEY = "forumall.session";
-/** The device keys logged out of in this browser, newest last ({@link isSignedOut}). */
-const SIGNED_OUT_KEY = "forumall.signed-out";
-/** Enough for every tab still open; each logout adds one. */
-const MAX_SIGNED_OUT = 50;
 
 /** A restorable session descriptor (everything but the private seed). */
 export interface StoredSession {
@@ -93,58 +90,24 @@ export function loadSession(): StoredSession | null {
   }
 }
 
-/** Whether the persisted session is `session`: no other tab signed out of it or replaced it. */
-export function isStoredSession(session: StoredSession): boolean {
-  const stored = loadSession();
-  return stored?.keyId === session.keyId && stored.actor === session.actor;
-}
-
-const signOutId = ({ host, keyId }: StoredSession): string => `${host} ${keyId}`;
-
-function signedOutIds(): string[] {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(SIGNED_OUT_KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
 /**
- * Whether any tab of this browser has logged out of `session`'s device key. Not
- * the same as {@link isStoredSession} being false: another tab's login replaces
- * the persisted session without ending this one, whose key stays valid.
+ * Persist `previous`, this tab's sign-in, as signing in as a NEW actor/handle with
+ * the SAME device keyId + host (the guest → full-account upgrade, §4.8), and tell
+ * the other tabs that `previous` has ended. The device private key is keyed by
+ * `keyId` in the key-store and is therefore untouched by this rename.
+ *
+ * It is stored whatever the browser had stored by then, as a login is: another
+ * tab may have signed in since this one did, and that tab keeps its own sign-in.
  */
-export function isSignedOut(session: StoredSession): boolean {
-  return signedOutIds().includes(signOutId(session));
-}
-
-/** Tell the browser's other tabs that `session` was logged out of. */
-function recordSignOut(session: StoredSession): void {
-  try {
-    const ids = [...signedOutIds(), signOutId(session)].slice(-MAX_SIGNED_OUT);
-    localStorage.setItem(SIGNED_OUT_KEY, JSON.stringify(ids));
-  } catch {
-    /* best-effort: the provider refuses the revoked key */
-  }
-}
-
-/**
- * Re-point the persisted session at a NEW actor/handle while keeping the SAME
- * device keyId + host (the guest → full-account upgrade case, §4.8). The device
- * private key is keyed by `keyId` in the key-store and is therefore untouched by
- * this rename — only the actor the client signs as changes. Returns the updated
- * descriptor, or `null` when there is no stored session to upgrade.
- */
-export function persistUpgradedSession(args: {
-  actor: string;
-  handle: string;
-}): StoredSession | null {
-  const current = loadSession();
-  if (!current) return null;
-  const next: StoredSession = { ...current, actor: args.actor, handle: args.handle };
-  storeSession(next);
-  return next;
+export function persistUpgradedSession(
+  previous: StoredSession,
+  next: { actor: string; handle: string },
+): StoredSession {
+  const upgraded: StoredSession = { ...previous, actor: next.actor, handle: next.handle };
+  storeSession(upgraded);
+  // After storing: a tab that hears of it then finds what it became.
+  if (upgraded.actor !== previous.actor) recordRebound(previous);
+  return upgraded;
 }
 
 /**
@@ -372,12 +335,17 @@ export async function redeemGuest(input: GuestRedeemInput): Promise<GuestRedeemR
  * Restore the authenticated client from a persisted session + the matching
  * private seed in the key-store. Returns the client, or `null` when there is no
  * complete stored session (logged out, or the private key is gone). No network.
+ *
+ * A stored session a tab of this browser has ended (`isSignedOut`) is never
+ * restored, and is left where it is: this tab may have heard of the end before
+ * the storage write that replaces it reached it (a claimed guest's key is kept,
+ * so it would otherwise sign in as the guest again).
  */
 export async function restore(
   opts: { keyStore?: KeyStore; fetch?: typeof fetch } = {},
 ): Promise<AuthResult | null> {
   const session = loadSession();
-  if (!session) return null;
+  if (!session || isSignedOut(session)) return null;
   const store = opts.keyStore ?? defaultKeyStore;
   const privateKey = await store.getKey(session.keyId);
   if (!privateKey) {
@@ -399,10 +367,11 @@ export async function restore(
 
 /**
  * Logout (§4.7): revoke THIS device's key on the server, then wipe the local
- * private seed and the session descriptor (unless the browser is signed in as
- * another by now). The server revoke is best-effort —
- * even if it fails (offline), the local credential is destroyed so the device
- * can no longer sign. Returns `true` iff the server-side revoke succeeded.
+ * private seed, tell the browser's other tabs (they stop signing with the key,
+ * whatever the provider answered) and drop the session descriptor (unless the
+ * browser is signed in as another by now). The server revoke is best-effort — even if it
+ * fails (offline), the local credential is destroyed so the device can no longer
+ * sign. Returns `true` iff the server-side revoke succeeded.
  */
 export async function logout(
   client: OfscpClient,
@@ -419,9 +388,32 @@ export async function logout(
   } catch {
     revoked = false;
   } finally {
-    await store.remove(session.keyId).catch(() => undefined);
-    recordSignOut(session);
-    dropSession(session.keyId);
+    await forgetDeviceKey(session, store);
   }
   return revoked;
+}
+
+/**
+ * Revoke another of the signed-in account's device keys (Settings > Devices,
+ * §4.7). A tab of this browser may be signed in with it (a second login of the
+ * account): once the provider has revoked it, that tab's sign-in ends as at a
+ * logout of the key. Throws as `client.delete` does; then nothing is forgotten.
+ */
+export async function revokeDeviceKey(
+  client: OfscpClient,
+  key: DeviceKeyRef,
+  opts: { keyStore?: KeyStore } = {},
+): Promise<void> {
+  await client.delete(apiPath`/api/auth/device-keys/${key.keyId}`);
+  await forgetDeviceKey(key, opts.keyStore ?? defaultKeyStore);
+}
+
+/**
+ * This browser's copy of a dead device key: its private seed, its stored session
+ * (not another key's stored since), and every tab's sign-in with it.
+ */
+async function forgetDeviceKey(key: DeviceKeyRef, store: KeyStore): Promise<void> {
+  await store.remove(key.keyId).catch(() => undefined);
+  recordSignOut(key);
+  dropSession(key.keyId);
 }
