@@ -1,0 +1,197 @@
+{
+  "label": "main-rollback-2",
+  "domain": "forum.test.",
+  "users": [
+    {
+      "handle": "alice",
+      "actor": "alice@forum.test",
+      "keyId": "dk_8QjBM1gbh1YHfeDVmWSRPw",
+      "privateKey": "W4ci2uXUMD0gWGBTzieg6V3Z+tBtmqKUzviTgA6Dy3Q="
+    },
+    {
+      "handle": "bob",
+      "actor": "bob@forum.test",
+      "keyId": "dk_VCjNZoJ2MTgFPYsCNiWkAg",
+      "privateKey": "zCXFqcLFBQrAExLH3hoqGcl2137cl/GN4vRhOr9Qk24="
+    },
+    {
+      "handle": "carol",
+      "actor": "carol@forum.test",
+      "keyId": "dk_E5850Cu1IPKBNenV2CsO2A",
+      "privateKey": "MriPN0ueksO3tRffhEycW3OZTtxXwTijPyrcyr2syt4="
+    },
+    {
+      "handle": "guest_4193cec4",
+      "actor": "guest_4193cec4@forum.test.",
+      "keyId": "dk_mJjHnhJ7Gm32kXkthcrxDg",
+      "privateKey": "rNYr5EFI2bGBe+DTR0BB5SG3vjgqMcWn+DZx75Shdmk="
+    },
+    {
+      "handle": "alice2",
+      "actor": "alice2@forum.test",
+      "keyId": "dk_JKhUk5vGbqa8jmTE_NHJPA",
+      "privateKey": "O+bH4gzOP84m6Zb2oBBQJVWaFXx/bcyBDy2NCDlJJ2s="
+    },
+    {
+      "handle": "bob2",
+      "actor": "bob2@forum.test",
+      "keyId": "dk_9MAblR89bGS9-5X9OoSABQ",
+      "privateKey": "UEJpBQlpHYlePWDz6Z8bPMzlxW8zCJcpHLeBGYZX7XQ="
+    },
+    {
+      "handle": "carol2",
+      "actor": "carol2@forum.test",
+      "keyId": "dk_ZvYTnAXYTv4bqVlt8Af8Bg",
+      "privateKey": "9XPa+XeiZCkXnXVZAfqgPdY/RCZP2fzS8Lf2je0Vgyg="
+    },
+    {
+      "handle": "guest_899bb9d5",
+      "actor": "guest_899bb9d5@forum.test.",
+      "keyId": "dk_4it0fq9Hu1H9-bFG5ffd5w",
+      "privateKey": "CmuCBMDjwPqmoCRZzgCK+x6a3O130S4Iq39m177QZtQ="
+    }
+  ],
+  "expected": {
+    "inbox": {
+      "bob@forum.test": {
+        "alice@forum.test": 1,
+        "bob2@forum.test": 1
+      },
+      "alice@forum.test": {
+        "carol@forum.test": 1,
+        "bob2@forum.test": 1
+      },
+      "bob2@forum.test": {
+        "alice2@forum.test": 1
+      },
+      "alice2@forum.test": {
+        "carol2@forum.test": 1
+      },
+      "carol@forum.test": {
+        "bob2@forum.test": 1
+      },
+      "guest_4193cec4@forum.test": {
+        "bob2@forum.test": 1
+      }
+    },
+    "conversations": {
+      "bob@forum.test": ["alice@forum.test", "bob2@forum.test"],
+      "alice@forum.test": ["carol@forum.test", "bob2@forum.test"],
+      "bob2@forum.test": ["alice2@forum.test"],
+      "alice2@forum.test": ["carol2@forum.test"],
+      "carol@forum.test": ["bob2@forum.test"],
+      "guest_4193cec4@forum.test": ["bob2@forum.test"]
+    },
+    "roles": {
+      "grp_6GcQPDG6tR0HvQZSxJd11w": {
+        "alice@forum.test": "owner",
+        "bob@forum.test": "admin",
+        "carol@forum.test": "member",
+        "guest_4193cec4@forum.test": "guest"
+      },
+      "grp_BmqoxRYXHknIpjgXXxxAAQ": {
+        "alice2@forum.test": "owner",
+        "bob2@forum.test": "admin",
+        "carol2@forum.test": "member",
+        "guest_899bb9d5@forum.test": "guest"
+      }
+    }
+  },
+  "log": [
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as alice@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as carol@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/groups as alice@forum.test: 201",
+    "POST /api/groups/{id}/channels as alice@forum.test: 201",
+    "POST /api/groups/{id}/join as bob@forum.test: 201",
+    "POST /api/groups/{id}/join as carol@forum.test: 201",
+    "PATCH /api/groups/{id}/members/bob%40forum.test. as alice@forum.test: 404 not_found no such member",
+    "PATCH /api/groups/{id}/members/bob%40forum.test as alice@forum.test: 200",
+    "POST /api/groups/{id}/invites as alice@forum.test: 201",
+    "POST /api/invites/{id}/guest as -: 201",
+    "POST /api/groups/{id}/channels/{id}/messages as alice@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/groups/{id}/channels/{id}/messages as carol@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/groups/{id}/channels/{id}/messages as guest_4193cec4@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as bob@forum.test: 404 not_found no such message",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as carol@forum.test: 404 not_found no such message",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as guest_4193cec4@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_4193cec4@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_4193cec4@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/me/contacts as alice@forum.test: 400 bad_request `user` must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/me/contacts as carol@forum.test: 400 bad_request `user` must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "GET /api/me/privacy as bob@forum.test: 200",
+    "PUT /api/me/privacy as bob@forum.test: 400 bad_request `allowList` must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "-- upgraded, then the earlier version again",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as alice2@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as carol2@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/groups as alice2@forum.test: 201",
+    "POST /api/groups/{id}/channels as alice2@forum.test: 201",
+    "POST /api/groups/{id}/join as bob2@forum.test: 201",
+    "POST /api/groups/{id}/join as carol2@forum.test: 201",
+    "PATCH /api/groups/{id}/members/bob2%40forum.test. as alice2@forum.test: 404 not_found no such member",
+    "PATCH /api/groups/{id}/members/bob2%40forum.test as alice2@forum.test: 200",
+    "POST /api/groups/{id}/invites as alice2@forum.test: 201",
+    "POST /api/invites/{id}/guest as -: 201",
+    "POST /api/groups/{id}/channels/{id}/messages as alice2@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/groups/{id}/channels/{id}/messages as carol2@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/groups/{id}/channels/{id}/messages as guest_899bb9d5@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as bob2@forum.test: 404 not_found no such message",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as carol2@forum.test: 404 not_found no such message",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as guest_899bb9d5@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol2@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol2@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_899bb9d5@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_899bb9d5@forum.test.: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice2@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_4193cec4@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_4193cec4@forum.test: 400 bad_request mentions[0] must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob2@forum.test: 201",
+    "POST /api/me/contacts as alice2@forum.test: 400 bad_request `user` must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "POST /api/me/contacts as carol2@forum.test: 400 bad_request `user` must be a canonical actor (handle@domain, OFSCP §2.2)",
+    "GET /api/me/privacy as bob2@forum.test: 200",
+    "PUT /api/me/privacy as bob2@forum.test: 400 bad_request `allowList` must be a canonical actor (handle@domain, OFSCP §2.2)"
+  ]
+}

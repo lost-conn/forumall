@@ -233,9 +233,11 @@ const RELEASE_TRIGGERS = `
  * one is still in use.
  */
 function recordAuthority(sqlite: Database, authority: string): void {
-  const record = sqlite.query("INSERT OR IGNORE INTO media_authorities (authority) VALUES (?)");
-  // As issued (`mediaUrl` uses DOMAIN as configured) and in canonical form.
-  for (const a of [authority.toLowerCase(), canonicalAuthority(authority)]) record.run(a);
+  // Earlier versions issued URLs under DOMAIN as it was written, and recorded that
+  // spelling too: those rows stay, for the URLs stored then.
+  sqlite
+    .query("INSERT OR IGNORE INTO media_authorities (authority) VALUES (?)")
+    .run(canonicalAuthority(authority));
 }
 
 /** Drop every trigger this module installs (an older version's included). */
