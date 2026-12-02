@@ -179,9 +179,12 @@ describe("a socket whose key was revoked (4003)", () => {
 
   test("another key, or a new sign-in after closeAll, connects again", async () => {
     const leases = new WsLeases();
-    await revokedLease(leases);
+    const held = await revokedLease(leases);
     const other = leases.lease({ ...CONFIG, keyId: "key_2" }, lifetime().signal);
     expect(other.state).toBe("connecting");
+    // Released first, so the revoked identity is remembered when closeAll runs.
+    held.abort();
+    expect(() => leases.lease(CONFIG, lifetime().signal)).toThrow(CredentialsRevokedError);
     leases.closeAll();
     const again = leases.lease(CONFIG, lifetime().signal);
     expect(again.state).toBe("connecting");

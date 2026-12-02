@@ -96,7 +96,7 @@ export interface BackfillDeps {
   groupId: string;
   channelId: string;
   /** The key the channel is stored under (`OpenChannelDeps.storeKey`). */
-  storeKey?: string;
+  storeKey: string;
   /**
    * The channel's lifetime: once aborted, no listing starts, in-flight requests
    * are aborted and their answers are dropped. Omitted only by a caller whose
@@ -117,14 +117,7 @@ export async function backfillReactions(
   deps: BackfillDeps,
   messageIds: readonly string[],
 ): Promise<void> {
-  const {
-    client,
-    groupId,
-    channelId,
-    storeKey = channelId,
-    signal,
-    applying = (apply) => apply(),
-  } = deps;
+  const { client, groupId, channelId, storeKey, signal, applying = (apply) => apply() } = deps;
   const ids = [...new Set(messageIds)];
   if (ids.length === 0 || signal?.aborted) return;
   const live = new Map(ids.map((id) => [id, new Set<string>()]));

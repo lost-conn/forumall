@@ -178,7 +178,10 @@ describe("every REST message load backfills reactions", () => {
 
   test("a failing listing is skipped; the others still land", async () => {
     const { client, pending } = fakeClient({});
-    const done = backfillReactions({ client, groupId: G, channelId: CH }, ["m1", "m2"]);
+    const done = backfillReactions({ client, groupId: G, channelId: CH, storeKey: CH }, [
+      "m1",
+      "m2",
+    ]);
     await settle();
     const [first, second] = pending;
     first?.reject(new Error("404"));
@@ -193,7 +196,7 @@ describe("bounded and in order", () => {
   test("requests start in the given order, never more than the cap at once", async () => {
     const ids = Array.from({ length: REACTION_FETCH_CONCURRENCY * 2 + 1 }, (_, i) => `m${i}`);
     const { client, gets, pending } = fakeClient({});
-    const done = backfillReactions({ client, groupId: G, channelId: CH }, ids);
+    const done = backfillReactions({ client, groupId: G, channelId: CH, storeKey: CH }, ids);
     await settle();
     expect(pending.length).toBe(REACTION_FETCH_CONCURRENCY);
     while (pending.length > 0) {
@@ -238,7 +241,7 @@ describe("live reaction events win over an in-flight listing", () => {
       channelId: CH,
       storeKey: CH,
     });
-    const done = backfillReactions({ client, groupId: G, channelId: CH }, ["m1"]);
+    const done = backfillReactions({ client, groupId: G, channelId: CH, storeKey: CH }, ["m1"]);
     await settle();
     emit("reaction.removed", { channelId: CH, messageId: "m9", key: "+1", author: "bob@h" });
     pending[0]?.resolve({ items: [reaction("m1", "+1")] });

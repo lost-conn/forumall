@@ -5,7 +5,7 @@
  * undelivered and never written, even if that socket would authenticate while
  * the revoke is pending.
  */
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { openRemotePlace } from "../src/lib/channel-place.ts";
 import { keyStore } from "../src/lib/key-store.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
@@ -146,5 +146,32 @@ describe("logout and the sockets to other providers", () => {
     expect(FakeWebSocket.instances).toEqual([]);
     revoke.release();
     await out;
+  });
+
+  test("a place still reading its key when Log out is clicked opens no socket", async () => {
+    const revoke = holdRevoke();
+    await signIn();
+    // The key read is held: the place is asked for before Log out, answered after.
+    let giveKey = (): void => {};
+    const keyRead = spyOn(keyStore, "getKey").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          giveKey = () => resolve(privateKey);
+        }),
+    );
+    try {
+      const place = remotePlace(HOST, new AbortController().signal);
+      await until(() => keyRead.mock.calls.length > 0);
+      const out = loggingOut();
+      await revoke.asked;
+      giveKey();
+      expect(await place.catch(() => null)).toBeNull();
+      expect(FakeWebSocket.instances).toEqual([]);
+      expect(remoteLeases.size).toBe(0);
+      revoke.release();
+      await out;
+    } finally {
+      keyRead.mockRestore();
+    }
   });
 });
