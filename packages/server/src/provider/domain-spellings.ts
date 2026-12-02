@@ -123,10 +123,9 @@ function knownHosts(
     for (const { a } of issued) hosts.add(a);
   }
   const text = written?.trim();
-  if (text !== undefined) {
-    for (const host of [text, text.toLowerCase()]) hosts.add(host).add(host.replace(/:0*443$/, ""));
-  }
-  // deriveDmId lowercases: a host that differs only in case is the same.
+  if (text !== undefined) hosts.add(text).add(text.replace(/:0*443$/, ""));
+  // deriveDmId lowercases: a host that differs only in case is the same (so
+  // DOMAIN as written is known lower-cased too).
   const lower = new Set([...hosts].map((h) => h.toLowerCase()));
   return [...lower].filter((h) => h === domain || canonicalSpelling(h) === domain);
 }

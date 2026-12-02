@@ -334,6 +334,15 @@ describe("direct messages: a thread that moves (§7.4)", () => {
     expect(keys(db).map(({ k }) => k)).toEqual(["k", "k", "k"]);
   });
 
+  test("two keys of one author in one thread are two keys", () => {
+    const db = freshDb();
+    inBob(db, "a", { seq: 1 });
+    inBob(db, "b", { author: DOTTED, client_message_id: "k2", seq: 2 });
+    inBob(db, "c", { author: ANN, dm_id: NEW, client_message_id: "k3", seq: 3 });
+    respell(db);
+    expect(keys(db).map(({ k }) => k)).toEqual(["k", "k2", "k3"]);
+  });
+
   const reaction = (db: Db, id: string, extra: Row = {}) =>
     insertRow(db, "dm_reactions", { ...ROWS.dm_reactions, id, dm_id: OLD, author: BOB, ...extra });
   const reactions = (db: Db) =>
