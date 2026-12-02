@@ -1,5 +1,3 @@
-import { previewText } from "@forumall/shared";
-import { dmPath, groupPath } from "../lib/app-paths.ts";
 /**
  * Notify-FX pure decision core — the testable, side-effect-free logic behind the
  * notification sound coordinator. Kept apart from `notify-fx.ts` (which owns the
@@ -24,6 +22,8 @@ import { dmPath, groupPath } from "../lib/app-paths.ts";
  *     arrives as BOTH `message.created` and `notification.created`) keyed on the
  *     shared source message id.
  */
+import { previewText } from "@forumall/shared";
+import { dmPath, groupPath } from "../lib/app-paths.ts";
 import { isolatedName } from "../lib/names.ts";
 
 /** The per-scope sound policy. The seam for the future per-channel settings card. */

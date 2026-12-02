@@ -47,7 +47,7 @@ test("an attachment GET and the GET it is redirected to carry no signature", asy
     .poll(() => image.evaluate((el) => (el instanceof HTMLImageElement ? el.naturalWidth : 0)))
     .toBe(1);
 
-  // Open it in the lightbox too, which loads it by its URL again.
+  // Open it in the lightbox too: whatever it loads (from the cache or by a new request) is checked below like the rest.
   await image.click();
   const large = page.getByTestId("lightbox-image");
   await expect(large).toBeVisible();
