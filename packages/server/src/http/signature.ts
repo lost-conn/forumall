@@ -38,7 +38,7 @@
  * ## Federation policy (§8 Authorization)
  * For any **remote** signer the §8 allow/deny policy ({@link isProviderAllowed})
  * is checked after §4.5 steps 1–5 and *before* any network key fetch — a
- * disallowed peer is rejected with a **403** without resolving keys, even if a
+ * disallowed peer is rejected with a **403** `federation_denied` without resolving keys, even if a
  * cached key would match (§4.6), on every route whatever signer kind it
  * accepts. Local actors are unaffected. Neither this `403` nor the not-accepted
  * kind `401` records a nonce, so both precede the replay warm-up `503` and the
@@ -361,14 +361,14 @@ async function verifyAndSetActor(c: Context, vctx: VerifyContext): Promise<void>
       signature,
     };
 
-    // --- §8 Authorization: federation allow/deny policy → 403 ---------------
+    // --- §8 Authorization: federation allow/deny policy → 403 federation_denied
     // Applied to REMOTE signers only (a remote actor's home domain or a remote
     // provider's domain), after steps 1–5 and BEFORE any key or discovery
     // fetch, on every route — one that does not accept this signer kind
     // included. Local identities (this provider's own authority) skip it.
     const peerDomain = remotePeerDomain(mode, authority, identity);
     if (peerDomain !== null && !isProviderAllowed(config, peerDomain)) {
-      throw AppError.forbidden({
+      throw AppError.federationDenied({
         detail: `federation with ${peerDomain} is not permitted by this provider's policy`,
       });
     }

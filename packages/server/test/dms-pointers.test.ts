@@ -122,7 +122,7 @@ describe("DM conversation pointers: input + federation policy hardening (§7.4, 
     expect(getDmConversationRow(b.db, "alice", dmId, DOMAIN)?.counterparty).toBe(bob.actor);
   });
 
-  test("PUT refuses a counterparty on a deny-listed provider (403)", async () => {
+  test("PUT refuses a counterparty on a deny-listed provider (403 federation_denied)", async () => {
     const b = boot("dm-pointer-deny", undefined, { FEDERATION_DENY: "evil.example" });
     const alice = await registerUserWithKey(b, "alice");
     const remote = "xavier@evil.example";
@@ -130,6 +130,7 @@ describe("DM conversation pointers: input + federation policy hardening (§7.4, 
 
     const res = await signedReq(b, alice, "PUT", `/api/me/dms/${dmId}`, { with: remote });
     expect(res.status).toBe(403);
+    expect(((await res.json()) as { errorCode: string }).errorCode).toBe("federation_denied");
     const list = await signedReq(b, alice, "GET", "/api/me/dms");
     expect(((await list.json()) as { items: unknown[] }).items).toEqual([]);
   });

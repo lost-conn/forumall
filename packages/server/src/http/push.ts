@@ -96,7 +96,9 @@ export function createPushRouter() {
     // §2.2/§8: canonical authority, then allow/deny, before storing the endpoint.
     const pushHost = assertCanonicalUriAuthority(parsed.data.endpoint, "endpoint");
     if (!isProviderAllowed(c.var.config, pushHost)) {
-      throw AppError.forbidden({ detail: "this provider's policy denies that push endpoint" });
+      throw AppError.federationDenied({
+        detail: "this provider's policy denies that push endpoint",
+      });
     }
 
     const outcome = addSubscription(

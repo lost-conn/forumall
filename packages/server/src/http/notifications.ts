@@ -62,7 +62,7 @@ export function createNotificationsRouter() {
       });
     }
     if (!isProviderAllowed(c.var.config, targetHost)) {
-      throw AppError.forbidden({ detail: "federation with that provider is not allowed" });
+      throw AppError.federationDenied({ detail: "federation with that provider is not allowed" });
     }
 
     const endpoint = registerEndpoint(db, requireLocalHandle(c), parsed.data);

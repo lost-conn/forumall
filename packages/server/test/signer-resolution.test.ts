@@ -470,10 +470,10 @@ describe("remote actor: key fetches are bounded per host (§8 Outbound requests)
 });
 
 describe("remote actor: federation policy → 403 before any fetch", () => {
-  test("a denied signer's provider → 403 forbidden, no fetch", async () => {
+  test("a denied signer's provider → 403 federation_denied, no fetch", async () => {
     const t = transport(aliceKeys);
     const { app, path } = boot({ federationFetch: t.fetch, env: { FEDERATION_DENY: REMOTE } });
-    await expectProblem(await aliceGet(app, path), 403, "forbidden");
+    await expectProblem(await aliceGet(app, path), 403, "federation_denied");
     expect(t.calls).toHaveLength(0);
   });
 });

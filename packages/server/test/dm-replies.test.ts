@@ -95,6 +95,7 @@ async function refusal(res: Response): Promise<{ status: number; errorCode: stri
 }
 
 const badRequest = { status: 400, errorCode: "bad_request" };
+const federationDenied = { status: 403, errorCode: "federation_denied" };
 
 /** The reply listing on `p` as `viewer`; `query` is appended verbatim. */
 function listReplies(
@@ -512,7 +513,7 @@ describe("a conversation pointer's lastMessage.reference (§7.4)", () => {
     const { put } = await pointer(fed);
     const eve = "eve@denied.test";
     expect(await refusal(await put({ ...reply, provider: "b.test." }, eve))).toEqual(badRequest);
-    expect((await put(reply, eve)).status).toBe(403);
+    expect(await refusal(await put(reply, eve))).toEqual(federationDenied);
   });
 
   test("the 400 for another author's message comes before the federation policy's 403", async () => {
@@ -521,6 +522,6 @@ describe("a conversation pointer's lastMessage.reference (§7.4)", () => {
     const { put } = await pointer(fed);
     const eve = "eve@denied.test";
     expect(await refusal(await put(reply, eve, eve))).toEqual(badRequest);
-    expect((await put(reply, eve)).status).toBe(403);
+    expect(await refusal(await put(reply, eve))).toEqual(federationDenied);
   });
 });
