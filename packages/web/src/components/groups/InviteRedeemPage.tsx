@@ -114,7 +114,12 @@ export const InviteRedeemPage: Component = () => {
   };
 
   return (
-    <Show when={!signingIn() || isAuthenticated()} fallback={<AuthScreen />}>
+    <Show
+      when={!signingIn() || isAuthenticated()}
+      fallback={
+        <AuthScreen notice="Sign in or create an account, and you'll join this space with the invite right after." />
+      }
+    >
       <div class="grid min-h-screen place-items-center bg-canvas px-4">
         <div class="w-full max-w-md" data-testid="invite-redeem-page">
           <div class="mb-7 flex items-center gap-3">

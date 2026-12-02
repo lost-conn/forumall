@@ -163,14 +163,20 @@ async function leaveAtProvider(
   }
 }
 
-/** Leave a remote group at its provider, then remove its pointer at home (§5.7). */
+/**
+ * Leave a remote group at its provider, then remove its pointer at home (§5.7).
+ * Each request is bounded by `timeoutMs`: a rejoin in this tab waits for the
+ * pointer's `DELETE` (`recordGroupPointer`), so an unanswered one must not hold it
+ * up for as long as the browser would wait. A `DELETE` that runs out of time is an
+ * unknown outcome, failed like any other (`TimeoutError`).
+ */
 export async function leaveRemoteGroup(
   session: GroupListSession,
   ref: GroupObjectRef,
   timeoutMs = REMOTE_GROUP_TIMEOUT_MS,
 ): Promise<void> {
   await leaveAtProvider(await session.clientFor(ref.authority), ref, timeoutMs);
-  await forgetGroup(session, ref);
+  await forgetGroup(session, ref, { timeoutMs });
 }
 
 /** Answers that ask for another try later (`401`: a skewed clock, most likely). */
@@ -190,7 +196,8 @@ export function offersListRemoval(err: unknown): boolean {
  * Take a group that could not be left off the list. Leaving is tried once more; if
  * that still fails (other than as {@link offersListRemoval} excludes), the pointer
  * is removed only if `accept`, told to the user then, says so: they may still be a
- * member. Returns whether the pointer was removed.
+ * member. Returns whether the pointer was removed. Each request is bounded by
+ * `timeoutMs`, as in {@link leaveRemoteGroup}.
  */
 export async function removeRemoteGroup(
   session: GroupListSession,
@@ -204,6 +211,6 @@ export async function removeRemoteGroup(
     if (!offersListRemoval(err)) throw err;
     if (!accept()) return false;
   }
-  await forgetGroup(session, ref);
+  await forgetGroup(session, ref, { timeoutMs });
   return true;
 }

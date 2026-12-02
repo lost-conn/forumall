@@ -77,6 +77,9 @@ for (const [what, openSignIn] of [
     await page.goto(`${appServer.baseUrl}/invite/${encodeURIComponent(token)}`);
     await openSignIn(page, host);
     await page.getByTestId("credentials-form").waitFor({ state: "visible" });
+    await expect(page.getByTestId("auth-notice")).toHaveText(
+      "Sign in or create an account, and you'll join this space with the invite right after.",
+    );
     // Back is the invite again, and forward its sign-in.
     await page.goBack();
     await page.getByTestId("redeem-as-guest").waitFor({ state: "visible" });

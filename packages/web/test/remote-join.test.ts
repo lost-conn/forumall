@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { verify } from "@forumall/shared";
 import { DepartureChecks } from "../src/lib/departures.ts";
-import { fetchRemoteGroups } from "../src/lib/my-groups.ts";
+import { fetchRemoteGroups, leaveRemoteGroup } from "../src/lib/my-groups.ts";
 import { OfscpHttpError } from "../src/lib/ofscp-client.ts";
 import {
   GuestNotFederatedError,
@@ -28,6 +28,7 @@ import {
   del,
   entry,
   get,
+  hang,
   inits,
   listOf,
   problem,
@@ -228,31 +229,67 @@ describe("recording the pointer at home", () => {
     await settling;
   });
 
-  test("a DELETE that failed holds it up no longer than its answer", async () => {
+  test("a DELETE that failed holds it up until its answer, and no longer", async () => {
+    const log: string[] = [];
     const deleteSent = Promise.withResolvers<void>();
     const answerDelete = Promise.withResolvers<void>();
-    const sent = script({
+    script({
       ...listOf(entry(HOST, "g")),
       [get("g")]: NOT_FOUND,
       [del("g")]: async () => {
         deleteSent.resolve();
         await answerDelete.promise;
+        log.push("DELETE failed");
         return problem(503, "service_unavailable");
       },
-      [PUT("g")]: { group: uri("g"), role: "member", updatedAt: "x" },
+      [PUT("g")]: () => {
+        log.push("PUT");
+        return { group: uri("g"), role: "member", updatedAt: "x" };
+      },
     });
     const session = await sessionOf();
     const times = { request: 2000, memberList: 2000, pause: 0 };
     const groups = await fetchRemoteGroups(session, times.request);
     const settling = new DepartureChecks(times).settle(session, groups);
     await deleteSent.promise;
+    const recording = recordGroupPointer(session, {
+      ref: { authority: HOST, groupId: "g", uri: uri("g") },
+      role: "member",
+    });
+    // The DELETE fails only while the PUT is waiting for it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(log).toEqual([]);
     answerDelete.resolve();
+    await recording;
+    await settling;
+    expect(log).toEqual(["DELETE failed", "PUT"]);
+  });
+
+  test("a Leave's DELETE that does not answer holds up a rejoin only until its deadline", async () => {
+    const LEAVE = `POST ${uri("g")}/leave`;
+    const log: string[] = [];
+    script({
+      [LEAVE]: 204,
+      [del("g")]: (n, signal) => {
+        log.push("DELETE");
+        return hang(n, signal);
+      },
+      [PUT("g")]: () => {
+        log.push("PUT");
+        return { group: uri("g"), role: "member", updatedAt: "x" };
+      },
+    });
+    const session = await sessionOf();
+    const leaving = leaveRemoteGroup(session, { authority: HOST, groupId: "g", uri: uri("g") }, 50);
+    const left = leaving.catch((e: DOMException) => e.name);
+    // Its DELETE is counted from the call on; the rejoin waits for it.
+    while (!log.includes("DELETE")) await new Promise((resolve) => setTimeout(resolve, 0));
     await recordGroupPointer(session, {
       ref: { authority: HOST, groupId: "g", uri: uri("g") },
       role: "member",
     });
-    await settling;
-    expect(sent.filter((s) => !s.startsWith("GET"))).toEqual([del("g"), PUT("g")]);
+    expect(await left).toBe("TimeoutError");
+    expect(log).toEqual(["DELETE", "PUT"]);
   });
 
   test("a failure is the caller's to show", async () => {
