@@ -78,7 +78,7 @@ export function handleSubscribe(
   rawFrame: unknown,
   frameId: string,
 ): void {
-  const { config, db, hub, authority } = ctx;
+  const { config, db, hub } = ctx;
   const parsed = WsSubscribeSchema.safeParse(rawFrame);
   if (!parsed.success) {
     hub.send(ws, errorEvent("bad_request", "malformed subscribe command", frameId));
@@ -99,7 +99,7 @@ export function handleSubscribe(
   // Each listed channel once, in the order given.
   for (const channelId of new Set(parsed.data.data.channels)) {
     if (channelId.startsWith("dm_")) {
-      if (mayFollowDm(db, config, authority, state, channelId)) {
+      if (mayFollowDm(db, config, state, channelId)) {
         authorized.push(channelId);
         const sinceCursor = since?.[channelId];
         if (sinceCursor !== undefined) resumable.push({ kind: "dm", channelId, sinceCursor });

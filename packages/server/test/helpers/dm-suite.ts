@@ -192,6 +192,7 @@ export class WsClient {
   readonly ws: WebSocket;
   private readonly queue: WsEnvelope[] = [];
   private readonly waiters: ((f: WsEnvelope) => void)[] = [];
+  private fences = 0;
   closed = false;
 
   constructor(url: string) {
@@ -240,6 +241,18 @@ export class WsClient {
 
   ofType(type: string, timeoutMs = 2000): Promise<WsEnvelope> {
     return this.next((f) => f.type === type, timeoutMs);
+  }
+
+  /**
+   * True iff no frame matching `pred` was sent before now: fences with a `ping`
+   * (the provider answers in order, so anything sent before the `pong` has
+   * arrived by then) and looks at what is queued. No sleeps, no margins.
+   */
+  async noneSent(pred: (f: WsEnvelope) => boolean): Promise<boolean> {
+    const id = `fence_${++this.fences}`;
+    this.send({ id, type: "ping", data: {} });
+    await this.next((f) => f.type === "pong" && f.correlationId === id);
+    return !this.queue.some(pred);
   }
 
   close(): void {

@@ -1,14 +1,19 @@
 /**
  * Request-side helpers shared by the DM routers (§7.4, §8.3): path params,
- * local inbox-owner resolution, viewer scoping and reaction-key
- * validation.
+ * local inbox-owner resolution, who is a participant, which stored copy a
+ * request names, viewer scoping and reaction-key validation.
  */
 import { canonicalActor, canonicalAuthority, deriveDmId, isPathSegment } from "@forumall/shared";
 import type { Context } from "hono";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
-import { users } from "../db/schema.ts";
-import { type DmViewer, getDmConversationRow } from "../provider/dms.ts";
+import { type DmMessageRow, users } from "../db/schema.ts";
+import {
+  type DmViewer,
+  getDmConversationRow,
+  getDmMessageRow,
+  isDmParticipant,
+} from "../provider/dms.ts";
 import { AppError } from "./errors.ts";
 import type { AppBindings, AuthenticatedActor } from "./types.ts";
 
@@ -38,6 +43,98 @@ export function resolveLocalDmOwner(
     if (deriveDmId(author, `${u.handle}@${authority}`) === dmId) return u.handle;
   }
   return null;
+}
+
+/** Who is asking: the full actor, and the local handle when the actor is local. */
+export interface DmCaller {
+  readonly actor: string;
+  /** Set only for a user of THIS provider (`AuthenticatedActor.localHandle`). */
+  readonly localHandle?: string;
+}
+
+/**
+ * Whether `caller` is a participant of `dmId` here (§7.4 "Non-participants
+ * answer as unknown"): `dmId` is derived from the caller and some other actor,
+ * at least one of the two local. Where the other actor is a local user — for a
+ * remote caller, and for a local caller whose counterparty is local — that is
+ * decided by derivation ({@link resolveLocalDmOwner}), with or without any
+ * message yet. A local caller whose counterparty is remote is known only from
+ * what is held for them under `dmId`: a consistent conversation row (an inbox
+ * message or a pointer). Every DM path that names a `dmId` decides with this
+ * (or, for a message, {@link locateDmMessage}, which implies it).
+ */
+export function isDmCallerParticipant(
+  db: Db,
+  config: Config,
+  caller: DmCaller,
+  dmId: string,
+): boolean {
+  const authority = canonicalAuthority(config.domain);
+  if (
+    caller.localHandle !== undefined &&
+    isDmParticipant(db, caller.localHandle, dmId, authority)
+  ) {
+    return true;
+  }
+  return resolveLocalDmOwner(db, config, caller.actor, dmId) !== null;
+}
+
+/** A stored DM message a request names, and whose inbox holds it. */
+export interface HeldDmMessage {
+  readonly row: DmMessageRow;
+  /** The local inbox owner's bare handle. */
+  readonly owner: string;
+  /** The inbox owner's full actor. */
+  readonly ownerActor: string;
+  /** The conversation's two participants: the caller and the other. */
+  readonly participants: readonly [string, string];
+}
+
+/**
+ * The copy of `{dmId}`/`{messageId}` this provider holds that `caller` may
+ * act on, or `null` (answered `404` alike for a missing message, an unknown
+ * `dmId` and a non-participant, §7.4). Storage follows the message (§8.3): a DM
+ * is held only in its recipient's inbox, so what decides is where it lives, not
+ * whether the caller has a conversation row (one who has only sent has none).
+ * First match wins:
+ *
+ *  | # | where the message is                           | inbox owner         |
+ *  |---|------------------------------------------------|---------------------|
+ *  | a | the CALLER's own local inbox (received)        | the caller          |
+ *  | b | the inbox of the local user `u` with           | `u` (the caller     |
+ *  |   | deriveDmId(caller, u@authority) = {dmId}       | sent it)            |
+ *  | c | neither                                        | `null` → `404`      |
+ *
+ * (a) needs a local handle: a remote caller's bare handle names a user of its
+ * own provider and never selects a local inbox, so it goes straight to (b),
+ * which derives the inbox from the full actor. (b) cannot leak: it resolves
+ * only a conversation the caller is part of. A message held for a remote
+ * counterparty is (c): it lives on that provider, and no provider forwards
+ * (§7.4).
+ */
+export function locateDmMessage(
+  db: Db,
+  config: Config,
+  caller: DmCaller,
+  dmId: string,
+  messageId: string,
+): HeldDmMessage | null {
+  const authority = canonicalAuthority(config.domain);
+  const me = caller.localHandle;
+  if (me !== undefined) {
+    const own = getDmMessageRow(db, me, dmId, messageId);
+    // Its conversation row is written with every inbox message; a copy without
+    // a consistent one names no counterparty, so nothing is done with it.
+    const other = own ? counterpartyOf(db, me, dmId, authority) : null;
+    if (own && other !== null) {
+      return { row: own, owner: me, ownerActor: caller.actor, participants: [caller.actor, other] };
+    }
+  }
+  const owner = resolveLocalDmOwner(db, config, caller.actor, dmId);
+  const row = owner !== null ? getDmMessageRow(db, owner, dmId, messageId) : null;
+  if (owner === null || !row) return null;
+  const ownerActor = `${owner}@${authority}`;
+  return { row, owner, ownerActor, participants: [caller.actor, ownerActor] };
 }
 
 /**
@@ -73,8 +170,9 @@ export function domainOf(actor: string): string {
 }
 
 /**
- * Reject with a clean 400 an over-long reaction key (mirrors channels), or one
- * that is not a path segment.
+ * Refuse with `400` the `key` of a reaction add that is over-long or not one
+ * path segment (`.`, `..`; §7.1). Judged at the add's last step, after every
+ * `404`: a remove has no such rule (one naming no held reaction removes nothing).
  */
 export function assertValidReactionKey(key: string): void {
   if (!isPathSegment(key) || key.length > MAX_REACTION_KEY_LENGTH) {

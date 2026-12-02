@@ -131,7 +131,7 @@ describe("a remote participant's dmId subscription (§7.4, §8.5)", () => {
 
     // alice reacts to her own message through the federation ingest.
     const fedReact = `/api/federation/dms/${dmId}/messages/${sent.id}/reactions/star`;
-    expect((await signedTo(fed.b, alice, "PUT", fedReact)).status).toBe(200);
+    expect((await signedTo(fed.b, alice, "PUT", fedReact)).status).toBe(201);
     const own = (await aliceOnB.ofType("dm.reaction")).data as Record<string, unknown>;
     expect(own).toMatchObject({ state: "added", author: alice.actor, key: "star" });
 
@@ -165,7 +165,7 @@ describe("a remote participant's dmId subscription (§7.4, §8.5)", () => {
     const reactPath = `/api/dms/${dmId}/messages/${sent.id}/reactions/heart`;
     expect((await signedTo(fed.b, bob, "PUT", reactPath)).status).toBe(201);
     const fedReact = `/api/federation/dms/${dmId}/messages/${sent.id}/reactions/star`;
-    expect((await signedTo(fed.b, alice, "PUT", fedReact)).status).toBe(200);
+    expect((await signedTo(fed.b, alice, "PUT", fedReact)).status).toBe(201);
     const bobOnB = await ws(fed.b, bob);
     bobOnB.send({ id: "typ", type: "typing.start", data: { channelId: dmId } });
 

@@ -5,37 +5,23 @@
 import {
   DmMessageCreateRequestSchema,
   MessageSchema,
-  ReactionSchema,
   canonicalAuthority,
   deriveDmId,
 } from "@forumall/shared";
-import { type Context, Hono } from "hono";
-import type { Config } from "../config.ts";
-import type { Db } from "../db/index.ts";
+import { Hono } from "hono";
 import { users } from "../db/schema.ts";
-import { addDmReaction, removeDmReaction } from "../provider/dm-reactions.ts";
-import {
-  getDmMessageByClientId,
-  getDmMessageRow,
-  storeDmMessage,
-  upsertDmPointer,
-} from "../provider/dms.ts";
+import { getDmMessageByClientId, storeDmMessage, upsertDmPointer } from "../provider/dms.ts";
 import { getUserRow } from "../provider/guests.ts";
 import { sendPushToRecipient } from "../provider/push-send.ts";
 import { assertCanonicalActorField } from "./canonical-fields.ts";
-import {
-  applyDmDelete,
-  applyDmEdit,
-  fanOutDmReaction,
-  publishDmConversation,
-  publishDmMessage,
-} from "./dm-events.ts";
+import { registerDmEditRoutes } from "./dm-edit-routes.ts";
+import { publishDmConversation, publishDmMessage } from "./dm-events.ts";
+import { registerDmReactionRoutes } from "./dm-reaction-routes.ts";
 import { assertDmReplyReference } from "./dm-reply-reference.ts";
-import { assertValidReactionKey, requireParam, resolveLocalDmOwner } from "./dm-request.ts";
+import { requireParam } from "./dm-request.ts";
 import { AppError, parseRequestBody } from "./errors.ts";
-import { readJsonBodyOrUndefined, readOptionalBody } from "./json-body.ts";
+import { readJsonBodyOrUndefined } from "./json-body.ts";
 import { bodyIssue, checkCreateFields } from "./message-fields.ts";
-import { parseReactionPutBody, reactionExtras } from "./reaction-body.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -177,176 +163,14 @@ export function createFederationDmsRouter() {
   });
 
   // -- Federation edit/delete/reaction ingest (§8.3 storage-follows-message)
-  // The author (or, for a reaction, either participant) signs (§4.4) and delivers
-  // straight to the provider holding the message: no provider forwards it
-  // (§7.4), so a provider signature is a `401` here as on every other route. The
-  // acting actor is the authenticated one; nothing in the body names it. We
-  // re-derive the local inbox owner from (actor, dmId) — the derivation the send
-  // ingest applies; a non-participant gets the unknown-dmId 404 — apply to the
-  // stored copy (edit/delete additionally enforcing §7.1 author-only + the edit
-  // window), and fan out the resulting `dm.message` / `dm.reaction`.
-
-  // PUT /{dmId}/messages/{messageId}/reactions/{key}
-  router.put("/:dmId/messages/:messageId/reactions/:key", signed, async (c) =>
-    handleFederationDmReaction(c, "added"),
-  );
-
-  // DELETE /{dmId}/messages/{messageId}/reactions/{key}
-  router.delete("/:dmId/messages/:messageId/reactions/:key", signed, async (c) =>
-    handleFederationDmReaction(c, "removed"),
-  );
-
-  // PATCH /{dmId}/messages/{messageId}
-  router.patch("/:dmId/messages/:messageId", signed, async (c) => {
-    const { db, config, hub } = c.var;
-    const dmId = requireParam(c, "dmId");
-    const messageId = requireParam(c, "messageId");
-
-    // The body is the `MessageUpdate`. It is checked only after the message is
-    // found (404) and the actor is its author within the edit window (403), in
-    // `applyDmEdit`.
-    const body: unknown = await readJsonBodyOrUndefined(c);
-    const actingActor = signerOf(c);
-
-    const { owner, ownerActor } = resolveFederationDmOwner(db, config, actingActor, dmId);
-    const row = getDmMessageRow(db, owner, dmId, messageId);
-    if (!row) throw AppError.notFound({ detail: "no such message" });
-
-    const message = applyDmEdit(db, config, hub, {
-      owner,
-      ownerActor,
-      dmId,
-      messageId,
-      actor: actingActor,
-      body,
-      row,
-    });
-    return c.json(MessageSchema.parse(message));
-  });
-
-  // DELETE /{dmId}/messages/{messageId}
-  router.delete("/:dmId/messages/:messageId", signed, async (c) => {
-    const { db, config, hub } = c.var;
-    const dmId = requireParam(c, "dmId");
-    const messageId = requireParam(c, "messageId");
-
-    const actingActor = signerOf(c);
-
-    const { owner, ownerActor } = resolveFederationDmOwner(db, config, actingActor, dmId);
-    const row = getDmMessageRow(db, owner, dmId, messageId);
-    if (!row) throw AppError.notFound({ detail: "no such message" });
-
-    applyDmDelete(db, hub, {
-      owner,
-      ownerActor,
-      dmId,
-      messageId,
-      actor: actingActor,
-      row,
-      requireAuthor: true,
-    });
-    return c.body(null, 204);
-  });
+  // Edits, deletes and reactions: the same handlers, in the same order, as
+  // `/api/dms` (§7.4, §8.3). The author (or, for a reaction, either participant)
+  // signs and delivers straight to the provider holding the message: no
+  // provider forwards it (§7.4), so a provider signature is a `401` here as on
+  // every other route. The acting actor is the authenticated one; nothing in a
+  // body names it.
+  registerDmReactionRoutes(router);
+  registerDmEditRoutes(router);
 
   return router;
-}
-
-/** The authenticated actor: who is acting, whatever the body says. */
-function signerOf(c: Context<AppBindings>): string {
-  const signer = c.var.actor;
-  if (!signer) throw AppError.unauthorized();
-  return signer.actor;
-}
-
-/**
- * Resolve the LOCAL inbox owner for a federation DM edit/delete/reaction: the
- * local user `u` such that `deriveDmId(actingActor, u@authority) === dmId`,
- * which is exactly what makes the actor a participant (§7.4). No match means
- * the actor is not a participant — or the `dmId` is unknown, indistinguishably
- * — and is answered `404`, the same "no such message" as a missing message, so
- * the reply never reveals whether a conversation exists (§7.4 "Non-participants
- * answer as unknown"). Returns both the bare handle and the full actor.
- */
-function resolveFederationDmOwner(
-  db: Db,
-  config: Config,
-  actingActor: string,
-  dmId: string,
-): { owner: string; ownerActor: string } {
-  const owner = resolveLocalDmOwner(db, config, actingActor, dmId);
-  if (owner === null) throw AppError.notFound({ detail: "no such message" });
-  const authority = canonicalAuthority(config.domain);
-  return { owner, ownerActor: `${owner}@${authority}` };
-}
-
-/**
- * Shared handler for the federation DM-reaction ingest (add/remove). The message
- * lives in a LOCAL recipient's inbox and the reaction reaches us signed by the
- * reacting participant (§8.3). We re-derive the local owner from `(actor, dmId)` ({@link resolveFederationDmOwner}: 404 for a
- * non-participant, as for an unknown dmId), store/remove, then fan out.
- */
-async function handleFederationDmReaction(
-  c: Context<AppBindings>,
-  state: "added" | "removed",
-): Promise<Response> {
-  const { db, config, hub } = c.var;
-  const dmId = requireParam(c, "dmId");
-  const messageId = requireParam(c, "messageId");
-  const key = requireParam(c, "key");
-  assertValidReactionKey(key);
-
-  // A PUT takes the optional reaction body (§7.1/§8.3,
-  // `reaction-put-request.json`), read now and judged only once the message is
-  // found (§7.1 step 5). A DELETE defines no body, so one it carries is ignored.
-  const bytes = state === "added" ? await readOptionalBody(c) : undefined;
-  const reactingActor = signerOf(c);
-
-  // The local inbox owner, or the unknown-dmId 404 for a non-participant.
-  const { owner, ownerActor: recipientActor } = resolveFederationDmOwner(
-    db,
-    config,
-    reactingActor,
-    dmId,
-  );
-  const authority = canonicalAuthority(config.domain);
-
-  const row = getDmMessageRow(db, owner, dmId, messageId);
-  if (!row) throw AppError.notFound({ detail: "no such message" });
-
-  if (state === "added") {
-    if (row.deletedAt !== null) throw AppError.notFound({ detail: "no such message" });
-    const extras = reactionExtras(parseReactionPutBody(bytes));
-    const reaction = addDmReaction(db, {
-      dmId,
-      messageId,
-      author: reactingActor,
-      key,
-      ...extras,
-    });
-    fanOutDmReaction(hub, {
-      dmId,
-      messageId,
-      state: "added",
-      author: reactingActor,
-      key,
-      reaction,
-      messageAuthor: row.author,
-      participants: [recipientActor, reactingActor],
-      authority,
-    });
-    return c.json(ReactionSchema.parse(reaction), 200);
-  }
-
-  removeDmReaction(db, dmId, messageId, reactingActor, key);
-  fanOutDmReaction(hub, {
-    dmId,
-    messageId,
-    state: "removed",
-    author: reactingActor,
-    key,
-    messageAuthor: row.author,
-    participants: [recipientActor, reactingActor],
-    authority,
-  });
-  return c.body(null, 204);
 }
