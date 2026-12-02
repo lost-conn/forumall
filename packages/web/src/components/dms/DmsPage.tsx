@@ -338,8 +338,12 @@ const ThreadView: Component<{
   // The reply context is part of the conversation's draft.
   const replyTo = ({ holder, id, author }: DmMessage): void => {
     const account = tabAccount();
-    if (account) {
-      dmOutbox.update({ account, dmId: props.dmId }, { replyTo: { holder, id, author } });
+    const other = counterparty();
+    if (account && other) {
+      dmOutbox.update(
+        { account, dmId: props.dmId, counterparty: other },
+        { replyTo: { holder, id, author } },
+      );
     }
   };
 

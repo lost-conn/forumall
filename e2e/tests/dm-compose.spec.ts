@@ -323,9 +323,9 @@ test("a reload while a DM is being sent, its sent history unreadable: it is show
   const alice = await aliceToBob(browser, twoProviders);
   // Nothing confirms the send but its retry: B's history cannot be read.
   const history = `${twoProviders.b.baseUrl}/api/dms/${alice.dmId}/messages?**`;
-  await reloadWhileSending(alice, "in flight", () =>
-    alice.page.route(history, (route) => route.abort("failed")),
-  );
+  await reloadWhileSending(alice, "in flight", async () => {
+    await alice.page.route(history, (route) => route.abort("failed"));
+  });
   await expect(row(alice.page, "in flight")).toHaveCount(1, { timeout: 15_000 });
   await row(alice.page, "in flight").getByTestId("dm-message-retry").click();
   await expect(row(alice.page, "in flight")).toHaveAttribute(

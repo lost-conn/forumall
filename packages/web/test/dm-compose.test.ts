@@ -264,20 +264,42 @@ describe("the reply context", () => {
       expect(outbox.later(BOB)?.replyTo ?? null).toEqual(later === null ? null : reply(later));
     },
   );
-  test("survives a reload with its holder; a stored one without a holder names nothing", () => {
+  test("survives a reload with its holder", () => {
     outbox.update(BOB, { text: "re", replyTo: reply("m1") });
     reload();
     expect(draft().replyTo).toEqual(reply("m1"));
-    // A reply's `reference` is (holder, id) (§7.4): without the holder there is
-    // no telling which provider's `m1` it is.
+  });
+  /** Rewrite every stored reply target as a client from before holders stored it. */
+  const storeWithoutHolders = () => {
     for (const key of tab.keys()) {
       const value = JSON.parse(sessionStorage.getItem(key) ?? "null");
-      const replyTo = value?.draft?.replyTo;
-      if (replyTo) value.draft.replyTo = { id: replyTo.id, author: replyTo.author };
+      for (const part of ["draft", "taken", "resume", "later"]) {
+        const replyTo = value?.[part]?.replyTo;
+        if (replyTo) value[part].replyTo = { id: replyTo.id, author: replyTo.author };
+      }
       sessionStorage.setItem(key, JSON.stringify(value));
     }
+  };
+  // A reply's `reference` is (holder, id) (§7.4). A target stored before it
+  // named the holder is held where that client's reply would have said: the
+  // provider of the parent's recipient.
+  test.each([
+    ["the counterparty's", "bob@b.test", "h.test"],
+    ["my own", ALICE, "b.test"],
+  ])("stored without a holder, a reply to %s message is still one", (_whose, author, holder) => {
+    outbox.update(BOB, { text: "re", replyTo: { holder, id: "m1", author } });
+    storeWithoutHolders();
     reload();
-    expect(draft()).toMatchObject({ text: "re", replyTo: null });
+    expect(draft()).toMatchObject({ text: "re", replyTo: { holder, id: "m1", author } });
+  });
+  test("stored without a holder, a message a reload caught keeps its id", async () => {
+    write("re");
+    outbox.update(BOB, { replyTo: reply("m1") });
+    const taken = outbox.take(BOB);
+    storeWithoutHolders();
+    reload();
+    expect(draft()).toMatchObject({ text: "re", replyTo: reply("m1") });
+    expect(outbox.take(BOB).clientMessageId).toBe(taken.clientMessageId);
   });
 });
 

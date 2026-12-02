@@ -66,7 +66,7 @@ export function dmMessageOf(m: Message, holder: string, me: string): DmMessage {
 export function retainDmCopy(ctx: DmCopyContext, holder: string, m: Message): void {
   const { dmId, me, counterparty, sentStore, account } = ctx;
   if (account !== null) {
-    confirmUnsentDm(account, dmId, sentStore, holder, m);
+    confirmUnsentDm(account, dmId, sentStore, { counterparty, holder }, m);
     if (m.author === me && holder === domainOf(counterparty)) {
       settleLateEdits(account, { dmId, id: m.id }, m);
     }

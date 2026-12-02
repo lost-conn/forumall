@@ -31,7 +31,13 @@
  * History is WINDOWED on every side rather than drained: `loadOlder()` on the
  * returned handle extends the inbox page, the counterparty's sent page AND the
  * local sent window together (see {@link sentWindow} for why they must move
- * together).
+ * together). The inbox and the local sent window are aligned on the inbox's
+ * floor; the counterparty's pages are not: each side is read a page at a time,
+ * so the merged thread is complete only from the newer of the two oldest
+ * messages loaded (the inbox's, the counterparty's page's) up. Below that one
+ * side can be missing — a fresh device sees the counterparty's replies of a week
+ * beside only the last of its own many sends of an hour, say — until "load
+ * older" reads further back.
  *
  * Sends live in `dm-send.ts`, reactions / edit / delete in `dm-mutations.ts`,
  * the typing signals in `dm-typing.ts`.
@@ -94,7 +100,9 @@ export const DM_HISTORY_PAGE_SIZE = 50;
  *   - PLUS every sent message at or after `downTo` (the oldest RECEIVED message
  *     currently loaded). That second clause is what closes the hole: everything
  *     newer than the oldest loaded received message is fully covered on both
- *     sides, so the merged timeline is gapless from `downTo` up.
+ *     sides, so the received and locally retained sent messages are gapless
+ *     from `downTo` up. (The sent pages read from the counterparty's provider
+ *     are not aligned to it: see the module doc.)
  * Both clauses are suffixes of an ascending list, so the result is the longer
  * suffix — returned ascending, ready to fold into the store.
  *
@@ -138,9 +146,11 @@ export interface OpenConversationDeps {
    */
   counterpartyClient: () => Promise<OfscpClient | null>;
   /**
-   * Told when reading that history fails while the conversation opens: the
-   * thread then shows only what this device retained of it, until a "load
-   * older" reads it again.
+   * Told when reading that history fails, once per outage: at the open, or at
+   * the first "load older" whose read fails after one that did not. The thread
+   * then shows only what this device retained of it, and each "load older"
+   * reads it again (still paging the inbox) without telling again until a read
+   * has succeeded.
    */
   onCounterpartyError(err: unknown): void;
   /**
@@ -157,6 +167,8 @@ export interface ConversationHandle {
    * Load the next OLDER window of the thread — one backward inbox page, one
    * backward page of sent history at the counterparty's provider, plus one more
    * page of locally-retained sent messages. Returns whether more remain.
+   * Rejects only when the inbox page cannot be read: a failed read at the
+   * counterparty's provider goes to `onCounterpartyError`.
    */
   loadOlder(): Promise<boolean>;
   /**
@@ -255,6 +267,20 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     signal,
     fold: (holder, messages) => foldDmPage(copies, holder, messages),
   });
+  /** The latest read of that history failed (and was reported). */
+  let counterpartyFailing = false;
+  /** Read its next page; a failure is reported once per outage, never thrown. */
+  const readCounterpartyPage = (): Promise<void> =>
+    counterpartyHistory.next().then(
+      () => {
+        counterpartyFailing = false;
+      },
+      (err: unknown) => {
+        if (signal.aborted) return;
+        if (!counterpartyFailing) deps.onCounterpartyError(err);
+        counterpartyFailing = true;
+      },
+    );
 
   /**
    * Fold the current sent window into the thread. A sent message the author
@@ -510,16 +536,9 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   // counterparty's provider (§7.4): folded whenever it arrives, so a slow or
   // unreachable peer delays nothing else, and a failure is reported and read
   // again by the next "load older".
-  void counterpartyHistory.next().then(
-    () => {
-      if (!signal.aborted && firstPageSettled) publishOlderState();
-    },
-    (err: unknown) => {
-      if (signal.aborted) return;
-      deps.onCounterpartyError(err);
-      if (firstPageSettled) publishOlderState();
-    },
-  );
+  void readCounterpartyPage().then(() => {
+    if (!signal.aborted && firstPageSettled) publishOlderState();
+  });
   let firstPage: Message[];
   try {
     firstPage = await fetchReceivedPage(null);
@@ -566,10 +585,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       // — a thread whose older half is entirely our own messages must still page
       // back. Same fetch → hydrate → fold ordering as the initial load.
       if (signal.aborted) return false;
-      const sentRead = counterpartyHistory.next().then(
-        () => ({ ok: true as const }),
-        (error: unknown) => ({ ok: false as const, error }),
-      );
+      const sentRead = readCounterpartyPage();
       let page: Message[];
       try {
         page = olderCursor ? await fetchReceivedPage(olderCursor) : [];
@@ -583,10 +599,9 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       sentLimit += DM_HISTORY_PAGE_SIZE;
       hydrateSent();
       foldReceived(page);
-      const sent = await sentRead;
+      await sentRead;
       if (signal.aborted) return false;
       publishOlderState();
-      if (!sent.ok) throw sent.error;
       return olderCursor !== null || sentHasMore || counterpartyHistory.hasMore;
     },
     close,

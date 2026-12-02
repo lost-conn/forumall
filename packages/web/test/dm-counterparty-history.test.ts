@@ -241,21 +241,37 @@ describe("a conversation with someone on another provider", () => {
     handle.close();
   });
 
-  test("a load older whose sent read fails still lands the inbox page, then says why", async () => {
+  test("a load older whose sent read fails still lands the inbox page, and says why once per outage", async () => {
     const home = provider("a.test", {
-      "": { items: [message("msg_2", BOB, "2026-01-01T00:00:02Z")], nextCursor: "h2" },
-      h2: { items: [message("msg_1", BOB, "2026-01-01T00:00:01Z")], nextCursor: null },
+      "": { items: [message("msg_3", BOB, "2026-01-01T00:00:03Z")], nextCursor: "h2" },
+      h2: { items: [message("msg_2", BOB, "2026-01-01T00:00:02Z")], nextCursor: "h3" },
+      h3: { items: [message("msg_1", BOB, "2026-01-01T00:00:01Z")], nextCursor: null },
     });
     const theirPages: Pages = { "": { items: [], nextCursor: "c2" }, c2: 500 };
     const theirs = provider("b.test", theirPages);
-    const { handle } = await open(theirs.client, home.client);
+    const errors: unknown[] = [];
+    const { handle } = await open(theirs.client, home.client, errors);
     await until(() => theirs.asked.length === 1);
     await drain();
-    await expect(handle.loadOlder()).rejects.toBeInstanceOf(CounterpartyHistoryError);
+    expect(await handle.loadOlder()).toBe(true);
+    expect(errors.length).toBe(1);
+    expect(errors[0]).toBeInstanceOf(CounterpartyHistoryError);
     expect(rows()).toEqual([
-      ["a.test", "msg_1", false],
       ["a.test", "msg_2", false],
+      ["a.test", "msg_3", false],
     ]);
+    // Still down: read again, the inbox pages on, nothing more is said.
+    expect(await handle.loadOlder()).toBe(true);
+    expect(theirs.asked.map((a) => a.cursor)).toEqual(["", "c2", "c2"]);
+    expect(errors.length).toBe(1);
+    expect(rows().map(([, id]) => id)).toEqual(["msg_1", "msg_2", "msg_3"]);
+    // Back, then down again: a new outage is said again.
+    theirPages.c2 = { items: [message("msg_0", ME, "2026-01-01T00:00:00Z")], nextCursor: "c3" };
+    theirPages.c3 = 500;
+    expect(await handle.loadOlder()).toBe(true);
+    expect(errors.length).toBe(1);
+    expect(await handle.loadOlder()).toBe(true);
+    expect(errors.length).toBe(2);
     handle.close();
   });
 });

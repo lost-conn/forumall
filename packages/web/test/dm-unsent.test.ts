@@ -10,6 +10,7 @@ import { DM_RESTORED_SEND_NOTICE, dmRefusedSendNotice } from "../src/components/
 import { resendOf, retrySendDm, sendDm } from "../src/components/dms/dm-send.ts";
 import {
   type DmNoticeSlot,
+  confirmUnsentDm,
   discardUnsentDm,
   restoreUnsentDms,
   showUnsentDms,
@@ -74,7 +75,7 @@ const retry = async () => {
 const answer = { id: "m9", author: ME, content: { text: "hi" }, createdAt: CREATED };
 /** As a logout or reload does. */
 const lose = () => clearDms();
-const restore = () => restoreUnsentDms(ACCOUNT, DM, sentStore);
+const restore = () => restoreUnsentDms(ACCOUNT, DM, BOB, sentStore);
 const rows = () => dmThread(DM).map((m) => [m.content.text, m.pending, m.failed]);
 const refused = (errorCode = "x") => ({ title: "Not allowed here", errorCode });
 
@@ -219,9 +220,9 @@ test("discarded, its row goes and does not come back", async () => {
 test("is another sign-in's and conversation's to see nothing of", async () => {
   await send();
   lose();
-  expect(restoreUnsentDms({ ...ACCOUNT, actor: "other@h.example" }, DM, sentStore)).toBeNull();
-  expect(restoreUnsentDms({ ...ACCOUNT, keyId: "k2" }, DM, sentStore)).toBeNull();
-  expect(restoreUnsentDms(ACCOUNT, "dm_other", sentStore)).toBeNull();
+  expect(restoreUnsentDms({ ...ACCOUNT, actor: "other@h.example" }, DM, BOB, sentStore)).toBeNull();
+  expect(restoreUnsentDms({ ...ACCOUNT, keyId: "k2" }, DM, BOB, sentStore)).toBeNull();
+  expect(restoreUnsentDms(ACCOUNT, "dm_other", BOB, sentStore)).toBeNull();
   expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
 });
 
@@ -322,7 +323,7 @@ describe("a copy of the message that carries its id confirms it", () => {
     };
     const shownAgain = () => {
       said = null;
-      stop = showUnsentDms(ACCOUNT, DM, sentStore, slot);
+      stop = showUnsentDms(ACCOUNT, DM, BOB, sentStore, slot);
     };
     afterEach(() => stop());
 
@@ -359,5 +360,76 @@ describe("a copy of the message that carries its id confirms it", () => {
     handle.close();
     lose();
     expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
+  });
+
+  test("a copy another provider served confirms nothing: only the recipient's holds the send", async () => {
+    const copy = (await lostAnswer()) as Message;
+    confirmUnsentDm(
+      ACCOUNT,
+      DM,
+      sentStore,
+      { counterparty: BOB, holder: "elsewhere.example" },
+      copy,
+    );
+    expect(sentStore.list(DM)).toEqual([]);
+    lose();
+    expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
+  });
+});
+
+/**
+ * Sends kept by a client from before echoes named their holder: such a client
+ * sent every DM to the recipient's provider, which is the holder they are read
+ * with, so they are shown, retried and confirmed as before.
+ */
+describe("a send kept before echoes named their holder", () => {
+  /** A send of unknown outcome, kept as that client kept it. */
+  const keptBeforeHolders = async () => {
+    const { sending, request } = await send();
+    request?.answer(502, {});
+    await sending;
+    const [name, ...more] = tab.keys();
+    if (name === undefined || more.length > 0) throw new Error("expected one kept list");
+    const entries = JSON.parse(tab.items.get(name) as string) as { echo: { holder?: string } }[];
+    const before = entries.map(({ echo: { holder, ...echo }, ...entry }) => {
+      expect(holder).toBe(HOLDER);
+      return { ...entry, echo };
+    });
+    sessionStorage.setItem(name, JSON.stringify(before));
+    const clientMessageId = dmThread(DM)[0]?.clientMessageId as string;
+    lose();
+    return clientMessageId;
+  };
+
+  test("is shown again with its retry, held by the recipient's provider", async () => {
+    const clientMessageId = await keptBeforeHolders();
+    expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
+    expect(rows()).toEqual([["hi", false, true]]);
+    expect(dmThread(DM)[0]?.holder).toBe(HOLDER);
+    const retried = await retry();
+    expect(retried.request?.body).toMatchObject({ clientMessageId });
+    retried.request?.answer(201, answer);
+    await retried.sending;
+    expect(rows()).toEqual([["hi", false, false]]);
+    expect(dmThread(DM).map((m) => [m.holder, m.id])).toEqual([[HOLDER, "m9"]]);
+    expect(tab.keys()).toEqual([]);
+  });
+
+  test("is confirmed by the recipient's provider's copy, and by no other's", async () => {
+    const clientMessageId = await keptBeforeHolders();
+    const copy = { ...answer, clientMessageId } as Message;
+    confirmUnsentDm(
+      ACCOUNT,
+      DM,
+      sentStore,
+      { counterparty: BOB, holder: "elsewhere.example" },
+      copy,
+    );
+    expect(tab.keys().length).toBe(1);
+    confirmUnsentDm(ACCOUNT, DM, sentStore, { counterparty: BOB, holder: HOLDER }, copy);
+    expect(sentStore.list(DM).map((m) => [m.id, m.clientMessageId])).toEqual([
+      ["m9", clientMessageId],
+    ]);
+    expect(tab.keys()).toEqual([]);
   });
 });
