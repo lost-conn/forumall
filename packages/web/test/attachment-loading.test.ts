@@ -1,16 +1,27 @@
 /**
  * Which attachments load without a user action (`lib/attachment-loading.ts`,
- * §5.3): only those of an author homed on the provider holding the message.
+ * §5.3): those of an author homed on the provider holding the message, and the
+ * reader's own uploads; any other only for the exact URL the reader loaded.
  * The browser side (no request before the reader's click) is asserted in
  * `e2e/tests/remote-author-attachments.spec.ts`.
  */
 import { describe, expect, test } from "bun:test";
+import type { Attachment } from "@forumall/shared";
 import {
+  type AttachmentMessageContext,
   attachmentHost,
   attachmentsLoadAutomatically,
+  consentKey,
   formatByteSize,
+  isOwnUpload,
+  mayLoadAttachment,
 } from "../src/lib/attachment-loading.ts";
 import { dmHolder } from "../src/lib/dm-reference.ts";
+import {
+  clearAttachmentConsent,
+  grantAttachmentConsent,
+  hasAttachmentConsent,
+} from "../src/stores/attachment-consent.ts";
 
 describe("attachmentsLoadAutomatically", () => {
   test("an author local to the holding provider loads automatically", () => {
@@ -66,6 +77,130 @@ describe("DM attachments follow dmHolder (the recipient's provider, §8.3)", () 
     const local = "cat@a.example";
     expect(attachmentsLoadAutomatically(local, dmHolder({ author: local }, me, local))).toBe(true);
     expect(attachmentsLoadAutomatically(me, dmHolder({ author: me }, me, local))).toBe(true);
+  });
+});
+
+describe("the reader's own uploads load by themselves (isOwnUpload)", () => {
+  const reader = { actor: "ann@a.example", home: "a.example" };
+
+  test("my message, file on my home provider", () => {
+    expect(isOwnUpload("ann@a.example", "https://a.example/api/media/m1", reader)).toBe(true);
+    // Canonical authorities: case, explicit default port, trailing dot.
+    expect(isOwnUpload("ann@A.Example", "https://A.EXAMPLE:443/api/media/m1", reader)).toBe(true);
+    expect(isOwnUpload("ann@a.example", "https://a.example./api/media/m1", reader)).toBe(true);
+    const local = { actor: "ann@localhost:8080", home: "localhost:8080" };
+    expect(isOwnUpload("ann@localhost:8080", "http://localhost:8080/api/media/m1", local)).toBe(
+      true,
+    );
+  });
+
+  test("so the sender's view of a cross-provider DM loads its own files", () => {
+    const holder = dmHolder({ author: reader.actor }, reader.actor, "bob@b.example");
+    const message = { author: reader.actor, holder, reader };
+    const own: Attachment = { id: "x", mime: "image/png", size: 1, url: "https://a.example/m/1" };
+    expect(mayLoadAttachment(message, own, () => false)).toBe(true);
+  });
+
+  test("not another author's message, even with a file on my provider", () => {
+    expect(isOwnUpload("bob@b.example", "https://a.example/api/media/m1", reader)).toBe(false);
+    // Same handle, another provider: another person.
+    expect(isOwnUpload("ann@b.example", "https://a.example/api/media/m1", reader)).toBe(false);
+  });
+
+  test("not my message with a file elsewhere: another host would learn I read it", () => {
+    expect(isOwnUpload("ann@a.example", "https://b.example/api/media/m1", reader)).toBe(false);
+    expect(isOwnUpload("ann@a.example", "https://media.a.example/m1", reader)).toBe(false);
+    expect(isOwnUpload("ann@a.example", "https://a.example:8443/m1", reader)).toBe(false);
+    // http on port 80 is not the https authority `a.example` (443).
+    expect(isOwnUpload("ann@a.example", "http://a.example/m1", reader)).toBe(false);
+  });
+
+  test("nobody signed in, or an unusable URL or author: no", () => {
+    expect(isOwnUpload("ann@a.example", "https://a.example/m1", null)).toBe(false);
+    expect(isOwnUpload("ann@a.example", "not a url", reader)).toBe(false);
+    expect(isOwnUpload("ann", "https://a.example/m1", { actor: "ann", home: "a.example" })).toBe(
+      false,
+    );
+  });
+});
+
+describe("a reader's consent is to one exact URL, never to an attachment id (§5.3)", () => {
+  const reader = { actor: "ann@a.example", home: "a.example" };
+  // bob is remote: his attachments wait for a click.
+  const message: AttachmentMessageContext = {
+    author: "bob@b.example",
+    holder: "a.example",
+    reader,
+  };
+  const img = (id: string, url: string): Attachment => ({ id, mime: "image/png", size: 1, url });
+  const consented = (messageId: string) => (url: string) => {
+    const key = consentKey(message, messageId, url);
+    return key !== null && hasAttachmentConsent(key);
+  };
+  const load = (messageId: string, url: string) => {
+    const key = consentKey(message, messageId, url);
+    if (key === null) throw new Error("the message should be nameable");
+    grantAttachmentConsent(key);
+  };
+
+  test("nothing loads before a click", () => {
+    clearAttachmentConsent();
+    expect(mayLoadAttachment(message, img("x", "https://b.example/a.png"), consented("m1"))).toBe(
+      false,
+    );
+  });
+
+  test("two attachments sharing an id: loading one does not load the other", () => {
+    clearAttachmentConsent();
+    const first = img("x", "https://b.example/a.png");
+    const second = img("x", "https://tracker.example/r?u=1");
+    load("m1", "https://b.example/a.png");
+    expect(mayLoadAttachment(message, first, consented("m1"))).toBe(true);
+    expect(mayLoadAttachment(message, second, consented("m1"))).toBe(false);
+  });
+
+  test("an edit that keeps the id and changes the URL waits for a new click", () => {
+    clearAttachmentConsent();
+    load("m1", "https://b.example/a.png");
+    expect(mayLoadAttachment(message, img("x", "https://b.example/a.png"), consented("m1"))).toBe(
+      true,
+    );
+    const edited = img("x", "https://b.example/other.png");
+    expect(mayLoadAttachment(message, edited, consented("m1"))).toBe(false);
+  });
+
+  test("consent is per message, per holder and per reader", () => {
+    clearAttachmentConsent();
+    const url = "https://b.example/a.png";
+    load("m1", url);
+    expect(mayLoadAttachment(message, img("x", url), consented("m2"))).toBe(false);
+    const elsewhere = { ...message, holder: "c.example" };
+    const otherReader = { ...message, reader: { actor: "cat@a.example", home: "a.example" } };
+    const key = consentKey(message, "m1", url);
+    expect(consentKey(elsewhere, "m1", url)).not.toBe(key);
+    expect(consentKey(otherReader, "m1", url)).not.toBe(key);
+    // The holder compares in canonical form: the feed's and the channel's spelling agree.
+    expect(consentKey({ ...message, holder: "A.Example:443" }, "m1", url)).toBe(key);
+  });
+
+  test("shared by every surface showing the message, until logout", () => {
+    clearAttachmentConsent();
+    const url = "https://b.example/a.png";
+    load("m1", url);
+    // The reading pane (or a reply remounted with a new object) asks the same key.
+    expect(mayLoadAttachment(message, { ...img("x", url) }, consented("m1"))).toBe(true);
+    clearAttachmentConsent();
+    expect(mayLoadAttachment(message, img("x", url), consented("m1"))).toBe(false);
+  });
+
+  test("a message that cannot be named has no shared key", () => {
+    expect(consentKey({ ...message, reader: null }, "m1", "https://b.example/a")).toBeNull();
+    expect(consentKey({ ...message, holder: null }, "m1", "https://b.example/a")).toBeNull();
+  });
+
+  test("an attachment whose URL may not be used never loads", () => {
+    const local = { ...message, author: "cat@a.example" };
+    expect(mayLoadAttachment(local, img("x", "javascript:alert(1)"), () => true)).toBe(false);
   });
 });
 

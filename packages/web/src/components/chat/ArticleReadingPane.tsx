@@ -51,6 +51,8 @@ export const ArticleReadingPane: Component<{
   kind?: "article" | "memo";
   groupId: string;
   channelId: string;
+  /** The authority holding the channel's messages (§5.3); `null` when unknown. */
+  holder: string | null;
   canPost: boolean;
   replies: () => ChatMessage[];
   onLoadReplies: () => void;
@@ -142,9 +144,7 @@ export const ArticleReadingPane: Component<{
 
       {/* Body */}
       <div class="min-h-0 flex-1 overflow-auto px-6 py-6 fa-scroll">
-        {/* The pane is opened from the channel view, whose channels are the home
-            provider's: it holds the article and its replies (§5.3). */}
-        <AttachmentLoadScope author={a().author} holder={session.host}>
+        <AttachmentLoadScope messageId={a().id} author={a().author} holder={props.holder}>
           <div class="mx-auto max-w-3xl">
             <Show when={lineage()}>
               {(from) => (
@@ -257,7 +257,7 @@ export const ArticleReadingPane: Component<{
                         <span class="font-mono text-[13px] text-ink">{displayName(r.author)}</span>
                         <span class="fa-meta">{formatTime(r.createdAt)}</span>
                       </div>
-                      <AttachmentLoadScope author={r.author} holder={session.host}>
+                      <AttachmentLoadScope messageId={r.id} author={r.author} holder={props.holder}>
                         <MessageContent message={r} class="text-sm text-ink" />
                       </AttachmentLoadScope>
                     </div>

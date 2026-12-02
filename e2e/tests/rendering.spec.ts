@@ -231,6 +231,83 @@ test("attachment: a remote member's attachments in a local channel load only on 
   expect(requested).not.toContain(url("b2.mp4"));
 });
 
+test("attachment: a remote author's consent is per URL, not per id (§5.3)", async ({
+  page,
+  appServer,
+}) => {
+  const channelId = await userInChannel(page, appServer.baseUrl);
+  const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
+  const requested: string[] = [];
+  page.on("request", (r) => requested.push(r.url()));
+  const author = "ann@remote.example";
+  const png = (id: string, name: string) => ({
+    id,
+    mime: "image/png",
+    url: url(name),
+    size: 1,
+    filename: name,
+  });
+  const message = (attachments: unknown[], editedAt?: string) => ({
+    ...base("dup_1", 1, author),
+    ...(editedAt === undefined ? {} : { editedAt }),
+    type: "message",
+    content: { mime: "text/plain", text: "two files, one id" },
+    attachments,
+  });
+  await inject(page, channelId, [message([png("x", "a.png"), png("x", "tracker.png")])]);
+  const placeholders = row(page, "dup_1").getByTestId("attachment-placeholder");
+  await expect(placeholders).toHaveCount(2);
+
+  // Loading the first loads that URL only, though the second has its id.
+  await placeholders.nth(0).getByTestId("attachment-load").click();
+  await expect(row(page, "dup_1").getByTestId("attachment-image")).toHaveAttribute(
+    "src",
+    url("a.png"),
+  );
+  await expect(placeholders).toHaveCount(1);
+  await expect(placeholders).toContainText("tracker.png");
+  expect(requested).not.toContain(url("tracker.png"));
+
+  // An edit keeping the loaded id but pointing it at another URL: a new
+  // placeholder, nothing fetched.
+  const later = new Date(Date.now() + 60_000).toISOString();
+  await inject(page, channelId, [message([png("x", "moved.png"), png("x", "tracker.png")], later)]);
+  await expect(placeholders).toHaveCount(2);
+  await expect(placeholders.nth(0)).toContainText("moved.png");
+  await expect(row(page, "dup_1").getByTestId("attachment-image")).toHaveCount(0);
+  expect(requested).not.toContain(url("moved.png"));
+  expect(requested).not.toContain(url("tracker.png"));
+});
+
+test("attachment: a remote author's file loaded in the channel stays loaded in the article", async ({
+  page,
+  appServer,
+}) => {
+  const channelId = await userInChannel(page, appServer.baseUrl);
+  const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
+  await inject(page, channelId, [
+    {
+      ...base("remote_art", 1, "ann@remote.example"),
+      type: "article",
+      title: "Remote article",
+      cover: "c1",
+      content: { mime: "text/markdown", text: "body" },
+      attachments: [{ id: "c1", mime: "image/png", url: url("c1.png"), size: 1 }],
+    },
+  ]);
+  const cover = row(page, "remote_art").getByTestId("article-cover");
+  await cover.getByTestId("attachment-load").click();
+  await expect(cover.getByTestId("attachment-image")).toHaveAttribute("src", url("c1.png"));
+
+  // The reading pane shows the same message: no second click.
+  await row(page, "remote_art").getByTestId("open-article").click();
+  const reading = page.getByTestId("article-reading");
+  await expect(
+    reading.getByTestId("article-cover").getByTestId("attachment-image"),
+  ).toHaveAttribute("src", url("c1.png"));
+  await expect(reading.getByTestId("attachment-placeholder")).toHaveCount(0);
+});
+
 test("article title and cover: title field, else a leading level-1 heading, else untitled", async ({
   page,
   appServer,

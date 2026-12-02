@@ -4,12 +4,13 @@
  *
  * alice (home A) sends bob (home B) a DM with two images. Her uploads live on
  * A; the message is held by B (bob's inbox, §8.3). So in bob's view the author
- * is on another provider than the holder, and in alice's own view too (the
- * holder is still B): neither browser may request the files until its reader
- * clicks Load, one attachment at a time, and the lightbox must not fetch one
- * that is not loaded. A loaded attachment stays loaded when a new copy of the
- * message arrives (an edit). The same-provider case, which loads at once, is
- * `dms.spec.ts` ("attachment: … renders for both").
+ * is on another provider than the holder: his browser may not request the
+ * files until he clicks Load, one attachment at a time, and the lightbox must
+ * not fetch one that is not loaded. A loaded attachment stays loaded when a new
+ * copy of the message arrives (an edit). In alice's own view the files are her
+ * own uploads on her own provider, which load at once (`isOwnUpload`). The
+ * same-provider case, which loads at once, is `dms.spec.ts` ("attachment: …
+ * renders for both").
  */
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { registerUser, uniqueHandle } from "../harness/auth.ts";
@@ -78,14 +79,15 @@ test("a remote author's attachments load only when the reader clicks Load", asyn
   await input.fill(text);
   await input.press("Enter");
 
-  // alice's own view: B holds the message, so her attachments wait too.
+  // alice's own view: B holds the message, but the files are her own uploads
+  // on her own provider A, so they load without a click.
   const aliceSent = alice.page.locator('[data-testid="dm-message"]').filter({ hasText: text });
-  await expect(aliceSent.getByTestId("attachment-placeholder")).toHaveCount(2, { timeout: 15_000 });
   await expect.poll(() => aliceSent.getAttribute("data-message-id")).not.toMatch(/^optimistic:/);
   const messageId = await aliceSent.getAttribute("data-message-id");
   // By id: while it is edited the row no longer shows the text.
   const aliceRow = alice.page.locator(`[data-testid="dm-message"][data-message-id="${messageId}"]`);
-  await expect(aliceRow.getByTestId("attachment-image")).toHaveCount(0);
+  await expect(aliceRow.getByTestId("attachment-image")).toHaveCount(2, { timeout: 15_000 });
+  await expect(aliceRow.getByTestId("attachment-placeholder")).toHaveCount(0);
 
   // bob's view: two placeholders naming the files, nothing fetched.
   await openThread(bob.page, alice.actor, false);
@@ -139,8 +141,9 @@ test("a remote author's attachments load only when the reader clicks Load", asyn
   await expect(bobEdited.getByTestId("attachment-placeholder")).toHaveCount(1);
   expect(bob.requested).not.toContain(gifPath);
 
-  // alice never loaded either of them.
-  expect(alice.requested.filter((p) => p === pngPath || p === gifPath)).toEqual([]);
+  // alice loaded both of hers without a click.
+  expect(alice.requested).toContain(pngPath);
+  expect(alice.requested).toContain(gifPath);
 
   await alice.context.close();
   await bob.context.close();

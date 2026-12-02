@@ -43,6 +43,8 @@ export const MessageNode: Component<{
   message: ChatMessage;
   channelId: string;
   groupId: string;
+  /** The authority holding the channel's messages (§5.3); `null` when unknown. */
+  holder: string | null;
   canModerate: boolean;
   canPromote: boolean;
   byId: Accessor<Map<string, ChatMessage>>;
@@ -84,6 +86,7 @@ export const MessageNode: Component<{
         message={m()}
         channelId={props.channelId}
         groupId={props.groupId}
+        holder={props.holder}
         canModerate={props.canModerate}
         canPromote={props.canPromote}
         highlighted={() => props.highlightId() === m().id}
@@ -104,6 +107,7 @@ const MessageRow: Component<{
   message: ChatMessage;
   channelId: string;
   groupId: string;
+  holder: string | null;
   canModerate: boolean;
   canPromote: boolean;
   highlighted: () => boolean;
@@ -189,9 +193,7 @@ const MessageRow: Component<{
   };
 
   return (
-    // The channel view shows only channels of the home provider, so that is
-    // the provider holding the message (§5.3: whose authors' attachments load).
-    <AttachmentLoadScope author={m().author} holder={session.host}>
+    <AttachmentLoadScope messageId={m().id} author={m().author} holder={props.holder}>
       <div
         class="group/msg -mx-1.5 flex gap-[11px] rounded-md px-1.5 py-0.5 transition-colors duration-500"
         classList={{ "bg-accent/10 ring-1 ring-accent/30 duration-150": props.highlighted() }}

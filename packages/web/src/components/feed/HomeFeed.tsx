@@ -204,7 +204,7 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
           </Match>
           <Match when={true}>
             {/* The feed item's channel is on `host`: that provider holds it (§5.3). */}
-            <AttachmentLoadScope author={item().author} holder={item().host}>
+            <AttachmentLoadScope messageId={item().id} author={item().author} holder={item().host}>
               <MessageBody message={item()} onOpenArticle={openSource} />
             </AttachmentLoadScope>
           </Match>

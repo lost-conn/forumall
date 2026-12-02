@@ -47,15 +47,20 @@ export function expandableAttachments(
  * to "the slide to open", and it is why the inline list and the lightbox agree
  * on position without threading indices through the render.
  *
- * Matching is by attachment id (falling back to identity), so a re-fetched
- * message object with fresh attachment objects still resolves.
+ * Matching is by identity, falling back to attachment id, so a re-fetched
+ * message object with fresh attachment objects still resolves, and an item of
+ * a message that repeats an id opens its own slide.
  */
 export function expandableIndexOf(
   attachments: readonly Attachment[],
   att: Attachment,
   mayLoad: (att: Attachment) => boolean,
 ): number {
-  return expandableAttachments(attachments, mayLoad).findIndex((x) => x === att || x.id === att.id);
+  const slides = expandableAttachments(attachments, mayLoad);
+  // Identity first: a message may repeat an id, and each of its items must
+  // open its own slide, not the first one carrying that id.
+  const same = slides.indexOf(att);
+  return same >= 0 ? same : slides.findIndex((x) => x.id === att.id);
 }
 
 /** One attachment of a message, with the key its inline item is rendered under. */

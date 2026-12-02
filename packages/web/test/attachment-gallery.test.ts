@@ -108,6 +108,13 @@ describe("expandableIndexOf", () => {
   test("an attachment that is not in the list at all is -1", () => {
     expect(expandableIndexOf(list, att("99", "image/png"), all)).toBe(-1);
   });
+
+  test("an item of a message that repeats an id opens its own slide", () => {
+    const first: Attachment = { ...att("x", "image/png"), url: "https://b.example/1.png" };
+    const second: Attachment = { ...att("x", "image/png"), url: "https://b.example/2.png" };
+    expect(expandableIndexOf([first, second], second, all)).toBe(1);
+    expect(expandableIndexOf([first, second], first, all)).toBe(0);
+  });
 });
 
 describe("stepExpandIndex (wrap-around, not clamp)", () => {

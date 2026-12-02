@@ -267,6 +267,7 @@ export const DmMessageRow: Component<{
     // A DM is held by its recipient's provider (§8.3); whether its author's
     // attachments load by themselves is decided against that one (§5.3).
     <AttachmentLoadScope
+      messageId={m().id}
       author={m().author}
       holder={session.actor === null ? null : dmHolder(m(), session.actor, props.counterparty)}
     >
