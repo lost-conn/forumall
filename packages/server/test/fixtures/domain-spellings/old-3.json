@@ -1,0 +1,113 @@
+{
+  "label": "old-3",
+  "domain": "bücher.test",
+  "users": [
+    {
+      "handle": "alice",
+      "actor": "alice@bücher.test",
+      "keyId": "dk_kpOc_KZpTxOXoPnRiYgzXw",
+      "privateKey": "//+FDPWckW6trL2+3C3QeiRaboj6XjHVBZemOTb1A9I="
+    },
+    {
+      "handle": "bob",
+      "actor": "bob@bücher.test",
+      "keyId": "dk_x05pCG7LYj6ujdsj207wdQ",
+      "privateKey": "Ia9d7HccGB9BoQhatgoDgu174NAbQrYsOmVD6shtZxg="
+    },
+    {
+      "handle": "carol",
+      "actor": "carol@bücher.test",
+      "keyId": "dk_BswsvtK4Oc-NrOJSXE9Qkw",
+      "privateKey": "rGoeuma1porE6p7x2SKSXFt2Z7l1nBWirdsVvI6hax4="
+    },
+    {
+      "handle": "guest_7f06af35",
+      "actor": "guest_7f06af35@bücher.test",
+      "keyId": "dk_9XKOMhpOUxOvQedYN8KK6w",
+      "privateKey": "chd93JeAX14VZnOJJPKnI6aL3aqQVs4bMXMFKTBBz68="
+    }
+  ],
+  "expected": {
+    "inbox": {
+      "bob@xn--bcher-kva.test": {
+        "alice@xn--bcher-kva.test": 2
+      },
+      "alice@xn--bcher-kva.test": {
+        "bob@xn--bcher-kva.test": 1,
+        "carol@xn--bcher-kva.test": 1,
+        "guest_7f06af35@xn--bcher-kva.test": 1,
+        "rob@localhost:34909": 1
+      },
+      "carol@xn--bcher-kva.test": {
+        "alice@xn--bcher-kva.test": 1
+      },
+      "guest_7f06af35@xn--bcher-kva.test": {
+        "alice@xn--bcher-kva.test": 1
+      }
+    },
+    "conversations": {
+      "bob@xn--bcher-kva.test": ["alice@xn--bcher-kva.test"],
+      "alice@xn--bcher-kva.test": [
+        "bob@xn--bcher-kva.test",
+        "carol@xn--bcher-kva.test",
+        "guest_7f06af35@xn--bcher-kva.test",
+        "rob@localhost:34909"
+      ],
+      "carol@xn--bcher-kva.test": ["alice@xn--bcher-kva.test"],
+      "guest_7f06af35@xn--bcher-kva.test": ["alice@xn--bcher-kva.test"]
+    },
+    "roles": {
+      "grp_xWuW5sY-e0WXnBZBamPx7g": {
+        "alice@xn--bcher-kva.test": "owner",
+        "bob@xn--bcher-kva.test": "admin",
+        "carol@xn--bcher-kva.test": "member",
+        "guest_7f06af35@xn--bcher-kva.test": "guest"
+      }
+    }
+  },
+  "log": [
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as alice@bücher.test: 200",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as carol@bücher.test: 200",
+    "POST /api/groups as alice@bücher.test: 201",
+    "POST /api/groups/{id}/channels as alice@bücher.test: 201",
+    "POST /api/groups/{id}/join as bob@bücher.test: 201",
+    "POST /api/groups/{id}/join as carol@bücher.test: 201",
+    "PATCH /api/groups/{id}/members/bob%40b%C3%BCcher.test as alice@bücher.test: 200",
+    "POST /api/groups/{id}/invites as alice@bücher.test: 201",
+    "POST /api/invites/{id}/guest as -: 201",
+    "POST /api/groups/{id}/channels/{id}/messages as alice@bücher.test: 404 not_found ",
+    "WS message.create as alice@bücher.test: created",
+    "POST /api/groups/{id}/channels/{id}/messages as carol@bücher.test: 404 not_found ",
+    "WS message.create as carol@bücher.test: created",
+    "POST /api/groups/{id}/channels/{id}/messages as guest_7f06af35@bücher.test: 404 not_found ",
+    "WS forbidden as guest_7f06af35@bücher.test",
+    "WS message.create as guest_7f06af35@bücher.test: refused",
+    "PUT /api/groups/{id}/channels/{id}/messages/{id}/reactions/%F0%9F%91%8D as bob@bücher.test: 201",
+    "PUT /api/groups/{id}/channels/{id}/messages/{id}/reactions/%F0%9F%91%8D as carol@bücher.test: 201",
+    "PUT /api/groups/{id}/channels/{id}/messages/{id}/reactions/%F0%9F%91%8D as guest_7f06af35@bücher.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@bücher.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@bücher.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@bücher.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@bücher.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@bücher.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_7f06af35@bücher.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@bücher.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:34909: 201",
+    "PUT /api/dms/dm_{dmId}/messages/{id}/reactions/%E2%9D%A4 as alice@bücher.test: 201",
+    "PUT /api/dms/dm_{dmId}/messages/{id}/reactions/%E2%9D%A4 as alice@bücher.test: 201",
+    "PUT /api/me/dms/dm_{dmId} as alice@bücher.test: 200",
+    "PUT /api/me/dms/dm_{dmId} as alice@bücher.test: 200",
+    "PATCH /api/me/read-markers as bob@bücher.test: 200",
+    "PATCH /api/me/read-markers as alice@bücher.test: 200",
+    "POST /api/me/contacts as alice@bücher.test: 201",
+    "POST /api/me/contacts as carol@bücher.test: 201",
+    "GET /api/me/privacy as bob@bücher.test: 200",
+    "PUT /api/me/privacy as bob@bücher.test: 200"
+  ]
+}

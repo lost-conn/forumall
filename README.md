@@ -151,6 +151,21 @@ Highlights:
 | `ENABLE_KNOWN_PROVIDERS` / `ENABLE_DISCOVER_FEED` | `false` | Optional discovery features. |
 | `ENABLE_WEB_PUSH` | `true` | Web Push; `false` = `404` on `/api/push/*` and nothing pushed. |
 
+> **How to write `DOMAIN`.** A host name (or IP address) with an optional port, and
+> nothing else: no `https://`, path or `_`. It has one canonical spelling (OFSCP
+> §2.2): lower case, no trailing dot, no `:443`, an international name as `xn--…`.
+> The server converts another spelling to that one, uses it everywhere, and says so
+> at boot. Anything that is no host name stops the boot, a blank value included.
+> Write the canonical spelling all the same: Caddy reads `DOMAIN` as you wrote it,
+> and refuses a name with a trailing dot.
+>
+> Earlier versions used the spelling as written. What they stored under it (the
+> memberships of guests, direct conversations, and anything signed under it) is
+> rewritten at boot, every boot; back up first, as before any upgrade. Where one user
+> has two memberships of a group, the canonical one stays, with its role; what the
+> data cannot decide is left as it is and logged. Only other
+> spellings of the current `DOMAIN` are touched, never a former `DOMAIN`.
+
 > **Uploads are recognised by `DOMAIN`.** An image URL set as an avatar or icon,
 > or used in a reaction, keeps its file only if it is under this provider's
 > `DOMAIN` or `MEDIA_ORIGIN`, now or in the past. One written by hand under another name of the same

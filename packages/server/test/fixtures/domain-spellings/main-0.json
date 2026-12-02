@@ -1,0 +1,81 @@
+{
+  "label": "main-0",
+  "domain": "Forum.TEST",
+  "users": [
+    {
+      "handle": "alice",
+      "actor": "alice@forum.test",
+      "keyId": "dk_IzdlPgfhltQndXWBWbaIOA",
+      "privateKey": "9WmOFiVaupi/uSB/aaMQ8UnJNI1MqQES3sJfIUUWyFE="
+    },
+    {
+      "handle": "bob",
+      "actor": "bob@forum.test",
+      "keyId": "dk_F0Wa4FGoftn1Y3KxNwR16w",
+      "privateKey": "gorx6DVzIUu+jxpIVXIlrWdUgG92M4JfCna4neAb+0M="
+    },
+    {
+      "handle": "carol",
+      "actor": "carol@forum.test",
+      "keyId": "dk_3CN0jOP5xHL3c6MSje34bw",
+      "privateKey": "BjaUS1GLFqyLn3Z99yo/ij+JUYiY+F6k8REAmomrIaA="
+    }
+  ],
+  "expected": {
+    "inbox": {
+      "bob@forum.test": {
+        "alice@forum.test": 1
+      },
+      "alice@forum.test": {
+        "carol@forum.test": 1
+      }
+    },
+    "conversations": {
+      "bob@forum.test": ["alice@forum.test"],
+      "alice@forum.test": ["carol@forum.test"]
+    },
+    "roles": {
+      "grp_1QoQrTlZLSILlbca3seUNg": {
+        "alice@forum.test": "owner",
+        "bob@forum.test": "admin",
+        "carol@forum.test": "member"
+      }
+    }
+  },
+  "log": [
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as alice@Forum.TEST: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as carol@Forum.TEST: 401 unauthorized X-OFSCP-Actor must be in canonical form (OFSCP §2.2)",
+    "POST /api/groups as alice@forum.test: 201",
+    "POST /api/groups/{id}/channels as alice@forum.test: 201",
+    "POST /api/groups/{id}/join as bob@forum.test: 201",
+    "POST /api/groups/{id}/join as carol@forum.test: 201",
+    "PATCH /api/groups/{id}/members/bob%40Forum.TEST as alice@forum.test: 404 not_found no such member",
+    "PATCH /api/groups/{id}/members/bob%40forum.test as alice@forum.test: 200",
+    "POST /api/groups/{id}/invites as alice@forum.test: 201",
+    "POST /api/invites/{id}/guest as -: 500 internal_error ",
+    "POST /api/groups/{id}/channels/{id}/messages as alice@forum.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/groups/{id}/channels/{id}/messages as carol@forum.test: 400 bad_request invalid message body at mentions.0",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as bob@forum.test: 404 not_found no such message",
+    "PUT /api/groups/{id}/channels/{id}/messages/undefined/reactions/%F0%9F%91%8D as carol@forum.test: 404 not_found no such message",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@forum.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@forum.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request invalid message body at mentions.0",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:33403: 400 bad_request invalid message body at mentions.0",
+    "POST /api/me/contacts as alice@forum.test: 400 bad_request invalid request body",
+    "POST /api/me/contacts as carol@forum.test: 400 bad_request invalid request body",
+    "GET /api/me/privacy as bob@forum.test: 200",
+    "PUT /api/me/privacy as bob@forum.test: 400 bad_request invalid privacy update request"
+  ]
+}

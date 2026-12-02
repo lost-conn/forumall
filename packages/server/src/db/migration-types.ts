@@ -24,6 +24,14 @@ export interface MigrationContext {
    * it. Like {@link authority} it is only ever added.
    */
   readonly mediaAuthority?: string | undefined;
+  /**
+   * The step that rewrites actors stored under another spelling of DOMAIN
+   * (`provider/domain-spellings.ts`). It runs on every `migrate`, when the run
+   * reaches migration 0036, applied or not, so that every migration before has
+   * made the schema it reads and none from 0036 on has seen what it rewrites.
+   * `false` when it failed (changing nothing): 0036 then waits for the next run.
+   */
+  readonly respell?: (sqlite: Database) => boolean;
   /** Progress lines from data migrations (default `console.log`). */
   readonly log?: (line: string) => void;
   /**

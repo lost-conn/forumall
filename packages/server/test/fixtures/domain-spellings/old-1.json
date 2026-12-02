@@ -1,0 +1,121 @@
+{
+  "label": "old-1",
+  "domain": "forum.test:443",
+  "users": [
+    {
+      "handle": "alice",
+      "actor": "alice@forum.test:443",
+      "keyId": "dk_b9_wvpbNADHE4eo4EFA0Mg",
+      "privateKey": "Za7ii+jpz9jKBXhKKzVhclX7W3Y7m3vphfCidSdqk1k="
+    },
+    {
+      "handle": "bob",
+      "actor": "bob@forum.test",
+      "keyId": "dk_4vC2cZ8a_rLuFqbE9rx5Hg",
+      "privateKey": "DnQYquktvIWT0oZn3+eKutnebapITPogR6F5nosvjo4="
+    },
+    {
+      "handle": "carol",
+      "actor": "carol@forum.test:443",
+      "keyId": "dk_oQB3X9b2Uk1C1gOtcrfbuA",
+      "privateKey": "9xNtOFUJY6YC0tlZzoXZaIb6Tdtv9ZPbaj0dluWeuRo="
+    },
+    {
+      "handle": "guest_1080e6e5",
+      "actor": "guest_1080e6e5@forum.test:443",
+      "keyId": "dk_Z-m8MWp-_SgSzXzPnQj_VQ",
+      "privateKey": "aSDaayziIZ1YE88T5ouGWcIQnrZx5gvO56DAZX0Z4Cs="
+    }
+  ],
+  "expected": {
+    "inbox": {
+      "bob@forum.test": {
+        "alice@forum.test": 2
+      },
+      "alice@forum.test": {
+        "bob@forum.test": 1,
+        "carol@forum.test": 1,
+        "guest_1080e6e5@forum.test": 1,
+        "rob@localhost:34909": 1
+      },
+      "carol@forum.test": {
+        "alice@forum.test": 1
+      },
+      "guest_1080e6e5@forum.test": {
+        "alice@forum.test": 1
+      }
+    },
+    "conversations": {
+      "bob@forum.test": ["alice@forum.test"],
+      "alice@forum.test": [
+        "bob@forum.test",
+        "carol@forum.test",
+        "guest_1080e6e5@forum.test",
+        "rob@localhost:34909"
+      ],
+      "carol@forum.test": ["alice@forum.test"],
+      "guest_1080e6e5@forum.test": ["alice@forum.test"]
+    },
+    "roles": {
+      "grp_-ICmzuV8CZixdLSPMc-cHQ": {
+        "alice@forum.test": "owner",
+        "bob@forum.test": "admin",
+        "carol@forum.test": "member",
+        "guest_1080e6e5@forum.test": "guest"
+      }
+    }
+  },
+  "log": [
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as alice@forum.test:443: 200",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as carol@forum.test:443: 200",
+    "POST /api/groups as alice@forum.test:443: 201",
+    "POST /api/groups/{id}/channels as alice@forum.test:443: 201",
+    "POST /api/groups/{id}/join as bob@forum.test: 201",
+    "POST /api/groups/{id}/join as carol@forum.test:443: 201",
+    "PATCH /api/groups/{id}/members/bob%40forum.test%3A443 as alice@forum.test:443: 404 not_found no such member",
+    "PATCH /api/groups/{id}/members/bob%40forum.test as alice@forum.test:443: 200",
+    "POST /api/groups/{id}/invites as alice@forum.test:443: 201",
+    "POST /api/invites/{id}/guest as -: 201",
+    "POST /api/groups/{id}/channels/{id}/messages as alice@forum.test:443: 404 not_found ",
+    "WS message.create as alice@forum.test:443: created",
+    "POST /api/groups/{id}/channels/{id}/messages as carol@forum.test:443: 404 not_found ",
+    "WS message.create as carol@forum.test:443: created",
+    "POST /api/groups/{id}/channels/{id}/messages as guest_1080e6e5@forum.test:443: 404 not_found ",
+    "WS forbidden as guest_1080e6e5@forum.test:443",
+    "WS message.create as guest_1080e6e5@forum.test:443: refused",
+    "PUT /api/groups/{id}/channels/{id}/messages/{id}/reactions/%F0%9F%91%8D as bob@forum.test: 201",
+    "PUT /api/groups/{id}/channels/{id}/messages/{id}/reactions/%F0%9F%91%8D as carol@forum.test:443: 201",
+    "PUT /api/groups/{id}/channels/{id}/messages/{id}/reactions/%F0%9F%91%8D as guest_1080e6e5@forum.test:443: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test:443: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test:443: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test:443: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@forum.test: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@forum.test:443: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@forum.test:443: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test:443: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test:443: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_1080e6e5@forum.test:443: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_1080e6e5@forum.test:443: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test:443: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@forum.test:443: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:34909: 400 bad_request {dmId} does not match a conversation between the author and a local recipient",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:34909: 201",
+    "PUT /api/dms/dm_{dmId}/messages/{id}/reactions/%E2%9D%A4 as alice@forum.test:443: 201",
+    "PUT /api/dms/dm_{dmId}/messages/{id}/reactions/%E2%9D%A4 as alice@forum.test:443: 201",
+    "PUT /api/me/dms/dm_{dmId} as alice@forum.test:443: 200",
+    "PUT /api/me/dms/dm_{dmId} as alice@forum.test:443: 200",
+    "PATCH /api/me/read-markers as bob@forum.test: 200",
+    "PATCH /api/me/read-markers as alice@forum.test:443: 200",
+    "POST /api/me/contacts as alice@forum.test:443: 201",
+    "POST /api/me/contacts as carol@forum.test:443: 201",
+    "GET /api/me/privacy as bob@forum.test: 200",
+    "PUT /api/me/privacy as bob@forum.test: 200"
+  ]
+}

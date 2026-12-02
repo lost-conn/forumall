@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { canonicalAuthority } from "@forumall/shared";
 import { z } from "zod";
 
+import { parseDomain, resolveDomain } from "./domain.ts";
 import {
   isBlankMediaOrigin,
   mediaOriginSpellings,
@@ -47,9 +48,19 @@ const RawEnvFields = z.object({
    * Defaults to `localhost:<PORT>` when unset — fine for local testing, wrong for
    * a real federated deployment. The `.env.example` placeholder `forum.example.com`
    * is treated as unset (see {@link loadConfig}) so a half-configured `.env`
-   * doesn't silently sign under a fake domain.
+   * doesn't silently sign under a fake domain. Any spelling of an authority is
+   * taken, and only its canonical one (§2.2) is used (`domain.ts`).
    */
-  DOMAIN: z.string().min(1).optional(),
+  DOMAIN: z
+    .string()
+    .transform((value, ctx) => {
+      const { domain, error } = parseDomain(value);
+      if (domain !== undefined) return domain;
+      // Fatal: the settings that are checked against DOMAIN cannot be.
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: error, fatal: true });
+      return z.NEVER;
+    })
+    .optional(),
   /**
    * Optional second origin (`https://host[:port]`) on which this process serves
    * uploads and nothing else, told apart by `Host` (§5.8; `media-origin.ts`).
@@ -339,30 +350,10 @@ const RawEnvFields = z.object({
   PUSH_PROXY: z.string().url().optional(),
 });
 
-/**
- * The provider's authority. A DOMAIN left at the .env.example placeholder is
- * treated as unset: it is not a real authority and signing under it would be
- * wrong. This keeps zero-config local boot working (falls back to localhost)
- * while still flagging that the operator hasn't picked a real domain yet.
- */
-function resolveDomain(raw: { DOMAIN?: string | undefined; PORT: number }): {
-  domain: string;
-  domainIsDefault: boolean;
-} {
-  const supplied = raw.DOMAIN !== "forum.example.com" ? raw.DOMAIN : undefined;
-  return {
-    domain: supplied ?? `localhost:${raw.PORT}`,
-    domainIsDefault: supplied === undefined,
-  };
-}
-
 /** {@link RawEnvFields} plus the checks that span more than one variable. */
 const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
-  const former = parseFormerMediaOrigins(
-    raw.FORMER_MEDIA_ORIGINS,
-    raw.MEDIA_ORIGIN,
-    resolveDomain(raw).domain,
-  );
+  const { domain } = resolveDomain(raw.DOMAIN, raw.PORT);
+  const former = parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, raw.MEDIA_ORIGIN, domain);
   if (former.error !== undefined) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -370,7 +361,6 @@ const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
       message: former.error,
     });
   }
-  const { domain } = resolveDomain(raw);
   if (raw.MEDIA_ORIGIN !== undefined && !isBlankMediaOrigin(raw.MEDIA_ORIGIN, domain)) {
     const elsewhere = mediaOriginSpellings(undefined, raw.FORMER_MEDIA_ORIGINS, domain);
     const { error } = parseMediaOrigin(raw.MEDIA_ORIGIN, domain, elsewhere);
@@ -454,6 +444,7 @@ export interface RateLimitConfig {
 /** Fully-resolved, validated server configuration. */
 export interface Config {
   readonly port: number;
+  /** This provider's authority (DOMAIN), always in its canonical spelling (§2.2). */
   readonly domain: string;
   /**
    * True when {@link domain} was NOT supplied by the operator and fell back to
@@ -587,7 +578,7 @@ export function loadConfig(env: Env = process.env): Config {
   const mediaDir = raw.MEDIA_DIR ?? join(dataDir, "media");
   const dbPath = raw.DB_PATH ?? join(dataDir, "forumall.sqlite");
   const operatorSocketDir = raw.OPERATOR_SOCKET_DIR ?? join(dataDir, "operator");
-  const { domain, domainIsDefault } = resolveDomain(raw);
+  const { domain, domainIsDefault } = resolveDomain(raw.DOMAIN, raw.PORT);
   const mediaOrigin =
     raw.MEDIA_ORIGIN !== undefined ? parseMediaOrigin(raw.MEDIA_ORIGIN, domain).origin : undefined;
   // The web build lives next to the server package; resolved relative to the
