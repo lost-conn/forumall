@@ -11,7 +11,11 @@
  */
 import type { Attachment } from "@forumall/shared";
 import { type Component, For, Show, createMemo, createSignal } from "solid-js";
-import { expandableAttachments, expandableIndexOf } from "../../lib/attachment-gallery.ts";
+import {
+  expandableAttachments,
+  expandableIndexOf,
+  keyedAttachments,
+} from "../../lib/attachment-gallery.ts";
 import { AttachmentView } from "./AttachmentView.tsx";
 import { MediaLightbox } from "./MediaLightbox.tsx";
 
@@ -24,19 +28,30 @@ export const AttachmentList: Component<{
   // an audio track or a 📎 file that has nothing to show expanded.
   const expandable = createMemo(() => expandableAttachments(props.attachments));
   const [openIndex, setOpenIndex] = createSignal<number | null>(null);
+  // Rows are keyed by attachment, not by object: a new copy of the message
+  // brings new objects for the same attachments, and re-creating the inline
+  // item would replace the element an open lightbox returns focus to.
+  const keyed = createMemo(() => keyedAttachments(props.attachments));
+  const keys = createMemo(() => keyed().map((entry) => entry.key));
 
   return (
     <div class="flex flex-wrap gap-2" data-testid={props.testid}>
-      <For each={props.attachments}>
-        {(att) => {
-          const index = createMemo(() => expandableIndexOf(props.attachments, att));
-          return (
-            <AttachmentView
-              attachment={att}
-              onExpand={index() < 0 ? undefined : () => setOpenIndex(index())}
-            />
-          );
-        }}
+      <For each={keys()}>
+        {(key) => (
+          // The current object for this key; absent only in the moment a copy
+          // without it has landed and the row is about to be dropped.
+          <Show when={keyed().find((entry) => entry.key === key)?.attachment}>
+            {(att) => {
+              const index = createMemo(() => expandableIndexOf(props.attachments, att()));
+              return (
+                <AttachmentView
+                  attachment={att()}
+                  onExpand={index() < 0 ? undefined : () => setOpenIndex(index())}
+                />
+              );
+            }}
+          </Show>
+        )}
       </For>
       <Show when={openIndex() !== null}>
         <MediaLightbox

@@ -109,3 +109,49 @@ test("an edit in progress survives a history page that lands late", async ({ pag
   await page.getByTestId("edit-input").press("Enter");
   await expect(sameRow.getByTestId("message-text")).toHaveText(`after-${tag}`, { timeout: 10_000 });
 });
+
+test("a lightbox opened on a pending send keeps its trigger, and closes back onto it, when the canonical copy lands", async ({
+  page,
+  appServer,
+}) => {
+  const held = await holdServerFrames(page);
+  await openOwnChannel(page, appServer.baseUrl);
+  const text = `pictures-${Date.now().toString(36)}`;
+  held.hold(text);
+  const buffer = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  for (const name of ["first.png", "second.png"]) {
+    await page.getByTestId("file-input").setInputFiles({ name, mimeType: "image/png", buffer });
+  }
+  await expect(
+    page.getByTestId("composer-attachments").getByRole("button", { name: "Remove attachment" }),
+  ).toHaveCount(2, { timeout: 10_000 });
+  await compose(page, text);
+
+  // Open the lightbox from the optimistic echo, its canonical copy held back.
+  const row = rowWith(page, text);
+  await expect(row).toHaveAttribute("data-message-id", /^optimistic:/);
+  await expect.poll(() => held.count(), { timeout: 10_000 }).toBe(1);
+  const trigger = row.getByTestId("attachment-image-button").first();
+  await trigger.click();
+  const lightbox = page.getByTestId("media-lightbox");
+  await expect(lightbox).toBeVisible({ timeout: 10_000 });
+  await trigger.evaluate((el) => el.setAttribute("data-same-trigger", "1"));
+
+  // The canonical copy carries fresh objects for the same attachments. The
+  // inline item the user opened must be the same element afterwards: the dialog
+  // gives focus back to the element that had it when it opened, and a replaced
+  // (disconnected) one leaves focus on the page body.
+  held.release();
+  await expect(row).not.toHaveAttribute("data-message-id", /^optimistic:/, { timeout: 10_000 });
+  await expect(trigger).toHaveAttribute("data-same-trigger", "1");
+  await expect(lightbox.getByTestId("lightbox-position")).toHaveText("1 / 2");
+  await lightbox.getByTestId("lightbox-next").click();
+  await expect(lightbox.getByTestId("lightbox-filename")).toHaveText("second.png");
+
+  await page.keyboard.press("Escape");
+  await expect(lightbox).toHaveCount(0, { timeout: 10_000 });
+  await expect(trigger).toBeFocused();
+});
