@@ -4,7 +4,7 @@
  *
  * History and reply listings hold messages only (§7.2, lost-conn/ofscp#37), so
  * every path that loads messages (the first page, each older page, a reply
- * listing) must fetch each message's `…/reactions`. These cases drive the real
+ * listing) must fetch each message's `…/reactions?direction=forward`. These cases drive the real
  * controller against a scripted client + WS stand-in and read the chat store.
  */
 import { beforeEach, describe, expect, test } from "bun:test";
@@ -118,8 +118,8 @@ describe("every REST message load backfills reactions", () => {
   test("the first page fetches each message's reactions", async () => {
     const { client } = fakeClient({
       [`${BASE}?limit=50&direction=backward`]: page([message("m2"), message("m1")]),
-      [`${BASE}/m1/reactions`]: { items: [reaction("m1", "+1")] },
-      [`${BASE}/m2/reactions`]: { items: [reaction("m2", "heart")] },
+      [`${BASE}/m1/reactions?direction=forward`]: { items: [reaction("m1", "+1")] },
+      [`${BASE}/m2/reactions?direction=forward`]: { items: [reaction("m2", "heart")] },
     });
     const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
     expect(keysFor("m1")).toEqual(["+1:bob@h"]);
@@ -130,18 +130,20 @@ describe("every REST message load backfills reactions", () => {
   test("an older page fetches its messages' reactions before loadOlder resolves", async () => {
     const { client, gets } = fakeClient({
       [`${BASE}?limit=50&direction=backward`]: page([message("m3")], "c_old"),
-      [`${BASE}/m3/reactions`]: { items: [] },
+      [`${BASE}/m3/reactions?direction=forward`]: { items: [] },
       [`${BASE}?cursor=c_old&limit=50&direction=backward`]: page([message("m2"), message("m1")]),
-      [`${BASE}/m1/reactions`]: { items: [reaction("m1", "+1"), reaction("m1", "+1", "carol@h")] },
-      [`${BASE}/m2/reactions`]: { items: [reaction("m2", "tada")] },
+      [`${BASE}/m1/reactions?direction=forward`]: {
+        items: [reaction("m1", "+1"), reaction("m1", "+1", "carol@h")],
+      },
+      [`${BASE}/m2/reactions?direction=forward`]: { items: [reaction("m2", "tada")] },
     });
     const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
     expect(await handle.loadOlder()).toBe(false);
     expect(messagesFor(CH).map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
     expect(keysFor("m1")).toEqual(["+1:bob@h,carol@h"]);
     expect(keysFor("m2")).toEqual(["tada:bob@h"]);
-    expect(gets).toContain(`${BASE}/m1/reactions`);
-    expect(gets).toContain(`${BASE}/m2/reactions`);
+    expect(gets).toContain(`${BASE}/m1/reactions?direction=forward`);
+    expect(gets).toContain(`${BASE}/m2/reactions?direction=forward`);
     handle.close();
   });
 
@@ -151,8 +153,8 @@ describe("every REST message load backfills reactions", () => {
         message("r1", { reference: { type: "message", id: "p1" } }),
         message("r2", { reference: { type: "message", id: "p1" } }),
       ]),
-      [`${BASE}/r1/reactions`]: { items: [reaction("r1", "eyes")] },
-      [`${BASE}/r2/reactions`]: { items: [] },
+      [`${BASE}/r1/reactions?direction=forward`]: { items: [reaction("r1", "eyes")] },
+      [`${BASE}/r2/reactions?direction=forward`]: { items: [] },
     });
     await loadReplies({ client, groupId: G, channelId: CH, messageId: "p1" });
     expect(messagesFor(CH).map((m) => m.id)).toEqual(["r1", "r2"]);
@@ -187,7 +189,7 @@ describe("bounded and in order", () => {
       expect(pending.length).toBeLessThanOrEqual(REACTION_FETCH_CONCURRENCY);
     }
     await done;
-    expect(gets).toEqual(ids.map((id) => `${BASE}/${id}/reactions`));
+    expect(gets).toEqual(ids.map((id) => `${BASE}/${id}/reactions?direction=forward`));
   });
 });
 
@@ -199,7 +201,7 @@ describe("live reaction events win over an in-flight listing", () => {
     const { ws, emit } = fakeWs();
     const opening = openChannel({ client, ws, groupId: G, channelId: CH });
     await settle();
-    const listing = pending.find((p) => p.path === `${BASE}/m1/reactions`);
+    const listing = pending.find((p) => p.path === `${BASE}/m1/reactions?direction=forward`);
     expect(listing).toBeDefined();
     // The snapshot was taken before bob removed his "+1" and carol added hers.
     emit("reaction.removed", { channelId: CH, messageId: "m1", key: "+1", author: "bob@h" });
@@ -232,7 +234,8 @@ describe("live reaction events win over an in-flight listing", () => {
 });
 
 describe("closing the channel cancels its backfill", () => {
-  const listingsOf = (pending: Pending[]) => pending.filter((p) => p.path.endsWith("/reactions"));
+  const listingsOf = (pending: Pending[]) =>
+    pending.filter((p) => p.path.endsWith("/reactions?direction=forward"));
 
   test("a close while the open's listings are in flight aborts them and writes nothing", async () => {
     const { client, pending } = fakeClient({
@@ -264,10 +267,10 @@ describe("closing the channel cancels its backfill", () => {
   test("loadOlder makes every change to the store inside `applying`", async () => {
     const { client } = fakeClient({
       [`${BASE}?limit=50&direction=backward`]: page([message("m3")], "c_old"),
-      [`${BASE}/m3/reactions`]: { items: [] },
+      [`${BASE}/m3/reactions?direction=forward`]: { items: [] },
       [`${BASE}?cursor=c_old&limit=50&direction=backward`]: page([message("m2"), message("m1")]),
-      [`${BASE}/m1/reactions`]: { items: [reaction("m1", "+1")] },
-      [`${BASE}/m2/reactions`]: { items: [] },
+      [`${BASE}/m1/reactions?direction=forward`]: { items: [reaction("m1", "+1")] },
+      [`${BASE}/m2/reactions?direction=forward`]: { items: [] },
     });
     const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
     const seen = () => [messagesFor(CH).map((m) => m.id), olderCursorFor(CH), keysFor("m1")];
@@ -290,14 +293,14 @@ describe("closing the channel cancels its backfill", () => {
   test("close() during loadOlder aborts its in-flight listings and writes none", async () => {
     const { client, pending } = fakeClient({
       [`${BASE}?limit=50&direction=backward`]: page([message("m3")], "c_old"),
-      [`${BASE}/m3/reactions`]: { items: [] },
+      [`${BASE}/m3/reactions?direction=forward`]: { items: [] },
       [`${BASE}?cursor=c_old&limit=50&direction=backward`]: page([message("m1")], "c_older"),
     });
     const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
     const older = handle.loadOlder();
     await settle();
     const [listing] = listingsOf(pending);
-    expect(listing?.path).toBe(`${BASE}/m1/reactions`);
+    expect(listing?.path).toBe(`${BASE}/m1/reactions?direction=forward`);
     handle.close();
     expect(listing?.signal?.aborted).toBe(true);
     listing?.resolve({ items: [reaction("m1", "+1")] });
@@ -309,7 +312,7 @@ describe("closing the channel cancels its backfill", () => {
   test("an older page answered after close() is not written", async () => {
     const { client, pending } = fakeClient({
       [`${BASE}?limit=50&direction=backward`]: page([message("m3")], "c_old"),
-      [`${BASE}/m3/reactions`]: { items: [] },
+      [`${BASE}/m3/reactions?direction=forward`]: { items: [] },
     });
     const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
     const older = handle.loadOlder();
@@ -337,7 +340,9 @@ describe("closing the channel cancels its backfill", () => {
     for (const p of listingsOf(pending)) p.resolve({ items: [] });
     expect(await older).toBe(false);
     await settle();
-    expect(gets.filter((g) => g.endsWith("/reactions")).length).toBe(REACTION_FETCH_CONCURRENCY);
+    expect(gets.filter((g) => g.endsWith("/reactions?direction=forward")).length).toBe(
+      REACTION_FETCH_CONCURRENCY,
+    );
   });
 
   test("a reply listing whose signal aborts writes nothing", async () => {
@@ -369,7 +374,7 @@ describe("closing the channel cancels its backfill", () => {
     const { client, pending } = fakeClient({
       [`${BASE}?limit=50&direction=backward`]: page([message("m1")]),
       [`${BASE2}?limit=50&direction=backward`]: page([message("n1")]),
-      [`${BASE2}/n1/reactions`]: { items: [reaction("n1", "tada")] },
+      [`${BASE2}/n1/reactions?direction=forward`]: { items: [reaction("n1", "tada")] },
     });
     const { ws } = fakeWs();
     const events: string[] = [];
@@ -378,7 +383,9 @@ describe("closing the channel cancels its backfill", () => {
       { opened: () => events.push("opened ch1"), failed: (m) => events.push(`failed ch1: ${m}`) },
     );
     await settle();
-    const listing = listingsOf(pending).find((p) => p.path === `${BASE}/m1/reactions`);
+    const listing = listingsOf(pending).find(
+      (p) => p.path === `${BASE}/m1/reactions?direction=forward`,
+    );
     expect(listing).toBeDefined();
     // The switch, as ChatView's effect cleanup does it: dispose, then open the next.
     first.dispose();

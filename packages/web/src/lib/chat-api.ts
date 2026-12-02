@@ -97,8 +97,10 @@ export async function fetchReactions(
   messageId: string,
   signal?: AbortSignal,
 ): Promise<Reaction[]> {
+  // Oldest first (§7.2 `forward`), the order the reactions were added in.
+  const query = new URLSearchParams({ direction: "forward" });
   const res = await client.get<{ items: Reaction[] }>(
-    apiPath`/api/groups/${groupId}/channels/${channelId}/messages/${messageId}/reactions`,
+    `${apiPath`/api/groups/${groupId}/channels/${channelId}/messages/${messageId}/reactions`}?${query.toString()}`,
     signalOption(signal),
   );
   return res.data.items ?? [];

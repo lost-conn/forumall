@@ -65,9 +65,12 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/discovery-feed.test.ts",
       "packages/server/test/admin-discover.test.ts",
+      "packages/server/test/paging-direction.test.ts",
     ],
     status: "partial",
     note: "Only local channels are compiled; aggregation from known providers is not implemented.",
+    context:
+      "The feed is ranked by channel age (`createdAt`, `id`; §11.2 leaves the ranking to the provider) and paged in either §7.2 `direction`: newest channel first by default, oldest first `forward` (`paging-direction.test.ts`).",
   },
   {
     item: "Offer guest upgrade via `/api/me/claim` (subject to the registration mode, §4.1.1) and `/api/me/merge` (§4.8.1)",

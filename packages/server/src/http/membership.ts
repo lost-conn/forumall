@@ -87,9 +87,6 @@ import type { AppBindings } from "./types.ts";
  */
 const MAX_DISPLAY_NAME_OVERRIDE = 64;
 
-/** Default page size for the member listing (§7.2). */
-const DEFAULT_PAGE_SIZE = 50;
-
 /**
  * Read a path param guaranteed present by the mounted route (`:groupId` from the
  * parent groups router). Mirrors the channels router helper; the empty-string
@@ -173,13 +170,10 @@ export function createMembershipRouter() {
       throw AppError.forbidden({ detail: "the member list is visible to members only" });
     }
 
-    const { cursor, limit = DEFAULT_PAGE_SIZE } = pageQuery(c);
-
     // P6 hook: membership-visibility hiding (§6) is applied inside
     // listMembersPage once a profile/visibility store exists; all members are
     // listed for now.
-    const page = listMembersPage(db, groupId, limit, cursor);
-    return c.json({ items: page.items, page: { nextCursor: page.nextCursor } });
+    return c.json(listMembersPage(db, groupId, pageQuery(c)));
   });
 
   // -- PATCH /api/groups/{groupId}/members/{userRef} (§5.7, signed) ---------

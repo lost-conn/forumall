@@ -27,7 +27,7 @@ const freshApp = useMembershipApp("membership-listing");
 
 interface MemberPage {
   items: Member[];
-  page: { nextCursor: string | null };
+  page: { nextCursor?: string; prevCursor?: string };
 }
 
 async function listPage(
@@ -141,7 +141,7 @@ describe("stable member order for cursor paging (§5.7, §7.2)", () => {
     expect(first.items).toHaveLength(3);
     const listed = first.items.map((m) => m.user);
     let cursor = first.page.nextCursor;
-    expect(cursor).not.toBeNull();
+    expect(cursor).toBeDefined();
 
     // A newcomer joins (open policy is not needed: seed it directly, as join
     // would, with the current time).
@@ -153,7 +153,7 @@ describe("stable member order for cursor paging (§5.7, §7.2)", () => {
     await changeRole(app, owner, group.id, "mem5@providera.test", "admin");
     await changeRole(app, owner, group.id, at(listed, 1), "admin");
 
-    while (cursor !== null) {
+    while (cursor !== undefined) {
       const page = await listPage(
         app,
         owner,
@@ -172,13 +172,13 @@ describe("stable member order for cursor paging (§5.7, §7.2)", () => {
 
     // And the same walk on the settled group yields the one-shot listing's order.
     const settled: string[] = [];
-    let c: string | null = null;
+    let c: string | undefined;
     do {
-      const q: string = c === null ? "limit=2" : `limit=2&cursor=${encodeURIComponent(c)}`;
+      const q: string = c === undefined ? "limit=2" : `limit=2&cursor=${encodeURIComponent(c)}`;
       const page = await listPage(app, owner, group.id, q);
       settled.push(...page.items.map((m) => m.user));
       c = page.page.nextCursor;
-    } while (c !== null);
+    } while (c !== undefined);
     expect(settled).toEqual((await listAll(app, owner, group.id)).map((m) => m.user));
   });
 
@@ -194,9 +194,9 @@ describe("stable member order for cursor paging (§5.7, §7.2)", () => {
       "!!!",
       b64("5"),
       b64("null"),
-      b64('{"joinedAt":"x","user":"a"}'),
-      b64('{"joinedAt":1}'),
-      b64('{"user":"a@b.test"}'),
+      b64('{"t":"x","id":"a"}'),
+      b64('{"t":1}'),
+      b64('{"id":"a@b.test"}'),
     ]) {
       const query = `limit=1&cursor=${encodeURIComponent(cursor)}`;
       expect(await listPage(app, owner, group.id, query)).toEqual(firstPage);

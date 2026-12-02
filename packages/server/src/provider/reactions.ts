@@ -18,29 +18,28 @@
  *
  * ## Pagination
  * {@link listReactions} pages over the keyset `(created_at, id)` — a stable total
- * order (the unique `id` breaks `created_at` ties) — using the shared opaque
- * cursor codec ({@link encodeCursor}/{@link decodeCursor}), exactly like the
- * member/message listings. The canonical `Reaction.reference` is always
+ * order (the unique `id` breaks `created_at` ties) — with the shared
+ * `keyset-page.ts` pager, in either §7.2 `direction`. The canonical `Reaction.reference` is always
  * `{ type: "message", id: <messageId> }`, re-derived here from the stored
  * `message_id`.
  */
 import { type Reaction, ReactionSchema, rfc3339Timestamp } from "@forumall/shared";
-import { and, eq, or, sql } from "drizzle-orm";
-import { z } from "zod";
+import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../db/index.ts";
 import { type ReactionRow, reactions } from "../db/schema.ts";
-import { decodeCursor, encodeCursor } from "./cursor.ts";
+import {
+  type KeysetPageInfo,
+  type KeysetPageOptions,
+  keysetPage,
+  keysetQuery,
+} from "./keyset-page.ts";
 import { issuedUrl } from "./media-url.ts";
 
 /** `id` prefix per the §5.3 wire examples (`rct_…`). */
 const REACTION_ID_PREFIX = "rct_";
 /** Random bytes of entropy for a reaction id (16 = 128 bits). */
 const REACTION_ID_BYTES = 16;
-
-/** Default + max page size for the reactions listing (§7.1, mirrors §7.2). */
-export const DEFAULT_REACTION_PAGE_SIZE = 50;
-export const MAX_REACTION_PAGE_SIZE = 100;
 
 function toBase64Url(bytes: Uint8Array): string {
   return Buffer.from(bytes)
@@ -174,75 +173,29 @@ export function removeReaction(db: Db, messageId: string, author: string, key: s
   return true;
 }
 
-/** Keyset position for the reactions listing: `(createdAt, id)` — a total order. */
-const ReactionCursorSchema = z.object({ createdAt: z.number().int(), id: z.string() });
-
-/** Options for {@link listReactions}. */
-export interface ListReactionsOptions {
-  /** Opaque cursor to page from (exclusive); omit for the first page. */
-  readonly cursor?: string | null;
-  /** Page size; clamped to {@link MAX_REACTION_PAGE_SIZE}, default 50. */
-  readonly limit?: number;
-}
-
-/** A page of reactions plus the §7.1 next-cursor. */
+/** A page of reactions plus the §7.2 cursor pair. */
 export interface ReactionPage {
   readonly items: Reaction[];
-  readonly page: {
-    /** Opaque cursor for the next page, or `undefined` when this is the last. */
-    readonly nextCursor?: string;
-  };
+  readonly page: KeysetPageInfo;
 }
 
 /**
- * List a message's reactions ordered by `(created_at, id)`, one page at a time
- * (§7.1 history / late-joiners). `limit` items are returned; if more exist,
- * `nextCursor` is the opaque cursor for the page after the last returned item. A
- * malformed `cursor` is treated as the first page.
+ * One §7.2 page of a message's reactions (§7.1 history / late joiners),
+ * ordered by `(createdAt, id)`: `backward` (the default) lists the newest
+ * reaction first, `forward` the oldest first. A malformed `cursor` reads as
+ * none.
  */
-export function listReactions(
-  db: Db,
-  messageId: string,
-  opts: ListReactionsOptions = {},
-): ReactionPage {
-  const limit =
-    opts.limit && Number.isFinite(opts.limit) && opts.limit > 0
-      ? Math.min(Math.floor(opts.limit), MAX_REACTION_PAGE_SIZE)
-      : DEFAULT_REACTION_PAGE_SIZE;
-  const after = opts.cursor ? decodeCursor(opts.cursor, ReactionCursorSchema) : null;
-
-  // Keyset predicate: rows strictly after (createdAt, id) in the total order.
-  // (createdAt > a) OR (createdAt = a AND id > i).
-  const messageEq = eq(reactions.messageId, messageId);
-  const where = after
-    ? and(
-        messageEq,
-        or(
-          sql`${reactions.createdAt} > ${after.createdAt}`,
-          and(eq(reactions.createdAt, after.createdAt), sql`${reactions.id} > ${after.id}`),
-        ),
-      )
-    : messageEq;
-
-  // Fetch one extra row to detect whether a further page exists.
+export function listReactions(db: Db, messageId: string, opts: KeysetPageOptions): ReactionPage {
+  const query = keysetQuery(reactions.createdAt, reactions.id, opts);
   const rows = db.drizzle
     .select()
     .from(reactions)
-    .where(where)
-    .orderBy(reactions.createdAt, reactions.id)
-    .limit(limit + 1)
+    .where(and(eq(reactions.messageId, messageId), query.where))
+    .orderBy(...query.orderBy)
+    .limit(query.fetch)
     .all();
-
-  const hasMore = rows.length > limit;
-  const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const last = pageRows[pageRows.length - 1];
-  const nextCursor =
-    hasMore && last ? encodeCursor({ createdAt: last.createdAt, id: last.id }) : undefined;
-
-  return {
-    items: pageRows.map(rowToReaction),
-    page: { ...(nextCursor !== undefined ? { nextCursor } : {}) },
-  };
+  const { rows: pageRows, page } = keysetPage(rows, query, (r) => ({ t: r.createdAt, id: r.id }));
+  return { items: pageRows.map(rowToReaction), page };
 }
 
 /** Whether `err` is a SQLite UNIQUE-constraint violation (idempotency race). */
