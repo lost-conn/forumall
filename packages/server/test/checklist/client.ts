@@ -162,14 +162,16 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-must",
     covers: [
       "packages/web/test/media-upload.test.ts",
+      "packages/web/test/dm-compose.test.ts",
+      "packages/web/test/reaction-sends.test.ts",
       "e2e/tests/remote-channel.spec.ts",
+      "e2e/tests/dm-upload-target.spec.ts",
       "e2e/tests/chat.spec.ts",
       "e2e/tests/dms.spec.ts",
     ],
-    status: "partial",
-    note: "Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a DM composer's upload to a user on another provider is untested (the DM half, unit UC3).",
+    status: "covered",
     context:
-      "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider. A remote channel's composer uploads to the home provider with the channel's provider as `target` (`remote-channel.spec.ts` reads the request's host and its `target` part).",
+      "The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider (`retargetUploads`: `media-upload.test.ts`; the DM composer's send, `dm-compose.test.ts`). A remote channel's composer and a DM composer writing to a user on another provider both upload to the home provider with the holding provider as `target` (`remote-channel.spec.ts`, `dm-upload-target.spec.ts` read the request's host and its `target` part; the DM then reaches the recipient's provider with that upload). Reaction images: the client offers none, so no reaction it sends carries an `image` and the clauses on its target and reuse hold vacuously; `reaction-sends.test.ts` pins that every reaction it sends (`reaction.add`, the DM `PUT`) has exactly its listed fields and that nothing else in its source sends one.",
   },
   {
     item: "Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)",
