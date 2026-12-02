@@ -10,12 +10,12 @@
  * `join_requests` row lifecycle and the single-owner invariant on transfer.
  *
  * ## Pagination
- * Listings page with the shared §7.2 cursor (`cursor.ts`). The member listing's
- * keyset is `(joinedAt, user)` — a stable, total order (the unique `user` breaks
- * `joinedAt` ties), so paging never overlaps or skips even when many members
- * share a `joinedAt`, and a role change (which keeps `joinedAt`) never moves a
- * member. Pending join requests page over `(requestedAt, id)` with the shared
- * `keyset-page.ts` pager.
+ * Both listings page with the shared `keyset-page.ts` pager (§7.2, either
+ * `direction`). The member listing's keyset is `(joinedAt, user)` — a stable,
+ * total order (the unique `user` breaks `joinedAt` ties), so paging never
+ * overlaps or skips even when many members share a `joinedAt`, and a role change
+ * (which keeps `joinedAt`) never moves a member. Pending join requests page over
+ * `(requestedAt, id)`.
  */
 import {
   type JoinRequest,
@@ -26,8 +26,7 @@ import {
   MembershipSchema,
   rfc3339Timestamp,
 } from "@forumall/shared";
-import { and, eq, or, sql } from "drizzle-orm";
-import { z } from "zod";
+import { and, eq } from "drizzle-orm";
 
 import type { Db } from "../db/index.ts";
 import {
@@ -38,7 +37,6 @@ import {
   groups,
   joinRequests,
 } from "../db/schema.ts";
-import { decodeCursor, encodeCursor } from "./cursor.ts";
 import {
   type KeysetPageInfo,
   type KeysetPageOptions,
@@ -110,13 +108,10 @@ export function getMemberRow(db: Db, groupId: string, user: string): GroupMember
   );
 }
 
-/** Keyset position for the member listing: `(joinedAt, user)` — a total order. */
-const MemberCursorSchema = z.object({ joinedAt: z.number().int(), user: z.string() });
-
+/** A page of members plus the §7.2 cursor pair. */
 export interface MemberPage {
   readonly items: Member[];
-  /** Opaque cursor for the next page, or `null` when this is the last page. */
-  readonly nextCursor: string | null;
+  readonly page: KeysetPageInfo;
 }
 
 /**
@@ -138,53 +133,29 @@ export function memberListVisibleTo(
 }
 
 /**
- * List members of `groupId` ordered by `(joinedAt, user)`, one page at a time
- * (§7.2). `limit` items are returned; if more exist, `nextCursor` is the opaque
- * cursor for the page after the last returned item. A malformed `cursor` is
- * treated as the first page.
+ * One §7.2 page of `groupId`'s members. §5.7 leaves the order to the provider,
+ * requiring only that it be stable: Forumall orders by `(joinedAt, user)`, so
+ * `backward` (the default) lists the newest member first and `forward` the
+ * oldest (the creator, who joined when the group was created) first. A cursor
+ * is a position in that order, so a member who stays in the group throughout
+ * is neither skipped nor repeated. A malformed `cursor` reads as none.
  *
  * Membership-visibility hiding (§6) is a **P6** concern: members who have hidden
  * their membership SHOULD be omitted for unauthorized viewers. There is no
- * profile/visibility store yet, so every member is listed for now — filter here
- * (post-fetch, before slicing to `limit`) once §6 lands.
+ * profile/visibility store yet, so every member is listed for now — filter the
+ * page's rows here, after {@link keysetPage}, once §6 lands.
  */
-export function listMembersPage(
-  db: Db,
-  groupId: string,
-  limit: number,
-  cursor: string | null,
-): MemberPage {
-  const after = cursor ? decodeCursor(cursor, MemberCursorSchema) : null;
-
-  // Keyset predicate: rows strictly after (joinedAt, user) in the total order.
-  // (joinedAt > a) OR (joinedAt = a AND user > u).
-  const where = after
-    ? and(
-        eq(groupMembers.groupId, groupId),
-        or(
-          sql`${groupMembers.joinedAt} > ${after.joinedAt}`,
-          and(eq(groupMembers.joinedAt, after.joinedAt), sql`${groupMembers.user} > ${after.user}`),
-        ),
-      )
-    : eq(groupMembers.groupId, groupId);
-
-  // Fetch one extra row to detect whether a further page exists.
+export function listMembersPage(db: Db, groupId: string, opts: KeysetPageOptions): MemberPage {
+  const query = keysetQuery(groupMembers.joinedAt, groupMembers.user, opts);
   const rows = db.drizzle
     .select()
     .from(groupMembers)
-    .where(where)
-    .orderBy(groupMembers.joinedAt, groupMembers.user)
-    .limit(limit + 1)
+    .where(and(eq(groupMembers.groupId, groupId), query.where))
+    .orderBy(...query.orderBy)
+    .limit(query.fetch)
     .all();
-
-  const hasMore = rows.length > limit;
-  const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  // P6 hook: filter `pageRows` by membership visibility for the viewer here.
-  const last = pageRows[pageRows.length - 1];
-  const nextCursor =
-    hasMore && last ? encodeCursor({ joinedAt: last.joinedAt, user: last.user }) : null;
-
-  return { items: pageRows.map(rowToMember), nextCursor };
+  const { rows: pageRows, page } = keysetPage(rows, query, (r) => ({ t: r.joinedAt, id: r.user }));
+  return { items: pageRows.map(rowToMember), page };
 }
 
 /** Every group id `user` is a member of (any role), as a `Set` for fast lookup. */

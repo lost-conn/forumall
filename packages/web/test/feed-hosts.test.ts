@@ -75,7 +75,7 @@ let handle: FeedHandle | undefined;
 
 async function answer(host: string, path: string): Promise<unknown> {
   const page = { nextCursor: null };
-  if (path.endsWith("/reactions")) return { items: [reaction(host)], page };
+  if (path.endsWith("/reactions?direction=forward")) return { items: [reaction(host)], page };
   const group = /^\/api\/groups\/([^/]+)/.exec(path)?.[1] ?? "";
   if (/\/messages\?/.test(path)) {
     reads.push(`${host}/${group}`);
