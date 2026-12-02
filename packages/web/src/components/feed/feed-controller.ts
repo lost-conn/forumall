@@ -64,6 +64,12 @@ interface FeedDeps {
   actor: string;
   /** The active device key id (for foreign-source WS auth). */
   keyId: string;
+  /**
+   * The feed's lifetime (Home's, on its page): aborting it closes the feed, the
+   * same as the handle's `close()`, and works before `startFeed` has resolved.
+   * Nothing is read, opened or written for it after that.
+   */
+  signal: AbortSignal;
 }
 
 /** One followed channel being opened, or open. */
@@ -145,7 +151,7 @@ export async function startFeed(deps: FeedDeps): Promise<FeedHandle> {
       setFollowSource(f);
       // Resolve display metadata (channel + group names) for the feed item header,
       // read from the SOURCE provider (home or peer).
-      void hydrateMeta(client, f);
+      void hydrateMeta(client, f, signal);
       return true;
     } catch {
       return false;
@@ -170,7 +176,10 @@ export async function startFeed(deps: FeedDeps): Promise<FeedHandle> {
 
   /** Read the follow list and open every channel, closing ones no longer followed. */
   async function load(): Promise<void> {
-    const sources = feedSources(await fetchFollows(deps.client), deps.homeHost);
+    const follows = await fetchFollows(deps.client);
+    // Closed meanwhile (Home left, signed out): the answer is nobody's now.
+    if (deps.signal.aborted) return;
+    const sources = feedSources(follows, deps.homeHost);
 
     // End channels no longer listed under the ref they are read from. One still
     // opening goes on only while its sources are unchanged.
@@ -198,16 +207,16 @@ export async function startFeed(deps: FeedDeps): Promise<FeedHandle> {
     }
   }
 
+  function close(): void {
+    for (const entry of open.values()) entry.lifetime.abort();
+    open.clear();
+    registry.closeAll();
+  }
+  deps.signal.addEventListener("abort", close, { once: true });
+
   await load();
 
-  return {
-    refresh: load,
-    close(): void {
-      for (const entry of open.values()) entry.lifetime.abort();
-      open.clear();
-      registry.closeAll();
-    },
-  };
+  return { refresh: load, close };
 }
 
 /** Whether two source lists name the same refs and groups, in the same order. */
@@ -219,15 +228,21 @@ function sameSources(a: FollowedChannel[], b: FollowedChannel[]): boolean {
 
 /**
  * Resolve a followed channel's display metadata (channel name + group name) for
- * the feed item header. Best-effort: failures leave the ids showing.
+ * the feed item header. Best-effort: failures leave the ids showing. Nothing is
+ * written once the channel's `lifetime` has ended.
  */
-async function hydrateMeta(client: OfscpClient, f: FollowedChannel): Promise<void> {
+async function hydrateMeta(
+  client: OfscpClient,
+  f: FollowedChannel,
+  lifetime: AbortSignal,
+): Promise<void> {
   if (!f.groupId) return;
   try {
     const [channel, group] = await Promise.all([
       fetchChannel(client, f.groupId, f.channelId).catch(() => null),
       fetchGroup(client, f.groupId).catch(() => null),
     ]);
+    if (lifetime.aborted) return;
     if (channel) {
       upsertChannel({
         id: f.key,

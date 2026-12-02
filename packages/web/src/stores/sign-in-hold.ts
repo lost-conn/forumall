@@ -22,8 +22,9 @@ export interface SignInHold {
    */
   readonly account: TabAccount | undefined;
   /**
-   * Aborted when the sign-in ends: at a logout (in any tab that shares it) or
-   * another sign-in in this tab. Another tab's login does not end it.
+   * Aborted when the sign-in ends: at a logout or a guest claim or merge (in any
+   * tab that shares it) or another sign-in in this tab. Another tab's login does
+   * not end it.
    * `undefined` when nobody was signed in.
    */
   readonly signal: AbortSignal | undefined;

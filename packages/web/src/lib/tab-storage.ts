@@ -7,22 +7,21 @@
  * - Every entry is its sign-in's: keyed by the device key and the account
  *   ({@link TabAccount}), so one sign-in never reads another's, the same
  *   account's earlier sign-in included.
- * - A logout removes it: the sign-in's entries go when this tab logs out of that
- *   key, when another tab of the browser does ({@link isSignedOut}, seen at its
- *   `storage` event, or at the next load), and nothing is stored for a key logged
- *   out of. Call {@link purgeSignedOut} after recording a logout.
+ * - The end of the sign-in removes it (a logout or revoke of its key, or a claim
+ *   or merge of the guest it signs as, `lib/sign-outs.ts`): its entries go when
+ *   this tab ends it, when another tab of the browser does (seen at its `storage`
+ *   event, its announcement, or the next load), and nothing is stored for a
+ *   sign-in that has ended. Call {@link purgeSignedOut} after recording an end.
  * - The storage is not this tab's alone: a browser copies it into a tab that is
  *   duplicated, or opened by this one with an opener. What one tab has in
  *   progress may therefore be found by a copy of it, which must never act on it
  *   in a way that the original's own progress would repeat (a DM send carries
  *   its `clientMessageId` for that, `dm-outbox.ts`).
  */
-import { type SignInKey, isSignedOut } from "./auth.ts";
+import { type SignInRef, isSignedOut, onSignOutHeard } from "./sign-outs.ts";
 
 /** The sign-in an entry belongs to. */
-export interface TabAccount extends SignInKey {
-  actor: string;
-}
+export type TabAccount = SignInRef;
 
 const PREFIX = "forumall:tab:";
 
@@ -31,12 +30,16 @@ function prefixOf({ host, keyId, actor }: TabAccount): string {
   return `${PREFIX}${[host, keyId, actor].map(encodeURIComponent).join(":")}:`;
 }
 
-/** The sign-in key a stored entry's name was made for, or `null` if it is not one. */
-function keyOf(name: string): SignInKey | null {
+/** The sign-in a stored entry's name was made for, or `null` if it is not one. */
+function accountOf(name: string): TabAccount | null {
   if (!name.startsWith(PREFIX)) return null;
-  const [host, keyId] = name.slice(PREFIX.length).split(":");
-  if (host === undefined || keyId === undefined) return null;
-  return { host: decodeURIComponent(host), keyId: decodeURIComponent(keyId) };
+  const [host, keyId, actor] = name.slice(PREFIX.length).split(":");
+  if (host === undefined || keyId === undefined || actor === undefined) return null;
+  return {
+    host: decodeURIComponent(host),
+    keyId: decodeURIComponent(keyId),
+    actor: decodeURIComponent(actor),
+  };
 }
 
 const memory = new Map<string, string>();
@@ -91,8 +94,8 @@ export function readTabJson(account: TabAccount, name: string): unknown {
 }
 
 /**
- * Store `account`'s value `name` (`null` removes it). Nothing is stored for a key
- * logged out of: what is removed at a logout is never written back after it.
+ * Store `account`'s value `name` (`null` removes it). Nothing is stored for a
+ * sign-in that has ended: what is removed at its end is never written back after it.
  */
 export function writeTab(account: TabAccount, name: string, value: string | null): void {
   const id = prefixOf(account) + name;
@@ -137,18 +140,19 @@ export function onTabPurge(listener: PurgeListener): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Remove the entries of every sign-in that this browser has logged out of. */
+/** Remove the entries of every sign-in that this browser has ended. */
 export function purgeSignedOut(): void {
   for (const name of storedNames()) {
-    const key = keyOf(name);
-    if (key !== null && isSignedOut(key)) write(name, null);
+    const account = accountOf(name);
+    if (account !== null && isSignedOut(account)) write(name, null);
   }
   const gone = (account: TabAccount): boolean => isSignedOut(account);
   for (const listener of listeners) listener(gone);
 }
 
-// What another tab logged out of (a `storage` event: the record of logouts in
-// `lib/auth.ts` changed, or the storage was cleared), and what was logged out of
-// while this page was not loaded.
+// What another tab ended (a `storage` event: the record of ends in
+// `lib/sign-outs.ts` changed, or the storage was cleared; or its announcement,
+// when it could not be recorded), and what was ended while this page was not loaded.
 globalThis.addEventListener?.("storage", () => purgeSignedOut());
+onSignOutHeard(purgeSignedOut);
 purgeSignedOut();

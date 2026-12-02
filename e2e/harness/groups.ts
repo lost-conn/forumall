@@ -47,14 +47,16 @@ export async function createChannel(
 
 /**
  * From the signed-in `page`, create an invite-only group with a channel, mint a
- * guest-granting invite, and redeem it in a brand-new browser context (no
- * account). Resolves once the guest has landed in the group with a live
+ * guest-granting invite, and redeem it in `into` or a brand-new browser context
+ * (no account signed in there). Resolves once the guest has landed in the group with a live
  * session. The caller closes `context`.
  */
 export async function openAsGuest(
   page: Page,
   browser: Browser,
   baseUrl: string,
+  /** The browser to redeem it in; a brand-new one when omitted. */
+  into?: BrowserContext,
 ): Promise<{ guest: Page; context: BrowserContext; groupId: string }> {
   await page.goto("/groups");
   const groupId = await createGroup(page, {
@@ -73,8 +75,8 @@ export async function openAsGuest(
   const link = (await page.getByTestId("invite-link").textContent())?.trim();
   const token = (link as string).split("/invite/")[1];
 
-  // A brand-new browser (NO account) opens the invite and joins as a guest.
-  const context = await browser.newContext({ baseURL: baseUrl });
+  // A browser with NO account here opens the invite and joins as a guest.
+  const context = into ?? (await browser.newContext({ baseURL: baseUrl }));
   const guest = await context.newPage();
   await guest.goto(`/invite/${token}`);
   await guest.getByTestId("redeem-as-guest").click();

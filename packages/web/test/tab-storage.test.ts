@@ -1,9 +1,11 @@
 /**
- * What a sign-in keeps in the tab (`lib/tab-storage.ts`): its own, and gone at a
- * logout, this tab's or another's.
+ * What a sign-in keeps in the tab (`lib/tab-storage.ts`): its own, and gone at its
+ * end (a logout or revoke of its key, a claim or merge of its guest), this tab's
+ * or another's.
  */
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createDmOutbox } from "../src/components/dms/dm-outbox.ts";
+import { logout, persistUpgradedSession, revokeDeviceKey } from "../src/lib/auth.ts";
 import { MemoryKeyStore } from "../src/lib/key-store.ts";
 import { OfscpClient } from "../src/lib/ofscp-client.ts";
 import {
@@ -13,12 +15,12 @@ import {
   tabNames,
   writeTab,
 } from "../src/lib/tab-storage.ts";
-import { clearSession, setSessionAuth } from "../src/stores/session.ts";
 import { stubTabStorage } from "./helpers/tab-storage.ts";
 
 const ALICE: TabAccount = { actor: "alice@h.test", host: "h.test", keyId: "k1" };
 const AGAIN: TabAccount = { ...ALICE, keyId: "k2" };
 const BOB: TabAccount = { ...ALICE, actor: "bob@h.test" };
+const GUEST: TabAccount = { ...ALICE, actor: "guest_1@h.test" };
 
 const shared = new Map<string, string>();
 const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -37,10 +39,16 @@ beforeEach(() => {
 });
 afterEach(() => {
   tab.restore();
-  clearSession();
   if (original) Object.defineProperty(globalThis, "localStorage", original);
   else Reflect.deleteProperty(globalThis, "localStorage");
 });
+
+/** A client whose provider answers every request `204`. */
+const answering = () =>
+  new OfscpClient({
+    baseUrl: "https://h.test",
+    fetch: (async () => new Response(null, { status: 204 })) as unknown as typeof fetch,
+  });
 
 /** A tab of this browser logs out of `key`, as `lib/auth.ts` records it. */
 const loggedOut = (...keys: TabAccount[]) =>
@@ -135,21 +143,63 @@ describe("a logout", () => {
     expect(tab.keys()).toEqual([]);
   });
 
-  test("in this tab: the auth controller removes them once the logout is recorded", async () => {
-    // A component, which bun can't compile for Solid: the controller uses one function of it.
-    mock.module("../src/components/feed/FollowToggle.tsx", () => ({ resetFollowCache() {} }));
-    const { doLogout } = await import("../src/stores/auth-controller.ts");
-    setSessionAuth({
-      client: new OfscpClient({ baseUrl: "https://h.test" }),
-      stored: { ...ALICE, handle: "alice", deviceName: "d" },
-    });
+  test("in this tab: removed once the logout is recorded", async () => {
     const outbox = createDmOutbox();
     const key = { account: ALICE, dmId: "dm_b" };
     outbox.update(key, { text: "draft" });
     writeTab(AGAIN, "x", "1");
-    await doLogout({ keyStore: new MemoryKeyStore() });
+    await logout(
+      answering(),
+      { ...ALICE, handle: "alice", deviceName: "d" },
+      {
+        keyStore: new MemoryKeyStore(),
+      },
+    );
     expect(outbox.draft(key).text).toBe("");
     expect(tabNames(ALICE)).toEqual([]);
     expect(tabNames(AGAIN)).toEqual(["x"]);
   });
+});
+
+describe("a claim or merge of a guest", () => {
+  /** A tab of this browser claims `guest`, as `lib/sign-outs.ts` records it. */
+  const claimed = (guest: TabAccount) =>
+    shared.set(
+      "forumall.signed-out",
+      JSON.stringify([`${guest.host} ${guest.keyId} ${guest.actor}`]),
+    );
+
+  test("in another tab: the guest's entries go, not those of the key's other accounts", () => {
+    const outbox = createDmOutbox();
+    const key = { account: GUEST, dmId: "dm_b" };
+    outbox.update(key, { text: "draft" });
+    writeTab(ALICE, "x", "1");
+    claimed(GUEST);
+    globalThis.dispatchEvent(new Event("storage"));
+    expect(outbox.draft(key).text).toBe("");
+    expect([tabNames(GUEST), tabNames(ALICE)]).toEqual([[], ["x"]]);
+    writeTab(GUEST, "x", "2");
+    expect(tabNames(GUEST)).toEqual([]);
+  });
+
+  test("in this tab: gone once the claim is recorded", () => {
+    const outbox = createDmOutbox();
+    const key = { account: GUEST, dmId: "dm_b" };
+    outbox.update(key, { text: "draft" });
+    writeTab(AGAIN, "x", "1");
+    persistUpgradedSession(
+      { ...GUEST, handle: "guest_1", deviceName: "d" },
+      { ...ALICE, handle: "alice" },
+    );
+    expect(outbox.draft(key).text).toBe("");
+    expect([tabNames(GUEST), tabNames(AGAIN)]).toEqual([[], ["x"]]);
+  });
+});
+
+test("a revoke of another device key removes that key's entries in this tab", async () => {
+  const client = answering();
+  writeTab(ALICE, "x", "1");
+  writeTab(AGAIN, "x", "2");
+  await revokeDeviceKey(client, AGAIN, { keyStore: new MemoryKeyStore() });
+  expect([tabNames(ALICE), tabNames(AGAIN)]).toEqual([["x"], []]);
 });

@@ -11,17 +11,13 @@ import { openConversation } from "../src/components/dms/dm-controller.ts";
 import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
 import { toggleDmReaction } from "../src/components/dms/dm-reactions.ts";
 import { retrySendDm, sendDm } from "../src/components/dms/dm-send.ts";
-import {
-  SESSION_KEY,
-  type StoredSession,
-  logout as authLogout,
-  isSignedOut,
-} from "../src/lib/auth.ts";
+import { SESSION_KEY, type StoredSession, logout as authLogout } from "../src/lib/auth.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
 import { MemoryKeyStore } from "../src/lib/key-store.ts";
 import { OfscpClient } from "../src/lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
 import { optimisticId } from "../src/lib/optimistic-id.ts";
+import { isSignedOut } from "../src/lib/sign-outs.ts";
 import {
   addDmOptimistic,
   addDmReactionAgg,
@@ -36,14 +32,23 @@ import {
 import {
   clearSession,
   endSessionWork,
+  onSignInEndedElsewhere,
   session,
-  sessionSignal,
   setSessionAuth,
+  signedOutSignal,
 } from "../src/stores/session.ts";
 import { type SignInHold, SignedOutError, holdSignIn } from "../src/stores/sign-in-hold.ts";
 import { clearTimelineHeads } from "../src/stores/timeline-heads.ts";
 import { DM, memBackend, reaction } from "./helpers/dm-fixtures.ts";
-import { E1, E2, type Held, drain, heldClient, until } from "./helpers/dm-held.ts";
+import {
+  E1,
+  E2,
+  type Held,
+  answerUnanswered,
+  drain,
+  heldClient,
+  until,
+} from "./helpers/dm-held.ts";
 
 const HOST = "h.example";
 const ALICE = `alice@${HOST}`;
@@ -63,7 +68,13 @@ const storage = new Map<string, string>();
 const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 let sentStore: DmSentStore;
 
+/** Puts back the auth controller's teardown, if another test file loaded it. */
+let teardownBack: () => void = () => {};
+
 beforeEach(() => {
+  // What another tab's logout does to the hold, not the teardown of the whole
+  // sign-in that follows in the app (`auth-controller.ts`, e2e client-sessions).
+  teardownBack = onSignInEndedElsewhere(() => {});
   storage.clear();
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -78,8 +89,11 @@ beforeEach(() => {
   sentStore = new DmSentStore(ALICE, memBackend());
   signIn(MINE);
 });
-afterEach(() => {
+afterEach(async () => {
+  // What a failed test left waiting must not still be unsettled in the next one.
+  await answerUnanswered(500);
   logOutHere();
+  teardownBack();
   clearTimelineHeads();
   if (original) Object.defineProperty(globalThis, "localStorage", original);
   else Reflect.deleteProperty(globalThis, "localStorage");
@@ -460,12 +474,12 @@ describe("a logout as the other tabs see it", () => {
     });
   }
 
-  test("a login there still ends what runs on behalf of the stored session", () => {
-    const signal = sessionSignal();
+  test("a login there ends nothing of this tab's sign-in, which keeps its key", () => {
+    const signal = signedOutSignal();
     const hold = holdSignIn();
     storeLogin(stored(BOB, "key_tab2"));
     globalThis.dispatchEvent(new Event("storage"));
-    expect([signal().aborted, hold.signal?.aborted]).toEqual([true, false]);
+    expect([signal().aborted, hold.signal?.aborted]).toEqual([false, false]);
   });
 });
 
