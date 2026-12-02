@@ -6,12 +6,14 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { verify } from "@forumall/shared";
+import { DepartureChecks } from "../src/lib/departures.ts";
+import { fetchRemoteGroups } from "../src/lib/my-groups.ts";
 import { OfscpHttpError } from "../src/lib/ofscp-client.ts";
 import {
   GuestNotFederatedError,
   homeAuthorityOf,
   joinFailureMessage,
-  pointerFailureMessage,
+  pointerFailure,
   readRemoteInvite,
   recordGroupPointer,
   redeemRemoteInvite,
@@ -21,8 +23,13 @@ import {
   HOME,
   HOST,
   ME,
+  NOT_FOUND,
   changes,
+  del,
+  entry,
+  get,
   inits,
+  listOf,
   problem,
   publicKey,
   resetScript,
@@ -184,6 +191,70 @@ describe("recording the pointer at home", () => {
     expect(inits[0]?.body).toBe(JSON.stringify({ role: "member" }));
   });
 
+  test("waits for a departure's DELETE already under way, so the PUT has the last word", async () => {
+    const log: string[] = [];
+    const deleteSent = Promise.withResolvers<void>();
+    const answerDelete = Promise.withResolvers<void>();
+    script({
+      ...listOf(entry(HOST, "g")),
+      [get("g")]: NOT_FOUND,
+      [del("g")]: async () => {
+        deleteSent.resolve();
+        await answerDelete.promise;
+        log.push("DELETE answered");
+        return 204;
+      },
+      [ME_AT_HOME]: ACCOUNT,
+      [REDEEM("tok_1")]: { groupId: "g", role: "member" },
+      [PUT("g")]: () => {
+        log.push("PUT");
+        return { group: uri("g"), role: "member", updatedAt: "x" };
+      },
+    });
+    const session = await sessionOf();
+    const times = { request: 2000, memberList: 2000, pause: 0 };
+    const groups = await fetchRemoteGroups(session, times.request);
+    const settling = new DepartureChecks(times).settle(session, groups);
+    // The stale pointer's check is past its last look: its DELETE is on its way.
+    await deleteSent.promise;
+    const join = await redeemRemoteInvite(session, INVITE);
+    const recording = recordGroupPointer(session, join);
+    // Signing is synchronous, so a PUT not held back would have been sent by now.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(log).toEqual([]);
+    answerDelete.resolve();
+    await recording;
+    expect(log).toEqual(["DELETE answered", "PUT"]);
+    await settling;
+  });
+
+  test("a DELETE that failed holds it up no longer than its answer", async () => {
+    const deleteSent = Promise.withResolvers<void>();
+    const answerDelete = Promise.withResolvers<void>();
+    const sent = script({
+      ...listOf(entry(HOST, "g")),
+      [get("g")]: NOT_FOUND,
+      [del("g")]: async () => {
+        deleteSent.resolve();
+        await answerDelete.promise;
+        return problem(503, "service_unavailable");
+      },
+      [PUT("g")]: { group: uri("g"), role: "member", updatedAt: "x" },
+    });
+    const session = await sessionOf();
+    const times = { request: 2000, memberList: 2000, pause: 0 };
+    const groups = await fetchRemoteGroups(session, times.request);
+    const settling = new DepartureChecks(times).settle(session, groups);
+    await deleteSent.promise;
+    answerDelete.resolve();
+    await recordGroupPointer(session, {
+      ref: { authority: HOST, groupId: "g", uri: uri("g") },
+      role: "member",
+    });
+    await settling;
+    expect(sent.filter((s) => !s.startsWith("GET"))).toEqual([del("g"), PUT("g")]);
+  });
+
   test("a failure is the caller's to show", async () => {
     script({ [PUT("g")]: () => problem(409, "conflict") });
     const failed = recordGroupPointer(await sessionOf(), {
@@ -211,11 +282,25 @@ describe("what the user is told", () => {
   });
 
   test("of a join whose pointer was not recorded: a member all the same", () => {
-    expect(pointerFailureMessage(refused(409, "conflict"))).toContain("it is full");
-    expect(pointerFailureMessage(refused(503, "service_unavailable"))).toStartWith("You joined");
-    expect(pointerFailureMessage(new TypeError("offline"))).toBe(
-      "You joined, but the space could not be added to your list of spaces (offline).",
+    expect(pointerFailure(refused(409, "conflict"), HOST)).toEqual({
+      message: expect.stringContaining("it is full"),
+      retry: true,
+    });
+    expect(pointerFailure(refused(503, "service_unavailable"), HOST).message).toStartWith(
+      "You joined",
     );
+    expect(pointerFailure(new TypeError("offline"), HOST)).toEqual({
+      message: "You joined, but the space could not be added to your list of spaces (offline).",
+      retry: true,
+    });
+    expect(pointerFailure(refused(403, "forbidden"), HOST).retry).toBe(true);
+  });
+
+  test("of a pointer the home provider's federation policy refused: no retry helps", () => {
+    expect(pointerFailure(refused(403, "federation_denied"), HOST)).toEqual({
+      message: `You joined, but your provider does not federate with ${HOST}, so the space can't be added to your list of spaces.`,
+      retry: false,
+    });
   });
 });
 

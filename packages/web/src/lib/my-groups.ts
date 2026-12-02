@@ -13,6 +13,7 @@ import {
 } from "@forumall/shared";
 import { domainOf } from "./federation.ts";
 import { type OfscpClient, OfscpHttpError, type RequestOptions } from "./ofscp-client.ts";
+import { RemovalsUnderWay } from "./pointer-removals.ts";
 import { type Standing, isProviderNotFound, readRemoteGroup } from "./remote-membership.ts";
 
 /** How long a remote provider may take to answer about one group. */
@@ -48,6 +49,8 @@ export interface GroupListSession {
   /** Clients for the other providers, signing as `home`'s actor. */
   readonly clientFor: ClientForHost;
   readonly ownRemovals: OwnRemovals;
+  /** This client's pointer `DELETE`s under way, which a `PUT` of the pointer waits for. */
+  readonly removals: RemovalsUnderWay;
   readonly changes: ListChanges;
   /** Aborted once the sign-in is over: asking looks whether another tab ended it. */
   readonly signal: () => AbortSignal;
@@ -97,15 +100,26 @@ export async function fetchGroupList(
   return splitGroupList(res.data.groups, domainOf(home.actor));
 }
 
-/** Remove the pointer to a remote group from the user's list. */
+/** The key of the pointer to `uri` in the signed-in user's list, for {@link RemovalsUnderWay}. */
+export function pointerKey({ home }: GroupListSession, uri: string): string {
+  if (!home.actor) throw new Error("not authenticated");
+  return RemovalsUnderWay.key(home.actor, uri);
+}
+
+/**
+ * Remove the pointer to a remote group from the user's list. The `DELETE` is
+ * counted as under way from this call on, synchronously, until it is answered.
+ */
 export async function forgetGroup(
-  { home, ownRemovals }: GroupListSession,
+  session: GroupListSession,
   ref: GroupObjectRef,
   opts?: RequestOptions,
 ): Promise<void> {
+  const { home, ownRemovals, removals } = session;
+  const key = pointerKey(session, ref.uri);
   ownRemovals.expect(ref.uri);
   try {
-    await home.delete(apiPath`/api/me/groups/${ref.uri}`, opts);
+    await removals.run(key, () => home.delete(apiPath`/api/me/groups/${ref.uri}`, opts));
   } catch (err) {
     ownRemovals.forget(ref.uri);
     throw err;

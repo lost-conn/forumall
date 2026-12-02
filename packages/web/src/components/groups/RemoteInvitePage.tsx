@@ -7,8 +7,9 @@
  * Nothing is sent until the user asks: the page names the provider and the
  * account, and joining contacts that provider signed as the user. The join is
  * made there (`lib/remote-join.ts`); only once it has succeeded is the group's
- * pointer recorded at home. A pointer that could not be recorded is shown with
- * a retry, never dropped silently: the user is a member either way.
+ * pointer recorded at home. A pointer that could not be recorded is shown, never
+ * dropped silently: the user is a member either way. A retry is offered unless
+ * the home provider's federation policy refused it, which no retry changes.
  */
 import { Navigate, useNavigate, useParams } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
@@ -19,7 +20,7 @@ import {
   type RemoteInvite,
   type RemoteJoin,
   joinFailureMessage,
-  pointerFailureMessage,
+  pointerFailure,
   readRemoteInvite,
   recordGroupPointer,
   redeemRemoteInvite,
@@ -69,6 +70,7 @@ const RemoteInvitePage: Component<{ invite: RemoteInvite }> = (props) => {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [joined, setJoined] = createSignal<Joined | null>(null);
+  const [retryable, setRetryable] = createSignal(true);
 
   const openGroup = ({ join }: Joined) =>
     navigate(remoteGroupPath(join.ref.authority, join.ref.groupId));
@@ -82,8 +84,10 @@ const RemoteInvitePage: Component<{ invite: RemoteInvite }> = (props) => {
       void qc.invalidateQueries({ queryKey: groupsKeys.remoteGroups() });
       openGroup(done);
     } catch (err) {
+      const failure = pointerFailure(err, done.join.ref.authority);
       setJoined(done);
-      setError(pointerFailureMessage(err));
+      setRetryable(failure.retry);
+      setError(failure.message);
     }
   };
 
@@ -142,15 +146,17 @@ const RemoteInvitePage: Component<{ invite: RemoteInvite }> = (props) => {
         >
           {(done) => (
             <div class="flex gap-2">
-              <button
-                type="button"
-                class="btn-accent flex-1"
-                onClick={retryPointer}
-                disabled={busy()}
-                data-testid="remote-invite-retry-pointer"
-              >
-                {busy() ? "Adding…" : "Add to my list again"}
-              </button>
+              <Show when={retryable()}>
+                <button
+                  type="button"
+                  class="btn-accent flex-1"
+                  onClick={retryPointer}
+                  disabled={busy()}
+                  data-testid="remote-invite-retry-pointer"
+                >
+                  {busy() ? "Adding…" : "Add to my list again"}
+                </button>
+              </Show>
               <button
                 type="button"
                 class="btn-ghost"

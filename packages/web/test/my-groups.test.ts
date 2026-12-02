@@ -303,6 +303,13 @@ describe("when the list is refetched", () => {
     expect(await ws.asked(() => ws.removed("g", "other"))).toBe(1);
   });
 
+  test("a rejoin's PUT, sent once the own removal was answered, is news", async () => {
+    const ws = install();
+    ownRemovals.expect(uri("g"));
+    expect(await ws.asked(() => ws.removed("g"))).toBe(0);
+    expect(await ws.asked(() => ws.added("g"))).toBe(1);
+  });
+
   test("an own removal that failed, was undone or missed its event hides no later one", async () => {
     const ws = install();
     ownRemovals.expect(uri("g"));

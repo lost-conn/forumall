@@ -3,6 +3,7 @@ import { generateKeyPair } from "@forumall/shared";
 import { DepartureChecks, type DepartureTimes } from "../../src/lib/departures.ts";
 import { type GroupListSession, fetchRemoteGroups } from "../../src/lib/my-groups.ts";
 import { OfscpClient } from "../../src/lib/ofscp-client.ts";
+import { RemovalsUnderWay } from "../../src/lib/pointer-removals.ts";
 
 const realFetch = globalThis.fetch;
 
@@ -28,6 +29,8 @@ export const inits: (RequestInit | undefined)[] = [];
 /** What the session was told about its own removals; `changes` is told to it. */
 export const told: string[] = [];
 export const changes = { seen: 0 };
+/** The removals under way that every session of a test shares, as the store's do. */
+export const removals = { underWay: new RemovalsUnderWay() };
 
 export const sessionOf = async ({ signal } = signIn.end): Promise<GroupListSession> => ({
   home: await clientFor(HOME),
@@ -37,6 +40,7 @@ export const sessionOf = async ({ signal } = signIn.end): Promise<GroupListSessi
     expect: (uri) => told.push(`expect ${uri}`),
     forget: (uri) => told.push(`forget ${uri}`),
   },
+  removals: removals.underWay,
   changes: {
     count: () => changes.seen,
     add: () => {
@@ -50,6 +54,7 @@ export function resetScript(): void {
   globalThis.fetch = realFetch;
   told.length = 0;
   changes.seen = 0;
+  removals.underWay = new RemovalsUnderWay();
   inits.length = 0;
   signIn.end = new AbortController();
 }

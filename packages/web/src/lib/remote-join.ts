@@ -26,7 +26,7 @@ import {
   parseGroupObjectUri,
 } from "@forumall/shared";
 import { isFederationDenied } from "./federation-denied.ts";
-import type { GroupListSession } from "./my-groups.ts";
+import { type GroupListSession, pointerKey } from "./my-groups.ts";
 import { OfscpHttpError } from "./ofscp-client.ts";
 
 /** An invite of the provider at `host` (its canonical authority). */
@@ -118,11 +118,18 @@ export async function redeemRemoteInvite(
 /**
  * Record the pointer to a group just joined at the home provider (§5.7), with
  * the role the group's provider answered as its hint.
+ *
+ * A removal of this pointer by this client that is already under way (a
+ * departure check that was past its last look when the join was told of, or a
+ * Leave) is waited for first: sent after it, the `PUT` is the last word, and
+ * the `groups.updated` it causes names the group, so it is never taken for the
+ * removal's own (`stores/group-list.ts`).
  */
 export async function recordGroupPointer(
   session: GroupListSession,
   join: RemoteJoin,
 ): Promise<void> {
+  await session.removals.settled(pointerKey(session, join.ref.uri));
   await session.home.put(
     apiPath`/api/me/groups/${join.ref.uri}`,
     { role: join.role },
@@ -144,19 +151,36 @@ export function joinFailureMessage(err: unknown, host: string): string {
   return err instanceof Error ? err.message : "Could not join the space.";
 }
 
+/** Why the pointer to a group just joined was not recorded, and whether trying again can help. */
+export interface PointerFailure {
+  readonly message: string;
+  /** `false` when only a change elsewhere (the home provider's policy) would let it through. */
+  readonly retry: boolean;
+}
+
 /**
- * What to tell the user when the pointer to a group they joined could not be
- * recorded at home: they are a member, but their other devices will not list
- * it. A `409` is the provider's cap on pointers (§5.7), which a retry does not
- * lift: the user has to take another space off their list first.
+ * What to tell the user when the pointer to a group they joined at `host` could
+ * not be recorded at home: they are a member, but their other devices will not
+ * list it. A `409` is the provider's cap on pointers (§5.7), which a retry does
+ * not lift by itself: the user has to take another space off their list first.
+ * A `403` `federation_denied` is the home provider's federation policy refusing
+ * the group's provider (§5.7, §8), which no retry of the user's can change.
  */
-export function pointerFailureMessage(err: unknown): string {
+export function pointerFailure(err: unknown, host: string): PointerFailure {
   const lead = "You joined, but the space could not be added to your list of spaces";
-  if (err instanceof OfscpHttpError && err.status === 409) {
-    return `${lead}: it is full. Remove a space from it, then try again.`;
+  if (err instanceof OfscpHttpError && err.status === 403 && isFederationDenied(err.body)) {
+    return {
+      message: `You joined, but your provider does not federate with ${host}, so the space can't be added to your list of spaces.`,
+      retry: false,
+    };
   }
-  if (err instanceof OfscpHttpError) return `${lead} (${detailOf(err) ?? err.status}).`;
-  return `${lead}${err instanceof Error ? ` (${err.message})` : ""}.`;
+  if (err instanceof OfscpHttpError && err.status === 409) {
+    return { message: `${lead}: it is full. Remove a space from it, then try again.`, retry: true };
+  }
+  if (err instanceof OfscpHttpError) {
+    return { message: `${lead} (${detailOf(err) ?? err.status}).`, retry: true };
+  }
+  return { message: `${lead}${err instanceof Error ? ` (${err.message})` : ""}.`, retry: true };
 }
 
 /** A problem's `detail`, if it has one (§2.6). */
