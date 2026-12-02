@@ -226,11 +226,16 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Not load remote content a message body names, or the attachments of an author on another provider than the message's, without a user action (§5.3)",
     level: "client-should",
-    covers: ["packages/web/test/content-markdown.test.ts", "e2e/tests/rendering.spec.ts"],
-    status: "partial",
-    note: "Attachments of authors on other providers auto-load (`<img>`/`<video>`/`<audio>`) with no user action.",
+    covers: [
+      "packages/web/test/content-markdown.test.ts",
+      "e2e/tests/rendering.spec.ts",
+      "packages/web/test/attachment-loading.test.ts",
+      "packages/web/test/attachment-gallery.test.ts",
+      "e2e/tests/remote-author-attachments.spec.ts",
+    ],
+    status: "covered",
     context:
-      "A body-named remote image renders as a link to it and is never loaded (asserted in the browser); `text/html` `<img>` without `data-attachment` renders as its alt text.",
+      "A body-named remote image renders as a link to it and is never loaded (asserted in the browser); `text/html` `<img>` without `data-attachment` renders as its alt text. An attachment whose author is not homed on the provider holding the message (a channel's provider; a DM's recipient's, so every cross-provider DM, sent or received) is a placeholder naming the file, its type, size and host, and is fetched only after its own Load click, by neither the inline view nor the lightbox before that (asserted in the browser across two providers); it stays loaded across new copies of the message. There is no setting to load them automatically.",
   },
   {
     item: "Set `mentions` on messages that mention users (§5.3), and in a DM write `@handle@domain` (or set `mentions`) for a user who is not on the recipient's home provider, since a bare `@handle` there names a user of that provider (§10.1)",

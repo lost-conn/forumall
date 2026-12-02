@@ -5,7 +5,8 @@
  *
  * Pure presentation: it only resolves the attachment URL (dev/test scheme
  * rewrite) and renders; it never fetches or mutates state, so reusing it across
- * surfaces can't regress any of them. The expanded (lightbox) view is NOT owned
+ * surfaces can't regress any of them. Whether a media file may be fetched is
+ * read from the message's `AttachmentLoadScope` (§5.3). The expanded (lightbox) view is NOT owned
  * here — this component only reports "expand me" through `onExpand`, and
  * {@link AttachmentList} owns the state, because the lightbox needs the whole
  * message's sibling attachments to page through.
@@ -14,6 +15,8 @@ import type { Attachment } from "@forumall/shared";
 import { type Component, Match, Show, Switch } from "solid-js";
 import { attachmentUrl } from "../../lib/attachment-url.ts";
 import { attachmentKind } from "../../lib/chat-api.ts";
+import { AttachmentPlaceholder } from "./AttachmentPlaceholder.tsx";
+import { useAttachmentLoading } from "./attachment-load-scope.tsx";
 
 /**
  * The 📎 download affordance. Used in three roles, which carry DIFFERENT testids
@@ -76,10 +79,73 @@ export const attachmentDownloadLink = (
  * file as a document (`<img>`, `<video>`, `<audio>`; an SVG in `<img>` runs no
  * script), whatever the untrusted `mime` claims (§5.8). An attachment whose
  * `url` may not be used ({@link attachmentUrl}) is a label and loads nothing.
+ *
+ * Whether a media file may load at all is the message's decision
+ * ({@link useAttachmentLoading}, §5.3): until it may, the attachment is an
+ * {@link AttachmentPlaceholder} and nothing is fetched. A file of another kind
+ * is a link either way, which fetches nothing by itself. When the reader loads
+ * one, focus moves from the vanished Load button to the media's own control.
  */
 export const AttachmentView: Component<{ attachment: Attachment; onExpand?: () => void }> = (
   props,
 ) => {
+  const loading = useAttachmentLoading();
+  const deferred = () => {
+    const url = attachmentUrl(props.attachment);
+    const kind = attachmentKind(props.attachment);
+    return url !== null && kind !== "file" && !loading.mayLoad(props.attachment)
+      ? { url, kind }
+      : null;
+  };
+  // True only while the reader's load renders the media (Solid renders it
+  // synchronously inside `load`), so exactly what that click mounts takes focus.
+  let loadingByReader = false;
+  return (
+    <Show
+      when={deferred()}
+      fallback={
+        <AttachmentMedia
+          attachment={props.attachment}
+          onExpand={props.onExpand}
+          focusOnMount={() => loadingByReader}
+        />
+      }
+    >
+      {(d) => (
+        <AttachmentPlaceholder
+          attachment={props.attachment}
+          kind={d().kind}
+          url={d().url}
+          onLoad={() => {
+            loadingByReader = true;
+            try {
+              loading.load(props.attachment);
+            } finally {
+              loadingByReader = false;
+            }
+          }}
+        />
+      )}
+    </Show>
+  );
+};
+
+/**
+ * An attachment whose file may be fetched: the media inline, else the link.
+ * `focusOnMount` says whether the element the reader acts on (the expand
+ * button, the link, the player) takes focus as it appears.
+ */
+const AttachmentMedia: Component<{
+  attachment: Attachment;
+  onExpand?: () => void;
+  focusOnMount: () => boolean;
+}> = (props) => {
+  // Focus after the render settles: an element replaced within the same render
+  // (an image link that becomes the expand button) is detached by then, and
+  // focusing a detached element does nothing.
+  const focusTarget = (el: HTMLElement): void => {
+    if (props.focusOnMount()) queueMicrotask(() => el.focus());
+  };
   const url = () => attachmentUrl(props.attachment);
   const name = () => props.attachment.filename ?? props.attachment.id;
   const kind = () => (url() === null ? "file" : attachmentKind(props.attachment));
@@ -95,6 +161,7 @@ export const AttachmentView: Component<{ attachment: Attachment; onExpand?: () =
               target="_blank"
               rel="noopener noreferrer"
               data-testid="attachment-image-link"
+              ref={focusTarget}
             >
               <img
                 src={url() ?? undefined}
@@ -111,6 +178,7 @@ export const AttachmentView: Component<{ attachment: Attachment; onExpand?: () =
             onClick={() => props.onExpand?.()}
             aria-label={`Expand ${name()}`}
             data-testid="attachment-image-button"
+            ref={focusTarget}
           >
             <img
               src={url() ?? undefined}
@@ -131,6 +199,7 @@ export const AttachmentView: Component<{ attachment: Attachment; onExpand?: () =
             aria-label={name()}
             class="max-h-64 max-w-xs rounded-lg border border-border"
             data-testid="attachment-video"
+            ref={focusTarget}
           >
             <source src={url() ?? undefined} type={props.attachment.mime} />
             {attachmentDownloadLink(props.attachment, url(), "attachment-fallback-link")}
@@ -150,7 +219,13 @@ export const AttachmentView: Component<{ attachment: Attachment; onExpand?: () =
       </Match>
       <Match when={kind() === "audio"}>
         {/* biome-ignore lint/a11y/useMediaCaption: user-uploaded media has no caption track to attach; controls + accessible name + a fallback download link are provided instead. */}
-        <audio controls preload="metadata" aria-label={name()} data-testid="attachment-audio">
+        <audio
+          ref={focusTarget}
+          controls
+          preload="metadata"
+          aria-label={name()}
+          data-testid="attachment-audio"
+        >
           <source src={url() ?? undefined} type={props.attachment.mime} />
           {attachmentDownloadLink(props.attachment, url(), "attachment-fallback-link")}
         </audio>
