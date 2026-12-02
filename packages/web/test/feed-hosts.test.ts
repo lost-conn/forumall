@@ -149,6 +149,8 @@ async function start(): Promise<FeedHandle> {
   const ws = {
     on: () => () => {},
     subscribe: (ids: string[]) => homeSubscribed.push(...ids),
+    // The home socket is connected: a subscription is in force at once.
+    whenSubscribed: async () => {},
     unsubscribe: (ids: string[]) => {
       homeSubscribed = homeSubscribed.filter((id) => !ids.includes(id));
     },

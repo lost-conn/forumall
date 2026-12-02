@@ -224,8 +224,10 @@ async function logOut(opts: { keyStore?: KeyStore }): Promise<boolean> {
   let revoked = false;
   // First: revoking waits for the provider, and nothing may act for the user meanwhile.
   endSessionWork();
-  // Nor may a command queued for the next connection (a channel post) go out.
+  // Nor may a command queued for the next connection (a channel post) go out,
+  // on the home socket or on any other provider's.
   sessionWs()?.close();
+  closeRemotePlaces();
   // Not awaited: an unreachable push service must not hold up the logout.
   void stopPush();
   if (client && stored) {

@@ -91,6 +91,8 @@ function fakeWs() {
       return () => set.delete(cb);
     },
     subscribe() {},
+    // In force at once: this stand-in is always connected.
+    async whenSubscribed() {},
     unsubscribe() {},
   } as unknown as OfscpWsClient;
   const emit = (type: string, data: Record<string, unknown>): void => {
@@ -121,7 +123,13 @@ describe("every REST message load backfills reactions", () => {
       [`${BASE}/m1/reactions?direction=forward`]: { items: [reaction("m1", "+1")] },
       [`${BASE}/m2/reactions?direction=forward`]: { items: [reaction("m2", "heart")] },
     });
-    const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
+    const handle = await openChannel({
+      client,
+      ws: fakeWs().ws,
+      groupId: G,
+      channelId: CH,
+      storeKey: CH,
+    });
     expect(keysFor("m1")).toEqual(["+1:bob@h"]);
     expect(keysFor("m2")).toEqual(["heart:bob@h"]);
     handle.close();
@@ -137,7 +145,13 @@ describe("every REST message load backfills reactions", () => {
       },
       [`${BASE}/m2/reactions?direction=forward`]: { items: [reaction("m2", "tada")] },
     });
-    const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
+    const handle = await openChannel({
+      client,
+      ws: fakeWs().ws,
+      groupId: G,
+      channelId: CH,
+      storeKey: CH,
+    });
     expect(await handle.loadOlder()).toBe(false);
     expect(messagesFor(CH).map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
     expect(keysFor("m1")).toEqual(["+1:bob@h,carol@h"]);
@@ -156,7 +170,7 @@ describe("every REST message load backfills reactions", () => {
       [`${BASE}/r1/reactions?direction=forward`]: { items: [reaction("r1", "eyes")] },
       [`${BASE}/r2/reactions?direction=forward`]: { items: [] },
     });
-    await loadReplies({ client, groupId: G, channelId: CH, messageId: "p1" });
+    await loadReplies({ client, groupId: G, channelId: CH, storeKey: CH, messageId: "p1" });
     expect(messagesFor(CH).map((m) => m.id)).toEqual(["r1", "r2"]);
     expect(keysFor("r1")).toEqual(["eyes:bob@h"]);
     expect(keysFor("r2")).toEqual([]);
@@ -199,7 +213,7 @@ describe("live reaction events win over an in-flight listing", () => {
       [`${BASE}?limit=50&direction=backward`]: page([message("m1")]),
     });
     const { ws, emit } = fakeWs();
-    const opening = openChannel({ client, ws, groupId: G, channelId: CH });
+    const opening = openChannel({ client, ws, groupId: G, channelId: CH, storeKey: CH });
     await settle();
     const listing = pending.find((p) => p.path === `${BASE}/m1/reactions?direction=forward`);
     expect(listing).toBeDefined();
@@ -222,6 +236,7 @@ describe("live reaction events win over an in-flight listing", () => {
       ws,
       groupId: G,
       channelId: CH,
+      storeKey: CH,
     });
     const done = backfillReactions({ client, groupId: G, channelId: CH }, ["m1"]);
     await settle();
@@ -247,6 +262,7 @@ describe("closing the channel cancels its backfill", () => {
       ws: fakeWs().ws,
       groupId: G,
       channelId: CH,
+      storeKey: CH,
       signal: lifetime.signal,
     });
     await settle();
@@ -272,7 +288,13 @@ describe("closing the channel cancels its backfill", () => {
       [`${BASE}/m1/reactions?direction=forward`]: { items: [reaction("m1", "+1")] },
       [`${BASE}/m2/reactions?direction=forward`]: { items: [] },
     });
-    const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
+    const handle = await openChannel({
+      client,
+      ws: fakeWs().ws,
+      groupId: G,
+      channelId: CH,
+      storeKey: CH,
+    });
     const seen = () => [messagesFor(CH).map((m) => m.id), olderCursorFor(CH), keysFor("m1")];
     const steps: ReturnType<typeof seen>[] = [];
     await handle.loadOlder((apply) => {
@@ -296,7 +318,13 @@ describe("closing the channel cancels its backfill", () => {
       [`${BASE}/m3/reactions?direction=forward`]: { items: [] },
       [`${BASE}?cursor=c_old&limit=50&direction=backward`]: page([message("m1")], "c_older"),
     });
-    const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
+    const handle = await openChannel({
+      client,
+      ws: fakeWs().ws,
+      groupId: G,
+      channelId: CH,
+      storeKey: CH,
+    });
     const older = handle.loadOlder();
     await settle();
     const [listing] = listingsOf(pending);
@@ -314,7 +342,13 @@ describe("closing the channel cancels its backfill", () => {
       [`${BASE}?limit=50&direction=backward`]: page([message("m3")], "c_old"),
       [`${BASE}/m3/reactions?direction=forward`]: { items: [] },
     });
-    const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
+    const handle = await openChannel({
+      client,
+      ws: fakeWs().ws,
+      groupId: G,
+      channelId: CH,
+      storeKey: CH,
+    });
     const older = handle.loadOlder();
     await settle();
     const historyReq = pending.find((p) => p.path.includes("cursor=c_old"));
@@ -332,7 +366,13 @@ describe("closing the channel cancels its backfill", () => {
       [`${BASE}?limit=50&direction=backward`]: page([], "c_old"),
       [`${BASE}?cursor=c_old&limit=50&direction=backward`]: page(ids.map((id) => message(id))),
     });
-    const handle = await openChannel({ client, ws: fakeWs().ws, groupId: G, channelId: CH });
+    const handle = await openChannel({
+      client,
+      ws: fakeWs().ws,
+      groupId: G,
+      channelId: CH,
+      storeKey: CH,
+    });
     const older = handle.loadOlder();
     await settle();
     expect(listingsOf(pending).length).toBe(REACTION_FETCH_CONCURRENCY);
@@ -356,6 +396,7 @@ describe("closing the channel cancels its backfill", () => {
       client,
       groupId: G,
       channelId: CH,
+      storeKey: CH,
       messageId: "p1",
       signal: lifetime.signal,
     });
@@ -379,7 +420,7 @@ describe("closing the channel cancels its backfill", () => {
     const { ws } = fakeWs();
     const events: string[] = [];
     const first = startChannelSession(
-      { client, ws, groupId: G, channelId: CH },
+      { client, ws, groupId: G, channelId: CH, storeKey: CH },
       { opened: () => events.push("opened ch1"), failed: (m) => events.push(`failed ch1: ${m}`) },
     );
     await settle();
@@ -391,7 +432,7 @@ describe("closing the channel cancels its backfill", () => {
     first.dispose();
     expect(listing?.signal?.aborted).toBe(true);
     const second = startChannelSession(
-      { client, ws, groupId: G, channelId: CH2 },
+      { client, ws, groupId: G, channelId: CH2, storeKey: CH2 },
       { opened: () => events.push("opened ch2"), failed: (m) => events.push(`failed ch2: ${m}`) },
     );
     listing?.resolve({ items: [reaction("m1", "+1")] });

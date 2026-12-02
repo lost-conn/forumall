@@ -9,54 +9,62 @@
  * connection (the §7.1 handshake to that provider, signed for its authority);
  * the client is shared by every later lease; when the last lease ends the
  * connection is closed. Each lease subscribes and unsubscribes its own
- * channels on the shared client.
+ * channels on the shared client, and reads a channel's history only once its
+ * subscription is in force (`OfscpWsClient.whenSubscribed`, in `openChannel`).
+ *
+ * A client the provider closed `4003` (the device key was revoked, §7.1) is
+ * never connected again: a later lease for that identity and provider throws
+ * {@link CredentialsRevokedError}, even after the last lease of the closed
+ * client has ended.
  */
 import { OfscpWsClient, type OfscpWsConfig } from "./ofscp-ws.ts";
 
 interface Entry {
   readonly client: OfscpWsClient;
   holders: number;
-  /** Settles when the latest connection attempt started here does. */
-  connecting: Promise<void>;
 }
 
-/** A leased client, and when its connection attempt settles. */
-export interface Lease {
-  readonly client: OfscpWsClient;
-  /**
-   * Settles (never rejects) once the client's current connection attempt has
-   * authenticated or failed. A channel subscribes once this settles and before
-   * reading its history, so that the subscription is in force at the provider
-   * when the history is read (§7.1: events go to current subscribers only).
-   */
-  readonly connected: Promise<void>;
+/** The provider closed this identity's socket `4003`: its device key was revoked. */
+export class CredentialsRevokedError extends Error {
+  constructor(host: string) {
+    super(`${host} reports that this device's key was revoked.`);
+    this.name = "CredentialsRevokedError";
+  }
 }
 
 export class WsLeases {
   private readonly entries = new Map<string, Entry>();
+  /** Identities (actor, key, host) whose socket the provider closed `4003`. */
+  private readonly revoked = new Set<string>();
 
   /**
    * The shared client for `config`'s identity (actor + device key) and host,
-   * connecting it if it is not connected or connecting. Held until `signal`
-   * aborts; throws its reason if it already has.
+   * connecting it if it is new. Held until `signal` aborts; throws its reason if
+   * it already has, and {@link CredentialsRevokedError} if the provider closed
+   * this identity's socket `4003`.
+   *
+   * A failed connection retries by itself (auto-reconnect); the lease's
+   * subscriptions are remembered and sent once it authenticates.
    */
-  lease(config: OfscpWsConfig, signal: AbortSignal): Lease {
+  lease(config: OfscpWsConfig, signal: AbortSignal): OfscpWsClient {
     signal.throwIfAborted();
     const key = JSON.stringify([config.actor, config.keyId, config.host]);
     let entry = this.entries.get(key);
+    if (entry?.client.credentialsRevoked) {
+      this.revoked.add(key);
+      this.entries.delete(key);
+      entry = undefined;
+    }
+    if (this.revoked.has(key)) throw new CredentialsRevokedError(config.host);
     if (!entry) {
-      entry = { client: new OfscpWsClient(config), holders: 0, connecting: Promise.resolve() };
+      entry = { client: new OfscpWsClient(config), holders: 0 };
       this.entries.set(key, entry);
+      entry.client.connect().catch(() => undefined);
     }
     const held = entry;
     held.holders += 1;
     signal.addEventListener("abort", () => this.release(key, held), { once: true });
-    if (held.client.state === "idle" || held.client.state === "closed") {
-      // A failed connection retries by itself (auto-reconnect); the lease's
-      // subscriptions are remembered and sent once it authenticates.
-      held.connecting = held.client.connect().catch(() => undefined);
-    }
-    return { client: held.client, connected: held.connecting };
+    return held.client;
   }
 
   /** How many clients are open (each shared by its leases). */
@@ -64,16 +72,22 @@ export class WsLeases {
     return this.entries.size;
   }
 
-  /** Close every client (sign-out); leases still held end with nothing to close. */
+  /**
+   * Close every client (sign-out): every command still queued on one is
+   * reported undelivered and never sent. Leases still held end with nothing to
+   * close. Forgets the revoked identities too: none outlives its sign-in.
+   */
   closeAll(): void {
     for (const entry of this.entries.values()) entry.client.close();
     this.entries.clear();
+    this.revoked.clear();
   }
 
   private release(key: string, entry: Entry): void {
     entry.holders -= 1;
     if (entry.holders > 0 || this.entries.get(key) !== entry) return;
     this.entries.delete(key);
+    if (entry.client.credentialsRevoked) this.revoked.add(key);
     entry.client.close();
   }
 }

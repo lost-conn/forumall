@@ -103,10 +103,12 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "packages/web/test/channel-place.test.ts",
       "packages/web/test/ofscp-ws.test.ts",
       "packages/web/test/feed-hosts.test.ts",
+      "packages/web/test/subscription-in-force.test.ts",
+      "packages/web/test/logout-remote-sockets.test.ts",
     ],
     status: "covered",
     context:
-      "A remote channel's screen (`/remote/{host}/{groupId}/{channelId}`, reached from the home feed) and the feed both lease the one socket per provider (`lib/ws-leases.ts`), opened to the channel's provider with the handshake signed for its authority (`openRemotePlace`); history, sends, replies and typing go there. `remote-channel.spec.ts` asserts the socket's host, its `authenticate` and `subscribe`, and a post reaching the channel's own users live.",
+      "A remote channel's screen (`/remote/{host}/{groupId}/{channelId}`, reached from the home feed) and the feed both lease the one socket per provider (`lib/ws-leases.ts`), opened to the channel's provider with the handshake signed for its authority (`openRemotePlace`); history, sends, replies and typing go there. A channel reads its history only once its subscription is in force on that socket (`whenSubscribed`), also while the shared socket reconnects (`subscription-in-force.test.ts`); a socket closed `4003` is never reconnected by a later lease; Log out closes every remote socket before the revoke (`logout-remote-sockets.test.ts`). `remote-channel.spec.ts` asserts the socket's host, its `authenticate` and `subscribe`, and a post reaching the channel's own users live.",
   },
   {
     item: "Compose the home feed client-side by reading each followed channel live from its source (§7.6); do not rely on a server-compiled feed",

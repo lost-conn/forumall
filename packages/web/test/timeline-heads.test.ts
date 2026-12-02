@@ -86,6 +86,8 @@ function fakeWs() {
       return () => set.delete(cb);
     },
     subscribe() {},
+    // In force at once: this stand-in is always connected.
+    async whenSubscribed() {},
     unsubscribe() {},
   } as unknown as OfscpWsClient;
   const emit = (type: string, data: Record<string, unknown>, correlationId?: string): void => {
@@ -131,10 +133,10 @@ describe("channel timeline head", () => {
       [NEWEST_PAGE]: page([message("m_3"), message("m_2"), article]),
     });
     const { ws } = fakeWs();
-    const handle = await openChannel({ client, ws, groupId: G, channelId: CH });
+    const handle = await openChannel({ client, ws, groupId: G, channelId: CH, storeKey: CH });
     expect(timelineHeadFor(CH)).toBe("m_3");
 
-    await loadReplies({ client, groupId: G, channelId: CH, messageId: "m_article" });
+    await loadReplies({ client, groupId: G, channelId: CH, storeKey: CH, messageId: "m_article" });
     // The store appends the listing's replies: position no longer says "newest".
     expect(messagesFor(CH).map((m) => m.id)).toEqual([
       "m_article",
@@ -150,7 +152,7 @@ describe("channel timeline head", () => {
   test("a live create committed after the page was read stays the head", async () => {
     const { client, pending } = fakeClient({});
     const { ws, emit } = fakeWs();
-    const opening = openChannel({ client, ws, groupId: G, channelId: CH });
+    const opening = openChannel({ client, ws, groupId: G, channelId: CH, storeKey: CH });
     await settle();
     emit("message.created", created(message("m_live"), cur(11)));
     expect(timelineHeadFor(CH)).toBe("m_live");
@@ -166,7 +168,7 @@ describe("channel timeline head", () => {
   test("a live create the page also holds yields to the page's newest", async () => {
     const { client, pending } = fakeClient({});
     const { ws, emit } = fakeWs();
-    const opening = openChannel({ client, ws, groupId: G, channelId: CH });
+    const opening = openChannel({ client, ws, groupId: G, channelId: CH, storeKey: CH });
     await settle();
     emit("message.created", created(message("m_9"), cur(9)));
     pending.shift()?.resolve(page([message("m_10"), message("m_9")]));
@@ -180,7 +182,7 @@ describe("channel timeline head", () => {
       [NEWEST_PAGE]: page([message("m_2"), message("m_1")], "older_1"),
     });
     const { ws, emit } = fakeWs();
-    const handle = await openChannel({ client, ws, groupId: G, channelId: CH });
+    const handle = await openChannel({ client, ws, groupId: G, channelId: CH, storeKey: CH });
 
     emit("message.created", created(message("m_3"), cur(3)));
     expect(timelineHeadFor(CH)).toBe("m_3");
@@ -211,10 +213,18 @@ describe("channel timeline head", () => {
   test("reopening starts over: the last open's head is not reused", async () => {
     const first = fakeClient({ [NEWEST_PAGE]: page([message("m_5")]) });
     const { ws } = fakeWs();
-    (await openChannel({ client: first.client, ws, groupId: G, channelId: CH })).close();
+    (
+      await openChannel({ client: first.client, ws, groupId: G, channelId: CH, storeKey: CH })
+    ).close();
 
     const second = fakeClient({});
-    const opening = openChannel({ client: second.client, ws, groupId: G, channelId: CH });
+    const opening = openChannel({
+      client: second.client,
+      ws,
+      groupId: G,
+      channelId: CH,
+      storeKey: CH,
+    });
     await settle();
     expect(timelineHeadFor(CH)).toBeUndefined();
     second.pending.shift()?.resolve(page([message("m_6"), message("m_5")]));

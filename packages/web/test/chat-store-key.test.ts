@@ -71,6 +71,8 @@ class Provider {
       return () => set.delete(fn);
     },
     subscribe: () => {},
+    // In force at once: this stand-in is always connected.
+    whenSubscribed: async () => {},
     unsubscribe: () => {},
     send: (type: string, data: unknown) => {
       this.sent.push({ type, data });
@@ -97,8 +99,7 @@ class Provider {
   open(): void {
     const { client, ws, storeKey } = this;
     const { signal } = this.lifetime;
-    const deps = { client, ws, groupId: "grp_1", channelId: CH, signal };
-    this.handle = openChannel(storeKey === CH ? deps : { ...deps, storeKey });
+    this.handle = openChannel({ client, ws, groupId: "grp_1", channelId: CH, storeKey, signal });
     this.handle.catch(() => {}); // closed at the end of the test
   }
 
@@ -133,7 +134,7 @@ describe("a pending send", () => {
         ws,
         groupId: "grp_1",
         channelId: CH,
-        ...(own === CH ? {} : { storeKey: own }),
+        storeKey: own,
         author: BOB,
         text: "hi",
       });
@@ -173,7 +174,7 @@ describe("a pending send", () => {
         ws: mine.ws,
         groupId: "grp_1",
         channelId: CH,
-        ...(own === CH ? {} : { storeKey: own }),
+        storeKey: own,
         clientMessageId: cmid,
       });
       // The retry replaces the failed echo in its own channel, under the same id.

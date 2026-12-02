@@ -159,23 +159,19 @@ describe("opening a remote place (§8.5)", () => {
     expect(verify(REMOTE)).toBe(true);
     expect(verify(HOME)).toBe(false);
 
-    // Settles only once the handshake is answered: subscriptions made then are in force.
-    let place: ChannelPlace | undefined;
-    void opening.then((p) => {
-      place = p;
-    });
-    await Bun.sleep(5);
-    expect(place).toBeUndefined();
+    // The place is the leased socket, connecting or not: a channel opened on it
+    // waits for its own subscription to be in force (`openChannel`).
+    const place: ChannelPlace = await opening;
+    expect(place.host).toBe(REMOTE);
+    expect(place.home).toBe(false);
+    expect(place.ws.state).toBe("authenticating");
     socket.authenticated();
-    await until(() => place !== undefined);
-    expect(place?.host).toBe(REMOTE);
-    expect(place?.home).toBe(false);
-    expect(place?.ws.state).toBe("connected");
+    await until(() => place.ws.state === "connected");
 
     // A second place on the provider shares the socket; the last to end closes it.
     const second = new AbortController();
     const again = await openRemotePlace(REMOTE, deps(), second.signal);
-    expect(again.ws === place?.ws).toBe(true);
+    expect(again.ws === place.ws).toBe(true);
     expect(FakeWebSocket.instances).toHaveLength(1);
     lifetime.abort();
     expect(socket.readyState).toBe(FakeWebSocket.OPEN);
@@ -183,12 +179,28 @@ describe("opening a remote place (§8.5)", () => {
     expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
   });
 
-  test("ended while connecting, it rejects and leases nothing it keeps", async () => {
+  test("ended while reading the key, it rejects and leases nothing", async () => {
     const lifetime = new AbortController();
-    const opening = openRemotePlace(REMOTE, deps(), lifetime.signal);
-    await until(() => FakeWebSocket.instances.length === 1);
-    lifetime.abort();
+    const opening = openRemotePlace(
+      REMOTE,
+      {
+        ...deps(),
+        loadKey: async () => {
+          lifetime.abort();
+          return privateKey;
+        },
+      },
+      lifetime.signal,
+    );
     await expect(opening).rejects.toBeDefined();
+    expect(leases.size).toBe(0);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  test("ended while connecting, its socket is closed", async () => {
+    const lifetime = new AbortController();
+    await openRemotePlace(REMOTE, deps(), lifetime.signal);
+    lifetime.abort();
     expect(leases.size).toBe(0);
     expect(FakeWebSocket.latest().readyState).toBe(FakeWebSocket.CLOSED);
   });

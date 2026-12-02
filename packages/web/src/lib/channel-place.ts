@@ -66,6 +66,9 @@ export interface RemotePlaceDeps {
 /**
  * Reach the remote provider `host` as the home identity: a REST client signed
  * for its authority, and the shared socket to it, leased until `signal` aborts.
+ * Rejects with `signal`'s reason if it aborts first, and with
+ * `CredentialsRevokedError` once that provider has closed this key's socket
+ * `4003`.
  */
 export async function openRemotePlace(
   host: string,
@@ -78,7 +81,7 @@ export async function openRemotePlace(
   // Ended meanwhile: a socket leased now would never be released.
   signal.throwIfAborted();
   const identity = { actor: deps.actor, keyId: deps.keyId, privateKey };
-  const lease = deps.leases.lease(
+  const ws = deps.leases.lease(
     {
       host: authority,
       ...identity,
@@ -87,26 +90,7 @@ export async function openRemotePlace(
     },
     signal,
   );
-  // Channels opened here subscribe before reading history: wait until the
-  // socket has answered the handshake, or ended without (`Lease.connected`).
-  await untilAborted(lease.connected, signal);
-  return {
-    host: authority,
-    client: clientForHost(authority, identity),
-    ws: lease.client,
-    home: false,
-  };
-}
-
-/** `promise`, or a rejection with `signal`'s reason once it aborts. */
-function untilAborted(promise: Promise<void>, signal: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = (): void => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(() => {
-      signal.removeEventListener("abort", onAbort);
-      if (signal.aborted) reject(signal.reason);
-      else resolve();
-    });
-  });
+  // Not waited for here: a channel opened on it reads its history once its
+  // own subscription is in force (`openChannel`), connecting or not now.
+  return { host: authority, client: clientForHost(authority, identity), ws, home: false };
 }

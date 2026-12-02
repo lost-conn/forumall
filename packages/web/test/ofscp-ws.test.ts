@@ -278,16 +278,11 @@ describe("WsLeases (one shared client per provider, §8.5)", () => {
     const cfg = { host: DOMAIN, url: b.wsUrl, autoReconnect: false, ...alice };
     const first = new AbortController();
     const second = new AbortController();
-    const l1 = leases.lease(cfg, first.signal);
-    const l2 = leases.lease(cfg, second.signal);
-    const c1 = l1.client;
-    expect(c1).toBe(l2.client);
+    const c1 = leases.lease(cfg, first.signal);
+    expect(leases.lease(cfg, second.signal)).toBe(c1);
     expect(leases.size).toBe(1);
-    // The first lease opened it: the §7.1 handshake completes on its own, and
-    // both leases learn when it has.
-    await l1.connected;
-    expect(c1.state).toBe("connected");
-    await l2.connected;
+    // The first lease opened it: the §7.1 handshake completes on its own.
+    await until(() => c1.state === "connected");
 
     first.abort();
     expect(c1.state).toBe("connected");
@@ -297,10 +292,9 @@ describe("WsLeases (one shared client per provider, §8.5)", () => {
 
     // A later lease gets a fresh connection.
     const third = new AbortController();
-    const l3 = leases.lease(cfg, third.signal);
-    expect(l3.client).not.toBe(c1);
-    await l3.connected;
-    expect(l3.client.state).toBe("connected");
+    const c3 = leases.lease(cfg, third.signal);
+    expect(c3).not.toBe(c1);
+    await until(() => c3.state === "connected");
     third.abort();
   });
 
@@ -319,7 +313,7 @@ describe("WsLeases (one shared client per provider, §8.5)", () => {
     const held = new AbortController();
     const a = leases.lease({ ...cfg, ...alice }, held.signal);
     const o = leases.lease({ ...cfg, ...bob }, held.signal);
-    expect(a.client).not.toBe(o.client);
+    expect(a).not.toBe(o);
     expect(leases.size).toBe(2);
     leases.closeAll();
     expect(leases.size).toBe(0);

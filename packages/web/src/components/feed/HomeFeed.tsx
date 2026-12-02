@@ -35,7 +35,7 @@ import {
   mergedTimeline,
 } from "../../stores/feed.ts";
 import { clearFeed } from "../../stores/feed.ts";
-import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { session, sessionClient, sessionWs, signedOutSignal } from "../../stores/session.ts";
 import { MessageBody } from "../chat/MessageBody.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { Name } from "../shared/Name.tsx";
@@ -61,7 +61,9 @@ export const HomeFeed: Component = () => {
       setError("Not connected to your provider.");
       return;
     }
-    const { signal } = lifetime;
+    // The feed is the sign-in's: it ends with it too (a logout, here or in
+    // another tab), and with it every remote socket it leased.
+    const signal = AbortSignal.any([lifetime.signal, signedOutSignal()()]);
     void startFeed({ client, homeWs: ws, homeHost: host, actor, keyId, signal })
       .then((h) => {
         handle = h;

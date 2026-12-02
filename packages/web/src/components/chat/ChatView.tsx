@@ -81,6 +81,8 @@ export const ChatView: Component<{
   /**
    * The channel's provider and how to reach it: everything the view reads and
    * sends goes there (§8.5), uploads excepted (home, `target` = its host, §5.8).
+   * Read once, at mount: it must not change under a mounted view (both callers
+   * key the view on it, so a new place mounts a new view).
    */
   place: ChannelPlace;
   canPost: boolean;
@@ -91,6 +93,7 @@ export const ChatView: Component<{
 }> = (props) => {
   const channelId = () => props.channel.id;
   const groupId = () => props.channel.groupId;
+  // Fixed for the view's life (see the prop): a place is never swapped under it.
   const place = props.place;
   // Where this channel's messages, reactions and cursors are kept: a channel id
   // is unique within its provider only (§2.2).

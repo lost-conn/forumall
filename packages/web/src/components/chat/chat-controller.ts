@@ -4,17 +4,20 @@
  *
  * `openChannel(...)` (driven from {@link ChatView}'s `onMount`) does the §7.1/§7.2
  * dance:
- *   1. load the most-recent history page over REST (backward paging) and backfill
+ *   1. register per-type WS listeners that fold `message.*` / `reaction.*` /
+ *      `channel.typing` events into the store,
+ *   2. subscribe over WS (with the resume cursor the store holds from a prior
+ *      open, if any), and wait until that subscription is IN FORCE — the socket
+ *      authenticated and the `subscribe` written on it (`whenSubscribed`) — so
+ *      nothing the provider fans out after the history read can be missed, even
+ *      when the socket was connecting or in reconnect backoff at the open,
+ *   3. load the most-recent history page over REST (backward paging) and backfill
  *      the timeline, then each loaded message's reactions from its own
  *      `…/reactions` listing (see `reaction-backfill.ts`) — only ONE page, so a busy
  *      channel doesn't drag its whole history down; the page's `nextCursor` is
  *      published to the store (`setOlderCursor`) so the view can page back,
- *      either from the "Load older" button or on a scroll to the top,
- *   2. subscribe over WS with `since` = the newest loaded cursor so live events
- *      resume without a gap (the server replays post-cursor messages; the store
- *      de-dupes the overlap by message id),
- *   3. register per-type WS listeners that fold `message.*` / `reaction.*` /
- *      `channel.typing` events into the store,
+ *      either from the "Load older" button or on a scroll to the top; the store
+ *      de-dupes the history/live overlap by message id,
  *   4. record the channel's timeline head (`stores/timeline-heads.ts`) — the
  *      newest message the timeline delivered, which auto-mark-read names (§7.7):
  *      every live or resumed create moves it, and the newest history page
@@ -132,11 +135,11 @@ export interface OpenChannelDeps {
   channelId: string;
   /**
    * The key the channel's messages, reactions, cursors and head are stored
-   * under: the channel id by default, which names a home channel. A channel id
-   * is unique within its provider only (§2.2), so a remote channel is opened
-   * under another key (the feed's, see `feed-sources.ts`).
+   * under (`placeKey`): the channel id for a home channel. A channel id is
+   * unique within its provider only (§2.2), so a remote channel is kept under
+   * `{host}/{id}`. Required, so no caller can key a remote channel by its bare id.
    */
-  storeKey?: string;
+  storeKey: string;
   /**
    * Ends the channel from outside, as `close()` does. A view passes it so a
    * channel switch can close the old channel while it is still opening (before
@@ -167,7 +170,7 @@ export interface ChannelHandle {
  * with the signal's reason if `deps.signal` aborts before it is open.
  */
 export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle> {
-  const { client, ws, groupId, channelId, storeKey = channelId } = deps;
+  const { client, ws, groupId, channelId, storeKey } = deps;
   deps.signal?.throwIfAborted();
   let olderCursor: string | null = null;
   // The channel's lifetime: every REST load below carries `signal`, and
@@ -282,9 +285,13 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   deps.signal?.addEventListener("abort", close, { once: true });
 
   // 3) Backfill the most-recent history page (§7.2 backward paging), oldest→newest
-  // into the store. Runs after the subscribe so live events can't open a gap.
+  // into the store. Read only once the subscription is in force, so live events
+  // can't open a gap: a subscribe remembered while the socket (re)connects is
+  // sent only when it authenticates, and what the provider fans out before then
+  // would be lost between this read and that subscribe.
   let page: MessagesPageResult;
   try {
+    await ws.whenSubscribed(channelId, signal);
     page = await fetchHistory(client, groupId, channelId, {
       limit: HISTORY_PAGE_SIZE,
       direction: "backward",
@@ -367,8 +374,8 @@ export interface SendArgs {
   ws: OfscpWsClient;
   groupId: string;
   channelId: string;
-  /** The channel's store key ({@link OpenChannelDeps.storeKey}); the channel id by default. */
-  storeKey?: string;
+  /** The channel's store key ({@link OpenChannelDeps.storeKey}). */
+  storeKey: string;
   author: string;
   text: string;
   mime?: string;
@@ -394,8 +401,19 @@ export interface SendArgs {
  * echo in place — see the `pendingSends` correlation in {@link openChannel}.
  */
 export function sendMessage(args: SendArgs): string {
-  const { ws, groupId, channelId, author, text, mime, type, reference, attachments, tags } = args;
-  const storeKey = args.storeKey ?? channelId;
+  const {
+    ws,
+    groupId,
+    channelId,
+    storeKey,
+    author,
+    text,
+    mime,
+    type,
+    reference,
+    attachments,
+    tags,
+  } = args;
   const kind = type ?? "message";
   const clientMessageId = args.clientMessageId ?? newClientMessageId();
   addOptimistic(storeKey, {
@@ -457,13 +475,12 @@ export async function loadReplies(deps: {
   client: OfscpClient;
   groupId: string;
   channelId: string;
-  /** The channel's store key ({@link OpenChannelDeps.storeKey}); the channel id by default. */
-  storeKey?: string;
+  /** The channel's store key ({@link OpenChannelDeps.storeKey}). */
+  storeKey: string;
   messageId: string;
   signal?: AbortSignal;
 }): Promise<void> {
-  const { client, groupId, channelId, messageId, signal } = deps;
-  const storeKey = deps.storeKey ?? channelId;
+  const { client, groupId, channelId, storeKey, messageId, signal } = deps;
   if (signal?.aborted) return;
   let page: MessagesPageResult;
   try {
@@ -493,12 +510,11 @@ export function retrySend(args: {
   ws: OfscpWsClient;
   groupId: string;
   channelId: string;
-  /** The channel's store key ({@link OpenChannelDeps.storeKey}); the channel id by default. */
-  storeKey?: string;
+  /** The channel's store key ({@link OpenChannelDeps.storeKey}). */
+  storeKey: string;
   clientMessageId: string;
 }): void {
-  const { ws, groupId, channelId, clientMessageId } = args;
-  const storeKey = args.storeKey ?? channelId;
+  const { ws, groupId, channelId, storeKey, clientMessageId } = args;
   const echo = messagesFor(storeKey).find((m) => m.failed && m.clientMessageId === clientMessageId);
   if (!echo) return;
   dropOptimistic(storeKey, clientMessageId);

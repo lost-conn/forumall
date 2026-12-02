@@ -84,13 +84,19 @@ const RemoteChannel: Component<{ target: RemoteChannelRef }> = (props) => {
   onCleanup(() => lifetime.abort());
 
   const [loaded] = createResource(async (): Promise<Loaded> => {
-    const place = await placeFor(host, lifetime.signal);
-    const [channel, group] = await Promise.all([
-      fetchChannel(place.client, groupId, channelId),
-      fetchGroup(place.client, groupId),
-    ]);
-    const role = group.membership?.role ?? (await roleFromMembers(place, groupId));
-    return { place, channel, group, role };
+    try {
+      const place = await placeFor(host, lifetime.signal);
+      const [channel, group] = await Promise.all([
+        fetchChannel(place.client, groupId, channelId),
+        fetchGroup(place.client, groupId),
+      ]);
+      const role = group.membership?.role ?? (await roleFromMembers(place, groupId));
+      return { place, channel, group, role };
+    } catch (err) {
+      // The screen shows only the error from here on: keep no socket open for it.
+      lifetime.abort();
+      throw err;
+    }
   });
   // Read only once ready: reading a resource still loading would suspend the
   // app's boundary, and one that failed throws.
