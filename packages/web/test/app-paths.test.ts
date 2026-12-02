@@ -7,6 +7,8 @@ import {
   invitePath,
   isReadablePath,
   remoteChannelPath,
+  remoteGroupPath,
+  remoteInvitePath,
   routeParam,
 } from "../src/lib/app-paths.ts";
 
@@ -63,5 +65,44 @@ describe("a remote channel's screen", () => {
     ["providerb.com", "grp_1", "."],
   ])("%j %j %j has no screen of its own: Home", (host, groupId, channelId) => {
     expect(remoteChannelPath(host, groupId, channelId)).toBe("/");
+  });
+});
+
+describe("a remote group's screen", () => {
+  test.each([
+    ["providerb.com", "grp_1"],
+    ["[::1]:8443", "a/b"],
+  ])("%j %j are two segments, each read back once-decoded", (host, groupId) => {
+    const path = remoteGroupPath(host, groupId);
+    const { pathname } = new URL(path, "https://providera.com");
+    expect(path).toBe(pathname);
+    const [empty, remote, ...segments] = pathname.split("/");
+    expect([empty, remote, segments.length]).toEqual(["", "remote", 2]);
+    expect(segments.map(routeParam)).toEqual([host, groupId]);
+  });
+
+  test.each([
+    ["", "grp_1"],
+    ["providerb.com", ".."],
+  ])("%j %j has no screen of its own: Home", (host, groupId) => {
+    expect(remoteGroupPath(host, groupId)).toBe("/");
+  });
+});
+
+describe("the join with another provider's invite", () => {
+  test.each([
+    ["providerb.com", "tok_1"],
+    ["localhost:3000", "a/b%2F?#"],
+  ])("%j %j are two segments under /invite, each read back once-decoded", (host, token) => {
+    const path = remoteInvitePath(host, token);
+    const { pathname } = new URL(path, "https://providera.com");
+    expect(path).toBe(pathname);
+    const [empty, invite, ...segments] = pathname.split("/");
+    expect([empty, invite, segments.length]).toEqual(["", "invite", 2]);
+    expect(segments.map(routeParam)).toEqual([host, token]);
+  });
+
+  test("a token that is no segment is refused", () => {
+    expect(() => remoteInvitePath("providerb.com", "..")).toThrow(UnsafePathError);
   });
 });

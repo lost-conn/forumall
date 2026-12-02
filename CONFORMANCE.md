@@ -56,8 +56,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 | Provider SHOULD | 4 | 4 | 0 | 0 |
 | Provider MAY (optional) | 13 | 13 | 0 | 0 |
 | Client MUST | 17 | 15 | 2 | 0 |
-| Client SHOULD | 10 | 8 | 1 | 1 |
-| **Total** | 112 | 106 | 5 | 1 |
+| Client SHOULD | 10 | 9 | 0 | 1 |
+| **Total** | 112 | 107 | 4 | 1 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -379,9 +379,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 7. **covered**: Set `mentions` on messages that mention users (§5.3), and in a DM write `@handle@domain` (or set `mentions`) for a user who is not on the recipient's home provider, since a bare `@handle` there names a user of that provider (§10.1)
     - Tests: `packages/web/test/mentions.test.ts`, `packages/web/test/chat-controller.test.ts`, `packages/web/test/dm-send.test.ts`, `packages/web/test/dm-mutations.test.ts`
     - Context: Channel and DM creates and edits set `mentions` from the text (an edit resends them, `[]` when none remain, since §7.1 keeps a field an edit omits). A bare `@handle` names a user of the provider hosting the message (§10.1); for a DM this client takes that to be the recipient's provider, which holds the message.
-8. **partial**: Record a membership pointer at the home provider after joining a remote group, and remove it after leaving (§5.7)
-    - Tests: `e2e/tests/remote-groups.spec.ts`, `packages/web/test/departure-session.test.ts`, `packages/web/test/federation-denied.test.ts`, `packages/web/test/group-departures.test.ts`, `packages/web/test/my-groups.test.ts`, `packages/web/test/remote-groups-query.test.ts`
-    - Note: The web client lists remote groups from their pointers, and removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), on its `403` `forbidden` when that provider is known to send `federation_denied` (it sent that code in answer to a signed request or `authenticate` of this browser: `lib/federation-denied.ts`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed. The evidence is read last, then one DELETE follows without retries; a rejoin elsewhere in that moment can still lose its pointer. Any other `403` does not remove it. It never records one: it has no remote-group join (U15).
+8. **covered**: Record a membership pointer at the home provider after joining a remote group, and remove it after leaving (§5.7)
+    - Tests: `e2e/tests/remote-group-join.spec.ts`, `e2e/tests/remote-groups.spec.ts`, `packages/web/test/departure-session.test.ts`, `packages/web/test/federation-denied.test.ts`, `packages/web/test/group-departures.test.ts`, `packages/web/test/my-groups.test.ts`, `packages/web/test/remote-groups-query.test.ts`, `packages/web/test/remote-join.test.ts`
+    - Context: The client joins a remote group only with that provider's invite (`redeem`, §5.6), from its join link: the link's page sends a user with an account elsewhere to their home client (`JoinFromHome.tsx`), which redeems as the home actor and, only once that succeeded, `PUT`s the pointer with the answered role as hint (`lib/remote-join.ts`); a failed `PUT` is shown with a retry of the `PUT` alone, and a `409` is told as the list being full. It offers no `join` of a remote open group and no join request, so there is no pending (`202`) join to record later. It removes a pointer after leaving the group, on its provider's own `404` (problem `not_found`), on its `403` `forbidden` when that provider is known to send `federation_denied` (`lib/federation-denied.ts`), when the provider's complete member list no longer names the user, or when the user takes it off the list after leaving failed; any other `403` does not remove it. The evidence is read last, then one DELETE follows without retries: since the DELETE has no precondition (§5.7), another device's rejoin in that moment can still lose its pointer. A join made in this tab is counted as a change, so a check under way here is abandoned.
 9. **missing**: Refresh an expired or failing attachment `url` by re-reading its message (§5.8)
     - Note: Not implemented: no `expiresAt` handling and no refetch of the message on an attachment load error.
 10. **covered**: Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)

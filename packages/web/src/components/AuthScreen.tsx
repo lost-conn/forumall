@@ -37,7 +37,11 @@ function errorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-export const AuthScreen: Component = () => {
+/**
+ * The sign-in screen. `notice`, when given, says what signing in will lead to (the
+ * invite page's in-place sign-in: the invite is redeemed once signed in).
+ */
+export const AuthScreen: Component<{ notice?: string }> = (props) => {
   const [changing, setChanging] = createSignal(false);
   const [probing, setProbing] = createSignal(false);
 
@@ -61,6 +65,16 @@ export const AuthScreen: Component = () => {
   return (
     <div class="grid min-h-screen place-items-center bg-canvas px-4">
       <div class="w-full max-w-sm">
+        <Show when={props.notice}>
+          {(notice) => (
+            <p
+              class="mb-4 rounded-md border border-accent bg-accent-soft px-3 py-2 text-center text-sm text-ink"
+              data-testid="auth-notice"
+            >
+              {notice()}
+            </p>
+          )}
+        </Show>
         <Switch>
           <Match when={!changing() && provider()}>
             {(info) => <WelcomeCard info={info()} onChange={() => setChanging(true)} />}

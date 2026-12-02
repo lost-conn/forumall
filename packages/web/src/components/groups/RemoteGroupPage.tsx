@@ -1,0 +1,127 @@
+/**
+ * The screen of one group on another provider (§5.7 "My groups"), reached from
+ * the user's list of spaces or right after joining one (`RemoteInvitePage`).
+ * The group and its channels are read at the group's own provider, signed as
+ * the home actor for that provider's authority (§4.4.2, §8.2); its provider
+ * lists only the channels the user may read (§11.3). Each channel opens on its
+ * own screen (`RemoteChannelPage`), live over a socket to that provider (§8.5).
+ */
+import { type Channel, type Group, isCanonicalAuthority } from "@forumall/shared";
+import { A, Navigate, useParams } from "@solidjs/router";
+import { type Component, For, Match, Show, Switch, createMemo, createResource } from "solid-js";
+import { groupPath, remoteChannelPath, routeParam } from "../../lib/app-paths.ts";
+import { fetchGroup, listChannels } from "../../lib/groups-api.ts";
+import { isHomeHost } from "../../stores/channel-places.ts";
+import { groupListSession } from "../../stores/provider-client.ts";
+import { Name } from "../shared/Name.tsx";
+import { errorMessage } from "./ui.tsx";
+
+/** A remote group as the route names it. */
+interface RemoteGroupRef {
+  readonly host: string;
+  readonly groupId: string;
+}
+
+export const RemoteGroupPage: Component = () => {
+  const params = useParams();
+  // Only a canonical authority names a provider here (§2.2), as in the paths
+  // this client builds.
+  const ref = createMemo<RemoteGroupRef | null>(() => {
+    const host = routeParam(params.host);
+    const groupId = routeParam(params.groupId);
+    if (!host || !groupId || !isCanonicalAuthority(host)) return null;
+    return { host, groupId };
+  });
+  return (
+    <Show
+      when={ref()}
+      keyed
+      fallback={
+        <p class="p-8 text-sm text-muted" data-testid="remote-group-invalid">
+          That space address is not valid.
+        </p>
+      }
+    >
+      {(r) => (
+        <Show when={!isHomeHost(r.host)} fallback={<Navigate href={groupPath(r.groupId)} />}>
+          <RemoteGroup target={r} />
+        </Show>
+      )}
+    </Show>
+  );
+};
+
+interface Loaded {
+  readonly group: Group;
+  readonly channels: Channel[];
+}
+
+const RemoteGroup: Component<{ target: RemoteGroupRef }> = (props) => {
+  const { host, groupId } = props.target;
+  const [loaded] = createResource(async (): Promise<Loaded> => {
+    const client = await groupListSession().clientFor(host);
+    const [group, channels] = await Promise.all([
+      fetchGroup(client, groupId),
+      listChannels(client, groupId),
+    ]);
+    return { group, channels };
+  });
+  // Read only once ready: reading a resource still loading would suspend the
+  // app's boundary, and one that failed throws.
+  const ready = (): Loaded | undefined => (loaded.state === "ready" ? loaded() : undefined);
+
+  return (
+    <div class="flex-1 overflow-auto" data-testid="remote-group">
+      <header class="border-b border-border px-8 py-5">
+        <h1 class="text-lg font-semibold tracking-tight" data-testid="remote-group-name">
+          <Name name={ready()?.group.name ?? groupId} />
+        </h1>
+        <p class="mt-0.5 text-sm text-muted">
+          on{" "}
+          <span class="font-mono text-ink" data-testid="remote-group-host">
+            {host}
+          </span>
+        </p>
+      </header>
+      <div class="p-8">
+        <Switch>
+          <Match when={loaded.error}>
+            <p class="text-sm text-danger" data-testid="remote-group-error">
+              Could not open this space: {errorMessage(loaded.error, "unknown error")}
+            </p>
+          </Match>
+          <Match when={ready()}>
+            {(view) => (
+              <Show
+                when={view().channels.length > 0}
+                fallback={<p class="text-sm text-muted">No channels you can read here.</p>}
+              >
+                <ul class="flex flex-col gap-2" data-testid="remote-group-channels">
+                  <For each={view().channels}>
+                    {(channel) => (
+                      <li>
+                        <A
+                          class="card-raised block text-sm hover:text-accent"
+                          href={remoteChannelPath(host, groupId, channel.id)}
+                          data-testid="remote-group-channel"
+                          data-channel-id={channel.id}
+                        >
+                          # <Name name={channel.name ?? channel.id} />
+                        </A>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </Show>
+            )}
+          </Match>
+          <Match when={true}>
+            <p class="text-sm text-muted" data-testid="remote-group-loading">
+              Opening the space…
+            </p>
+          </Match>
+        </Switch>
+      </div>
+    </div>
+  );
+};

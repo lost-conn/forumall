@@ -7,6 +7,7 @@ import { WsGroupsUpdatedSchema } from "@forumall/shared";
 import { createSignal } from "solid-js";
 import type { ListChanges, OwnRemovals } from "../lib/my-groups.ts";
 import type { OfscpWsClient } from "../lib/ofscp-ws.ts";
+import { RemovalsUnderWay } from "../lib/pointer-removals.ts";
 
 const [groupListRevision, setRevision] = createSignal(0);
 
@@ -25,10 +26,21 @@ export const ownRemovals: OwnRemovals = {
   forget: (uri) => removing.delete(uri),
 };
 
+/** This client's pointer removals under way, which a `PUT` of the same pointer waits for. */
+export const removalsUnderWay = new RemovalsUnderWay();
+
 let changesSeen = 0;
 
-/** Changes told of on the home connection, counted at once (a refetch is coalesced). */
-export const listChanges: ListChanges = { count: () => changesSeen };
+/**
+ * Changes told of on the home connection, counted at once (a refetch is
+ * coalesced), and this client's own joins.
+ */
+export const listChanges: ListChanges = {
+  count: () => changesSeen,
+  add: () => {
+    changesSeen++;
+  },
+};
 
 /** Whether `event` tells only of this client's own removals; each is told of once. */
 function isOwnRemoval(event: unknown): boolean {

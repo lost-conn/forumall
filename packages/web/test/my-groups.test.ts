@@ -13,6 +13,7 @@ import {
   offersListRemoval,
   removeRemoteGroup,
 } from "../src/lib/my-groups.ts";
+import { isDefinitiveRejection } from "../src/lib/ofscp-client.ts";
 import type { WsConnectionState } from "../src/lib/ofscp-ws.ts";
 import { MAX_PAGES } from "../src/lib/paged-list.ts";
 import {
@@ -163,6 +164,19 @@ describe("leaving a remote group", () => {
     });
   }
 
+  test("a pointer DELETE that does not answer fails in time, as an unknown outcome", async () => {
+    const sent = script({ [leave]: 204, [del("g")]: hang });
+    const err = await leaveRemoteGroup(await sessionOf(), ref(HOST, "g"), 50).catch((e) => e);
+    expect(err).toBeInstanceOf(DOMException);
+    expect((err as DOMException).name).toBe("TimeoutError");
+    expect(isDefinitiveRejection(err)).toBe(false);
+    expect(sent).toEqual([leave, del("g")]);
+    // The user may take it off the list, which asks for the DELETE again.
+    expect(offersListRemoval(err)).toBe(true);
+    const again = removeRemoteGroup(await sessionOf(), ref(HOST, "g"), () => true, 50);
+    expect(await again.catch((e: DOMException) => e.name)).toBe("TimeoutError");
+  });
+
   describe("removing it from the list tries to leave once more", () => {
     /** What removal did, and whether the user was asked, when the second leave answers so. */
     async function remove(answer: Answer, accepted: boolean) {
@@ -301,6 +315,13 @@ describe("when the list is refetched", () => {
 
     ownRemovals.expect(uri("g"));
     expect(await ws.asked(() => ws.removed("g", "other"))).toBe(1);
+  });
+
+  test("a rejoin's PUT, sent once the own removal was answered, is news", async () => {
+    const ws = install();
+    ownRemovals.expect(uri("g"));
+    expect(await ws.asked(() => ws.removed("g"))).toBe(0);
+    expect(await ws.asked(() => ws.added("g"))).toBe(1);
   });
 
   test("an own removal that failed, was undone or missed its event hides no later one", async () => {
