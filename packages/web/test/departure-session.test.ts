@@ -13,7 +13,7 @@ import {
 } from "../src/lib/my-groups.ts";
 import { recordRebound, recordSignOut } from "../src/lib/sign-outs.ts";
 import { groupListSession } from "../src/stores/provider-client.ts";
-import { clearSession, setSessionAuth } from "../src/stores/session.ts";
+import { clearSession, onSignInEndedElsewhere, setSessionAuth } from "../src/stores/session.ts";
 import {
   type Answer,
   HOME,
@@ -211,8 +211,15 @@ describe("the app's session", () => {
   const SESSION_KEY = "forumall.session";
   const storage = new Map<string, string>();
   const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  /** Puts back the auth controller's teardown, if another test file loaded it. */
+  let teardownBack: () => void = () => {};
 
   beforeEach(async () => {
+    // What another tab's end of the sign-in does to a check, not the teardown
+    // and restore of the whole sign-in that follows in the app: once any file
+    // has loaded `auth-controller.ts`, its handler would restore the stored
+    // session over this test's scripted transport (`GET /api/me` and the rest).
+    teardownBack = onSignInEndedElsewhere(() => {});
     storage.clear();
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
@@ -225,6 +232,7 @@ describe("the app's session", () => {
     await keyStore.setKey(stored.keyId, privateKey);
   });
   afterEach(async () => {
+    teardownBack();
     clearSession();
     await keyStore.remove(stored.keyId);
     if (original) Object.defineProperty(globalThis, "localStorage", original);
