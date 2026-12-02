@@ -65,9 +65,11 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/discovery-feed.test.ts",
       "packages/server/test/admin-discover.test.ts",
+      "packages/server/test/paging-direction.test.ts",
     ],
-    status: "partial",
-    note: "Only local channels are compiled; aggregation from known providers is not implemented.",
+    status: "covered",
+    context:
+      "Compiled from this provider's own discoverable channels: §11.2 leaves how a feed is compiled and ranked to the provider, and the §8.6 known-providers list is optional, so a local-only feed meets the item (spec ruling S1, 2026-12-01). Items are pointers compiled at read time with a non-authoritative `sample`, the answer is `{ items, page }`, every item and its sample pass the §11.3 read check for the viewer, and discovery advertises `capabilities.discovery.discoverFeed` (`discovery-feed.test.ts`). Only featured groups' channels are listed (`admin-discover.test.ts`). The feed is ranked by channel age (`createdAt`, `id`) and paged in either §7.2 `direction`: newest channel first by default, oldest first `forward` (`paging-direction.test.ts`).",
   },
   {
     item: "Offer guest upgrade via `/api/me/claim` (subject to the registration mode, §4.1.1) and `/api/me/merge` (§4.8.1)",

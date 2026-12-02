@@ -57,13 +57,7 @@ export function createDiscoverRouter() {
       throw AppError.notFound({ detail: "this provider does not offer a discovery feed" });
     }
 
-    const { cursor, limit } = pageQuery(c);
-
-    const page = compileDiscoverPage(db, config, {
-      cursor,
-      ...(limit !== undefined ? { limit } : {}),
-    });
-    return c.json(page, 200);
+    return c.json(compileDiscoverPage(db, config, pageQuery(c)), 200);
   });
 
   return router;

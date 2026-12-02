@@ -36,11 +36,12 @@ export function createMeDmsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const { cursor, limit } = pageQuery(c);
-    const page = listDmConversations(db, requireLocalHandle(c), canonicalAuthority(config.domain), {
-      cursor,
-      ...(limit !== undefined ? { limit } : {}),
-    });
+    const page = listDmConversations(
+      db,
+      requireLocalHandle(c),
+      canonicalAuthority(config.domain),
+      pageQuery(c),
+    );
 
     const response = {
       items: page.items.map((conv) => wireConversation(actor.actor, conv)),

@@ -27,7 +27,7 @@ const freshApp = useMembershipApp("membership-listing");
 
 interface MemberPage {
   items: Member[];
-  page: { nextCursor: string | null };
+  page: { nextCursor?: string; prevCursor?: string };
 }
 
 async function listPage(
@@ -39,6 +39,26 @@ async function listPage(
   const res = await signedRequest(app, viewer, "GET", `/api/groups/${groupId}/members?${query}`);
   expect(res.status).toBe(200);
   return (await res.json()) as MemberPage;
+}
+
+/** Every member's actor, following `nextCursor` in `direction`, `limit` a page. */
+async function walkSettled(
+  app: App,
+  viewer: Signer,
+  groupId: string,
+  direction: string,
+  limit: number,
+): Promise<string[]> {
+  const users: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const query = new URLSearchParams({ direction, limit: String(limit) });
+    if (cursor !== undefined) query.set("cursor", cursor);
+    const page = await listPage(app, viewer, groupId, query.toString());
+    users.push(...page.items.map((m) => m.user));
+    cursor = page.page.nextCursor;
+  } while (cursor !== undefined);
+  return users;
 }
 
 async function listAll(app: App, viewer: Signer, groupId: string): Promise<Member[]> {
@@ -136,29 +156,30 @@ describe("stable member order for cursor paging (§5.7, §7.2)", () => {
     const leaver = await registerUserWithKey(app, "leaver");
     seedMember(db, group.id, leaver.actor, "member", t0 + 2500);
 
-    // Page 1, then churn, then the remaining pages.
-    const first = await listPage(app, owner, group.id, "limit=3");
-    expect(first.items).toHaveLength(3);
+    // Walked `forward` (join order), as the web client reads the list. Page 1
+    // is [mem1, mem2, mem3]; then churn; then the remaining pages.
+    const first = await listPage(app, owner, group.id, "direction=forward&limit=3");
+    expect(first.items.map((m) => m.user)).toEqual(seeded.slice(0, 3));
     const listed = first.items.map((m) => m.user);
     let cursor = first.page.nextCursor;
-    expect(cursor).not.toBeNull();
+    expect(cursor).toBeDefined();
 
-    // A newcomer joins (open policy is not needed: seed it directly, as join
-    // would, with the current time).
+    // A newcomer joins, ahead of the cursor (open policy is not needed: seed it
+    // directly, as join would, with the current time).
     seedMember(db, group.id, "newcomer@providera.test", "member");
-    // A member not yet listed leaves.
+    // A member not yet listed (joined between mem3 and mem4) leaves.
     const leave = await signedRequest(app, leaver, "POST", `/api/groups/${group.id}/leave`);
     expect(leave.status).toBe(204);
     // A member not yet listed is promoted; one already listed is too.
     await changeRole(app, owner, group.id, "mem5@providera.test", "admin");
     await changeRole(app, owner, group.id, at(listed, 1), "admin");
 
-    while (cursor !== null) {
+    while (cursor !== undefined) {
       const page = await listPage(
         app,
         owner,
         group.id,
-        `limit=3&cursor=${encodeURIComponent(cursor)}`,
+        `direction=forward&limit=3&cursor=${encodeURIComponent(cursor)}`,
       );
       listed.push(...page.items.map((m) => m.user));
       cursor = page.page.nextCursor;
@@ -169,17 +190,25 @@ describe("stable member order for cursor paging (§5.7, §7.2)", () => {
       expect(listed.filter((u) => u === user)).toHaveLength(1);
     }
     expect(new Set(listed).size).toBe(listed.length);
+    // The newcomer joined ahead of the cursor, so the walk reached it; the
+    // leaver left before it was reached.
+    expect(listed).toContain("newcomer@providera.test");
+    expect(listed).not.toContain(leaver.actor);
 
-    // And the same walk on the settled group yields the one-shot listing's order.
-    const settled: string[] = [];
-    let c: string | null = null;
-    do {
-      const q: string = c === null ? "limit=2" : `limit=2&cursor=${encodeURIComponent(c)}`;
-      const page = await listPage(app, owner, group.id, q);
-      settled.push(...page.items.map((m) => m.user));
-      c = page.page.nextCursor;
-    } while (c !== null);
-    expect(settled).toEqual((await listAll(app, owner, group.id)).map((m) => m.user));
+    // And walks of the settled group yield the one-shot listing's order. With
+    // two per page forward ([mem1, mem2] [mem3, …]) and three backward
+    // ([…] [mem5, mem4, mem3] [mem2, mem1]) the tied mem2 and mem3 straddle a
+    // page boundary, so only the id keeps each listed once.
+    const oneShot = async (direction: string) =>
+      (await listPage(app, owner, group.id, `direction=${direction}&limit=100`)).items.map(
+        (m) => m.user,
+      );
+    const forward = await oneShot("forward");
+    expect(forward.slice(0, 3)).toEqual(seeded.slice(0, 3));
+    expect(await walkSettled(app, owner, group.id, "forward", 2)).toEqual(forward);
+    const backward = await oneShot("backward");
+    expect(backward).toEqual([...forward].reverse());
+    expect(await walkSettled(app, owner, group.id, "backward", 3)).toEqual(backward);
   });
 
   test("a malformed or forged cursor is treated as the first page, never a 500", async () => {
@@ -194,9 +223,9 @@ describe("stable member order for cursor paging (§5.7, §7.2)", () => {
       "!!!",
       b64("5"),
       b64("null"),
-      b64('{"joinedAt":"x","user":"a"}'),
-      b64('{"joinedAt":1}'),
-      b64('{"user":"a@b.test"}'),
+      b64('{"t":"x","id":"a"}'),
+      b64('{"t":1}'),
+      b64('{"id":"a@b.test"}'),
     ]) {
       const query = `limit=1&cursor=${encodeURIComponent(cursor)}`;
       expect(await listPage(app, owner, group.id, query)).toEqual(firstPage);

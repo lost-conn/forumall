@@ -155,9 +155,13 @@ export async function leaveGroup(client: OfscpClient, groupId: string): Promise<
   await client.post(apiPath`/api/groups/${groupId}/leave`, {});
 }
 
-/** List all of a group's members, following `nextCursor` across pages (§5.7/§7.2). */
+/**
+ * List all of a group's members, following `nextCursor` across pages (§5.7/§7.2).
+ * Read `forward`, so where the provider orders by joining (Forumall does) the
+ * creator comes first and newcomers last.
+ */
 export async function listMembers(client: OfscpClient, groupId: string): Promise<Member[]> {
-  return readAllPages<Member>(client, apiPath`/api/groups/${groupId}/members`);
+  return readAllPages<Member>(client, apiPath`/api/groups/${groupId}/members`, "forward");
 }
 
 /** Change a member's role (manage; owner transfer is owner-only, §5.7). */

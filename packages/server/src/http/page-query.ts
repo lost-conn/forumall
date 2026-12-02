@@ -8,11 +8,10 @@
  * (§2.5, {@link readQuery}).
  *
  * §7.2's paging parameters apply to every paginated endpoint unless it says
- * otherwise, so every listing defines all three, and a repeated `direction` is
- * refused even by a listing with a single order (members, reactions, discover,
- * the conversation list), which reads no other value of it. The notifications
- * feed is the exception: its endpoint names its own parameters (§10.1,
- * `notifications-feed.ts`).
+ * otherwise, so every listing defines all three and walks its order in either
+ * `direction` (members, reactions, discover and the conversation list
+ * included). The notifications feed is the exception: its endpoint names its
+ * own parameters (§10.1, `notifications-feed.ts`).
  */
 import type { Context } from "hono";
 import { type QueryValues, readQuery } from "./query-params.ts";

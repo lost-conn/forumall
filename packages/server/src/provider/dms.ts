@@ -35,7 +35,6 @@ import {
   withReadableReference,
 } from "@forumall/shared";
 import { and, eq, sql } from "drizzle-orm";
-import { z } from "zod";
 
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
@@ -46,7 +45,12 @@ import {
   dmMessages,
   messages,
 } from "../db/schema.ts";
-import { decodeCursor, encodeCursor } from "./cursor.ts";
+import {
+  type KeysetPageInfo,
+  type KeysetPageOptions,
+  keysetPage,
+  keysetQuery,
+} from "./keyset-page.ts";
 import { encodeMessageCursor } from "./messages.ts";
 import { storedReference } from "./stored-reference.ts";
 
@@ -371,10 +375,6 @@ export function isDmThreadParticipant(
     .some((row) => conversationDerivesDmId(`${row.owner}@${domain}`, row));
 }
 
-/** Keyset position for the conversation listing: `(updatedAt, dmId)` total order. */
-const ConversationCursorSchema = z.object({ updatedAt: z.number().int(), dmId: z.string() });
-type ConversationCursor = z.infer<typeof ConversationCursorSchema>;
-
 /** A page of conversation summaries plus the §7.2 cursor pair. */
 export interface DmConversationPage {
   readonly items: {
@@ -384,65 +384,41 @@ export interface DmConversationPage {
     updatedAt: number;
     lastMessage?: Message;
   }[];
-  readonly page: {
-    readonly nextCursor?: string;
-  };
+  readonly page: KeysetPageInfo;
 }
 
 /**
- * List one page of `owner`'s DM conversations, newest-first by `(updatedAt,
- * dmId)` (§7.4). Includes each conversation's last inbox message as
- * `lastMessage`. A malformed `cursor` is treated as the first page. Rows ignored
- * by {@link conversationDerivesDmId} are skipped (the page may then be short;
- * the cursor still advances past them).
+ * List one §7.2 page of `owner`'s DM conversations by `(updatedAt, dmId)`:
+ * `backward` (the default) lists the newest activity first (§7.4), `forward`
+ * the oldest first. Includes each conversation's last message as
+ * `lastMessage`. A malformed `cursor` reads as none. Rows ignored by
+ * {@link conversationDerivesDmId} are skipped (the page may then be short; the
+ * cursors still advance past them).
  */
 export function listDmConversations(
   db: Db,
   owner: string,
   domain: string,
-  opts: { cursor?: string | null; limit?: number } = {},
+  opts: KeysetPageOptions,
 ): DmConversationPage {
-  const limit =
-    opts.limit && Number.isFinite(opts.limit) && opts.limit > 0
-      ? Math.min(Math.floor(opts.limit), MAX_PAGE_SIZE)
-      : DEFAULT_PAGE_SIZE;
-  const after = opts.cursor ? decodeCursor(opts.cursor, ConversationCursorSchema) : null;
-
-  // Keyset predicate: strictly past (updatedAt, dmId) walking DESC.
-  // (updatedAt < a) OR (updatedAt = a AND dmId < d).
-  const ownerEq = eq(dmConversations.owner, owner);
-  const where = after
-    ? and(
-        ownerEq,
-        sql`(${dmConversations.updatedAt} < ${after.updatedAt} OR (${dmConversations.updatedAt} = ${after.updatedAt} AND ${dmConversations.dmId} < ${after.dmId}))`,
-      )
-    : ownerEq;
-
+  const query = keysetQuery(dmConversations.updatedAt, dmConversations.dmId, opts);
   const rows = db.drizzle
     .select()
     .from(dmConversations)
-    .where(where)
-    .orderBy(sql`${dmConversations.updatedAt} DESC`, sql`${dmConversations.dmId} DESC`)
-    .limit(limit + 1)
+    .where(and(eq(dmConversations.owner, owner), query.where))
+    .orderBy(...query.orderBy)
+    .limit(query.fetch)
     .all();
-
-  const hasMore = rows.length > limit;
-  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const { rows: pageRows, page } = keysetPage(rows, query, (r) => ({
+    t: r.updatedAt,
+    id: r.dmId,
+  }));
 
   const ownerActor = `${owner}@${domain}`;
   const items = pageRows
     .filter((row) => conversationDerivesDmId(ownerActor, row))
     .map((row) => conversationItem(db, row));
-
-  const last = pageRows[pageRows.length - 1];
-  const nextCursor =
-    hasMore && last ? encodeConversationCursor(last.updatedAt, last.dmId) : undefined;
-
-  return { items, page: { ...(nextCursor !== undefined ? { nextCursor } : {}) } };
-}
-
-function encodeConversationCursor(updatedAt: number, dmId: string): string {
-  return encodeCursor({ updatedAt, dmId } satisfies ConversationCursor);
+  return { items, page };
 }
 
 /**

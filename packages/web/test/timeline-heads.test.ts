@@ -60,7 +60,7 @@ function fakeClient(routes: Record<string, unknown>) {
   const pending: Pending[] = [];
   const client = {
     async get(path: string, opts?: { signal?: AbortSignal }) {
-      if (path.endsWith("/reactions")) return { data: { items: [] } };
+      if (path.endsWith("/reactions?direction=forward")) return { data: { items: [] } };
       const key = Object.keys(routes).find((k) => path.startsWith(k));
       if (key !== undefined) return { data: routes[key] };
       return new Promise((resolve) => {

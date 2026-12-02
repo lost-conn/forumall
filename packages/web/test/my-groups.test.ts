@@ -73,7 +73,7 @@ describe("reading the list", () => {
 });
 
 describe("every whole-list read", () => {
-  const path = `GET https://${HOME}/api/groups/g/members?limit=100`;
+  const path = `GET https://${HOME}/api/groups/g/members?limit=100&direction=forward`;
   const bodies: [string, object][] = [
     ["another shape", { members: [] }],
     ["items that are a string", { items: "ab", page: {} }],

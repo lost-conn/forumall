@@ -205,12 +205,7 @@ export function createMessagesRouter() {
 
     requireReadableChannel(db, groupId, channelId, c.var.actor?.actor ?? null);
 
-    const { cursor, limit } = pageQuery(c);
-
-    const page = listReactions(db, messageId, {
-      cursor,
-      ...(limit !== undefined ? { limit } : {}),
-    });
+    const page = listReactions(db, messageId, pageQuery(c));
     // Validate against the generic `PagedResponse` shape (items are Reactions).
     return c.json(
       PagedResponseSchema.parse({

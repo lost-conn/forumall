@@ -1,8 +1,10 @@
 /**
  * Keyset pager over a `(timestamp, id)` total order (spec §7.2), for listings
- * ordered by a creation time with ties broken by id: the invite listing
- * (`createdAt`, §5.6) and the pending join-request listing (`requestedAt`,
- * §5.7).
+ * ordered by a time with ties broken by a unique id: the invite listing
+ * (`createdAt`, §5.6), the pending join-request listing (`requestedAt`, §5.7),
+ * the member listing (`joinedAt`, `user`; §5.7), a message's reactions
+ * (`createdAt`, §7.1), the conversation list (`updatedAt`, `dmId`; §7.4) and
+ * the discovery feed (channel `createdAt`, §11.2).
  *
  * The caller owns its query: {@link keysetQuery} gives the keyset predicate,
  * the `ORDER BY` and the row limit (one extra row, to detect a further page),
