@@ -122,12 +122,17 @@ test("a lightbox opened on a pending send keeps its trigger, and closes back ont
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
     "base64",
   );
-  for (const name of ["first.png", "second.png"]) {
+  // Pick them one at a time, as a user can: the attach button is disabled while
+  // an upload runs, and an attachment joins the composer when its upload ends,
+  // so picking the second before the first has landed could put it first.
+  const removable = page
+    .getByTestId("composer-attachments")
+    .getByRole("button", { name: "Remove attachment" });
+  for (const [i, name] of ["first.png", "second.png"].entries()) {
+    await expect(page.getByTestId("attach-button")).toBeEnabled({ timeout: 10_000 });
     await page.getByTestId("file-input").setInputFiles({ name, mimeType: "image/png", buffer });
+    await expect(removable).toHaveCount(i + 1, { timeout: 10_000 });
   }
-  await expect(
-    page.getByTestId("composer-attachments").getByRole("button", { name: "Remove attachment" }),
-  ).toHaveCount(2, { timeout: 10_000 });
   await compose(page, text);
 
   // Open the lightbox from the optimistic echo, its canonical copy held back.
