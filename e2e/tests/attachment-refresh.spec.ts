@@ -214,6 +214,78 @@ test("a load that failed for a moment loads on retry", async ({ page, appServer 
 });
 
 /*
+ * The reader's retry re-reads afresh (`fresh`): a page read successfully a
+ * moment ago would otherwise answer it (`REREAD_PAGE_REUSE_MS`), and that page
+ * may predate the failure being retried. Here the first re-read's head page
+ * does not hold the message and points further back, where the read is
+ * answered `429`. The retry must ask for the head page again, which now holds
+ * the message with a working `url`; reusing the earlier head page would walk
+ * back into the `429` again and never show the file.
+ */
+test("the reader's retry after a re-read answered 429 re-reads afresh and shows the file", async ({
+  page,
+  appServer,
+}) => {
+  const groupId = await postImage(page, appServer.baseUrl);
+  const OLDER = "older-page";
+  // The `sig` of each url minted, by history read; only the second head
+  // re-read mints a url the media route serves.
+  let reads = 0;
+  let headRereads = 0;
+  let olderRereads = 0;
+  let validSig = -1;
+  await page.route(HISTORY, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("limit") === REREAD_LIMIT && params.get("cursor") === OLDER) {
+      olderRereads++;
+      return route.fulfill({ status: 429, body: "slow down" });
+    }
+    const n = ++reads;
+    const isHeadReread = params.get("limit") === REREAD_LIMIT;
+    if (isHeadReread) headRereads++;
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      items: { attachments?: { url: string }[] }[];
+      page?: { nextCursor?: string | null };
+    };
+    if (isHeadReread && headRereads === 1) {
+      // The message is not on this page: walk back.
+      body.items = [];
+      body.page = { ...body.page, nextCursor: OLDER };
+    } else {
+      for (const item of body.items) {
+        for (const att of item.attachments ?? []) att.url = `${att.url}?sig=${n}`;
+      }
+      if (isHeadReread) validSig = n;
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.route(ATTACHMENT, async (route) => {
+    const sig = Number(new URL(route.request().url()).searchParams.get("sig"));
+    if (sig !== validSig) return route.fulfill({ status: 403, body: "expired" });
+    return route.fallback();
+  });
+  await reopen(page, groupId);
+
+  const row = rowWith(page, "look");
+  const failed = row.getByTestId("attachment-failed");
+  await expect(failed).toBeVisible({ timeout: 10_000 });
+  expect([headRereads, olderRereads]).toEqual([1, 1]);
+
+  await failed.getByTestId("attachment-retry").click();
+  const image = row.getByTestId("attachment-image");
+  await expect
+    .poll(() => image.evaluate((el) => (el instanceof HTMLImageElement ? el.naturalWidth : 0)), {
+      timeout: 10_000,
+    })
+    .toBe(1);
+  await expect(image).toHaveAttribute("src", new RegExp(`\\?sig=${validSig}$`));
+  expect([headRereads, olderRereads]).toEqual([2, 1]);
+  await expect(row.getByTestId("attachment-failed")).toHaveCount(0);
+});
+
+/*
  * The `removed` status ("no longer available", `attachment-removed`) is for an
  * element still showing a copy older than the holder's (unit-tested in
  * `packages/web/test/attachment-refresh.test.ts`). In a channel that never
