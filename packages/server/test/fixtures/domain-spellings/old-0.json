@@ -1,0 +1,115 @@
+{
+  "label": "old-0",
+  "domain": "Forum.TEST",
+  "users": [
+    {
+      "handle": "alice",
+      "actor": "alice@Forum.TEST",
+      "keyId": "dk_TjNT7j1Fdv8Udi2z7g2Vyw",
+      "privateKey": "6g01XyIgZPmxxbUNJ1OeqOF3KyDp59VeedgkfCAGwDw="
+    },
+    {
+      "handle": "bob",
+      "actor": "bob@forum.test",
+      "keyId": "dk_ynjoS7c51tY37GlMGBQl6g",
+      "privateKey": "4mgWrugx6Ha4LTtLPAfl0fDc1V2NkkrJwfdeAC/kU1A="
+    },
+    {
+      "handle": "carol",
+      "actor": "carol@Forum.TEST",
+      "keyId": "dk_Bqgw0GizHXfRfpYq7713fw",
+      "privateKey": "xQCeeKTfu5kGHybSZz4GurvMUfYHplMossEIL4BWOC0="
+    },
+    {
+      "handle": "guest_16e12746",
+      "actor": "guest_16e12746@Forum.TEST",
+      "keyId": "dk_Bhcat7zQOim3G78WuWeQYg",
+      "privateKey": "kl8g8B0m/u0VuVrXE7BPCOpHBhXkSawvZ+jZVX5KU6I="
+    }
+  ],
+  "expected": {
+    "inbox": {
+      "bob@forum.test": {
+        "alice@forum.test": 2
+      },
+      "alice@forum.test": {
+        "bob@forum.test": 1,
+        "carol@forum.test": 1,
+        "guest_16e12746@forum.test": 1,
+        "rob@localhost:34909": 1
+      },
+      "carol@forum.test": {
+        "alice@forum.test": 1
+      },
+      "guest_16e12746@forum.test": {
+        "alice@forum.test": 1
+      }
+    },
+    "conversations": {
+      "bob@forum.test": ["alice@forum.test"],
+      "alice@forum.test": [
+        "bob@forum.test",
+        "carol@forum.test",
+        "guest_16e12746@forum.test",
+        "rob@localhost:34909"
+      ],
+      "carol@forum.test": ["alice@forum.test"],
+      "guest_16e12746@forum.test": ["alice@forum.test"]
+    },
+    "roles": {
+      "grp_8BrfpYaB8JFYxwRuOqGo4w": {
+        "alice@forum.test": "owner",
+        "bob@forum.test": "admin",
+        "carol@forum.test": "member",
+        "guest_16e12746@forum.test": "guest"
+      }
+    }
+  },
+  "log": [
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as alice@Forum.TEST: 200",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "POST /api/auth/register as -: 201",
+    "POST /api/auth/device-keys as -: 201",
+    "GET /api/me/dms as carol@Forum.TEST: 200",
+    "POST /api/groups as alice@Forum.TEST: 201",
+    "POST /api/groups/{id}/channels as alice@Forum.TEST: 201",
+    "POST /api/groups/{id}/join as bob@forum.test: 201",
+    "POST /api/groups/{id}/join as carol@Forum.TEST: 201",
+    "PATCH /api/groups/{id}/members/bob%40Forum.TEST as alice@Forum.TEST: 404 not_found no such member",
+    "PATCH /api/groups/{id}/members/bob%40forum.test as alice@Forum.TEST: 200",
+    "POST /api/groups/{id}/invites as alice@Forum.TEST: 201",
+    "POST /api/invites/{id}/guest as -: 201",
+    "POST /api/groups/{id}/channels/{id}/messages as alice@Forum.TEST: 404 not_found ",
+    "WS message.create as alice@Forum.TEST: created",
+    "POST /api/groups/{id}/channels/{id}/messages as carol@Forum.TEST: 404 not_found ",
+    "WS message.create as carol@Forum.TEST: created",
+    "POST /api/groups/{id}/channels/{id}/messages as guest_16e12746@Forum.TEST: 404 not_found ",
+    "WS forbidden as guest_16e12746@Forum.TEST",
+    "WS message.create as guest_16e12746@Forum.TEST: refused",
+    "PUT /api/groups/{id}/channels/{id}/messages/{id}/reactions/%F0%9F%91%8D as bob@forum.test: 201",
+    "PUT /api/groups/{id}/channels/{id}/messages/{id}/reactions/%F0%9F%91%8D as carol@Forum.TEST: 201",
+    "PUT /api/groups/{id}/channels/{id}/messages/{id}/reactions/%F0%9F%91%8D as guest_16e12746@Forum.TEST: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@Forum.TEST: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@Forum.TEST: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as bob@forum.test: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as carol@Forum.TEST: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@Forum.TEST: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as guest_16e12746@Forum.TEST: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as alice@Forum.TEST: 201",
+    "POST /api/federation/dms/dm_{dmId}/messages as rob@localhost:34909: 201",
+    "PUT /api/dms/dm_{dmId}/messages/{id}/reactions/%E2%9D%A4 as alice@Forum.TEST: 201",
+    "PUT /api/dms/dm_{dmId}/messages/{id}/reactions/%E2%9D%A4 as alice@Forum.TEST: 201",
+    "PUT /api/me/dms/dm_{dmId} as alice@Forum.TEST: 400 bad_request `with` must be a canonical actor (handle@domain)",
+    "PUT /api/me/dms/dm_{dmId} as alice@Forum.TEST: 200",
+    "PUT /api/me/dms/dm_{dmId} as alice@Forum.TEST: 200",
+    "PATCH /api/me/read-markers as bob@forum.test: 200",
+    "PATCH /api/me/read-markers as alice@Forum.TEST: 200",
+    "POST /api/me/contacts as alice@Forum.TEST: 201",
+    "POST /api/me/contacts as carol@Forum.TEST: 201",
+    "GET /api/me/privacy as bob@forum.test: 200",
+    "PUT /api/me/privacy as bob@forum.test: 200"
+  ]
+}
