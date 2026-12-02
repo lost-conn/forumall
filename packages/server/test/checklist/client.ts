@@ -91,11 +91,11 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "e2e/tests/remote-channel.spec.ts",
       "e2e/tests/dm-two-providers.spec.ts",
       "e2e/tests/federation.spec.ts",
+      "e2e/tests/channel-reply-unresolved.spec.ts",
     ],
-    status: "partial",
-    note: 'A channel reply whose parent is unresolved is untested: it renders quoting "a message" through the same `ReplyQuote` as a DM (`packages/web/src/components/shared/ReplyQuote.tsx:28`), but only the DM case is exercised (e2e `dm-two-providers.spec.ts`). Keying is met for both: channels by store key and DMs by (holder, `id`).',
+    status: "covered",
     context:
-      "Channels are keyed by provider: a channel's messages, reactions, cursors and pending sends live under its store key (`placeKey`: bare id at home, `{host}/{id}` elsewhere, `lib/channel-place.ts`), and a reply's or reaction's parent is (`reference.provider`, `reference.id`), never one of the channel's messages when another provider is named (`lib/reply-parent.ts`, `chat/thread-index.ts`). Every DM message, echo, reaction, mutation and reply parent is keyed by (holder, `id`) (`packages/web/src/lib/dm-reference.ts`, `packages/web/src/stores/dms.ts`). A DM reply names the parent's holder as `provider` when that is not the recipient's provider, and the replies listing is asked at both providers for (holder, id) (`dm-replies.ts`). A DM reply whose parent is not loaded renders, quoting \"a message\" (`ReplyQuote.tsx:28`; e2e `dm-two-providers.spec.ts`, with a parent id that another provider uses).",
+      "Channels are keyed by provider: a channel's messages, reactions, cursors and pending sends live under its store key (`placeKey`: bare id at home, `{host}/{id}` elsewhere, `lib/channel-place.ts`), and a reply's or reaction's parent is (`reference.provider`, `reference.id`), never one of the channel's messages when another provider is named (`lib/reply-parent.ts`, `chat/thread-index.ts`). Every DM message, echo, reaction, mutation and reply parent is keyed by (holder, `id`) (`packages/web/src/lib/dm-reference.ts`, `packages/web/src/stores/dms.ts`). A DM reply names the parent's holder as `provider` when that is not the recipient's provider, and the replies listing is asked at both providers for (holder, id) (`dm-replies.ts`). A DM reply whose parent is not loaded renders, quoting \"a message\" (`ReplyQuote.tsx:28`; e2e `dm-two-providers.spec.ts`, with a parent id that another provider uses). So does a channel reply to an unknown id, or naming another provider and the id of a message the channel holds, which it never quotes (e2e `channel-reply-unresolved.spec.ts`).",
   },
   {
     item: "For remote channels, open the real-time WebSocket to the channel's home provider (not the user's own) and complete the §7.1 handshake there (§8.5)",
@@ -309,9 +309,16 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Refresh an expired or failing attachment `url` by re-reading its message (§5.8)",
     level: "client-should",
-    covers: [],
-    status: "missing",
-    note: "Not implemented: no `expiresAt` handling and no refetch of the message on an attachment load error.",
+    covers: [
+      "packages/web/test/message-reread.test.ts",
+      "packages/web/test/attachment-refresh.test.ts",
+      "packages/web/test/channel-reread.test.ts",
+      "packages/web/test/dm-reread.test.ts",
+      "e2e/tests/attachment-refresh.spec.ts",
+    ],
+    status: "covered",
+    context:
+      "A `url` past `expiresAt` is not fetched and one that fails to load (any media error: an element cannot see `403`/`404`/`410`) is refreshed first (`components/shared/attachment-source.tsx`). The message is re-read at its holder by repeating the listing request whose page returned it (`lib/message-reread.ts`; a channel through its place's client, a DM by (holder, `id`) through that holder's client). Each `url` is refreshed once and a refreshed `url` is on trial until one loads, so the client never loops (`stores/attachment-refresh.ts`).",
   },
   {
     item: "Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)",
