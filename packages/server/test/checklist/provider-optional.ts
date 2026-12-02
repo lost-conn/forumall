@@ -80,10 +80,9 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
       "packages/server/test/ws-access-revocation.test.ts",
       "packages/server/test/guest-owner-upgrade.test.ts",
     ],
-    status: "partial",
-    note: "A guest with role `owner` beside the owner is demoted before its claim or merge (§4.8.1, §5.7) only under the current `DOMAIN`: a membership under a former `DOMAIN` keeps the role, and a later boot demotes it to `admin` rather than `guest`. No ownership is carried over from it. ofscp#59 (Q97) rules that it is demoted to `guest`, before the claim or merge, when the records show it to be that guest (unit U39). The rest is met.",
+    status: "covered",
     context:
-      'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially. Guest owners, and guests with role `owner` beside the owner or in a dispute: `guest-owner-upgrade.test.ts`.',
+      'Only the `open` registration mode exists, so "subject to the registration mode" holds trivially. Guest owners, and guests with role `owner` beside the owner or in a dispute: `guest-owner-upgrade.test.ts`; such a membership is demoted to `guest` before the claim or merge (§4.8.1, §5.7), under the current `DOMAIN` or a former one the records show the guest was created under (ofscp#59, Q97), and nothing of a former-`DOMAIN` membership is carried over.',
   },
   {
     item: "Offer a notification feed with mentions (answering `seen` or `read` whose `ids` is present but not an array of strings with `400`, after the remote-actor `403`), per-scope notification settings, and Web Push (§10.1–§10.3)",

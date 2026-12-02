@@ -189,6 +189,7 @@ describe("group ownership report", () => {
       );
       addGuest.run("guest_a", "g", CREATED);
       addGuest.run("guest_b", "h", CREATED);
+      addGuest.run("guest_c", "k", CREATED);
       addGroup(
         db,
         "g",
@@ -197,8 +198,13 @@ describe("group ownership report", () => {
         [BOB, "owner"],
         [GUEST, "owner", CREATED],
         ["guest_b@evil.test", "owner"],
+        ["guest_c@old.test", "owner"],
       );
+      // guest_b's first membership may be a user of evil.test who joined on purpose;
+      // guest_c's is under old.test, which this provider is recorded to have had.
       addGroup(db, "h", ALICE, [ALICE, "owner"], ["guest_b@evil.test", "guest", CREATED]);
+      addGroup(db, "k", ALICE, [ALICE, "owner"], ["guest_c@old.test", "guest", CREATED]);
+      db.sqlite.exec("INSERT INTO media_authorities (authority) VALUES ('old.test')");
       db.sqlite.exec(
         `UPDATE group_members SET owner_demotion = 'due' WHERE role = 'owner' AND user <> '${ALICE}'`,
       );
@@ -209,14 +215,12 @@ describe("group ownership report", () => {
         [ALICE, "owner"],
         [BOB, "admin"],
         [GUEST, "guest"],
-        ["guest_b@evil.test", "owner"],
+        ["guest_b@evil.test", "admin"],
+        ["guest_c@old.test", "guest"],
       ]);
-      // Who waits is named, and the group reported, as its owner can act on it.
-      expect(stderr).toContain("g: guest_b@evil.test (a member under its authority joined");
-      expect(stderr).toContain(
-        "g: owner alice@p.test (has role owner); other members with role owner: guest_b@evil.test\n",
-      );
-      expect(stderr).not.toContain(BOB);
+      // Nobody waits, so there is nothing to report.
+      expect(stderr).not.toContain("unsettled");
+      expect(stderr).not.toContain("not demoted");
     },
     bootTestTimeout(1),
   );

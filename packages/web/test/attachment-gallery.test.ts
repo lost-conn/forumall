@@ -13,6 +13,7 @@ import {
   expandableAttachments,
   expandableIndexOf,
   isExpandableAttachment,
+  keyedAttachments,
   stepExpandIndex,
 } from "../src/lib/attachment-gallery.ts";
 
@@ -107,5 +108,38 @@ describe("stepExpandIndex (wrap-around, not clamp)", () => {
   test("an empty gallery degrades to 0 rather than a negative/NaN index", () => {
     expect(stepExpandIndex(0, 1, 0)).toBe(0);
     expect(stepExpandIndex(0, -1, 0)).toBe(0);
+  });
+});
+
+describe("keyedAttachments (render keys stable across copies of a message)", () => {
+  const keys = (list: Attachment[]): string[] => keyedAttachments(list).map((e) => e.key);
+
+  test("a fresh copy with new objects for the same attachments keeps every key", () => {
+    const echo = [att("a", "image/png"), att("b", "image/png")];
+    const canonical = echo.map((x) => ({ ...x }));
+    expect(canonical[0]).not.toBe(echo[0]);
+    expect(keys(canonical)).toEqual(keys(echo));
+  });
+
+  test("each entry carries the attachment object it was made from, in order", () => {
+    const list = [att("a", "image/png"), att("b", "audio/mpeg")];
+    const entries = keyedAttachments(list);
+    expect(entries.map((e) => e.attachment)).toEqual(list);
+    expect(entries[0]?.attachment).toBe(list[0]);
+  });
+
+  test("different attachments get different keys", () => {
+    expect(new Set(keys([att("a", "image/png"), att("b", "image/png")])).size).toBe(2);
+  });
+
+  test("a repeated id still gets one distinct key per item", () => {
+    const list = [att("a", "image/png"), att("b", "image/png"), att("a", "image/png")];
+    expect(new Set(keys(list)).size).toBe(3);
+  });
+
+  test("removing one attachment leaves the others' keys unchanged", () => {
+    const before = keys([att("a", "image/png"), att("b", "image/png"), att("c", "image/png")]);
+    const after = keys([att("a", "image/png"), att("c", "image/png")]);
+    expect(after).toEqual(before.filter((_, i) => i !== 1));
   });
 });
