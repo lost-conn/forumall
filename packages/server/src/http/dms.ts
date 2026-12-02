@@ -46,7 +46,8 @@ import { registerDmEditRoutes } from "./dm-edit-routes.ts";
 import { registerDmReactionRoutes } from "./dm-reaction-routes.ts";
 import { dmViewerOf, requireParam } from "./dm-request.ts";
 import { AppError } from "./errors.ts";
-import { pageQuery } from "./page-query.ts";
+import { PAGE_PARAMS, pageOf, pageQuery } from "./page-query.ts";
+import { readQuery } from "./query-params.ts";
 import { requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -112,7 +113,8 @@ export function createDmsRouter() {
       throw AppError.notFound({ detail: "no such conversation" });
     }
 
-    const holder = resolveHoldingProvider(c.req.query("provider"), authority);
+    const query = readQuery(c, ["provider", ...PAGE_PARAMS]);
+    const holder = resolveHoldingProvider(query.provider, authority);
     if (holder.kind === "non_canonical") {
       throw AppError.badRequest({
         detail: "`provider` must be a canonical provider authority (OFSCP §2.2)",
@@ -122,7 +124,7 @@ export function createDmsRouter() {
       provider: holder.kind === "other" ? holder.authority : authority,
       id: messageId,
     };
-    const { cursor, direction, limit } = pageQuery(c);
+    const { cursor, direction, limit } = pageOf(query);
     const page = listDmReplies(db, dmId, parent, authority, viewer, {
       cursor,
       direction,

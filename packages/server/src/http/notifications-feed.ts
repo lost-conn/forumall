@@ -30,7 +30,8 @@ import {
 } from "../provider/notifications-feed.ts";
 import { AppError } from "./errors.ts";
 import { parseOptionalBody, readOptionalBody } from "./json-body.ts";
-import { pageQuery } from "./page-query.ts";
+import { parsePageLimit } from "./page-query.ts";
+import { readQuery } from "./query-params.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
 
@@ -50,10 +51,14 @@ export function createMeNotificationsRouter() {
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized();
 
-    const typeRaw = c.req.query("type");
+    // The endpoint names its parameters (§10.1: `type`, `limit`, `cursor`); the
+    // feed is newest first, with no `direction`.
+    const query = readQuery(c, ["type", "cursor", "limit"]);
+    const typeRaw = query.type;
     const type =
       typeRaw === "mention" || typeRaw === "reply" || typeRaw === "message" ? typeRaw : undefined;
-    const { cursor, limit } = pageQuery(c);
+    const cursor = query.cursor ?? null;
+    const limit = parsePageLimit(query.limit);
 
     const handle = requireLocalHandle(c);
     const page = listNotifications(db, handle, {
