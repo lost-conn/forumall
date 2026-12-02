@@ -123,6 +123,16 @@ test("a spelling known only from DOMAIN as written moves a thread a remote user 
   expect(conversations()).toEqual([{ owner: "alice", id: deriveDmId(ALICE, ROB), c: ROB }]);
 });
 
+test("DOMAIN as written is known without its default port too", () => {
+  // A version that dropped `:443` from DOMAIN but kept its trailing dot made ids
+  // from `alice@forum.test.`, which no stored actor spells.
+  const old = deriveDmId(ROB, "alice@forum.test.");
+  insertRow(db(), "dm_messages", { ...ROWS.dm_messages, owner: "alice", dm_id: old, author: ROB });
+  pointer("alice", old, ROB, { last_message_seq: 1 });
+  boot(db(), "forum.test.:443");
+  expect(conversations()).toEqual([{ owner: "alice", id: deriveDmId(ALICE, ROB), c: ROB }]);
+});
+
 test("an id made from a remote actor spelled otherwise is not this step's", () => {
   const old = deriveDmId(ALICE, "rob@Far.test:443");
   pointer("alice", old, "rob@Far.test:443");
