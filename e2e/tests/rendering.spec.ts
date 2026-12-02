@@ -52,9 +52,16 @@ async function inject(page: Page, channelId: string, messages: unknown[]): Promi
 const row = (page: Page, id: string) =>
   page.locator(`[data-testid="message-row"][data-message-id="${id}"]`);
 
-const base = (id: string, seq: number) => ({
+/**
+ * An author homed on the test provider, which holds the channel: its
+ * attachments load by themselves (§5.3). The harness pins `DOMAIN` to the
+ * server's `localhost:<port>`.
+ */
+const localAuthor = (baseUrl: string): string => `system@${new URL(baseUrl).host}`;
+
+const base = (id: string, seq: number, author: string) => ({
   id,
-  author: "system@local",
+  author,
   createdAt: new Date().toISOString(),
   cursor: `zzzzzzzz_${seq}`,
   metadata: [],
@@ -65,15 +72,16 @@ test("bodies render by content.mime; text/html only through the allow-list", asy
   appServer,
 }) => {
   const channelId = await userInChannel(page, appServer.baseUrl);
+  const local = localAuthor(appServer.baseUrl);
   await inject(page, channelId, [
     {
-      ...base("plain_1", 1),
+      ...base("plain_1", 1, local),
       type: "message",
       content: { mime: "text/plain", text: "**not bold** <b>tag</b> [x](https://example.com)" },
       attachments: [],
     },
     {
-      ...base("html_1", 2),
+      ...base("html_1", 2, local),
       type: "message",
       content: {
         mime: "text/html",
@@ -87,7 +95,7 @@ test("bodies render by content.mime; text/html only through the allow-list", asy
       attachments: [],
     },
     {
-      ...base("unknown_1", 3),
+      ...base("unknown_1", 3, local),
       type: "message",
       content: { mime: "application/x-future", text: "<b>raw</b>" },
       attachments: [],
@@ -119,10 +127,11 @@ test("attachment: references resolve to the message's own attachments; the rest 
   appServer,
 }) => {
   const channelId = await userInChannel(page, appServer.baseUrl);
+  const local = localAuthor(appServer.baseUrl);
   const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
   await inject(page, channelId, [
     {
-      ...base("refs_1", 1),
+      ...base("refs_1", 1, local),
       type: "message",
       content: {
         mime: "text/markdown",
@@ -181,16 +190,58 @@ test("attachment: references resolve to the message's own attachments; the rest 
   expect(await page.evaluate(() => (globalThis as { __pwned?: number }).__pwned)).toBeUndefined();
 });
 
-test("article title and cover: title field, else a leading level-1 heading, else untitled", async ({
+test("attachment: a remote member's attachments in a local channel load only on a click (§5.3)", async ({
   page,
   appServer,
 }) => {
   const channelId = await userInChannel(page, appServer.baseUrl);
   const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
+  const requested: string[] = [];
+  page.on("request", (r) => requested.push(r.url()));
+  await inject(page, channelId, [
+    {
+      ...base("remote_1", 1, "ann@remote.example"),
+      type: "message",
+      content: { mime: "text/markdown", text: "embedded ![cap](attachment:b1)" },
+      attachments: [
+        { id: "b1", mime: "image/png", url: url("b1.png"), size: 2048, filename: "b1.png" },
+        { id: "b2", mime: "video/mp4", url: url("b2.mp4"), size: 1, filename: "b2.mp4" },
+      ],
+    },
+  ]);
+  const message = row(page, "remote_1");
+  const embedded = message.getByTestId("message-text").getByTestId("attachment-placeholder");
+  const trailing = message.getByTestId("attachments").getByTestId("attachment-placeholder");
+  await expect(embedded).toContainText("b1.png");
+  await expect(embedded).toContainText("image/png · 2.0 KB");
+  await expect(trailing).toContainText("b2.mp4");
+  await expect(message.locator("img, video, audio")).toHaveCount(0);
+  expect(requested).not.toContain(url("b1.png"));
+  expect(requested).not.toContain(url("b2.mp4"));
+
+  // The reader's click loads that attachment, and only that one.
+  await embedded.getByTestId("attachment-load").click();
+  await expect(message.getByTestId("message-text").getByTestId("attachment-image")).toHaveAttribute(
+    "src",
+    url("b1.png"),
+  );
+  await expect.poll(() => requested.includes(url("b1.png"))).toBe(true);
+  await expect(trailing).toHaveCount(1);
+  await expect(message.locator("video")).toHaveCount(0);
+  expect(requested).not.toContain(url("b2.mp4"));
+});
+
+test("article title and cover: title field, else a leading level-1 heading, else untitled", async ({
+  page,
+  appServer,
+}) => {
+  const channelId = await userInChannel(page, appServer.baseUrl);
+  const local = localAuthor(appServer.baseUrl);
+  const url = (name: string) => `${appServer.baseUrl}/no-such-media/${name}`;
   const img = (id: string) => ({ id, mime: "image/png", url: url(`${id}.png`), size: 1 });
   await inject(page, channelId, [
     {
-      ...base("art_setext", 1),
+      ...base("art_setext", 1, local),
       type: "article",
       cover: "c1",
       content: {
@@ -200,14 +251,14 @@ test("article title and cover: title field, else a leading level-1 heading, else
       attachments: [img("c1"), img("b1"), img("t1")],
     },
     {
-      ...base("art_field", 2),
+      ...base("art_field", 2, local),
       type: "article",
       title: "Field Title",
       content: { mime: "text/markdown", text: "# Body Heading\n\nmore" },
       attachments: [],
     },
     {
-      ...base("art_untitled", 3),
+      ...base("art_untitled", 3, local),
       type: "article",
       content: { mime: "text/markdown", text: "intro paragraph\n\n# Later Heading" },
       attachments: [],

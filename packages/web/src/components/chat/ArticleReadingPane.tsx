@@ -29,6 +29,7 @@ import {
   TrailingAttachments,
   useParsedBody,
 } from "../shared/BodyContent.tsx";
+import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { addReactionCmd, removeReactionCmd, sendMessage } from "./chat-controller.ts";
 
 /** Local-part of an actor handle (full as fallback). */
@@ -141,125 +142,131 @@ export const ArticleReadingPane: Component<{
 
       {/* Body */}
       <div class="min-h-0 flex-1 overflow-auto px-6 py-6 fa-scroll">
-        <div class="mx-auto max-w-3xl">
-          <Show when={lineage()}>
-            {(from) => (
-              <div
-                class="mb-3 inline-flex items-center gap-1.5 rounded-sm border-[1.5px] border-dashed border-ember bg-ember-soft px-2 py-0.5 text-[11px] font-mono uppercase tracking-wide text-ember"
-                data-testid="promote-lineage"
-              >
-                <Icon name="hash" size={12} />
-                promoted from {from()}
-              </div>
-            )}
-          </Show>
-
-          <Show when={kind() === "article"}>
-            <Show when={cover()}>
-              {(att) => (
-                <div class="mb-4" data-testid="article-cover">
-                  <AttachmentView attachment={att()} />
+        {/* The pane is opened from the channel view, whose channels are the home
+            provider's: it holds the article and its replies (§5.3). */}
+        <AttachmentLoadScope author={a().author} holder={session.host}>
+          <div class="mx-auto max-w-3xl">
+            <Show when={lineage()}>
+              {(from) => (
+                <div
+                  class="mb-3 inline-flex items-center gap-1.5 rounded-sm border-[1.5px] border-dashed border-ember bg-ember-soft px-2 py-0.5 text-[11px] font-mono uppercase tracking-wide text-ember"
+                  data-testid="promote-lineage"
+                >
+                  <Icon name="hash" size={12} />
+                  promoted from {from()}
                 </div>
               )}
             </Show>
-            <h1
-              class="fa-h1 mb-3"
-              classList={{ "italic text-muted": view().title === null }}
-              data-testid="article-title"
-            >
-              {view().title ?? "Untitled article"}
-            </h1>
-          </Show>
 
-          <div class="mb-5 flex flex-wrap items-center gap-2">
-            <span class="fa-ava fa-ava--sm">
-              {displayName(a().author).slice(0, 1).toUpperCase()}
-            </span>
-            <span class="font-mono text-[13px] text-ink">{displayName(a().author)}</span>
-            <span class="fa-meta">{formatTime(a().createdAt)}</span>
-            <For each={topicTags(a().tags)}>{(t) => <span class="fa-tag">{t}</span>}</For>
-          </div>
+            <Show when={kind() === "article"}>
+              <Show when={cover()}>
+                {(att) => (
+                  <div class="mb-4" data-testid="article-cover">
+                    <AttachmentView attachment={att()} />
+                  </div>
+                )}
+              </Show>
+              <h1
+                class="fa-h1 mb-3"
+                classList={{ "italic text-muted": view().title === null }}
+                data-testid="article-title"
+              >
+                {view().title ?? "Untitled article"}
+              </h1>
+            </Show>
 
-          {/* The body by its mime (§5.3); an article's leading title heading
+            <div class="mb-5 flex flex-wrap items-center gap-2">
+              <span class="fa-ava fa-ava--sm">
+                {displayName(a().author).slice(0, 1).toUpperCase()}
+              </span>
+              <span class="font-mono text-[13px] text-ink">{displayName(a().author)}</span>
+              <span class="fa-meta">{formatTime(a().createdAt)}</span>
+              <For each={topicTags(a().tags)}>{(t) => <span class="fa-tag">{t}</span>}</For>
+            </div>
+
+            {/* The body by its mime (§5.3); an article's leading title heading
               is shown above as the title, not repeated here. */}
-          <BodyContent
-            body={body()}
-            nodes={kind() === "article" ? view().nodes : body().nodes}
-            attachments={a().attachments ?? []}
-            class="text-sm text-ink"
-            testid="article-body"
-          />
-          <TrailingAttachments message={a()} body={body()} testid="article-attachments" />
+            <BodyContent
+              body={body()}
+              nodes={kind() === "article" ? view().nodes : body().nodes}
+              attachments={a().attachments ?? []}
+              class="text-sm text-ink"
+              testid="article-body"
+            />
+            <TrailingAttachments message={a()} body={body()} testid="article-attachments" />
 
-          {/* Reactions */}
-          <div class="fa-rx mt-6">
-            <For each={reactions()}>
-              {(g) => (
+            {/* Reactions */}
+            <div class="fa-rx mt-6">
+              <For each={reactions()}>
+                {(g) => (
+                  <button
+                    type="button"
+                    class="fa-rx__chip"
+                    classList={{ "fa-rx__chip--on": myKeys().has(g.key) }}
+                    onClick={() => toggleReaction(g.key, g.unicode ?? g.key)}
+                  >
+                    <span>{g.unicode ?? g.key}</span>
+                    <span>{g.authors.length}</span>
+                  </button>
+                )}
+              </For>
+              <div class="relative">
                 <button
                   type="button"
-                  class="fa-rx__chip"
-                  classList={{ "fa-rx__chip--on": myKeys().has(g.key) }}
-                  onClick={() => toggleReaction(g.key, g.unicode ?? g.key)}
+                  class="fa-rx__chip fa-rx__add"
+                  aria-label="Add reaction"
+                  data-testid="article-react-button"
+                  disabled={!stored()}
+                  onClick={() => setShowPicker((v) => !v)}
                 >
-                  <span>{g.unicode ?? g.key}</span>
-                  <span>{g.authors.length}</span>
+                  <Icon name="smile" size={13} />
                 </button>
-              )}
-            </For>
-            <div class="relative">
-              <button
-                type="button"
-                class="fa-rx__chip fa-rx__add"
-                aria-label="Add reaction"
-                data-testid="article-react-button"
-                disabled={!stored()}
-                onClick={() => setShowPicker((v) => !v)}
-              >
-                <Icon name="smile" size={13} />
-              </button>
-              <Show when={showPicker()}>
-                <div class="absolute bottom-full left-0 z-10 mb-1 flex gap-0.5 rounded-md border-[1.5px] border-border-strong bg-surface p-1">
-                  <For each={QUICK_REACTIONS}>
-                    {(r) => (
-                      <button
-                        type="button"
-                        class="rounded px-1 py-0.5 text-sm hover:bg-surface-2"
-                        onClick={() => toggleReaction(r.key, r.unicode)}
-                      >
-                        {r.unicode}
-                      </button>
-                    )}
-                  </For>
-                </div>
-              </Show>
-            </div>
-          </div>
-
-          <div class="fa-divider fa-divider--dashed my-6" />
-
-          {/* Replies */}
-          <div class="eyebrow mb-3" data-testid="article-replies-count">
-            {props.replies().length} {props.replies().length === 1 ? "reply" : "replies"}
-          </div>
-          <ul class="flex flex-col gap-4">
-            <For each={props.replies()}>
-              {(r) => (
-                <li class="flex gap-3" data-testid="article-reply">
-                  <span class="fa-ava fa-ava--sm">
-                    {displayName(r.author).slice(0, 1).toUpperCase()}
-                  </span>
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-2">
-                      <span class="font-mono text-[13px] text-ink">{displayName(r.author)}</span>
-                      <span class="fa-meta">{formatTime(r.createdAt)}</span>
-                    </div>
-                    <MessageContent message={r} class="text-sm text-ink" />
+                <Show when={showPicker()}>
+                  <div class="absolute bottom-full left-0 z-10 mb-1 flex gap-0.5 rounded-md border-[1.5px] border-border-strong bg-surface p-1">
+                    <For each={QUICK_REACTIONS}>
+                      {(r) => (
+                        <button
+                          type="button"
+                          class="rounded px-1 py-0.5 text-sm hover:bg-surface-2"
+                          onClick={() => toggleReaction(r.key, r.unicode)}
+                        >
+                          {r.unicode}
+                        </button>
+                      )}
+                    </For>
                   </div>
-                </li>
-              )}
-            </For>
-          </ul>
-        </div>
+                </Show>
+              </div>
+            </div>
+
+            <div class="fa-divider fa-divider--dashed my-6" />
+
+            {/* Replies */}
+            <div class="eyebrow mb-3" data-testid="article-replies-count">
+              {props.replies().length} {props.replies().length === 1 ? "reply" : "replies"}
+            </div>
+            <ul class="flex flex-col gap-4">
+              <For each={props.replies()}>
+                {(r) => (
+                  <li class="flex gap-3" data-testid="article-reply">
+                    <span class="fa-ava fa-ava--sm">
+                      {displayName(r.author).slice(0, 1).toUpperCase()}
+                    </span>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-2">
+                        <span class="font-mono text-[13px] text-ink">{displayName(r.author)}</span>
+                        <span class="fa-meta">{formatTime(r.createdAt)}</span>
+                      </div>
+                      <AttachmentLoadScope author={r.author} holder={session.host}>
+                        <MessageContent message={r} class="text-sm text-ink" />
+                      </AttachmentLoadScope>
+                    </div>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </div>
+        </AttachmentLoadScope>
       </div>
 
       {/* Reply composer */}

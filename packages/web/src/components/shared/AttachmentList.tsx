@@ -18,6 +18,7 @@ import {
 } from "../../lib/attachment-gallery.ts";
 import { AttachmentView } from "./AttachmentView.tsx";
 import { MediaLightbox } from "./MediaLightbox.tsx";
+import { useAttachmentLoading } from "./attachment-load-scope.tsx";
 
 export const AttachmentList: Component<{
   attachments: Attachment[];
@@ -25,8 +26,11 @@ export const AttachmentList: Component<{
   testid?: string;
 }> = (props) => {
   // The lightbox slide list: images + video only, so an arrow can never land on
-  // an audio track or a 📎 file that has nothing to show expanded.
-  const expandable = createMemo(() => expandableAttachments(props.attachments));
+  // an audio track or a 📎 file that has nothing to show expanded, and only
+  // those the message may load (§5.3), so paging never fetches one the reader
+  // has not loaded.
+  const loading = useAttachmentLoading();
+  const expandable = createMemo(() => expandableAttachments(props.attachments, loading.mayLoad));
   const [openIndex, setOpenIndex] = createSignal<number | null>(null);
   // Rows are keyed by attachment, not by object: a new copy of the message
   // brings new objects for the same attachments, and re-creating the inline
@@ -42,7 +46,9 @@ export const AttachmentList: Component<{
           // without it has landed and the row is about to be dropped.
           <Show when={keyed().find((entry) => entry.key === key)?.attachment}>
             {(att) => {
-              const index = createMemo(() => expandableIndexOf(props.attachments, att()));
+              const index = createMemo(() =>
+                expandableIndexOf(props.attachments, att(), loading.mayLoad),
+              );
               return (
                 <AttachmentView
                   attachment={att()}

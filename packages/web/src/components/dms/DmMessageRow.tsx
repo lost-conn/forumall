@@ -27,6 +27,7 @@ import { EditMessageForm } from "../shared/EditMessageForm.tsx";
 import { MessageStatus } from "../shared/MessageStatus.tsx";
 import { ReactionBar, ReactionPicker } from "../shared/Reactions.tsx";
 import { ReplyQuote } from "../shared/ReplyQuote.tsx";
+import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { Avatar } from "../social/Avatar.tsx";
 import { resolveDeliveryClient } from "./dm-delivery.ts";
 import {
@@ -263,171 +264,181 @@ export const DmMessageRow: Component<{
   };
 
   return (
-    <li
-      class="group/dm -mx-1.5 flex flex-col gap-1 rounded-md px-1.5 transition-colors duration-500"
-      classList={{
-        "items-end": mine(),
-        "bg-accent/10 ring-1 ring-accent/30 duration-150": props.highlightId() === m().id,
-      }}
-      data-testid="dm-message"
-      data-message-id={m().id}
-      data-mine={mine() ? "1" : "0"}
-      data-message-highlighted={props.highlightId() === m().id ? "1" : undefined}
-      data-pending={m().pending ? "1" : undefined}
+    // A DM is held by its recipient's provider (§8.3); whether its author's
+    // attachments load by themselves is decided against that one (§5.3).
+    <AttachmentLoadScope
+      author={m().author}
+      holder={session.actor === null ? null : dmHolder(m(), session.actor, props.counterparty)}
     >
-      <Show when={m().reference}>
-        <ReplyQuote
-          parent={
-            replyParent()
-              ? {
-                  id: (replyParent() as DmMessage).id,
-                  authorName: displayNameFor((replyParent() as DmMessage).author),
-                  text: (replyParent() as DmMessage).content.text ?? "",
-                  deleted: (replyParent() as DmMessage).deletedAt !== undefined,
-                }
-              : undefined
-          }
-          onJump={props.onJumpTo}
-        />
-      </Show>
-
-      <div class="flex items-start gap-[9px]" classList={{ "flex-row-reverse": mine() }}>
-        <Show when={!mine()}>
-          <span class="fa-ava fa-ava--sm" classList={{ "fa-ava__fed": isRemoteActor(m().author) }}>
-            <Avatar actor={m().author} />
-          </span>
+      <li
+        class="group/dm -mx-1.5 flex flex-col gap-1 rounded-md px-1.5 transition-colors duration-500"
+        classList={{
+          "items-end": mine(),
+          "bg-accent/10 ring-1 ring-accent/30 duration-150": props.highlightId() === m().id,
+        }}
+        data-testid="dm-message"
+        data-message-id={m().id}
+        data-mine={mine() ? "1" : "0"}
+        data-message-highlighted={props.highlightId() === m().id ? "1" : undefined}
+        data-pending={m().pending ? "1" : undefined}
+      >
+        <Show when={m().reference}>
+          <ReplyQuote
+            parent={
+              replyParent()
+                ? {
+                    id: (replyParent() as DmMessage).id,
+                    authorName: displayNameFor((replyParent() as DmMessage).author),
+                    text: (replyParent() as DmMessage).content.text ?? "",
+                    deleted: (replyParent() as DmMessage).deletedAt !== undefined,
+                  }
+                : undefined
+            }
+            onJump={props.onJumpTo}
+          />
         </Show>
-        <div class="flex max-w-[70%] flex-col gap-1" classList={{ "items-end": mine() }}>
-          <Switch>
-            <Match when={isDeleted()}>
-              <p
-                class="rounded-md border-[1.5px] border-border px-[13px] py-[9px] text-sm italic text-faint"
-                data-testid="dm-message-tombstone"
-              >
-                message deleted
-              </p>
-            </Match>
-            <Match when={editing()}>
-              <EditMessageForm
-                fullWidth
-                testidPrefix="dm-"
-                value={editText()}
-                onInput={setEditText}
-                onSubmit={submitEdit}
-                onCancel={() => setEditing(false)}
-                error={editError()}
-              />
-            </Match>
-            <Match when={true}>
-              <div
-                class="rounded-md border-[1.5px] px-[13px] py-[9px]"
-                classList={{
-                  "border-accent bg-accent-soft text-ink": mine(),
-                  "border-border-strong bg-surface text-ink": !mine(),
-                }}
-                data-testid="dm-message-bubble"
-              >
-                {/* Rendered by content.mime (§5.3), like every message body. */}
-                <BodyContent
-                  body={body()}
-                  attachments={m().attachments ?? []}
-                  class="text-sm leading-[1.45]"
-                  testid="dm-message-text"
-                />
-              </div>
-            </Match>
-          </Switch>
 
-          <Show when={!isDeleted()}>
-            <TrailingAttachments message={m()} body={body()} testid="dm-attachments" />
-          </Show>
-
-          {/* Reactions */}
-          <ReactionBar
-            reactions={reactions}
-            myKeys={myReactionKeys}
-            onToggle={toggleReaction}
-            resolveName={displayNameFor}
-          />
-
-          {/* Per-message actions — hover-revealed on desktop, always on touch. */}
-          <Show when={!isDeleted() && !editing()}>
-            <span class="flex items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover/dm:opacity-100">
-              {/* An unsent message has no provider id to reply to yet. */}
-              <Show when={stored()}>
-                <button
-                  type="button"
-                  class="btn-action"
-                  data-testid="dm-reply-button"
-                  onClick={() => props.onReply(m())}
-                >
-                  Reply
-                </button>
-              </Show>
-              <ReactionPicker disabled={!stored()} onPick={toggleReaction} />
-              <Show when={loadedReplies().length > 0}>
-                <button
-                  type="button"
-                  class="btn-action-accent"
-                  data-testid="dm-view-replies"
-                  onClick={viewReplies}
-                >
-                  {loadedReplies().length} replies
-                </button>
-              </Show>
-              <Show when={mine()}>
-                <button
-                  type="button"
-                  class="btn-action"
-                  data-testid="dm-edit-message"
-                  disabled={!stored()}
-                  onClick={startEdit}
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  class="btn-action-danger"
-                  data-testid="dm-delete-message"
-                  disabled={!stored()}
-                  onClick={doDelete}
-                >
-                  Delete
-                </button>
-              </Show>
-            </span>
-          </Show>
-
-          <Show when={formatTime(m().createdAt)}>
+        <div class="flex items-start gap-[9px]" classList={{ "flex-row-reverse": mine() }}>
+          <Show when={!mine()}>
             <span
-              class="fa-meta"
-              data-testid="dm-message-time"
-              title={formatFullTime(m().createdAt)}
+              class="fa-ava fa-ava--sm"
+              classList={{ "fa-ava__fed": isRemoteActor(m().author) }}
             >
-              {formatTime(m().createdAt)}
-              <Show when={m().editedAt && !isDeleted()}>
-                {" "}
-                <span data-testid="dm-message-edited">(edited)</span>
-              </Show>
+              <Avatar actor={m().author} />
             </span>
           </Show>
+          <div class="flex max-w-[70%] flex-col gap-1" classList={{ "items-end": mine() }}>
+            <Switch>
+              <Match when={isDeleted()}>
+                <p
+                  class="rounded-md border-[1.5px] border-border px-[13px] py-[9px] text-sm italic text-faint"
+                  data-testid="dm-message-tombstone"
+                >
+                  message deleted
+                </p>
+              </Match>
+              <Match when={editing()}>
+                <EditMessageForm
+                  fullWidth
+                  testidPrefix="dm-"
+                  value={editText()}
+                  onInput={setEditText}
+                  onSubmit={submitEdit}
+                  onCancel={() => setEditing(false)}
+                  error={editError()}
+                />
+              </Match>
+              <Match when={true}>
+                <div
+                  class="rounded-md border-[1.5px] px-[13px] py-[9px]"
+                  classList={{
+                    "border-accent bg-accent-soft text-ink": mine(),
+                    "border-border-strong bg-surface text-ink": !mine(),
+                  }}
+                  data-testid="dm-message-bubble"
+                >
+                  {/* Rendered by content.mime (§5.3), like every message body. */}
+                  <BodyContent
+                    body={body()}
+                    attachments={m().attachments ?? []}
+                    class="text-sm leading-[1.45]"
+                    testid="dm-message-text"
+                  />
+                </div>
+              </Match>
+            </Switch>
 
-          <MessageStatus
-            pending={m().pending}
-            failed={m().failed}
-            onRetry={retry}
-            testidPrefix="dm-"
-            pendingColor="text-accent"
-          />
+            <Show when={!isDeleted()}>
+              <TrailingAttachments message={m()} body={body()} testid="dm-attachments" />
+            </Show>
 
-          <Show when={actionError()}>
-            <p class="text-[10px] text-danger" data-testid="dm-action-error">
-              {actionError()}
-            </p>
-          </Show>
+            {/* Reactions */}
+            <ReactionBar
+              reactions={reactions}
+              myKeys={myReactionKeys}
+              onToggle={toggleReaction}
+              resolveName={displayNameFor}
+            />
+
+            {/* Per-message actions — hover-revealed on desktop, always on touch. */}
+            <Show when={!isDeleted() && !editing()}>
+              <span class="flex items-center gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover/dm:opacity-100">
+                {/* An unsent message has no provider id to reply to yet. */}
+                <Show when={stored()}>
+                  <button
+                    type="button"
+                    class="btn-action"
+                    data-testid="dm-reply-button"
+                    onClick={() => props.onReply(m())}
+                  >
+                    Reply
+                  </button>
+                </Show>
+                <ReactionPicker disabled={!stored()} onPick={toggleReaction} />
+                <Show when={loadedReplies().length > 0}>
+                  <button
+                    type="button"
+                    class="btn-action-accent"
+                    data-testid="dm-view-replies"
+                    onClick={viewReplies}
+                  >
+                    {loadedReplies().length} replies
+                  </button>
+                </Show>
+                <Show when={mine()}>
+                  <button
+                    type="button"
+                    class="btn-action"
+                    data-testid="dm-edit-message"
+                    disabled={!stored()}
+                    onClick={startEdit}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-action-danger"
+                    data-testid="dm-delete-message"
+                    disabled={!stored()}
+                    onClick={doDelete}
+                  >
+                    Delete
+                  </button>
+                </Show>
+              </span>
+            </Show>
+
+            <Show when={formatTime(m().createdAt)}>
+              <span
+                class="fa-meta"
+                data-testid="dm-message-time"
+                title={formatFullTime(m().createdAt)}
+              >
+                {formatTime(m().createdAt)}
+                <Show when={m().editedAt && !isDeleted()}>
+                  {" "}
+                  <span data-testid="dm-message-edited">(edited)</span>
+                </Show>
+              </span>
+            </Show>
+
+            <MessageStatus
+              pending={m().pending}
+              failed={m().failed}
+              onRetry={retry}
+              testidPrefix="dm-"
+              pendingColor="text-accent"
+            />
+
+            <Show when={actionError()}>
+              <p class="text-[10px] text-danger" data-testid="dm-action-error">
+                {actionError()}
+              </p>
+            </Show>
+          </div>
         </div>
-      </div>
-    </li>
+      </li>
+    </AttachmentLoadScope>
   );
 };
 

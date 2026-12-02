@@ -37,6 +37,7 @@ import { clearFeed } from "../../stores/feed.ts";
 import { session, sessionClient, sessionWs } from "../../stores/session.ts";
 import { MessageBody } from "../chat/MessageBody.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
+import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { openUserProfile } from "../social/user-profile-store.ts";
 import { type FeedHandle, startFeed } from "./feed-controller.ts";
 
@@ -202,7 +203,10 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
             </p>
           </Match>
           <Match when={true}>
-            <MessageBody message={item()} onOpenArticle={openSource} />
+            {/* The feed item's channel is on `host`: that provider holds it (§5.3). */}
+            <AttachmentLoadScope author={item().author} holder={item().host}>
+              <MessageBody message={item()} onOpenArticle={openSource} />
+            </AttachmentLoadScope>
           </Match>
         </Switch>
 
