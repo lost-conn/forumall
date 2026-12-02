@@ -24,6 +24,7 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
+import { isolatedName, nameInitials } from "../../lib/names.ts";
 import { formatTime } from "../../lib/time.ts";
 import { reactionsFor } from "../../stores/chat.ts";
 import {
@@ -37,6 +38,7 @@ import { clearFeed } from "../../stores/feed.ts";
 import { session, sessionClient, sessionWs } from "../../stores/session.ts";
 import { MessageBody } from "../chat/MessageBody.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
+import { Name } from "../shared/Name.tsx";
 import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { openUserProfile } from "../social/user-profile-store.ts";
 import { type FeedHandle, startFeed } from "./feed-controller.ts";
@@ -167,10 +169,10 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
       <button
         type="button"
         class="fa-ava transition-colors hover:border-accent"
-        aria-label={`${displayName(item().author)} profile`}
+        aria-label={`${isolatedName(displayName(item().author))} profile`}
         onClick={() => openUserProfile(item().author)}
       >
-        {displayName(item().author).slice(0, 1).toUpperCase()}
+        {nameInitials(displayName(item().author))}
       </button>
 
       <div class="flex min-w-0 flex-1 flex-col gap-1">
@@ -181,7 +183,7 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
             onClick={() => openUserProfile(item().author)}
             data-testid="feed-item-author"
           >
-            {displayName(item().author)}
+            <Name name={displayName(item().author)} />
           </button>
           <span class="fa-meta">{formatTime(item().createdAt)}</span>
           <Show when={item().editedAt && !isDeleted()}>
@@ -199,7 +201,9 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
             <span class="text-faint">#</span>
             <span class="text-ink">{item().channelName ?? item().channelId}</span>
             <Show when={item().groupName}>
-              <span class="text-faint">· {item().groupName}</span>
+              <span class="text-faint">
+                · <Name name={item().groupName ?? ""} />
+              </span>
             </Show>
           </button>
         </div>

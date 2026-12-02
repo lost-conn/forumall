@@ -6,6 +6,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { GroupSchema } from "@forumall/shared";
 
 import { DepartureChecks } from "../src/lib/departures.ts";
+import {
+  forgetFederationDeniedSenders,
+  recordFederationDenied,
+} from "../src/lib/federation-denied.ts";
 import { fetchRemoteGroups } from "../src/lib/my-groups.ts";
 import { OfscpClient } from "../src/lib/ofscp-client.ts";
 import { MAX_PAGES } from "../src/lib/paged-list.ts";
@@ -44,7 +48,10 @@ import {
   uri,
 } from "./helpers/scripted-groups.ts";
 
-afterEach(resetScript);
+afterEach(() => {
+  resetScript();
+  forgetFederationDeniedSenders();
+});
 
 const TIMES = { request: 2000, memberList: 2000, pause: 0 };
 
@@ -59,7 +66,11 @@ describe("whether a remote group was left", () => {
   });
 
   const inconclusive: [string, Answer][] = [
-    ["403", DENIED],
+    ["a 403 forbidden from a provider not known to send federation_denied", DENIED],
+    ["a 403 federation_denied", () => problem(403, "federation_denied")],
+    ["a 403 without an errorCode", () => Response.json({ status: 403 }, { status: 403 })],
+    ["a 403 in HTML", () => new Response("<p>denied</p>", { status: 403 })],
+    ["a 403 with another code", () => problem(403, "not_found")],
     ["401", () => problem(401, "unauthorized")],
     ["500", () => problem(500, "internal_error")],
     ["a 410 naming not_found", () => problem(410, "not_found")],
@@ -82,6 +93,35 @@ describe("whether a remote group was left", () => {
   ];
   for (const [what, answer] of inconclusive) {
     test(`${what} keeps it, unread`, async () => {
+      const { shown, deleted } = await read({ [get("g")]: answer, [members("g")]: OTHERS });
+      expect([shown, deleted]).toEqual([[null], []]);
+    });
+  }
+
+  test("a 403 forbidden from a provider known to send federation_denied removes it", async () => {
+    recordFederationDenied(HOST);
+    const { shown, deleted } = await read({ [get("g")]: DENIED });
+    expect([shown, deleted]).toEqual([[], [del("g")]]);
+  });
+
+  test("a provider is known only by its own federation_denied, in any spelling", async () => {
+    recordFederationDenied("other.example");
+    expect((await read({ [get("g")]: DENIED })).deleted).toEqual([]);
+    resetScript();
+    recordFederationDenied(HOST.toUpperCase());
+    expect((await read({ [get("g")]: DENIED })).deleted).toEqual([del("g")]);
+  });
+
+  const keptFromKnown: [string, Answer][] = [
+    ["a 403 federation_denied", () => problem(403, "federation_denied")],
+    ["a 403 without an errorCode", () => Response.json({ status: 403 }, { status: 403 })],
+    ["a 403 without a body", () => new Response(null, { status: 403 })],
+    ["a 403 with another code", () => problem(403, "not_found")],
+    ["a 404 with another code", () => problem(404, "forbidden")],
+  ];
+  for (const [what, answer] of keptFromKnown) {
+    test(`${what} keeps it, from a provider known to send federation_denied too`, async () => {
+      recordFederationDenied(HOST);
       const { shown, deleted } = await read({ [get("g")]: answer, [members("g")]: OTHERS });
       expect([shown, deleted]).toEqual([[null], []]);
     });

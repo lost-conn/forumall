@@ -10,6 +10,7 @@ import { formatTime } from "../../lib/time.ts";
 import { markReadLocal, markSeenLocal, notificationsFor } from "../../stores/notifications.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
 import { Icon } from "../Icon.tsx";
+import { Name } from "../shared/Name.tsx";
 import { Avatar } from "../social/Avatar.tsx";
 import { isRemoteActor } from "./remote-actor.ts";
 
@@ -52,9 +53,10 @@ const NotificationRow: Component<{ n: Notification }> = (props) => {
       </span>
       <span class="min-w-0 flex-1">
         <span class="flex items-center gap-1.5">
-          <span class="min-w-0 flex-1 truncate font-body text-[13.5px] font-semibold text-ink">
-            {displayNameFor(props.n.author)}
-          </span>
+          <Name
+            class="min-w-0 flex-1 truncate font-body text-[13.5px] font-semibold text-ink"
+            name={displayNameFor(props.n.author)}
+          />
           <span class="inline-flex items-center gap-1 font-mono text-[10px] text-faint">
             <Icon name={props.n.type === "reply" ? "reply" : "bell"} size={10} />
             {formatTime(props.n.createdAt)}

@@ -1,13 +1,3 @@
-/**
- * Notification settings — device-local toggles. The chime + unread badges are
- * pure client prefs (localStorage, via the notify-prefs store). The third toggle,
- * "Push notifications", enrols THIS device for real Web Push: it requests
- * Notification permission, subscribes via the service worker's PushManager, and
- * registers the subscription with the provider (all signed). It shows whether
- * that is really the case now, and why not otherwise; it is disabled with a hint
- * when push is unsupported (e.g. the Vite dev server, where the SW does not
- * register), permission has been denied, or the provider does not offer push.
- */
 import { useQuery } from "@tanstack/solid-query";
 import type { Component, JSX } from "solid-js";
 import { For, Show, createSignal, onMount } from "solid-js";
@@ -32,6 +22,17 @@ import {
 import { disablePush, enablePush, pushStatus, syncPush } from "../../stores/push-controller.ts";
 import { session } from "../../stores/session.ts";
 import { channelsQuery, myGroupsQuery } from "../groups/queries.ts";
+/**
+ * Notification settings — device-local toggles. The chime + unread badges are
+ * pure client prefs (localStorage, via the notify-prefs store). The third toggle,
+ * "Push notifications", enrols THIS device for real Web Push: it requests
+ * Notification permission, subscribes via the service worker's PushManager, and
+ * registers the subscription with the provider (all signed). It shows whether
+ * that is really the case now, and why not otherwise; it is disabled with a hint
+ * when push is unsupported (e.g. the Vite dev server, where the SW does not
+ * register), permission has been denied, or the provider does not offer push.
+ */
+import { Name } from "../shared/Name.tsx";
 import { SettingsSection } from "../shared/SettingsSection.tsx";
 import { Toggle } from "../shared/Toggle.tsx";
 
@@ -217,7 +218,10 @@ const GroupNotifRow: Component<{ groupId: string; name: string }> = (props) => {
     >
       <div class="flex items-center gap-3">
         <div class="min-w-0 flex-1">
-          <div class="truncate font-body text-[13.5px] font-semibold text-ink">{props.name}</div>
+          <Name
+            class="block truncate font-body text-[13.5px] font-semibold text-ink"
+            name={props.name}
+          />
           <div class="fa-meta mt-[3px]">Whole group default</div>
         </div>
         <ModePicker scopeType="group" scopeId={props.groupId} />

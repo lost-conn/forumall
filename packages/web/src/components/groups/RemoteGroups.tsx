@@ -1,7 +1,3 @@
-/**
- * The signed-in user's spaces on other providers (spec §5.7 "My groups"), from
- * the membership pointers kept at home: where each one lives, and leaving it.
- */
 import { useQuery, useQueryClient } from "@tanstack/solid-query";
 import { type Component, For, Show, createSignal } from "solid-js";
 import {
@@ -10,7 +6,13 @@ import {
   offersListRemoval,
   removeRemoteGroup,
 } from "../../lib/my-groups.ts";
+import { isolatedName } from "../../lib/names.ts";
 import { groupListSession } from "../../stores/provider-client.ts";
+/**
+ * The signed-in user's spaces on other providers (spec §5.7 "My groups"), from
+ * the membership pointers kept at home: where each one lives, and leaving it.
+ */
+import { Name } from "../shared/Name.tsx";
 import { groupsKeys, remoteGroupsQuery } from "./queries.ts";
 import { ErrorLine, errorMessage } from "./ui.tsx";
 
@@ -43,7 +45,7 @@ export const RemoteGroups: Component = () => {
   };
 
   const leave = async (entry: RemoteGroup) => {
-    if (!confirm(`Leave "${nameOf(entry)}" on ${entry.ref.authority}?`)) return;
+    if (!confirm(`Leave ${isolatedName(nameOf(entry))} on ${entry.ref.authority}?`)) return;
     await act(
       entry,
       () => leaveRemoteGroup(groupListSession(), entry.ref),
@@ -54,7 +56,7 @@ export const RemoteGroups: Component = () => {
   /** Try leaving once more; if that fails too, the user decides, told what it means. */
   const removeFromList = async (entry: RemoteGroup) => {
     const { authority } = entry.ref;
-    const question = `${authority} did not confirm that you left "${nameOf(entry)}". You may still be a member, or even its owner, and can't get back to it from here. Remove it from your list anyway?`;
+    const question = `${authority} did not confirm that you left ${isolatedName(nameOf(entry))}. You may still be a member, or even its owner, and can't get back to it from here. Remove it from your list anyway?`;
     await act(
       entry,
       async () => {
@@ -77,9 +79,10 @@ export const RemoteGroups: Component = () => {
                 data-group-uri={entry.ref.uri}
               >
                 <span class="min-w-0 flex-1">
-                  <span class="block truncate font-display text-sm font-bold tracking-tight">
-                    {nameOf(entry)}
-                  </span>
+                  <Name
+                    class="block truncate font-display text-sm font-bold tracking-tight"
+                    name={nameOf(entry)}
+                  />
                   <span class="eyebrow">
                     {entry.ref.authority}
                     <Show when={!entry.group}> (unreachable)</Show>
