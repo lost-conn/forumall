@@ -9,36 +9,38 @@
  * {@link AttachmentLoadScope}):
  *
  * - a media element ({@link useMediaSource}) does not fetch a `url` that has
- *   passed its `expiresAt` when it is to be shown: it asks for a refresh and
- *   shows that it is refreshing. One whose `url` fails to load (an element
- *   cannot see the status, so any failure: `403`, `404` and `410` among them)
- *   asks for one too. A `url` that is still the attachment's after its
- *   refresh, and has expired or failed again, is gone: the element shows that
- *   instead of re-reading again. So is a new `url` the refresh brought that
- *   expires or fails before any `url` of the attachment has loaded (each load
- *   is reported, {@link AttachmentLoading.confirm}): a file is re-read once
- *   per failure, never in a loop. Expiry is judged when a `url` is first to be
+ *   passed its `expiresAt` when it is to be shown: it asks for a re-read and
+ *   shows that it is refreshing. One whose `url` fails to load asks for one
+ *   too. An element re-reads at most once per attempt (an attempt ends when a
+ *   `url` loads, or the reader retries), so nothing loops; the rule is
+ *   `lib/attachment-source-state.ts`. A `url` that fails after the re-read is
+ *   not concluded gone: a failed load cannot tell a revoked `url` from a file
+ *   the browser cannot decode or a network that failed for a moment. It is
+ *   shown as a link to the file, with a retry ({@link AttachmentStatus}). Only
+ *   the holder's word makes it gone: its copy of the message no longer
+ *   carries the attachment. Expiry is judged when a `url` is first to be
  *   shown, not as time passes: a file already shown stays shown, and a later
  *   fetch of it that fails (a video seeking) is a failure like any other.
  * - a link ({@link useAttachmentLink}) cannot see whether its target loads, so
- *   only expiry counts: a click on a link whose `url` has expired refreshes it
- *   first, then opens the fresh `url` (within the click's user activation when
- *   the re-read is quick; otherwise the link now holds the fresh `url`). An
- *   unexpired `url` opened counts as one that worked.
+ *   only expiry counts: a click on a link whose `url` has expired re-reads
+ *   first, then opens the `url` the message now has (within the click's user
+ *   activation when the re-read is quick; otherwise the link now holds it).
+ *   An unexpired `url` opened counts as one that worked.
  */
 import type { Attachment } from "@forumall/shared";
-import { type Component, type JSX, createEffect, createMemo, createSignal } from "solid-js";
+import { type Component, type JSX, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { attachmentExpired } from "../../lib/attachment-expiry.ts";
+import {
+  type AttachmentSourceState,
+  type ElementRefresh,
+  type MediaSourceFacts,
+  mediaSourceState,
+  mustAskRefresh,
+} from "../../lib/attachment-source-state.ts";
 import { attachmentUrl } from "../../lib/attachment-url.ts";
-import { type AttachmentLoading, useAttachmentLoading } from "./attachment-load-scope.tsx";
+import { useAttachmentLoading } from "./attachment-load-scope.tsx";
 
-/**
- * Where an attachment's `url` stands for an element: `ready` to load,
- * `refreshing` (its message is being re-read), `gone` (still the same `url`
- * after its refresh, and expired or failed), or `unusable` (no `url` the
- * client may use, `attachmentUrl`).
- */
-export type AttachmentSourceState = "ready" | "refreshing" | "gone" | "unusable";
+export type { AttachmentSourceState } from "../../lib/attachment-source-state.ts";
 
 /** An attachment's `url` for a media element. */
 export interface MediaSource {
@@ -49,6 +51,8 @@ export interface MediaSource {
   failed(): void;
   /** The element loaded {@link url} (an image, or a player's metadata). */
   loaded(): void;
+  /** The reader's retry: load the attachment's `url` again, as at first. */
+  retry(): void;
 }
 
 /** Whether `attachment`'s `url`, as it is now, has expired. Judged when the `url` changes. */
@@ -57,21 +61,6 @@ function expiredWhenShown(attachment: () => Attachment): () => boolean {
     const att = attachment();
     return attachmentUrl(att) !== null && attachmentExpired(att, Date.now());
   });
-}
-
-/** The state of `url`, given whether it expired and whether it failed to load here. */
-function sourceState(
-  loading: AttachmentLoading,
-  attachment: Attachment,
-  expired: boolean,
-  failedHere: boolean,
-): AttachmentSourceState {
-  if (attachmentUrl(attachment) === null) return "unusable";
-  const refresh = loading.refreshState(attachment);
-  if (refresh === "refreshing") return "refreshing";
-  if (!expired && !failedHere) return "ready";
-  // Expired or failed: refreshed already means gone; otherwise it is asked now.
-  return refresh === "refreshed" ? "gone" : "refreshing";
 }
 
 /**
@@ -83,18 +72,28 @@ export function useMediaSource(attachment: () => Attachment): MediaSource {
   const expired = expiredWhenShown(attachment);
   // The `url` that failed to load in this element, if one did.
   const [failedUrl, setFailedUrl] = createSignal<string | null>(null);
-  const state = createMemo<AttachmentSourceState>(() => {
+  // This attempt's re-read. Each is a fresh object, so the answer of one the
+  // reader's retry replaced is told apart and dropped.
+  const [refresh, setRefresh] = createSignal<{ readonly found: ElementRefresh } | null>(null);
+  const facts = createMemo<MediaSourceFacts>(() => {
     const att = attachment();
     const url = attachmentUrl(att);
-    return sourceState(loading, att, expired(), url !== null && failedUrl() === url);
+    return {
+      usable: url !== null,
+      removed: loading.removed(att),
+      expired: expired(),
+      failedHere: url !== null && failedUrl() === url,
+      refresh: refresh()?.found ?? null,
+    };
   });
-  // An expired or failed `url` with no refresh asked yet: ask now. Asking
-  // records it at once, so the state reads `refreshing` until it is done.
+  const state = createMemo(() => mediaSourceState(facts()));
   createEffect(() => {
-    const att = attachment();
-    if (state() === "refreshing" && loading.refreshState(att) === undefined) {
-      void loading.refresh(att);
-    }
+    if (!mustAskRefresh(facts())) return;
+    const asked = { found: "pending" as ElementRefresh };
+    setRefresh(asked);
+    void loading.refresh(attachment()).then((found) => {
+      if (refresh() === asked) setRefresh({ found });
+    });
   });
   return {
     url: () => (state() === "ready" ? attachmentUrl(attachment()) : null),
@@ -103,16 +102,25 @@ export function useMediaSource(attachment: () => Attachment): MediaSource {
       const url = attachmentUrl(attachment());
       if (url !== null) setFailedUrl(url);
     },
-    loaded: () => loading.confirm(attachment()),
+    loaded: () => {
+      loading.confirm(attachment());
+      // A later failure (the `url` expiring under a long video) may re-read again.
+      setRefresh(null);
+    },
+    retry: () => {
+      setFailedUrl(null);
+      setRefresh(null);
+    },
   };
 }
 
 /** An attachment's `url` for a link. */
 export interface LinkSource {
-  /** The `href`; `null` when the `url` may not be used or is gone. */
+  /** The `href`; `null` when the `url` may not be used or the file is gone. */
   href(): string | null;
+  /** `unusable`, `removed`, else `ready`. */
   state(): AttachmentSourceState;
-  /** The link's click handler: refreshes an expired `url` before opening it. */
+  /** The link's click handler: re-reads an expired `url` before opening it. */
   onClick(event: MouseEvent): void;
 }
 
@@ -122,55 +130,100 @@ export interface LinkSource {
  */
 export function useAttachmentLink(attachment: () => Attachment): LinkSource {
   const loading = useAttachmentLoading();
+  // The `url` this link re-read for (once: a click on it again just opens it).
+  let rereadFor: string | null = null;
+  let pending = false;
   const state = (): AttachmentSourceState => {
     const att = attachment();
     if (attachmentUrl(att) === null) return "unusable";
-    const refresh = loading.refreshState(att);
-    if (refresh === "refreshing") return "refreshing";
-    // Only a click asks for a refresh, so a link is gone only once one was
-    // done and left the `url` expired.
-    return refresh === "refreshed" && attachmentExpired(att, Date.now()) ? "gone" : "ready";
+    return loading.removed(att) ? "removed" : "ready";
   };
   return {
-    href: () => {
-      const st = state();
-      return st === "ready" || st === "refreshing" ? attachmentUrl(attachment()) : null;
-    },
+    href: () => (state() === "ready" ? attachmentUrl(attachment()) : null),
     state,
     onClick: (event) => {
       const att = attachment();
-      if (attachmentUrl(att) === null) return;
+      const url = attachmentUrl(att);
+      if (url === null) return;
+      if (pending) {
+        event.preventDefault();
+        return;
+      }
       if (!attachmentExpired(att, Date.now())) {
         loading.confirm(att);
         return;
       }
+      // Re-read once; after that the holder judges the `url` (the reader's
+      // clock may be wrong), so the click goes through.
+      if (rereadFor === url) return;
       event.preventDefault();
-      if (loading.refreshState(att) !== undefined) return;
-      void loading.refresh(att).then(() => {
-        const fresh = attachment();
-        const url = attachmentUrl(fresh);
-        if (url !== null && !attachmentExpired(fresh, Date.now())) {
-          loading.confirm(fresh);
-          window.open(url, "_blank", "noopener,noreferrer");
-        }
+      rereadFor = url;
+      pending = true;
+      void loading.refresh(att).then((found) => {
+        pending = false;
+        if (found === "removed") return;
+        const now = attachment();
+        const fresh = attachmentUrl(now);
+        if (fresh === null) return;
+        rereadFor = fresh;
+        window.open(fresh, "_blank", "noopener,noreferrer");
       });
     },
   };
 }
 
 /**
- * What an element shows in place of a file whose `url` is being refreshed or
- * is gone (see {@link AttachmentSourceState}).
+ * What an element shows in place of a file it does not show (see
+ * {@link AttachmentSourceState}): `refreshing` and `failed` keep a link to the
+ * file, so the reader can still open or download it, and `failed` offers a
+ * retry; only `removed`, the holder's word, has no link.
  */
-export const AttachmentUnavailable: Component<{
+export const AttachmentStatus: Component<{
   attachment: Attachment;
-  state: "refreshing" | "gone";
-}> = (props): JSX.Element => (
-  <span
-    class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs text-faint"
-    data-testid={props.state === "gone" ? "attachment-gone" : "attachment-refreshing"}
-  >
-    📎 {props.attachment.filename ?? props.attachment.id}
-    {props.state === "gone" ? " (no longer available)" : " (refreshing…)"}
-  </span>
-);
+  state: "refreshing" | "failed" | "removed";
+  /** The reader's retry, for `failed`. */
+  onRetry?: () => void;
+}> = (props): JSX.Element => {
+  const name = () => props.attachment.filename ?? props.attachment.id;
+  const link = useAttachmentLink(() => props.attachment);
+  const note = () =>
+    props.state === "removed"
+      ? " (no longer available)"
+      : props.state === "failed"
+        ? " (couldn't be shown here)"
+        : " (refreshing…)";
+  return (
+    <span
+      class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs text-faint"
+      data-testid={`attachment-${props.state}`}
+    >
+      <Show when={props.state !== "removed" && link.href()} fallback={<>📎 {name()}</>}>
+        {(href) => (
+          <a
+            href={href()}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="text-muted hover:text-ink"
+            data-testid="attachment-status-link"
+            onClick={(e) => link.onClick(e)}
+          >
+            📎 {name()}
+          </a>
+        )}
+      </Show>
+      {note()}
+      <Show when={props.state === "failed" && props.onRetry}>
+        {(retry) => (
+          <button
+            type="button"
+            class="text-muted underline hover:text-ink"
+            data-testid="attachment-retry"
+            onClick={() => retry()()}
+          >
+            Retry
+          </button>
+        )}
+      </Show>
+    </span>
+  );
+};

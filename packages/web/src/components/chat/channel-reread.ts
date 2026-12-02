@@ -8,6 +8,7 @@
  * reads through the channel's own client (the place's, §8.5): a remote
  * channel's message is re-read at its provider, never at home.
  */
+import type { Message } from "@forumall/shared";
 import { fetchHistory, fetchReplies } from "../../lib/chat-api.ts";
 import type { MessageListing, ReadListingPage } from "../../lib/message-reread.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
@@ -37,9 +38,10 @@ export function channelListingReader(
 
 /**
  * Re-read the message `messageId` of the channel kept under `storeKey` and fold
- * it into the store. Rejects when the channel is not open (nothing can read
- * it) or the read fails.
+ * it into the store. Resolves the copy read (a tombstone when it was deleted),
+ * or `null` when it was not found or the channel closed meanwhile. Rejects
+ * when the channel is not open (nothing can read it) or the read fails.
  */
-export async function rereadChannelMessage(storeKey: string, messageId: string): Promise<void> {
-  await channelRereads.reread(storeKey, messageId);
+export function rereadChannelMessage(storeKey: string, messageId: string): Promise<Message | null> {
+  return channelRereads.reread(storeKey, messageId);
 }

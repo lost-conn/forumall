@@ -18,6 +18,7 @@ import type { DmSentStore } from "../../lib/dm-store.ts";
 import { isStoredId } from "../../lib/optimistic-id.ts";
 import { formatFullTime, formatTime } from "../../lib/time.ts";
 import { type DmMessage, dmReactionsFor, upsertDmMessage } from "../../stores/dms.ts";
+import { dmRereadScope } from "../../stores/message-rereads.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
 import { session, sessionClient, tabAccount } from "../../stores/session.ts";
 import { holdSignIn } from "../../stores/sign-in-hold.ts";
@@ -286,7 +287,12 @@ export const DmMessageRow: Component<{
       author={m().author}
       holder={m().holder}
       reread={
-        isStoredId(m().id) ? () => rereadDmMessage(props.dmId, m().holder, m().id) : undefined
+        isStoredId(m().id)
+          ? {
+              place: dmRereadScope(props.dmId, m().holder),
+              run: () => rereadDmMessage(props.dmId, m().holder, m().id),
+            }
+          : undefined
       }
     >
       <li

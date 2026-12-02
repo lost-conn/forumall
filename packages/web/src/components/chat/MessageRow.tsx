@@ -216,7 +216,11 @@ const MessageRow: Component<{
       messageId={m().id}
       author={m().author}
       holder={props.holder}
-      reread={stored() ? () => rereadChannelMessage(props.storeKey, m().id) : undefined}
+      reread={
+        stored()
+          ? { place: props.storeKey, run: () => rereadChannelMessage(props.storeKey, m().id) }
+          : undefined
+      }
     >
       <div
         class="group/msg -mx-1.5 flex gap-[11px] rounded-md px-1.5 py-0.5 transition-colors duration-500"

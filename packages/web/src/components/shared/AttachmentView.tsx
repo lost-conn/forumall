@@ -18,7 +18,7 @@ import { attachmentUrl } from "../../lib/attachment-url.ts";
 import { attachmentKind } from "../../lib/chat-api.ts";
 import { AttachmentPlaceholder } from "./AttachmentPlaceholder.tsx";
 import { useAttachmentLoading } from "./attachment-load-scope.tsx";
-import { AttachmentUnavailable, useAttachmentLink, useMediaSource } from "./attachment-source.tsx";
+import { AttachmentStatus, useAttachmentLink, useMediaSource } from "./attachment-source.tsx";
 
 /**
  * The 📎 download affordance. Used in three roles, which carry DIFFERENT testids
@@ -34,8 +34,8 @@ import { AttachmentUnavailable, useAttachmentLink, useMediaSource } from "./atta
  * The client never fetches the bytes itself to show them (no `blob:`/`data:`
  * URL, `srcdoc` or frame), so a file can never run as a page of the client's
  * origin (§5.8, lost-conn/ofscp#31). With no usable `url` it is a plain label.
- * A click on an expired `url` refreshes it first, and one gone after its
- * refresh says so ({@link useAttachmentLink}).
+ * A click on an expired `url` re-reads the message first, and a file its
+ * holder says is gone says so ({@link useAttachmentLink}).
  */
 export const AttachmentDownloadLink: Component<{ attachment: Attachment; testid: string }> = (
   props,
@@ -43,8 +43,8 @@ export const AttachmentDownloadLink: Component<{ attachment: Attachment; testid:
   const link = useAttachmentLink(() => props.attachment);
   return (
     <Show
-      when={link.state() !== "gone"}
-      fallback={<AttachmentUnavailable attachment={props.attachment} state="gone" />}
+      when={link.state() !== "removed"}
+      fallback={<AttachmentStatus attachment={props.attachment} state="removed" />}
     >
       <Show
         when={link.href()}
@@ -144,8 +144,10 @@ export const AttachmentView: Component<{ attachment: Attachment; onExpand?: () =
 /**
  * An attachment whose file may be fetched: the media inline, else the link.
  * `focusOnMount` says whether the element the reader acts on (the expand
- * button, the link, the player) takes focus as it appears. A media `url` that
- * is being refreshed, or is gone, shows that instead ({@link useMediaSource}).
+ * button, the link, the player) takes focus as it appears. A media file that
+ * is being refreshed, did not load here, or is gone shows that instead
+ * ({@link useMediaSource}, {@link AttachmentStatus}): a link to the file while
+ * it may still be there.
  */
 const AttachmentMedia: Component<{
   attachment: Attachment;
@@ -164,7 +166,10 @@ const AttachmentMedia: Component<{
     attachmentUrl(props.attachment) === null ? "file" : attachmentKind(props.attachment);
   const unavailable = () => {
     const state = source.state();
-    return kind() !== "file" && (state === "refreshing" || state === "gone") ? state : null;
+    return kind() !== "file" &&
+      (state === "refreshing" || state === "failed" || state === "removed")
+      ? state
+      : null;
   };
 
   return (
@@ -278,7 +283,13 @@ const AttachmentMedia: Component<{
         </Switch>
       }
     >
-      {(state) => <AttachmentUnavailable attachment={props.attachment} state={state()} />}
+      {(state) => (
+        <AttachmentStatus
+          attachment={props.attachment}
+          state={state()}
+          onRetry={() => source.retry()}
+        />
+      )}
     </Show>
   );
 };

@@ -127,7 +127,7 @@ const Nodes: Component<{ nodes: readonly BodyNode[]; attachments: readonly Attac
 /**
  * An `attachment:` link in a body: a link to the attachment's file, or its
  * text alone when the `url` may not be used. An expired `url` is refreshed
- * when clicked, and one gone after its refresh is marked so (§5.8,
+ * when clicked, and a file its holder says is gone is marked so (§5.8,
  * {@link useAttachmentLink}).
  */
 const AttachmentBodyLink: Component<{ attachment: Attachment; children: JSX.Element }> = (
@@ -138,7 +138,7 @@ const AttachmentBodyLink: Component<{ attachment: Attachment; children: JSX.Elem
     <Show
       when={link.href()}
       fallback={
-        <Show when={link.state() === "gone"} fallback={props.children}>
+        <Show when={link.state() === "removed"} fallback={props.children}>
           <span title="No longer available" data-testid="body-attachment-gone">
             {props.children}
           </span>

@@ -318,7 +318,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "A `url` past `expiresAt` is not fetched and one that fails to load (any media error: an element cannot see `403`/`404`/`410`) is refreshed first (`components/shared/attachment-source.tsx`). The message is re-read at its holder by repeating the listing request whose page returned it (`lib/message-reread.ts`; a channel through its place's client, a DM by (holder, `id`) through that holder's client). Each `url` is refreshed once and a refreshed `url` is on trial until one loads, so the client never loops (`stores/attachment-refresh.ts`).",
+      "A `url` past `expiresAt` is not fetched and one that fails to load (any media error: an element cannot see `403`/`404`/`410`) is refreshed first (`components/shared/attachment-source.tsx`). The message is re-read at its holder by repeating the listing request whose page returned it (`lib/message-reread.ts`; a channel through its place's client, a DM by (holder, `id`) through that holder's client). An element re-reads once per attempt and a re-read attachment is on trial until one of its `url`s loads, so the client never loops (`stores/attachment-refresh.ts`). Only the holder's copy makes a file gone; a load that still fails keeps a link to the file and a retry (`lib/attachment-source-state.ts`).",
   },
   {
     item: "Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)",

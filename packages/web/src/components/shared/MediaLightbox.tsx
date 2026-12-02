@@ -18,7 +18,7 @@ import { type Component, Show, onCleanup, onMount } from "solid-js";
 import { stepExpandIndex } from "../../lib/attachment-gallery.ts";
 import { attachmentKind } from "../../lib/chat-api.ts";
 import { AttachmentDownloadLink } from "./AttachmentView.tsx";
-import { AttachmentUnavailable, useAttachmentLink, useMediaSource } from "./attachment-source.tsx";
+import { AttachmentStatus, useAttachmentLink, useMediaSource } from "./attachment-source.tsx";
 
 /**
  * True when a key event came from something with its own arrow-key semantics —
@@ -188,7 +188,8 @@ const OriginalLink: Component<{ attachment: Attachment }> = (props) => {
 
 /**
  * The current slide: the image or video, contain-fit. Its `url` is refreshed
- * when it has expired or fails to load, as inline (§5.8, {@link useMediaSource});
+ * when it has expired or fails to load, and one that still fails is linked
+ * with a retry, as inline (§5.8, {@link useMediaSource}, {@link AttachmentStatus});
  * a video is made anew for each `url`, since changing a `<source>` does not
  * reload it.
  */
@@ -196,7 +197,7 @@ const Slide: Component<{ attachment: Attachment; name: string }> = (props) => {
   const source = useMediaSource(() => props.attachment);
   const unavailable = () => {
     const state = source.state();
-    return state === "refreshing" || state === "gone" ? state : null;
+    return state === "refreshing" || state === "failed" || state === "removed" ? state : null;
   };
   return (
     <Show
@@ -239,7 +240,13 @@ const Slide: Component<{ attachment: Attachment; name: string }> = (props) => {
         </Show>
       }
     >
-      {(state) => <AttachmentUnavailable attachment={props.attachment} state={state()} />}
+      {(state) => (
+        <AttachmentStatus
+          attachment={props.attachment}
+          state={state()}
+          onRetry={() => source.retry()}
+        />
+      )}
     </Show>
   );
 };

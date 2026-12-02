@@ -11,6 +11,7 @@
  * its own holder, through the client signed for that provider, never at the
  * other: the same `id` may name another message there.
  */
+import type { Message } from "@forumall/shared";
 import { fetchDmMessages, fetchDmReplies } from "../../lib/dm-api.ts";
 import type { ReadListingPage } from "../../lib/message-reread.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
@@ -49,8 +50,10 @@ export function dmListingReader(
 
 /**
  * Re-read the message `id` that `holder` holds in conversation `dmId`, and fold
- * it into the thread. Rejects when the conversation is not open or the read fails.
+ * it into the thread. Resolves the copy read (a tombstone when it was
+ * deleted), or `null` when it was not found or the conversation closed
+ * meanwhile. Rejects when the conversation is not open or the read fails.
  */
-export async function rereadDmMessage(dmId: string, holder: string, id: string): Promise<void> {
-  await dmRereads.reread(dmRereadScope(dmId, holder), id);
+export function rereadDmMessage(dmId: string, holder: string, id: string): Promise<Message | null> {
+  return dmRereads.reread(dmRereadScope(dmId, holder), id);
 }

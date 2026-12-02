@@ -20,9 +20,10 @@ const PNG = Buffer.from(
 
 /**
  * One user, owning a public group with an open `general` channel. The injected
- * messages' attachments are at `/test-media/…`, served here as an image: a
- * file that fails to load would be re-read for a fresh `url` and then shown as
- * gone (§5.8), which is `attachment-refresh.spec.ts`'s subject, not this one's.
+ * messages' attachments are at `/test-media/…`, served here as an image, so
+ * an image these tests let load is shown as one: which files load, and when,
+ * is their subject. A file that fails to load is re-read for a fresh `url`
+ * and then shown as a link (§5.8), `attachment-refresh.spec.ts`'s subject.
  */
 async function userInChannel(page: Page, baseUrl: string): Promise<string> {
   await page.route(/\/test-media\//, (route) =>

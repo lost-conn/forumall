@@ -8,6 +8,10 @@
  * `expiresAt`, and the media route refuses a `url` that is no longer valid
  * with `403`. The re-read is the client's repeat of the history request (OFSCP
  * has no single-message read), recognisable by its page size.
+ *
+ * Only the holder's copy of the message says a file is gone. A load that fails
+ * after the re-read (a revoked url, a file the browser cannot decode, a
+ * network that failed for a moment) keeps a link to the file and a retry.
  */
 import type { Page } from "@playwright/test";
 import { compose, openChat, openOwnChannel, rowWith } from "../harness/chat.ts";
@@ -128,19 +132,111 @@ test("a url past its expiresAt is never fetched: the message is re-read first", 
   expect(minting.fetchedSigs).not.toContain(1);
 });
 
-test("a file whose fresh url fails too is shown as gone after one re-read", async ({
+test("a file whose fresh url fails too stays linked after one re-read, not given up", async ({
   page,
   appServer,
 }) => {
   const groupId = await postImage(page, appServer.baseUrl);
   // Every url is refused, though each read mints a new one: re-reading again
-  // and again would never end.
+  // and again would never end. A refused url does not say the file is gone,
+  // only the holder's copy of the message can.
   const minting = await mintShortLivedUrls(page, { expiresAt: () => FUTURE, valid: () => false });
   await reopen(page, groupId);
 
   const row = rowWith(page, "look");
-  await expect(row.getByTestId("attachment-gone")).toBeVisible({ timeout: 10_000 });
+  const failed = row.getByTestId("attachment-failed");
+  await expect(failed).toBeVisible({ timeout: 10_000 });
+  await expect(failed).toContainText("couldn't be shown here");
+  await expect(failed.getByTestId("attachment-status-link")).toHaveAttribute("href", /\?sig=2$/);
   await expect(row.getByTestId("attachment-image")).toHaveCount(0);
+  await expect(row.getByTestId("attachment-removed")).toHaveCount(0);
   expect(rereads(minting)).toBe(1);
   expect([...new Set(minting.fetchedSigs.filter((s) => s > 0))]).toEqual([1, 2]);
+});
+
+/** Record the `limit` of each history request the page sends. */
+function historyLimits(page: Page): string[] {
+  const limits: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "GET" && HISTORY.test(r.url())) {
+      limits.push(new URL(r.url()).searchParams.get("limit") ?? "");
+    }
+  });
+  return limits;
+}
+
+test("a file the browser cannot decode keeps a working link to it", async ({ page, appServer }) => {
+  const groupId = await postImage(page, appServer.baseUrl);
+  // The file is there, but not as anything the browser can show (as a HEIC
+  // photo or a QuickTime video is to most browsers): the provider's url is
+  // stable, so the re-read gives the same one back.
+  await page.route(ATTACHMENT, (route) =>
+    route.fulfill({ status: 200, contentType: "image/png", body: "not a picture" }),
+  );
+  const limits = historyLimits(page);
+  await reopen(page, groupId);
+
+  const row = rowWith(page, "look");
+  const failed = row.getByTestId("attachment-failed");
+  await expect(failed).toBeVisible({ timeout: 10_000 });
+  await expect(failed).toContainText("pic.png");
+  await expect(row.getByTestId("attachment-removed")).toHaveCount(0);
+  const href = await failed.getByTestId("attachment-status-link").getAttribute("href");
+  expect(href).toMatch(ATTACHMENT);
+  // The link opens the file itself (outside the page's routes: the real one).
+  const file = await page.request.get(href ?? "");
+  expect(file.status()).toBe(200);
+  expect(Buffer.from(await file.body()).equals(PNG)).toBe(true);
+  await expect.poll(() => limits.filter((l) => l === REREAD_LIMIT).length).toBe(1);
+});
+
+test("a load that failed for a moment loads on retry", async ({ page, appServer }) => {
+  const groupId = await postImage(page, appServer.baseUrl);
+  // The network fails the first load only.
+  let loads = 0;
+  await page.route(ATTACHMENT, (route) => {
+    loads++;
+    return loads === 1 ? route.abort("failed") : route.fallback();
+  });
+  await reopen(page, groupId);
+
+  const row = rowWith(page, "look");
+  const failed = row.getByTestId("attachment-failed");
+  await expect(failed).toBeVisible({ timeout: 10_000 });
+  await failed.getByTestId("attachment-retry").click();
+  const image = row.getByTestId("attachment-image");
+  await expect
+    .poll(() => image.evaluate((el) => (el instanceof HTMLImageElement ? el.naturalWidth : 0)), {
+      timeout: 10_000,
+    })
+    .toBe(1);
+  await expect(row.getByTestId("attachment-failed")).toHaveCount(0);
+});
+
+test("a file the holder no longer carries is gone, with no link left", async ({
+  page,
+  appServer,
+}) => {
+  const groupId = await postImage(page, appServer.baseUrl);
+  // The attachment was removed: its url is refused, and the holder's copy of
+  // the message, re-read, no longer carries it.
+  await page.route(ATTACHMENT, (route) => route.fulfill({ status: 404, body: "gone" }));
+  let rereadCount = 0;
+  await page.route(HISTORY, async (route) => {
+    const limit = new URL(route.request().url()).searchParams.get("limit");
+    if (route.request().method() !== "GET" || limit !== REREAD_LIMIT) return route.fallback();
+    rereadCount++;
+    const response = await route.fetch();
+    const body = (await response.json()) as { items: { attachments?: unknown[] }[] };
+    for (const item of body.items) item.attachments = [];
+    await route.fulfill({ response, json: body });
+  });
+  await reopen(page, groupId);
+
+  const row = rowWith(page, "look");
+  await expect.poll(() => rereadCount, { timeout: 10_000 }).toBe(1);
+  await expect(row.getByTestId("attachment-image")).toHaveCount(0);
+  await expect(row.getByTestId("attachment-failed")).toHaveCount(0);
+  await expect(row.getByTestId("attachment-status-link")).toHaveCount(0);
+  await expect(row.locator('a[href*="/api/media/"]')).toHaveCount(0);
 });

@@ -13,6 +13,7 @@ import {
   MessageRereads,
   REREAD_MAX_PAGES,
   REREAD_PAGE_LIMIT,
+  REREAD_PAGE_REUSE_MS,
   type ReadListingPage,
   TIMELINE_HEAD,
   rereadMessage,
@@ -139,7 +140,7 @@ describe("MessageRereads", () => {
     const r = reader({ c4: { messages: [message("m1", "fresh")], nextCursor: null } });
     rereads.register("chan", r.reader);
     rereads.note("chan", ["m1"], { listing: CHANNEL, cursor: "c4", direction: "backward" });
-    expect(await rereads.reread("chan", "m1")).toBe(true);
+    expect((await rereads.reread("chan", "m1"))?.content.text).toBe("fresh");
     expect(r.asked.map((a) => a.position.cursor)).toEqual(["c4"]);
     expect(r.applied.map((m) => m.content.text)).toEqual(["fresh"]);
   });
@@ -151,7 +152,7 @@ describe("MessageRereads", () => {
     rereads.register("a", a.reader);
     rereads.register("b", b.reader);
     rereads.note("a", ["m1"], { listing: CHANNEL, cursor: "c4", direction: "backward" });
-    expect(await rereads.reread("b", "m1")).toBe(true);
+    expect((await rereads.reread("b", "m1"))?.id).toBe("m1");
     expect(b.asked.map((x) => x.position)).toEqual([TIMELINE_HEAD]);
     expect(a.asked).toEqual([]);
   });
@@ -175,7 +176,7 @@ describe("MessageRereads", () => {
     const rereads = new MessageRereads();
     const r = reader({ "": { messages: [message("other")], nextCursor: null } });
     rereads.register("chan", r.reader);
-    expect(await rereads.reread("chan", "m1")).toBe(false);
+    expect(await rereads.reread("chan", "m1")).toBeNull();
     expect(r.applied).toEqual([]);
   });
 
@@ -191,7 +192,7 @@ describe("MessageRereads", () => {
       apply: (m) => applied.push(m),
       signal: closed.signal,
     });
-    expect(await rereads.reread("chan", "m1")).toBe(false);
+    expect(await rereads.reread("chan", "m1")).toBeNull();
     expect(applied).toEqual([]);
   });
 
@@ -203,5 +204,85 @@ describe("MessageRereads", () => {
     rereads.clearPositions();
     await rereads.reread("chan", "m1");
     expect(r.asked.map((a) => a.position)).toEqual([TIMELINE_HEAD]);
+  });
+
+  test("re-reads of messages of one page, failing together, send one request for it", async () => {
+    const rereads = new MessageRereads();
+    const r = reader({
+      "": { messages: [message("m3"), message("m2")], nextCursor: "c2" },
+      c2: { messages: [message("m1")], nextCursor: null },
+    });
+    rereads.register("chan", r.reader);
+    const found = await Promise.all(["m3", "m2", "m1"].map((id) => rereads.reread("chan", id)));
+    expect(found.map((m) => m?.id)).toEqual(["m3", "m2", "m1"]);
+    // One request per page: the head once, the older page once.
+    expect(r.asked.map((a) => a.position.cursor ?? "")).toEqual(["", "c2"]);
+  });
+
+  test("a page read a moment ago answers a later re-read; one read longer ago is read again", async () => {
+    let now = 0;
+    const rereads = new MessageRereads({ now: () => now });
+    const r = reader({ "": { messages: [message("m1"), message("m2")], nextCursor: null } });
+    rereads.register("chan", r.reader);
+    await rereads.reread("chan", "m1");
+    now += REREAD_PAGE_REUSE_MS;
+    await rereads.reread("chan", "m2");
+    expect(r.asked.length).toBe(1);
+    now += 1;
+    await rereads.reread("chan", "m2");
+    expect(r.asked.length).toBe(2);
+  });
+
+  test("a page that failed (a 429) fails the re-reads sharing it, without more requests", async () => {
+    const rereads = new MessageRereads();
+    let calls = 0;
+    rereads.register("chan", {
+      read: async () => {
+        calls++;
+        throw new Error("429");
+      },
+      apply: () => {},
+      signal: new AbortController().signal,
+    });
+    const all = await Promise.allSettled(
+      ["m1", "m2", "m3"].map((id) => rereads.reread("chan", id)),
+    );
+    expect(all.map((r) => r.status)).toEqual(["rejected", "rejected", "rejected"]);
+    await expect(rereads.reread("chan", "m4")).rejects.toThrow("429");
+    expect(calls).toBe(1);
+  });
+
+  test("pages are shared per reader: a timeline opened again reads afresh", async () => {
+    const rereads = new MessageRereads();
+    const first = reader({ "": { messages: [message("m1")], nextCursor: null } });
+    const second = reader({ "": { messages: [message("m1")], nextCursor: null } });
+    const off = rereads.register("chan", first.reader);
+    await rereads.reread("chan", "m1");
+    off();
+    rereads.register("chan", second.reader);
+    await rereads.reread("chan", "m1");
+    expect([first.asked.length, second.asked.length]).toEqual([1, 1]);
+  });
+
+  test("requests for different pages or listings are not shared", async () => {
+    const rereads = new MessageRereads();
+    const r = reader({
+      "": { messages: [message("m1")], nextCursor: null },
+      c4: { messages: [message("m2")], nextCursor: null },
+    });
+    rereads.register("chan", r.reader);
+    rereads.note("chan", ["m2"], { listing: CHANNEL, cursor: "c4", direction: "backward" });
+    rereads.note("chan", ["m3"], {
+      listing: { kind: "replies", parentId: "p" },
+      cursor: "c4",
+      direction: "backward",
+    });
+    await Promise.all([rereads.reread("chan", "m1"), rereads.reread("chan", "m2")]);
+    await rereads.reread("chan", "m3");
+    expect(r.asked.map((a) => [a.position.listing.kind, a.position.cursor ?? ""])).toEqual([
+      ["history", ""],
+      ["history", "c4"],
+      ["replies", "c4"],
+    ]);
   });
 });

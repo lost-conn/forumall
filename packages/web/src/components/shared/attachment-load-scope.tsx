@@ -19,7 +19,7 @@
  * (`stores/attachment-refresh.ts`); the elements showing a file ask for it
  * through `attachment-source.tsx`.
  */
-import type { Attachment } from "@forumall/shared";
+import type { Attachment, Message } from "@forumall/shared";
 import {
   type Component,
   type JSX,
@@ -36,9 +36,9 @@ import {
 import { attachmentUrl } from "../../lib/attachment-url.ts";
 import { grantAttachmentConsent, hasAttachmentConsent } from "../../stores/attachment-consent.ts";
 import {
-  type AttachmentRefreshState,
+  type RefreshOutcome,
   type RefreshTarget,
-  attachmentRefreshState,
+  attachmentRemoved,
   confirmAttachment,
   refreshAttachmentUrl,
 } from "../../stores/attachment-refresh.ts";
@@ -51,19 +51,20 @@ export interface AttachmentLoading {
   /** The reader's action: load `attachment`'s URL (and keep it loaded). */
   load(attachment: Attachment): void;
   /**
-   * Where the refresh of `attachment`'s current `url` stands (§5.8,
-   * `stores/attachment-refresh.ts`); `undefined` when none was asked.
+   * Whether the message's holder said `attachment` is gone (§5.8,
+   * `stores/attachment-refresh.ts`). Reactive.
    */
-  refreshState(attachment: Attachment): AttachmentRefreshState | undefined;
+  removed(attachment: Attachment): boolean;
   /**
    * Re-read the message for a fresh `url` of `attachment`, its current one
-   * having expired or failed to load (once per `url`). Resolves when done.
+   * having expired or failed to load. Resolves what the re-read found; never
+   * rejects.
    */
-  refresh(attachment: Attachment): Promise<void>;
+  refresh(attachment: Attachment): Promise<RefreshOutcome>;
   /**
    * `attachment`'s current `url` worked (it loaded, or a link opened it
-   * unexpired): a later failure of it is refreshed again, where one of a `url`
-   * a refresh brought that never worked is gone at once.
+   * unexpired): a later failure of it is re-read again, where after a re-read
+   * whose `url`s never worked nothing is re-read.
    */
   confirm(attachment: Attachment): void;
 }
@@ -89,12 +90,11 @@ function localUrlSet(): { has(url: string): boolean; grant(url: string): void } 
  * Loading for an attachment rendered without a known message: nothing loads
  * by itself, and the reader's Load works for that rendering only. Failing
  * closed: without the author and holder the client cannot tell whether a
- * fetch is allowed. With no message to re-read, a refresh is done at once
- * (for that rendering), so an expired or failing `url` reads as gone.
+ * fetch is allowed. With no message to re-read, a refresh learns nothing, so
+ * an expired or failing `url` is tried, and shown as a link when it fails.
  */
 function unscopedLoading(): AttachmentLoading {
   const local = localUrlSet();
-  const refreshed = localUrlSet();
   return {
     mayLoad: (attachment) => {
       const url = attachmentUrl(attachment);
@@ -104,15 +104,8 @@ function unscopedLoading(): AttachmentLoading {
       const url = attachmentUrl(attachment);
       if (url !== null) local.grant(url);
     },
-    refreshState: (attachment) => {
-      const url = attachmentUrl(attachment);
-      return url !== null && refreshed.has(url) ? "refreshed" : undefined;
-    },
-    refresh: (attachment) => {
-      const url = attachmentUrl(attachment);
-      if (url !== null) refreshed.grant(url);
-      return Promise.resolve();
-    },
+    removed: () => false,
+    refresh: () => Promise.resolve("unread"),
     // Nothing is re-read here, so nothing is on trial.
     confirm: () => {},
   };
@@ -143,11 +136,14 @@ export const AttachmentLoadScope: Component<{
    */
   holder: string | null;
   /**
-   * Re-reads the message from its holder and folds the copy into the
-   * message's store (§5.8: for a fresh attachment `url`). Absent when the
-   * surface cannot re-read it; an expired or failing `url` is then gone.
+   * How the surface re-reads the message from its holder (§5.8: for a fresh
+   * attachment `url`): `place` names where the message is read (a channel's
+   * store key, a conversation's scope at its holder), and `run` folds the copy
+   * into the message's store and resolves it (`null`: not found). Absent when
+   * the surface cannot re-read it; an expired or failing `url` is then tried
+   * as it is, and linked when it fails.
    */
-  reread?: () => Promise<void>;
+  reread?: { readonly place: string; readonly run: () => Promise<Message | null> };
   children: JSX.Element;
 }> = (props) => {
   const message = createMemo<AttachmentMessageContext>(() => ({
@@ -161,6 +157,7 @@ export const AttachmentLoadScope: Component<{
   const refreshTarget = (): RefreshTarget => ({
     reader: session.actor,
     holder: props.holder,
+    place: props.reread?.place ?? null,
     messageId: props.messageId,
   });
   // Used only while the message cannot be named (see `consentKey`).
@@ -178,20 +175,15 @@ export const AttachmentLoadScope: Component<{
       if (key === null) local.grant(url);
       else grantAttachmentConsent(key);
     },
-    refreshState: (attachment) => {
-      const url = attachmentUrl(attachment);
-      return url === null ? undefined : attachmentRefreshState(refreshTarget(), url);
-    },
+    removed: (attachment) => attachmentRemoved(refreshTarget(), attachment.id),
     refresh: (attachment) => {
-      const url = attachmentUrl(attachment);
-      if (url === null) return Promise.resolve();
-      const holder = refreshTarget().holder;
+      if (attachmentUrl(attachment) === null) return Promise.resolve("unread");
+      const holder = props.holder;
       const reread = props.reread;
       return refreshAttachmentUrl(
         refreshTarget(),
         attachment.id,
-        url,
-        reread === undefined || holder === null || holder === "" ? null : reread,
+        reread === undefined || holder === null || holder === "" ? null : reread.run,
       );
     },
     confirm: (attachment) => confirmAttachment(refreshTarget(), attachment.id),

@@ -16,6 +16,13 @@
  * and supplies the page reader for the holding provider; {@link rereadMessage}
  * walks from the noted position until it finds the message, for at most
  * {@link REREAD_MAX_PAGES} pages.
+ *
+ * The messages of one page usually fail together (a page of URLs that expired
+ * at once, a provider that is briefly unreachable), so {@link MessageRereads}
+ * shares page reads: re-reads that ask one timeline for the same page while it
+ * is being read, or within {@link REREAD_PAGE_REUSE_MS} after, get that one
+ * answer, success or failure, instead of sending N identical requests (and
+ * meeting a rate limit with more of them).
  */
 import type { Message } from "@forumall/shared";
 
@@ -61,6 +68,9 @@ export const REREAD_PAGE_LIMIT = 100;
 
 /** The most pages one re-read reads before giving the message up as not found. */
 export const REREAD_MAX_PAGES = 10;
+
+/** How long a page a re-read read answers other re-reads of the same page, in ms. */
+export const REREAD_PAGE_REUSE_MS = 10_000;
 
 /**
  * Re-read the message `id`, starting at `from` and following `nextCursor` in
@@ -114,6 +124,34 @@ export interface MessageReader {
   readonly signal: AbortSignal;
 }
 
+/** One page read shared by the re-reads that ask for it. */
+interface SharedPage {
+  readonly page: Promise<ListingPage>;
+  /** When the read ended (its clock), or `null` while it runs. */
+  settledAt: number | null;
+}
+
+/** The key of a listing request: equal keys ask for the same page. */
+function pageKey(position: ListingPosition, limit: number): string {
+  const { listing } = position;
+  return JSON.stringify([
+    listing.kind,
+    listing.kind === "replies" ? listing.parentId : null,
+    listing.kind === "replies" ? (listing.provider ?? null) : null,
+    position.cursor ?? null,
+    position.direction,
+    limit,
+  ]);
+}
+
+/** Options of a {@link MessageRereads}; tests inject a clock. */
+export interface MessageRereadsOptions {
+  /** The clock page reuse is measured on (ms). */
+  readonly now?: () => number;
+  /** How long a settled page answers other re-reads (ms). */
+  readonly pageReuseMs?: number;
+}
+
 /**
  * The timelines open now and the listing positions of their messages, by a
  * scope naming one holder's timeline (a channel's store key; a conversation
@@ -121,10 +159,20 @@ export interface MessageReader {
  *
  * Positions outlive the timeline's opening: the store keeps the messages
  * after it closes, and the next opening re-reads them from the same pages.
+ * Page reads are shared per reader (see the module doc), so a timeline opened
+ * again reads afresh.
  */
 export class MessageRereads {
   readonly #readers = new Map<string, MessageReader[]>();
   readonly #positions = new Map<string, ListingPositions>();
+  readonly #pages = new WeakMap<MessageReader, Map<string, SharedPage>>();
+  readonly #now: () => number;
+  readonly #pageReuseMs: number;
+
+  constructor(options: MessageRereadsOptions = {}) {
+    this.#now = options.now ?? (() => Date.now());
+    this.#pageReuseMs = options.pageReuseMs ?? REREAD_PAGE_REUSE_MS;
+  }
 
   /** Register an open timeline's reader under `scope`; returns its removal. */
   register(scope: string, reader: MessageReader): () => void {
@@ -152,23 +200,56 @@ export class MessageRereads {
 
   /**
    * Re-read the message `id` of `scope` through the latest reader registered
-   * for it, and fold the copy found into its store. Resolves `true` when a
-   * copy was folded, `false` when the message was not found or the timeline
-   * closed meanwhile. Rejects when no timeline of `scope` is open, or a page
-   * cannot be read.
+   * for it, and fold the copy found into its store. Resolves the copy folded
+   * (a tombstone when the message was deleted), or `null` when the message
+   * was not found or the timeline closed meanwhile. Rejects when no timeline
+   * of `scope` is open, or a page cannot be read.
    */
-  async reread(scope: string, id: string): Promise<boolean> {
+  async reread(scope: string, id: string): Promise<Message | null> {
     const reader = this.#readers.get(scope)?.at(-1);
     if (reader === undefined) throw new Error(`no open timeline to re-read ${id} from`);
     const from = this.#positions.get(scope)?.of(id) ?? TIMELINE_HEAD;
-    const found = await rereadMessage(reader.read, id, from, reader.signal);
-    if (found === null || reader.signal.aborted) return false;
+    const read: ReadListingPage = (position, limit) => this.#sharedPage(reader, position, limit);
+    const found = await rereadMessage(read, id, from, reader.signal);
+    if (found === null || reader.signal.aborted) return null;
     reader.apply(found);
-    return true;
+    return found;
   }
 
   /** Forget every position (logout); the open timelines unregister themselves. */
   clearPositions(): void {
     this.#positions.clear();
+  }
+
+  /** The page at `position` through `reader`: one being read or read recently, else a new read. */
+  #sharedPage(
+    reader: MessageReader,
+    position: ListingPosition,
+    limit: number,
+  ): Promise<ListingPage> {
+    let pages = this.#pages.get(reader);
+    if (pages === undefined) {
+      pages = new Map();
+      this.#pages.set(reader, pages);
+    }
+    const now = this.#now();
+    for (const [key, shared] of pages) {
+      if (shared.settledAt !== null && now - shared.settledAt > this.#pageReuseMs) {
+        pages.delete(key);
+      }
+    }
+    const key = pageKey(position, limit);
+    const existing = pages.get(key);
+    if (existing !== undefined) return existing.page;
+    const shared: SharedPage = {
+      page: reader.read(position, limit, reader.signal),
+      settledAt: null,
+    };
+    const settle = (): void => {
+      shared.settledAt = this.#now();
+    };
+    shared.page.then(settle, settle);
+    pages.set(key, shared);
+    return shared.page;
   }
 }

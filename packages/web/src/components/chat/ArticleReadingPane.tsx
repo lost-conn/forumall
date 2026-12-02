@@ -152,7 +152,10 @@ export const ArticleReadingPane: Component<{
           messageId={a().id}
           author={a().author}
           holder={place.host}
-          reread={() => rereadChannelMessage(props.storeKey, a().id)}
+          reread={{
+            place: props.storeKey,
+            run: () => rereadChannelMessage(props.storeKey, a().id),
+          }}
         >
           <div class="mx-auto max-w-3xl">
             <Show when={lineage()}>
@@ -266,7 +269,10 @@ export const ArticleReadingPane: Component<{
                         messageId={r.id}
                         author={r.author}
                         holder={place.host}
-                        reread={() => rereadChannelMessage(props.storeKey, r.id)}
+                        reread={{
+                          place: props.storeKey,
+                          run: () => rereadChannelMessage(props.storeKey, r.id),
+                        }}
                       >
                         <MessageContent message={r} class="text-sm text-ink" />
                       </AttachmentLoadScope>

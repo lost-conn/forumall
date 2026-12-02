@@ -223,7 +223,10 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
               messageId={item().id}
               author={item().author}
               holder={item().host}
-              reread={() => rereadChannelMessage(item().channelKey, item().id)}
+              reread={{
+                place: item().channelKey,
+                run: () => rereadChannelMessage(item().channelKey, item().id),
+              }}
             >
               <MessageBody message={item()} onOpenArticle={openSource} />
             </AttachmentLoadScope>
