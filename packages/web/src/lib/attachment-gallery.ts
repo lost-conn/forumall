@@ -28,25 +28,39 @@ export function isExpandableAttachment(att: Attachment): boolean {
 }
 
 /**
- * The expandable subset of one message's attachments, in render order. This is
- * the lightbox's slide list: audio/file items are skipped entirely, so prev/next
- * can never land on one.
+ * The expandable subset of one message's attachments, in render order, among
+ * those `mayLoad` allows (§5.3: an attachment the reader has not loaded yet is
+ * a placeholder, and the lightbox must not fetch it either). This is the
+ * lightbox's slide list: audio/file items and not-yet-loaded ones are skipped
+ * entirely, so prev/next can never land on one.
  */
-export function expandableAttachments(attachments: readonly Attachment[]): Attachment[] {
-  return attachments.filter(isExpandableAttachment);
+export function expandableAttachments(
+  attachments: readonly Attachment[],
+  mayLoad: (att: Attachment) => boolean,
+): Attachment[] {
+  return attachments.filter((att) => isExpandableAttachment(att) && mayLoad(att));
 }
 
 /**
- * Index of `att` within the expandable subset of `attachments`, or `-1` when it
- * is not expandable. This is the mapping from "the attachment the user clicked"
+ * Index of `att` within the expandable subset of `attachments` (as `mayLoad`
+ * filters it), or `-1` when it is not expandable or may not load yet. This is the mapping from "the attachment the user clicked"
  * to "the slide to open", and it is why the inline list and the lightbox agree
  * on position without threading indices through the render.
  *
- * Matching is by attachment id (falling back to identity), so a re-fetched
- * message object with fresh attachment objects still resolves.
+ * Matching is by identity, falling back to attachment id, so a re-fetched
+ * message object with fresh attachment objects still resolves, and an item of
+ * a message that repeats an id opens its own slide.
  */
-export function expandableIndexOf(attachments: readonly Attachment[], att: Attachment): number {
-  return expandableAttachments(attachments).findIndex((x) => x === att || x.id === att.id);
+export function expandableIndexOf(
+  attachments: readonly Attachment[],
+  att: Attachment,
+  mayLoad: (att: Attachment) => boolean,
+): number {
+  const slides = expandableAttachments(attachments, mayLoad);
+  // Identity first: a message may repeat an id, and each of its items must
+  // open its own slide, not the first one carrying that id.
+  const same = slides.indexOf(att);
+  return same >= 0 ? same : slides.findIndex((x) => x.id === att.id);
 }
 
 /** One attachment of a message, with the key its inline item is rendered under. */

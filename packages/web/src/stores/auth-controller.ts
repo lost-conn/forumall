@@ -30,6 +30,7 @@ import { keyStore as defaultKeyStore } from "../lib/key-store.ts";
 import { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { baseUrlForHost } from "../lib/provider.ts";
 import { isSignedOut } from "../lib/sign-outs.ts";
+import { clearAttachmentConsent } from "./attachment-consent.ts";
 import { clearChat } from "./chat.ts";
 import { clearDms, installDmConversationSync } from "./dms.ts";
 import { clearFeed } from "./feed.ts";
@@ -261,6 +262,7 @@ function clearAccount(): void {
   // A failed post kept here would offer the next account to retry it.
   clearChat();
   clearFeed();
+  clearAttachmentConsent();
   resetFollowCache();
   clearPresence();
   clearProfiles();
