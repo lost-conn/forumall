@@ -120,6 +120,21 @@ describe("a logout", () => {
     expect(tab.keys()).toEqual([]);
   });
 
+  test("an outbox drops what it set aside too", () => {
+    const outbox = createDmOutbox();
+    const key = { account: ALICE, dmId: "dm_b" };
+    outbox.update(key, { text: "first" });
+    const taken = outbox.take(key);
+    outbox.update(key, { text: "later" });
+    outbox.putBack(key, "no key", taken.uploads);
+    expect(outbox.later(key)?.text).toBe("later");
+    loggedOut(ALICE);
+    globalThis.dispatchEvent(new Event("storage"));
+    expect(outbox.later(key)).toBeNull();
+    expect(outbox.draft(key)).toMatchObject({ text: "", error: "no key" });
+    expect(tab.keys()).toEqual([]);
+  });
+
   test("in this tab: the auth controller removes them once the logout is recorded", async () => {
     // A component, which bun can't compile for Solid: the controller uses one function of it.
     mock.module("../src/components/feed/FollowToggle.tsx", () => ({ resetFollowCache() {} }));

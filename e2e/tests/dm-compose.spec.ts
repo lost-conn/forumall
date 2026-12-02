@@ -217,7 +217,50 @@ test("another DM is opened meanwhile: its composer gets nothing of it", async ({
   await expect(composer(alice.page)).toHaveValue("other draft");
   await expect(alice.page.getByTestId("dm-composer-error")).toHaveCount(0);
   await open(alice.page, alice.dmId);
-  await expect(composer(alice.page)).toHaveValue("for bob\nbob's draft");
+  // Given back alone (a copy of the tab may have sent it); what came since after it.
+  await expect(composer(alice.page)).toHaveValue("for bob");
+  await expect(alice.page.getByTestId("dm-composer-later")).toBeVisible();
+  await composer(alice.page).press("Enter");
+  await expect(composer(alice.page)).toHaveValue("bob's draft");
+  await expect(alice.page.getByTestId("dm-composer-later")).toHaveCount(0);
+  await delivered(alice).toEqual(["for bob"]);
+  await done(alice);
+});
+
+test("a copy of the tab while a DM is prepared: it is stored once, what came since after it", async ({
+  browser,
+  twoProviders,
+}) => {
+  const alice = await aliceToBob(browser, twoProviders);
+  const { page, dmId } = alice;
+  await hold(page);
+  await submit(page, "first");
+  await composer(page).fill("second");
+  // What a browser does to a duplicated tab: a new page with a copy of its storage.
+  const items = await page.evaluate(() => Object.entries(sessionStorage));
+  const copy = await page.context().newPage();
+  const copyErrors: string[] = [];
+  copy.on("pageerror", (e) => copyErrors.push(String(e)));
+  await copy.addInitScript((entries) => {
+    if (sessionStorage.length === 0) for (const [k, v] of entries) sessionStorage.setItem(k, v);
+  }, items);
+  await copy.goto(`/dms/${dmId}`);
+  await expect(composer(copy)).toHaveValue("first", { timeout: 15_000 });
+  await expect(copy.getByTestId("dm-composer-error")).toContainText("sent as a new message");
+  await expect(copy.getByTestId("dm-composer-later")).toBeVisible();
+  await composer(copy).press("Enter");
+  await delivered(alice).toEqual(["first"]);
+  await expect(composer(copy)).toHaveValue("second");
+  // The original sends it too, under the same id: the provider answers with the first.
+  await answerKeys(page, true);
+  await expect(row(page, "first")).toHaveAttribute("data-message-id", /^(?!optimistic:)./, {
+    timeout: 15_000,
+  });
+  expect(alice.posts.length).toBe(1);
+  expect(await inbox(alice.bob, dmId)).toEqual(["first"]);
+  await composer(copy).press("Enter");
+  await delivered(alice).toEqual(["first", "second"]);
+  expect(copyErrors).toEqual([]);
   await done(alice);
 });
 

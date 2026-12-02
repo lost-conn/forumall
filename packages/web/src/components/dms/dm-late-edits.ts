@@ -6,10 +6,11 @@
  * clock (§4.5), in either direction, so an edit request sent at `t` can be
  * applied until at most `t` + {@link LATE_EDIT_MS}, measured on the client's
  * clock. A request is noted when it is sent and forgotten when its answer says
- * whether it landed; until then, and until `t` + {@link LATE_EDIT_MS} when no
- * answer says so, every later edit of the message with another text says that
- * it may be replaced, however many are confirmed in between, and after a reload
- * too.
+ * whether it landed, or a server copy of the message shows that it did
+ * ({@link settleLateEdits}); until then, and until `t` + {@link LATE_EDIT_MS}
+ * when nothing says so, every later edit of the message with another text says
+ * that it may be replaced, however many are confirmed in between, and after a
+ * reload too.
  *
  * The notes are kept in the tab (`lib/tab-storage.ts`) and removed at a logout.
  * The sign-in that comes next learns of an edit kept with an unknown outcome
@@ -74,6 +75,39 @@ export function forgetLateEdit(
   if (at === -1) return;
   edits.splice(at, 1);
   writeTab(account, nameOf(message), edits.length === 0 ? null : JSON.stringify(edits));
+}
+
+/** How far the provider's clock may be behind this client's and still accept a request (§4.5). */
+const SKEW_MS = LATE_EDIT_MS / 2;
+
+/**
+ * A server copy of the message (live or on a page) shows what has landed. A
+ * tombstone: no edit lands any more (an edit of one is refused). A copy edited
+ * to a noted text: that request landed, so it is forgotten, provided the copy
+ * can be its result (edited no earlier than the provider could have accepted
+ * the request) and no other noted request of that text can be: of two, the copy
+ * cannot tell which landed, and both stay noted.
+ */
+export function settleLateEdits(
+  account: TabAccount,
+  message: OwnDm,
+  copy: { content: { text?: string }; editedAt?: string; deletedAt?: string },
+): void {
+  const edits = lateEdits(account, message);
+  if (edits.length === 0) return;
+  if (copy.deletedAt !== undefined) {
+    writeTab(account, nameOf(message), null);
+    return;
+  }
+  if (copy.editedAt === undefined) return;
+  const editedAt = Date.parse(copy.editedAt);
+  const results = edits.filter(
+    (e) => e.text === copy.content.text && editedAt >= e.until - LATE_EDIT_MS - SKEW_MS,
+  );
+  const [landed] = results;
+  if (results.length !== 1 || landed === undefined) return;
+  const left = edits.filter((e) => e !== landed);
+  writeTab(account, nameOf(message), left.length === 0 ? null : JSON.stringify(left));
 }
 
 /** Whether an edit to another text than `text` could still land over it. */

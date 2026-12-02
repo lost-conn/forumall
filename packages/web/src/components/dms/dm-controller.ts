@@ -65,6 +65,7 @@ import {
   timelineHeadFor,
 } from "../../stores/timeline-heads.ts";
 import { closedError, closedReason } from "../shared/open-session.ts";
+import { settleLateEdits } from "./dm-late-edits.ts";
 import { hasUnsettledDmMutation } from "./dm-mutation-chain.ts";
 import { hasUnsettledDmReaction, noteDmReactionEvent } from "./dm-reactions.ts";
 import { retainServerCopy } from "./dm-sent-copies.ts";
@@ -211,9 +212,15 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   // confirm (`dm-unsent.ts`).
   const signedIn = tabAccount();
   const account = signedIn?.actor === me ? signedIn : null;
-  /** A server copy, live or on a page: first the send it confirms, then the sent store. */
+  /**
+   * A server copy, live or on a page: first the send it confirms and the late
+   * edits it settles (`dm-late-edits.ts`), then the sent store.
+   */
   const retain = (m: Message): void => {
-    if (account !== null) confirmUnsentDm(account, dmId, sentStore, m);
+    if (account !== null) {
+      confirmUnsentDm(account, dmId, sentStore, m);
+      if (m.author === me) settleLateEdits(account, { dmId, id: m.id }, m);
+    }
     retainServerCopy(sentStore, dmId, me, m);
   };
 

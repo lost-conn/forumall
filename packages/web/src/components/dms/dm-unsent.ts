@@ -7,7 +7,8 @@
  * logout or reload empties: opening the conversation shows it again
  * ({@link restoreUnsentDms}), to be retried under its original
  * `clientMessageId`, which cannot deliver it twice, or discarded
- * ({@link discardUnsentDm}). A logout removes them.
+ * ({@link discardUnsentDm}). A logout removes them. What the composer says of
+ * them is taken back once none of them is kept any more ({@link showUnsentDms}).
  */
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { type TabAccount, readTabJson, writeTab } from "../../lib/tab-storage.ts";
@@ -54,8 +55,12 @@ function unsent(account: TabAccount, dmId: string): Unsent[] {
   );
 }
 
+/** Called at every change of the kept sends. */
+const listeners = new Set<() => void>();
+
 function store(account: TabAccount, dmId: string, entries: Unsent[]): void {
   writeTab(account, nameOf(dmId), entries.length === 0 ? null : JSON.stringify(entries));
+  for (const listener of [...listeners]) listener();
 }
 
 /**
@@ -147,6 +152,50 @@ export function restoreUnsentDms(
   dmId: string,
   sentStore: DmSentStore,
 ): string | null {
+  return restore(account, dmId, sentStore)?.notice ?? null;
+}
+
+/** Where the composer says something, which the user or another notice may replace. */
+export interface DmNoticeSlot {
+  error(): string | null;
+  setError(error: string | null): void;
+}
+
+/**
+ * {@link restoreUnsentDms}, saying its notice in `slot` until none of the sends
+ * shown again is kept any more: a copy of it confirmed it (a history page that
+ * loads after the composer opened, say), a retry was answered, or the user
+ * discarded it. The notice is then taken back, unless something else was said
+ * meanwhile. Returns the function that stops watching (the composer's cleanup).
+ */
+export function showUnsentDms(
+  account: TabAccount,
+  dmId: string,
+  sentStore: DmSentStore,
+  slot: DmNoticeSlot,
+): () => void {
+  const restored = restore(account, dmId, sentStore);
+  if (restored === null) return () => {};
+  const { notice, shown } = restored;
+  slot.setError(notice);
+  const check = (): void => {
+    const kept = new Set(unsent(account, dmId).map((e) => e.echo.clientMessageId));
+    if (shown.some((id) => kept.has(id))) return;
+    listeners.delete(check);
+    if (slot.error() === notice) slot.setError(null);
+  };
+  listeners.add(check);
+  return () => {
+    listeners.delete(check);
+  };
+}
+
+/** What {@link restoreUnsentDms} does: the notice, and the sends it is about. */
+function restore(
+  account: TabAccount,
+  dmId: string,
+  sentStore: DmSentStore,
+): { notice: string; shown: string[] } | null {
   const shown: Unsent[] = [];
   for (const entry of unsent(account, dmId)) {
     const { echo } = entry;
@@ -167,7 +216,9 @@ export function restoreUnsentDms(
     e.refusal !== undefined && e.uncertain !== true ? [e.refusal] : [],
   );
   const last = refused.at(-1);
-  return refused.length === shown.length && last !== undefined
-    ? dmRefusedSendNotice(last)
-    : DM_RESTORED_SEND_NOTICE;
+  const notice =
+    refused.length === shown.length && last !== undefined
+      ? dmRefusedSendNotice(last)
+      : DM_RESTORED_SEND_NOTICE;
+  return { notice, shown: shown.map((e) => e.echo.clientMessageId) };
 }

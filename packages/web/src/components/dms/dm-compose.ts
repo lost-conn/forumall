@@ -12,8 +12,9 @@
  * - Everything the preparation needs is read at the submit. What follows reads
  *   and writes the outbox only, never the composer, which may be gone: the
  *   message is sent whether or not its thread is still open.
- * - A submit whose preparation fails sent nothing: what it took goes back into
- *   its own conversation's draft, in front of anything written since.
+ * - A submit whose preparation fails sent nothing from this tab: what it took
+ *   goes back into its own conversation's draft, alone, under its id; anything
+ *   written since is set aside until it is sent (`dm-outbox.ts`).
  * - The message is sent under the `clientMessageId` it was given when taken, so
  *   a copy of the tab that sends it too cannot deliver it twice.
  */

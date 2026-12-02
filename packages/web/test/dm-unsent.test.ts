@@ -8,7 +8,12 @@ import type { Message, WsEnvelope } from "@forumall/shared";
 import { openConversation } from "../src/components/dms/dm-controller.ts";
 import { DM_RESTORED_SEND_NOTICE, dmRefusedSendNotice } from "../src/components/dms/dm-errors.ts";
 import { resendOf, retrySendDm, sendDm } from "../src/components/dms/dm-send.ts";
-import { discardUnsentDm, restoreUnsentDms } from "../src/components/dms/dm-unsent.ts";
+import {
+  type DmNoticeSlot,
+  discardUnsentDm,
+  restoreUnsentDms,
+  showUnsentDms,
+} from "../src/components/dms/dm-unsent.ts";
 import { DmSentStore } from "../src/lib/dm-store.ts";
 import type { OfscpClient } from "../src/lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
@@ -214,6 +219,15 @@ test("is another sign-in's and conversation's to see nothing of", async () => {
   expect(restore()).toBe(DM_RESTORED_SEND_NOTICE);
 });
 
+test("a send by another actor than the held sign-in's is not kept for it", async () => {
+  const sending = sendDm({ ...args(), me: "eve@h.example", text: "hi" }).catch((e: unknown) => e);
+  await until(() => held.requests.length === 1);
+  expect(tab.keys()).toEqual([]);
+  held.requests[0]?.answer(502, {});
+  await sending;
+  expect(tab.keys()).toEqual([]);
+});
+
 test("nobody signed in: nothing is kept", async () => {
   clearSession();
   await send();
@@ -262,14 +276,14 @@ describe("a copy of the message that carries its id confirms it", () => {
     };
     return { handle, live };
   }
-  /** A send whose answer was lost, shown again after a reload. */
-  const lostAnswer = async () => {
+  /** A send whose answer was lost, shown again after a reload (by `show`). */
+  const lostAnswer = async (show: () => unknown = restore) => {
     const { sending, request } = await send();
     request?.answer(502, {});
     await sending;
     const clientMessageId = dmThread(DM)[0]?.clientMessageId as string;
     lose();
-    restore();
+    show();
     return { ...answer, content: { mime: "text/markdown", text: "hi" }, clientMessageId };
   };
 
@@ -289,6 +303,48 @@ describe("a copy of the message that carries its id confirms it", () => {
       expect(tab.keys()).toEqual([]);
     },
   );
+
+  describe("the composer's notice of it", () => {
+    let said: string | null;
+    let stop: () => void;
+    const slot: DmNoticeSlot = {
+      error: () => said,
+      setError: (error) => {
+        said = error;
+      },
+    };
+    const shownAgain = () => {
+      said = null;
+      stop = showUnsentDms(ACCOUNT, DM, sentStore, slot);
+    };
+    afterEach(() => stop());
+
+    test("is taken back once a history page loaded after it confirms the send", async () => {
+      const copy = (await lostAnswer(shownAgain)) as Message;
+      expect(said).toBe(DM_RESTORED_SEND_NOTICE);
+      const { handle } = await opened([copy]);
+      expect(said).toBeNull();
+      handle.close();
+    });
+    test("is not, while the send is not confirmed", async () => {
+      const copy = { ...(await lostAnswer(shownAgain)), author: "bob@b.test" } as Message;
+      const { handle } = await opened([copy]);
+      expect(said).toBe(DM_RESTORED_SEND_NOTICE);
+      handle.close();
+    });
+    test("leaves what was said since", async () => {
+      const copy = (await lostAnswer(shownAgain)) as Message;
+      said = "Upload failed.";
+      const { handle } = await opened([copy]);
+      expect(said).toBe("Upload failed.");
+      handle.close();
+    });
+    test("is taken back when the send is discarded", async () => {
+      await lostAnswer(shownAgain);
+      discardUnsentDm(ACCOUNT, DM, dmThread(DM)[0]?.clientMessageId as string);
+      expect(said).toBeNull();
+    });
+  });
 
   test("another author's copy with the same id confirms nothing", async () => {
     const copy = { ...(await lostAnswer()), author: "bob@b.test" } as Message;

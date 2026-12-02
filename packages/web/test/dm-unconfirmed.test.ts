@@ -17,6 +17,7 @@ import {
   forgetLateEdit,
   mayBeReplacedLate,
   noteLateEdit,
+  settleLateEdits,
 } from "../src/components/dms/dm-late-edits.ts";
 import { deleteDm, editDm } from "../src/components/dms/dm-mutations.ts";
 import { sendDm } from "../src/components/dms/dm-send.ts";
@@ -164,8 +165,11 @@ describe("an attempt of unknown outcome makes the whole operation unknown", () =
   });
 });
 
-/** Show the conversation as a reload does: an empty thread, filled from `store`. */
-async function reload(store: DmSentStore) {
+/**
+ * Show the conversation as a reload does: an empty thread, filled from `store`
+ * and the provider's `history`.
+ */
+async function reload(store: DmSentStore, history: unknown[] = []) {
   clearDms();
   const ws = {
     on: () => () => {},
@@ -175,7 +179,11 @@ async function reload(store: DmSentStore) {
   } as unknown as OfscpWsClient;
   const client = new OfscpClient({
     baseUrl: "https://h",
-    fetch: (async () => Response.json({ items: [], page: {} })) as unknown as typeof fetch,
+    fetch: (async (url: string) =>
+      Response.json({
+        items: new URL(url).pathname.startsWith(`/api/dms/${DM}/messages`) ? history : [],
+        page: {},
+      })) as unknown as typeof fetch,
   });
   return openConversation({
     client,
@@ -404,6 +412,39 @@ describe("a confirmed edit after one of unknown outcome", () => {
     forgetLateEdit(ACCOUNT, message, "B", now);
     expect(mayBeReplacedLate(ACCOUNT, message, "C")).toBe(true);
     forgetLateEdit(ACCOUNT, message, "B", now - 1000);
+    expect(mayBeReplacedLate(ACCOUNT, message, "C")).toBe(false);
+    expect(tab.keys()).toEqual([]);
+  });
+  test("a lost edit that a server copy shows landed is not told of", async () => {
+    await lost();
+    await reload(sentStore, [stored("B", new Date().toISOString())]);
+    expect(await edit(scripted(ok("C")).client, "C")).toBeUndefined();
+  });
+  test("a copy that cannot be its result settles nothing", async () => {
+    await lost();
+    // Edited before the provider could have accepted the lost request (§4.5).
+    const before = new Date(Date.now() - LATE_EDIT_MS).toISOString();
+    await reload(sentStore, [stored("B", before)]);
+    expect(await edit(scripted(ok("C")).client, "C")).toEqual({ mayBeReplaced: true });
+  });
+  test("a copy that two lost requests of its text could be the result of settles neither", () => {
+    const message = { dmId: DM, id: "m1" };
+    const now = Date.now();
+    noteLateEdit(ACCOUNT, message, "B", now - 1000);
+    noteLateEdit(ACCOUNT, message, "B", now);
+    settleLateEdits(ACCOUNT, message, {
+      content: { text: "B" },
+      editedAt: new Date(now).toISOString(),
+    });
+    // Each is still noted: the one answered goes, the other stays.
+    forgetLateEdit(ACCOUNT, message, "B", now);
+    expect(mayBeReplacedLate(ACCOUNT, message, "C")).toBe(true);
+  });
+  test("a tombstone settles every lost edit: none lands on it", () => {
+    const message = { dmId: DM, id: "m1" };
+    noteLateEdit(ACCOUNT, message, "B", Date.now());
+    noteLateEdit(ACCOUNT, message, "D", Date.now());
+    settleLateEdits(ACCOUNT, message, { content: { text: "" }, deletedAt: E1 });
     expect(mayBeReplacedLate(ACCOUNT, message, "C")).toBe(false);
     expect(tab.keys()).toEqual([]);
   });

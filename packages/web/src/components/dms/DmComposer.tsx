@@ -3,9 +3,7 @@
  * the recipient's provider, §5.8), reply context and typing signals. A send is
  * delivered to the recipient's provider through {@link sendDm}.
  */
-import { type Component, Show, createEffect, createMemo, on, untrack } from "solid-js";
-import { COMPOSED_MIME } from "../../lib/content/body.ts";
-import { dmReplyReference } from "../../lib/dm-reference.ts";
+import { type Component, Show, createEffect, createMemo, on, onCleanup, untrack } from "solid-js";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
@@ -15,16 +13,15 @@ import { AttachmentChips } from "../shared/AttachmentChips.tsx";
 import { ReplyContextPill } from "../shared/ReplyContextPill.tsx";
 import { type UploadSlot, useComposerTyping, useComposerUpload } from "../shared/composer.ts";
 import { createDmCompose } from "./dm-compose.ts";
-import { resolveDeliveryClient } from "./dm-delivery.ts";
-import { type DmDraft, type DmDraftKey, dmOutbox } from "./dm-outbox.ts";
-import { sendDm } from "./dm-send.ts";
+import { composerSender, sendComposedDm } from "./dm-composer-send.ts";
+import { DM_LATER_KEPT_NOTICE, type DmDraft, type DmDraftKey, dmOutbox } from "./dm-outbox.ts";
 import {
   DM_TYPING_IDLE_MS,
   DM_TYPING_THROTTLE_MS,
   dmTypingStart,
   dmTypingStop,
 } from "./dm-typing.ts";
-import { restoreUnsentDms } from "./dm-unsent.ts";
+import { showUnsentDms } from "./dm-unsent.ts";
 
 export const DmComposer: Component<{
   dmId: string;
@@ -51,6 +48,11 @@ export const DmComposer: Component<{
   const draft = (): DmDraft | null => {
     const k = key();
     return k && dmOutbox.draft(k);
+  };
+  /** What was written while the message in the draft was out (`dm-outbox.ts`). */
+  const setAside = () => {
+    const k = key();
+    return k && dmOutbox.later(k);
   };
   const slot = (): UploadSlot => {
     const k = key();
@@ -111,50 +113,25 @@ export const DmComposer: Component<{
     },
     uploader,
     stopTyping,
-    async resolveClient({ counterparty }) {
-      // Read at the submit, before any wait: who sends, with which client and store.
-      const client = sessionClient();
-      const sentStore = props.sentStore();
-      if (!client || !sentStore) {
-        throw new Error("You are signed out. Sign in and try again.");
-      }
-      const deliveryClient = await resolveDeliveryClient(counterparty);
-      return { client, sentStore, deliveryClient };
-    },
-    send(
-      { dmId, account, counterparty, text, replyTo, clientMessageId },
-      sender,
-      attachments,
-      signIn,
-    ) {
-      const { client, sentStore, deliveryClient } = sender;
-      const me = account.actor;
-      return sendDm({
-        client,
-        ...(deliveryClient ? { deliveryClient } : {}),
-        dmId,
-        me,
-        counterparty,
-        text,
-        mime: COMPOSED_MIME,
-        ...(attachments.length > 0 ? { attachments } : {}),
-        ...(replyTo ? { reference: dmReplyReference(replyTo, me, counterparty) } : {}),
-        sentStore,
-        signIn,
-        clientMessageId,
-      });
-    },
+    // Read at the submit, before any wait: who sends, with which client and store.
+    resolveClient: ({ counterparty }) =>
+      composerSender(counterparty, sessionClient(), props.sentStore()),
+    send: sendComposedDm,
     // Read now: after a wait the thread may be closed, and its props unreadable.
     onSent: untrack(() => props.onSent),
   });
 
-  // What a logout or reload took off the thread before the provider had it.
+  // What a logout or reload took off the thread before the provider had it,
+  // said until the provider is known to have it, or it is retried or discarded.
   createEffect(
     on(key, (k) => {
       const sentStore = props.sentStore();
       if (!k || !sentStore) return;
-      const notice = restoreUnsentDms(k.account, k.dmId, sentStore);
-      if (notice !== null) dmOutbox.update(k, { error: notice });
+      const stop = showUnsentDms(k.account, k.dmId, sentStore, {
+        error: () => dmOutbox.draft(k).error,
+        setError: (error) => dmOutbox.update(k, { error }),
+      });
+      onCleanup(stop);
     }),
   );
 
@@ -229,6 +206,22 @@ export const DmComposer: Component<{
       <Show when={sendError()}>
         <p class="mt-1 text-xs text-danger" data-testid="dm-composer-error">
           {sendError()}
+        </p>
+      </Show>
+      <Show when={setAside()}>
+        <p class="mt-1 flex items-center gap-2 text-xs text-muted" data-testid="dm-composer-later">
+          {DM_LATER_KEPT_NOTICE}
+          <button
+            type="button"
+            class="underline hover:text-ink"
+            data-testid="dm-composer-drop"
+            onClick={() => {
+              const k = key();
+              if (k) dmOutbox.drop(k);
+            }}
+          >
+            Discard this message instead
+          </button>
         </p>
       </Show>
     </div>

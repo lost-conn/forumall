@@ -36,6 +36,7 @@ import {
   DmUnconfirmedError,
   dmChangeNotice,
 } from "./dm-errors.ts";
+import { settleLateEdits } from "./dm-late-edits.ts";
 import { deleteDm, editDm } from "./dm-mutations.ts";
 import { toggleDmReaction } from "./dm-reactions.ts";
 import { resendOf, retrySendDm } from "./dm-send.ts";
@@ -95,6 +96,8 @@ export const DmMessageRow: Component<{
     const dmId = props.dmId;
     const store = props.sentStore();
     const signIn = holdSignIn();
+    // The sign-in whose late edits a copy of one of my messages settles.
+    const account = signIn.account?.actor === me ? signIn.account : undefined;
     setActionError(null);
     // Asked of the home provider, which may hold replies to a parent held by the
     // counterparty's provider (one of my own messages).
@@ -105,6 +108,9 @@ export const DmMessageRow: Component<{
       .then((page) => {
         if (!signIn.ownsStores()) return;
         for (const r of page.messages) {
+          if (account !== undefined && r.author === me) {
+            settleLateEdits(account, { dmId, id: r.id }, r);
+          }
           if (store) retainServerCopy(store, dmId, me, r);
           if (r.deletedAt) continue;
           upsertDmMessage(dmId, {
@@ -132,6 +138,8 @@ export const DmMessageRow: Component<{
     const message = m();
     const has = myReactionKeys().has(key);
     const signIn = holdSignIn();
+    // The sign-in whose late edits a copy of one of my messages settles.
+    const account = signIn.account?.actor === me ? signIn.account : undefined;
     setActionError(null);
     // Storage-follows-message (§8.3), same routing as the edit/delete below —
     // but keyed on WHO WROTE this message, since either participant may react to
@@ -234,6 +242,8 @@ export const DmMessageRow: Component<{
     // retry that re-read them after the key read could send it to someone else.
     const { dmId, counterparty } = props;
     const signIn = holdSignIn();
+    // The sign-in whose late edits a copy of one of my messages settles.
+    const account = signIn.account?.actor === me ? signIn.account : undefined;
     setActionError(null);
     void resolveDeliveryClient(counterparty)
       .then((deliveryClient) =>
