@@ -6,8 +6,9 @@
  * {@link readQuery} parses the query and answers `400` (`bad_request`) when the
  * query gives any of them more than once. The names a route passes are the names
  * it reads, so the list the check uses cannot drift from the parameters the route
- * acts on; `query-params.test.ts` fails when any server source reads a query in
- * another way.
+ * acts on; `query-params.test.ts` fails when a server source reads a query in
+ * one of the other ways it knows (it scans for those; it is not a proof that no
+ * other way exists).
  *
  * Why: the canonical string sorts the query's pairs (§4.4.2 item 4), so a
  * signature stays valid when the copies of a repeated parameter are reordered,
