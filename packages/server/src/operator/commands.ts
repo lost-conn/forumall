@@ -4,7 +4,6 @@
  */
 import { canonicalAuthority } from "@forumall/shared";
 
-import { migrationDomain } from "../db/migrate.ts";
 import { loggable } from "../lib/loggable.ts";
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { listChannelRows } from "../provider/channels.ts";
@@ -54,8 +53,7 @@ export function runCommand(
       return [`${groups.length} group(s) with a disputed ownership`, ...groups.flatMap(describe)];
     }
     case "settle": {
-      const authority = { host, domain: migrationDomain(config) };
-      const settlement = settleOwnership(db, authority, command.groupId, command.user);
+      const settlement = settleOwnership(db, host, command.groupId, command.user);
       const { groupId, changed } = settlement;
       const lines = logged(report(settlement));
       // Losing role `owner` can end read access. Before the events, as for a role
@@ -90,9 +88,9 @@ export function runCommand(
   }
 }
 
-/** What a settlement changed, and what it left. */
+/** What a settlement changed. */
 function report(settlement: Settlement): string[] {
-  const { groupId, owner, formerField, formerRole, demoted, pending } = settlement;
+  const { groupId, owner, formerField, formerRole, demoted } = settlement;
   const about = (text: string) => `${loggable(groupId)}: ${text}`;
   return [
     about(
@@ -102,19 +100,7 @@ function report(settlement: Settlement): string[] {
       `${owner} has role owner (${formerRole === "owner" ? "as before" : `was ${loggable(formerRole)}`})`,
     ),
     ...demoted.map(({ user, role }) => about(`${loggable(user)} is now ${role} (was owner)`)),
-    ...pending.map(({ user, account, why }) =>
-      about(
-        `${loggable(user)} keeps role owner for now: ${whyPending(account)} (${why}). Each boot tries again; the owner can remove it or change its role`,
-      ),
-    ),
   ];
-}
-
-/** In the terms of {@link ACCOUNT_LABELS}: `groups list` calls the first one a guest. */
-function whyPending(account: Account): string {
-  return account === "guest"
-    ? "it is a guest account by this provider's present authority, but the data does not confirm that authority"
-    : "it has the handle of a guest account, and it cannot be told whether it is that guest";
 }
 
 function quoted(name: string): string {

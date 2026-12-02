@@ -7,7 +7,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { type Group, type Member, rfc3339Timestamp } from "@forumall/shared";
 import { and, eq } from "drizzle-orm";
 
-import { groupMembers, groups, invites } from "../src/db/schema.ts";
+import { groupMembers, groups, invites, users } from "../src/db/schema.ts";
+import { demoteFurtherOwners } from "../src/provider/owner-demotions.ts";
 import { provisionMergeGuest } from "./helpers/guest-merge.ts";
 import {
   DOMAIN,
@@ -297,6 +298,84 @@ describe("a guest with role `owner` beside the owner is demoted first (§5.7)", 
     expect((await merge(b, "wrong")).status).toBe(401);
     expect(rolesOf(b)).toEqual({ alice: "owner", guest: "owner" });
     expect(await aliceWs.none((f) => f.type === "member.updated", 250)).toBe(true);
+  });
+});
+
+describe("a guest's membership under a former DOMAIN (§5.7, ofscp#59)", () => {
+  const FORMER = "old.test";
+
+  /**
+   * The guest was created while this provider was `old.test`: its first membership,
+   * of the group it is bound to, is under that authority and holds role `owner`
+   * beside alice, due to be demoted since migration 0055. `recorded`: the provider
+   * recorded that it had `old.test`.
+   */
+  function createdUnderFormer(b: Setup, recorded: boolean): string {
+    const former = `${b.guest.handle}@${FORMER}`;
+    b.db.drizzle
+      .update(groupMembers)
+      .set({ user: former, role: "owner", ownerDemotion: "due" })
+      .where(eq(groupMembers.user, b.guest.actor))
+      .run();
+    if (recorded) b.db.sqlite.run("INSERT INTO media_authorities (authority) VALUES (?)", [FORMER]);
+    return former;
+  }
+
+  const roleOf = (b: Setup, user: string) =>
+    b.db.drizzle
+      .select({ role: groupMembers.role })
+      .from(groupMembers)
+      .where(and(eq(groupMembers.groupId, b.group.id), eq(groupMembers.user, user)))
+      .all()[0]?.role;
+
+  for (const [how, run] of [
+    ["claim", claim],
+    ["merge", merge],
+  ] as const) {
+    test(`${how}: demoted to \`guest\` first when the records show it, and left in place`, async () => {
+      const b = await setup(`former-${how}`);
+      const former = createdUnderFormer(b, true);
+      const joinedAt = members(b)[b.guest.handle]?.joinedAt as number;
+      const aliceWs = await connect(b, b.alice, true);
+
+      expect((await run(b)).status).toBe(200);
+      // Demoted, not moved: nobody can sign as that actor any more.
+      expect(roleOf(b, former)).toBe("guest");
+      expect(roleOf(b, `${how === "claim" ? "gina" : "bob"}@${DOMAIN}`)).toBeUndefined();
+      expect(await updated(aliceWs)).toEqual({
+        groupId: b.group.id,
+        member: { user: former, role: "guest", joinedAt: rfc3339Timestamp(new Date(joinedAt)) },
+      });
+      // The boot that follows has nothing left to do.
+      expect(demoteFurtherOwners(b.db, DOMAIN)).toEqual([]);
+      expect(roleOf(b, former)).toBe("guest");
+    });
+  }
+
+  test("not recorded: the claim leaves it, and the boot demotes it to `admin`", async () => {
+    const b = await setup("former-unrecorded");
+    const former = createdUnderFormer(b, false);
+    const aliceWs = await connect(b, b.alice, true);
+    expect((await claim(b)).status).toBe(200);
+    expect(roleOf(b, former)).toBe("owner");
+    expect(await aliceWs.none((f) => f.type === "member.updated", 250)).toBe(true);
+    expect(demoteFurtherOwners(b.db, DOMAIN)).toEqual([
+      { groupId: b.group.id, user: former, role: "admin" },
+    ]);
+  });
+
+  test("once claimed, the records no longer show it as a guest's: the boot demotes it to `admin`", async () => {
+    // The order matters: had the claim not demoted it first, it would be `admin`.
+    const b = await setup("former-after");
+    const former = createdUnderFormer(b, true);
+    b.db.drizzle
+      .update(users)
+      .set({ guest: false, guestGroupId: null })
+      .where(eq(users.handle, b.guest.handle))
+      .run();
+    expect(demoteFurtherOwners(b.db, DOMAIN)).toEqual([
+      { groupId: b.group.id, user: former, role: "admin" },
+    ]);
   });
 });
 

@@ -321,35 +321,25 @@ in the database their `group_members.owner_demotion` is `done`.
 ```
 
 Someone with the handle of a guest account may be that guest or a remote user of the
-same name. Such a member is told by the address under which guests were created, as
-their memberships show it. If that does not tell, this member alone keeps the role,
-and every boot tries again and warns, naming them and the reason:
+same name. Only this provider's own records tell: such a member becomes `guest` when
 
-- *DOMAIN is not configured*.
-- *no stored guest is shown to have been created under* your `DOMAIN`: all such guests
-  have left, or this provider was renamed and has had no new guest since. It ends when
-  one is created.
-- *a member under its authority joined when a guest was created*: that address may be
-  a former `DOMAIN`, or that user joined right after the guest on purpose. It may
-  never end by itself.
+- it is under your `DOMAIN`, and some guest's first membership (the one it was created
+  with) shows that guests were created under it; or
+- it is under the address its guest was created under, as that guest's first
+  membership shows it, and this provider is recorded to have had that address (every
+  `DOMAIN` it ran under since the version that added media references, migration
+  `0049`, and every `MEDIA_ORIGIN`).
 
-None of these is a reason to change a `DOMAIN` that is this provider's public
-hostname, and an address in such a warning is not one to set it to. The remedy is the
-group's owner's: they can **remove the member or change their role**, as with any
-other member (and the member can leave). Until then the member has every permission
-of role `owner`, but cannot transfer or delete the group, nor remove or demote its
-owner. A guest under the current `DOMAIN` is demoted before it becomes a full account.
+Every other one becomes `admin`, also when the records cannot tell (`DOMAIN` not
+configured, or a former `DOMAIN` from before `0049`): nobody keeps role `owner` for
+that. The log names them like the others, and the group's owner can change their
+role, as with any other member.
 
-That does not hold for a guest's membership under a **former `DOMAIN`**. A claim or
-merge leaves it as it is, and carries no ownership over from it. But once no guest
-account has its handle (after a claim or merge, or when the account is deleted), the
-next boot takes the member for a remote user and demotes it to `admin`, not `guest`.
-The same happens to a guest of a former `DOMAIN` who is still there, when that
-guest's own first membership is gone and the others show guests created under the
-current `DOMAIN` but none under the former. And it happens, at once, to the membership
-that a guest created under the current `DOMAIN` has from a time in between under
-another (`DOMAIN` changed, and changed back). The log names them like the others, and
-the group's owner can correct it.
+A guest is demoted the same way **before it becomes a full account** by a claim or a
+merge: afterwards it is no guest account, and nothing would show that its memberships
+were one's. Its membership under a former `DOMAIN` that the records show to be its own
+becomes `guest` then too; the claim or merge leaves that membership where it is (nobody
+can sign as that address any more) and carries no ownership over from it.
 
 If the demotion fails, the server logs that, demotes nobody, starts anyway and tries
 again on the next boot.
@@ -427,9 +417,8 @@ The rules of a settlement:
 - A member with the handle of a guest account but another domain is **never** accepted,
   as it may be that guest under a former `DOMAIN`. If nobody else has a full account,
   such a group can be given a member to name, but not be removed.
-- Another holder of role `owner` with the handle of a guest account, also one that
-  `groups list` marks as a guest, may keep the role for now, as above; the command says
-  so and why, and each boot tries again.
+- Every other holder of role `owner` is demoted at once, to `guest` or `admin` as
+  above, also one that `groups list` marks as a guest.
 - After a change of `DOMAIN`, an account's membership under the former one looks like a
   user of another provider, and nobody can sign in as it any more. Name a member under
   the current `DOMAIN`. This includes a guest of the former `DOMAIN` whose account has
