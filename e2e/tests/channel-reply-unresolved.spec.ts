@@ -32,6 +32,11 @@ test("a channel reply whose parent cannot be resolved renders with the parent un
   await compose(page, parent);
   const parentRow = rowWith(page, parent);
   await expect(parentRow).toBeVisible({ timeout: 10_000 });
+  // The echo shows first under a stand-in id the history never lists; the id
+  // the replies name is the one the provider gave, once the send is answered.
+  await expect(parentRow).not.toHaveAttribute("data-message-id", /^optimistic:/, {
+    timeout: 10_000,
+  });
   const parentId = await parentRow.getAttribute("data-message-id");
   if (parentId === null) throw new Error("the parent row has no message id");
 
