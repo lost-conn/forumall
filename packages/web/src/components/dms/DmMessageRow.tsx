@@ -40,6 +40,7 @@ import {
 import { deleteDm, editDm } from "./dm-mutations.ts";
 import { toggleDmReaction } from "./dm-reactions.ts";
 import { loadDmReplies } from "./dm-replies.ts";
+import { rereadDmMessage } from "./dm-reread.ts";
 import { resendOf, retrySendDm } from "./dm-send.ts";
 import { discardUnsentDm } from "./dm-unsent.ts";
 import { isRemoteActor } from "./remote-actor.ts";
@@ -278,7 +279,16 @@ export const DmMessageRow: Component<{
   return (
     // A DM is held by its recipient's provider (§8.3); whether its author's
     // attachments load by themselves is decided against that one (§5.3).
-    <AttachmentLoadScope messageId={m().id} author={m().author} holder={m().holder}>
+    // An expired or failing attachment `url` is refreshed by re-reading the
+    // message at that holder (§5.8); a pending echo has nothing to re-read.
+    <AttachmentLoadScope
+      messageId={m().id}
+      author={m().author}
+      holder={m().holder}
+      reread={
+        isStoredId(m().id) ? () => rereadDmMessage(props.dmId, m().holder, m().id) : undefined
+      }
+    >
       <li
         class="group/dm -mx-1.5 flex flex-col gap-1 rounded-md px-1.5 transition-colors duration-500"
         classList={{

@@ -12,15 +12,15 @@
  * and fetches nothing.
  */
 import type { Attachment } from "@forumall/shared";
-import { type Component, For, Match, Show, Switch, createMemo } from "solid-js";
+import { type Component, For, type JSX, Match, Show, Switch, createMemo } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { attachmentUrl } from "../../lib/attachment-url.ts";
 import { type Body, attachmentLayout, parseBody } from "../../lib/content/body.ts";
 import type { BodyNode, ElementNode } from "../../lib/content/nodes.ts";
 import { session } from "../../stores/session.ts";
 import { openUserProfile } from "../social/user-profile-store.ts";
 import { AttachmentList } from "./AttachmentList.tsx";
 import { AttachmentView } from "./AttachmentView.tsx";
+import { useAttachmentLink } from "./attachment-source.tsx";
 
 /** Narrow a node to one variant (for the `Match` arms below). */
 function as<K extends BodyNode["kind"]>(
@@ -79,24 +79,18 @@ const Node: Component<{ node: BodyNode; attachments: readonly Attachment[] }> = 
         )}
       </Match>
       <Match when={as(props.node, "attachment-link")}>
-        {(n) => {
-          const href = () => {
-            const att = attachment(n().id);
-            return att === undefined ? null : attachmentUrl(att);
-          };
-          return (
-            <Show
-              when={href()}
-              fallback={<Nodes nodes={n().children} attachments={props.attachments} />}
-            >
-              {(url) => (
-                <a href={url()} target="_blank" rel={LINK_REL} data-testid="body-attachment-link">
-                  <Nodes nodes={n().children} attachments={props.attachments} />
-                </a>
-              )}
-            </Show>
-          );
-        }}
+        {(n) => (
+          <Show
+            when={attachment(n().id)}
+            fallback={<Nodes nodes={n().children} attachments={props.attachments} />}
+          >
+            {(att) => (
+              <AttachmentBodyLink attachment={att()}>
+                <Nodes nodes={n().children} attachments={props.attachments} />
+              </AttachmentBodyLink>
+            )}
+          </Show>
+        )}
       </Match>
       <Match when={as(props.node, "attachment-embed")}>
         {(n) => (
@@ -129,6 +123,42 @@ const Node: Component<{ node: BodyNode; attachments: readonly Attachment[] }> = 
 const Nodes: Component<{ nodes: readonly BodyNode[]; attachments: readonly Attachment[] }> = (
   props,
 ) => <For each={props.nodes}>{(node) => <Node node={node} attachments={props.attachments} />}</For>;
+
+/**
+ * An `attachment:` link in a body: a link to the attachment's file, or its
+ * text alone when the `url` may not be used. An expired `url` is refreshed
+ * when clicked, and one gone after its refresh is marked so (§5.8,
+ * {@link useAttachmentLink}).
+ */
+const AttachmentBodyLink: Component<{ attachment: Attachment; children: JSX.Element }> = (
+  props,
+) => {
+  const link = useAttachmentLink(() => props.attachment);
+  return (
+    <Show
+      when={link.href()}
+      fallback={
+        <Show when={link.state() === "gone"} fallback={props.children}>
+          <span title="No longer available" data-testid="body-attachment-gone">
+            {props.children}
+          </span>
+        </Show>
+      }
+    >
+      {(url) => (
+        <a
+          href={url()}
+          target="_blank"
+          rel={LINK_REL}
+          data-testid="body-attachment-link"
+          onClick={(e) => link.onClick(e)}
+        >
+          {props.children}
+        </a>
+      )}
+    </Show>
+  );
+};
 
 /**
  * A body's nodes in the container for its format: `text/plain` keeps its line

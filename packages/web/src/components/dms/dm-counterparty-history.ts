@@ -33,8 +33,11 @@ export interface CounterpartyHistoryOptions {
   pageSize: number;
   /** The conversation's lifetime: aborts a read, and nothing lands after it. */
   signal: AbortSignal;
-  /** Fold a page into the thread. */
-  fold(holder: string, messages: Message[]): void;
+  /**
+   * Fold a page into the thread: `messages`, read from `cursor` (absent for
+   * the newest page), backward.
+   */
+  fold(holder: string, messages: Message[], cursor: string | undefined): void;
 }
 
 /** The backward-paged sent history at the counterparty's provider. */
@@ -112,7 +115,7 @@ export class CounterpartyHistory {
     // Ended while the page was in flight: it belongs to no open conversation.
     if (signal.aborted) return;
     this.#cursor = page.nextCursor;
-    this.#opts.fold(holder, page.messages);
+    this.#opts.fold(holder, page.messages, cursor ?? undefined);
   }
 }
 

@@ -37,6 +37,7 @@ import {
 import { clearFeed } from "../../stores/feed.ts";
 import { session, sessionClient, sessionWs, signedOutSignal } from "../../stores/session.ts";
 import { MessageBody } from "../chat/MessageBody.tsx";
+import { rereadChannelMessage } from "../chat/channel-reread.ts";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { Name } from "../shared/Name.tsx";
 import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
@@ -218,7 +219,12 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
           </Match>
           <Match when={true}>
             {/* The feed item's channel is on `host`: that provider holds it (§5.3). */}
-            <AttachmentLoadScope messageId={item().id} author={item().author} holder={item().host}>
+            <AttachmentLoadScope
+              messageId={item().id}
+              author={item().author}
+              holder={item().host}
+              reread={() => rereadChannelMessage(item().channelKey, item().id)}
+            >
               <MessageBody message={item()} onOpenArticle={openSource} />
             </AttachmentLoadScope>
           </Match>
