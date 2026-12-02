@@ -33,11 +33,12 @@ export function fanOutMemberUpdated(hub: Hub, db: Db, groupId: string, member: M
 /**
  * Announce the demotions that preceded a guest's claim or merge (§5.7), with the
  * memberships as they were then: the guest's own are gone. Call it after the
- * commit and before the guest's connections are closed.
+ * commit and before the guest's connections are closed. A membership under a former
+ * DOMAIN is in no group list here, so only `member.updated` tells of it.
  */
 export function publishDemotions(hub: Hub, db: Db, demoted: readonly RoleChange[]): void {
   for (const { groupId, member, entry } of demoted) {
     fanOutMemberUpdated(hub, db, groupId, member);
-    publishGroupsUpdated(hub, member.user, { groups: [entry] });
+    if (entry !== null) publishGroupsUpdated(hub, member.user, { groups: [entry] });
   }
 }
