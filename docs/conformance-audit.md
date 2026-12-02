@@ -328,12 +328,13 @@ Forumall `main` at `e142737`; L44, L46, L48 and L71 re-judged with forumall#72 (
 | 48 (P MUST) | Avatar: SHOULD reject a remote upload, an untargeted one treated as remote included | met | Refused under every URL form (with the deviation of item 44); a local one is stored as the URL issued now. Re-sending the stored avatar unchanged is accepted (`media-untargeted.test.ts`). | U35 (done) |
 | 71 (P SHOULD) | Caching; stop serving a local upload no message version, profile or reaction references | met | Private caching (`media-serving.test.ts`); references are tracked and an unreferenced local upload is removed (U7: `media-lifecycle.test.ts`, `media-references.test.ts`). A group role's `icon` is counted as well, as an image field of its own (a MAY, Q56). | U7 |
 | 79 (P MAY) | Guest upgrade: a merged guest owner's ownership goes to the target, also when already a member | behaviour | `groups.owner` is moved, but a target who is already a member keeps their role (`provider/merge.ts`, `mergeGroupMembers`), so no member is `owner`; no `member.updated`. Merging or claiming an owner is otherwise met and untested. Superseded by ofscp#54: see L81 in its section. | U34 |
-| 103 (C MUST) | Uploads to home with `target`, reaction images included; reuse only on the target | partial | `target` and re-upload are met and tested (`media-upload.test.ts`). A remote channel's composer uploads home with the channel's provider as `target` (UC2a, `remote-channel.spec.ts`). The client never sends a reaction `image`. The DM composer's target is untested for a cross-provider DM. | U15 |
+| 103 (C MUST) | Uploads to home with `target`, reaction images included; reuse only on the target | met | `target` and re-upload are tested (`media-upload.test.ts`; the DM composer's send, `dm-compose.test.ts`; the composer hook, `composer-upload.test.ts`; a channel composer's target never changes). A remote channel's composer uploads home with the channel's provider as `target` (UC2a, `remote-channel.spec.ts`), and a DM composer writing to a user on another provider uploads home with the recipient's provider as `target`, that upload reaching it in the DM (`dm-upload-target.spec.ts`). The client never sends a reaction `image`, so its clauses hold vacuously; `reaction-sends.test.ts` pins that no reaction it sends carries one, nor can be given one. | U15 (done) |
 
 L20, L21, L44, L48, L79 and L103 were `covered` in the map before; they are now
 `partial`. New units: U34 (merged guest owners; L20, L21 and L79) and U35 (what U7
 leaves of L46, with L44 and L48). U7 takes L46 in part and L71, U15 takes L103.
-U35 is done: L44, L46 and L48 are `covered` again.
+U35 is done: L44, L46 and L48 are `covered` again. U15 is done: L103 is
+`covered` again.
 
 ## ofscp#54 (`d7bfa1c`) and ofscp#55 (`975268f`): several owners, disputed ownership, `ids` cap, divided replay store
 

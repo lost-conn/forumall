@@ -55,9 +55,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 | Provider MUST | 68 | 66 | 2 | 0 |
 | Provider SHOULD | 4 | 4 | 0 | 0 |
 | Provider MAY (optional) | 13 | 13 | 0 | 0 |
-| Client MUST | 17 | 16 | 1 | 0 |
+| Client MUST | 17 | 17 | 0 | 0 |
 | Client SHOULD | 10 | 10 | 0 | 0 |
-| **Total** | 112 | 109 | 3 | 0 |
+| **Total** | 112 | 110 | 2 | 0 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -341,10 +341,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Context: An idempotent `message.create` the socket dropped before its answer is re-sent under the same frame id after the reconnect, so the duplicate answer correlates to the pending send.
 12. **covered**: Set an avatar by uploading it to the home provider (`POST /api/media`) and then sending its `url` in `PATCH /api/me/profile` (§6.3)
     - Tests: `e2e/tests/social.spec.ts`, `packages/web/test/profile-form.test.ts`
-13. **partial**: Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message (for a reaction's `image`, the message reacted to), and reusing an upload only in messages and reactions on its target, uploading again for any other provider (§5.8)
-    - Tests: `packages/web/test/media-upload.test.ts`, `e2e/tests/remote-channel.spec.ts`, `e2e/tests/chat.spec.ts`, `e2e/tests/dms.spec.ts`
-    - Note: Reaction images: the client never sends a reaction `image`, so the clauses on its target and its reuse hold vacuously and are untested. The target of a DM composer's upload to a user on another provider is untested (the DM half, unit UC3).
-    - Context: The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider. A remote channel's composer uploads to the home provider with the channel's provider as `target` (`remote-channel.spec.ts` reads the request's host and its `target` part).
+13. **covered**: Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message (for a reaction's `image`, the message reacted to), and reusing an upload only in messages and reactions on its target, uploading again for any other provider (§5.8)
+    - Tests: `packages/web/test/media-upload.test.ts`, `packages/web/test/dm-compose.test.ts`, `packages/web/test/composer-upload.test.ts`, `packages/web/test/reaction-sends.test.ts`, `e2e/tests/remote-channel.spec.ts`, `e2e/tests/dm-upload-target.spec.ts`, `e2e/tests/chat.spec.ts`, `e2e/tests/dms.spec.ts`
+    - Context: The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider (`retargetUploads`: `media-upload.test.ts`; the DM composer's send, `dm-compose.test.ts`; the shared composer hook's `attachmentsForSend`, `composer-upload.test.ts`). A channel composer's target is its place's host, fixed for the composer's life (`ChatView` reads its place once, and each channel view has its own composer and pending uploads), so its uploads always match and none is uploaded again; only a DM composer's target changes, with the conversation. A remote channel's composer and a DM composer writing to a user on another provider both upload to the home provider with the holding provider as `target` (`remote-channel.spec.ts`, `dm-upload-target.spec.ts` read the request's host and its `target` part; the DM then reaches the recipient's provider with that upload). Reaction images: the client offers none, so no reaction it sends carries an `image` and the clauses on its target and reuse hold vacuously; `reaction-sends.test.ts` pins that every reaction it sends (`reaction.add`, the DM `PUT`) has exactly its listed fields, that the sending functions take exactly their listed parameters (a type check run by `bun run typecheck`), and that nothing else in its source sends one.
 14. **covered**: Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)
     - Tests: `e2e/tests/attachment-requests.spec.ts`
     - Context: An attachment, or any other image, is loaded only through an element or opened by a link (`AttachmentView`, `MediaLightbox`, `BodyContent`, the avatars), so the browser makes the request and follows its redirect; no code fetches one, and the service worker leaves `/api/` and other origins alone (`packages/web/public/sw.js`). `attachment-requests.spec.ts` answers each attachment `GET` with a `307` and asserts that neither it nor the redirected `GET` (timeline and lightbox) carries an `X-OFSCP-*` header.
