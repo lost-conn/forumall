@@ -133,6 +133,19 @@ test("DOMAIN as written is known without its default port too", () => {
   expect(conversations()).toEqual([{ owner: "alice", id: deriveDmId(ALICE, ROB), c: ROB }]);
 });
 
+test("a spelling known only from the hosts uploads were issued under moves a thread", () => {
+  // An earlier version issued upload URLs under DOMAIN as it was written then, and
+  // made ids from it; no stored actor spells it, and DOMAIN is written otherwise now.
+  const old = deriveDmId(ROB, "alice@Forum.TEST:443");
+  insertRow(db(), "dm_messages", { ...ROWS.dm_messages, owner: "alice", dm_id: old, author: ROB });
+  pointer("alice", old, ROB, { last_message_seq: 1 });
+  boot(db());
+  expect(conversations()).toEqual([{ owner: "alice", id: old, c: ROB }]);
+  insertRow(db(), "media_authorities", { authority: "Forum.TEST:443" });
+  boot(db());
+  expect(conversations()).toEqual([{ owner: "alice", id: deriveDmId(ALICE, ROB), c: ROB }]);
+});
+
 test("an id made from a remote actor spelled otherwise is not this step's", () => {
   const old = deriveDmId(ALICE, "rob@Far.test:443");
   pointer("alice", old, "rob@Far.test:443");

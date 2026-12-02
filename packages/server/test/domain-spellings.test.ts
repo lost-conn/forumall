@@ -290,7 +290,7 @@ describe("rows that become the same are one", () => {
     const ids = (sql: string) => rows(db, sql).map(({ id }) => id);
     expect(ids("SELECT id FROM reactions ORDER BY 1")).toEqual(["r0", "s0", "s1", "s2"]);
     expect(ids("SELECT id FROM dm_reactions")).toEqual(["r0"]);
-    expect(rows(db, "SELECT user, state FROM contacts")).toEqual([{ user: ANN, state: "pending" }]);
+    expect(rows(db, "SELECT user, state FROM contacts")).toEqual([{ user: ANN, state: "accepted" }]);
     expect(ids("SELECT id FROM join_requests ORDER BY 1")).toEqual([
       ...["denied0", "denied1", "denied2", "pending0"],
     ]);

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { deriveDmId } from "@forumall/shared";
 
 import type { Db } from "../src/db/index.ts";
+import { areContacts } from "../src/provider/contacts.ts";
 import { respellDomain } from "../src/provider/domain-spellings.ts";
 import { ROWS, freshDb, insertRow } from "./helpers/media-rows.ts";
 
@@ -144,44 +145,156 @@ describe("reactions: one of a key by an author on a message", () => {
   });
 });
 
-describe("contacts: one row of a user in an owner's list", () => {
-  const add = (db: Db, user: string, extra: Row = {}) =>
+describe("contacts: one relationship of an owner with a user (§6.7)", () => {
+  /** A contact's state: the table holds `pending` (with a direction) and `accepted`. */
+  type State = readonly [state: string, direction: string];
+  const STATES: readonly State[] = [
+    ["accepted", "outgoing"],
+    ["accepted", "incoming"],
+    ["pending", "outgoing"],
+    ["pending", "incoming"],
+  ];
+  interface Stored {
+    readonly user: string;
+    readonly state: State;
+    readonly created: number;
+    readonly updated: number;
+  }
+  const add = (
+    db: Db,
+    { user, state: [state, direction], created, updated }: Stored,
+    owner = "bob",
+  ) =>
     insertRow(db, "contacts", {
-      ...{ owner: "bob", user, state: "pending", direction: "outgoing" },
-      ...{ created_at: 1, updated_at: 1, ...extra },
+      owner,
+      user,
+      state,
+      direction,
+      created_at: created,
+      updated_at: updated,
     });
-  const list = (db: Db) => rows(db, "SELECT owner, user, state, created_at AS at FROM contacts");
+  const list = (db: Db) =>
+    rows(
+      db,
+      "SELECT owner, user, state, direction, created_at AS created, updated_at AS updated FROM contacts",
+    );
+  /**
+   * The one relationship two rows are: an accepted one if either is (dropping
+   * it would end a contact), else the latest request; begun with the earlier,
+   * last changed with the later.
+   */
+  const expected = (a: Stored, b: Stored) => {
+    const accepted = (s: Stored) => (s.state[0] === "accepted" ? 1 : 0);
+    const [winner] = [a, b].sort((x, y) => accepted(y) - accepted(x) || y.updated - x.updated);
+    if (winner === undefined) throw new Error("no rows");
+    return {
+      owner: "bob",
+      user: ANN,
+      state: winner.state[0],
+      direction: winner.state[1],
+      created: Math.min(a.created, b.created),
+      updated: Math.max(a.updated, b.updated),
+    };
+  };
 
-  test("the canonical one stays, though pending and made later", () => {
+  // Each pair of states, each spelled canonically or not, each the older or the newer.
+  const pairs = (spellings: readonly [string, string]) =>
+    STATES.flatMap((first) =>
+      STATES.flatMap((second) =>
+        [false, true].map((firstNewer): [Stored, Stored] => {
+          const [older, newer] = [
+            { created: 1, updated: 5 },
+            { created: 3, updated: 7 },
+          ];
+          return [
+            { user: spellings[0], state: first, ...(firstNewer ? newer : older) },
+            { user: spellings[1], state: second, ...(firstNewer ? older : newer) },
+          ];
+        }),
+      ),
+    );
+  const name = ([a, b]: [Stored, Stored]) =>
+    `${a.user} ${a.state.join("/")} (updated ${a.updated}) + ${b.user} ${b.state.join("/")} (updated ${b.updated})`;
+
+  test.each([...pairs([RAW, ANN]), ...pairs([ANN, RAW])].map((p) => [name(p), p] as const))(
+    "a spelling and the canonical one: %s",
+    (_, [a, b]) => {
+      const db = freshDb();
+      add(db, a);
+      add(db, b);
+      respell(db);
+      expect(list(db)).toEqual([expected(a, b)]);
+    },
+  );
+
+  test.each(pairs([RAW, DOTTED]).map((p) => [name(p), p] as const))(
+    "two spellings: %s",
+    (_, [a, b]) => {
+      const db = freshDb();
+      add(db, a);
+      add(db, b);
+      respell(db);
+      expect(list(db)).toEqual([expected(a, b)]);
+    },
+  );
+
+  test("an accepted spelling stays a contact for the `contacts` tier", () => {
     const db = freshDb();
-    add(db, RAW, { state: "accepted", created_at: 1 });
-    add(db, ANN, { created_at: 9 });
+    add(db, { user: RAW, state: ["accepted", "outgoing"], created: 1, updated: 2 });
+    add(db, { user: ANN, state: ["pending", "outgoing"], created: 9, updated: 9 });
     respell(db);
-    expect(list(db)).toEqual([{ owner: "bob", user: ANN, state: "pending", at: 9 }]);
+    expect(areContacts(db, "bob", ANN)).toBe(true);
   });
 
-  test("of spellings only, an accepted one before an earlier pending one", () => {
+  test("of three rows, the accepted one, with the earliest start and the latest change", () => {
     const db = freshDb();
-    add(db, RAW, { created_at: 1 });
-    add(db, DOTTED, { state: "accepted", created_at: 9 });
+    add(db, { user: ANN, state: ["pending", "incoming"], created: 5, updated: 9 });
+    add(db, { user: RAW, state: ["accepted", "outgoing"], created: 2, updated: 3 });
+    add(db, { user: DOTTED, state: ["pending", "outgoing"], created: 1, updated: 4 });
     respell(db);
-    expect(list(db)).toEqual([{ owner: "bob", user: ANN, state: "accepted", at: 9 }]);
+    expect(list(db)).toEqual([
+      ...[
+        {
+          owner: "bob",
+          user: ANN,
+          state: "accepted",
+          direction: "outgoing",
+          created: 1,
+          updated: 9,
+        },
+      ],
+    ]);
   });
 
-  test("of spellings only and in one state, the earliest", () => {
+  test("a row with nothing to merge keeps its own times", () => {
     const db = freshDb();
-    add(db, RAW, { created_at: 9 });
-    add(db, DOTTED, { created_at: 1 });
+    add(db, { user: RAW, state: ["pending", "outgoing"], created: 4, updated: 6 });
     respell(db);
-    expect(list(db)).toEqual([{ owner: "bob", user: ANN, state: "pending", at: 1 }]);
+    expect(list(db)).toEqual([
+      ...[
+        {
+          owner: "bob",
+          user: ANN,
+          state: "pending",
+          direction: "outgoing",
+          created: 4,
+          updated: 6,
+        },
+      ],
+    ]);
   });
 
-  test("in two owners' lists, both stay", () => {
+  test("in two owners' lists, both stay as they were", () => {
     const db = freshDb();
-    add(db, RAW);
-    add(db, ANN, { owner: "cleo" });
+    add(db, { user: RAW, state: ["accepted", "outgoing"], created: 1, updated: 2 });
+    add(db, { user: ANN, state: ["pending", "incoming"], created: 5, updated: 6 }, "cleo");
     respell(db);
-    expect(list(db).map(({ owner }) => owner)).toEqual(["bob", "cleo"]);
+    expect(
+      list(db).map(({ owner, state, created, updated }) => [owner, state, created, updated]),
+    ).toEqual([
+      ["bob", "accepted", 1, 2],
+      ["cleo", "pending", 5, 6],
+    ]);
   });
 });
 

@@ -15,16 +15,26 @@ export const RESPELL = "temp.domain_respell";
 
 /**
  * Two rows that become the same once their actor is respelled: which may stay.
- * The rows in one `partition` (with the respelled actor) are one; the one whose
- * actor was already canonical stays, then the first by `order`. The others are
- * deleted, or lose the key in `clear` (a message is never deleted).
+ * The rows in one `partition` (with the respelled actor) are one; the first by
+ * `stronger` stays, then the one whose actor was already canonical, then the
+ * first by `order`. The others are deleted, or lose the key in `clear` (a
+ * message is never deleted).
  */
 interface Unique {
   readonly partition: readonly string[];
   /** SQL: which rows the uniqueness is about; all when absent. */
   readonly where?: string;
+  /**
+   * SQL: an order that ranks before the canonical row, for rows whose own data
+   * says which one holds more (a relationship's state), so that none is lost.
+   */
+  readonly stronger?: string;
   readonly order: string;
   readonly clear?: string;
+  /** Columns of the one that stays set to the least of the set's values. */
+  readonly least?: readonly string[];
+  /** Columns of the one that stays set to the greatest of the set's values. */
+  readonly greatest?: readonly string[];
 }
 
 /** A column that holds one actor. */
@@ -69,7 +79,19 @@ export const ACTOR_COLUMNS: readonly ActorColumn[] = [
   {
     table: "contacts",
     column: "user",
-    unique: { partition: ["owner"], order: "t.state = 'accepted' DESC, t.created_at" },
+    // One relationship of an owner with a user (§6.7). The states are `pending`
+    // and `accepted` only (a declined or removed one is deleted): an accepted
+    // row stays whatever its spelling, as dropping it would end a contact. Of
+    // pending ones the latest request stays, as a new request replaces the one
+    // there (`upsertContact`). It began with the earliest and last changed with
+    // the latest of them.
+    unique: {
+      partition: ["owner"],
+      stronger: "t.state = 'accepted' DESC, t.updated_at DESC",
+      order: "t.created_at",
+      least: ["created_at"],
+      greatest: ["updated_at"],
+    },
   },
   // Their keys include `dm_id`, which can move too: `domain-spellings-dms.ts`
   // resolves their clashes (an idempotency key, a reaction) as it moves them.
@@ -110,16 +132,32 @@ export const respelled = (value: string) =>
 
 /**
  * Makes the rows of `c.table` that would become the same one: of each such set,
- * all but one are deleted or lose their key. Returns how many.
+ * all but one are deleted or lose their key, after the one that stays has taken
+ * the set's {@link Unique.least} and {@link Unique.greatest} values. Returns how
+ * many rows were deleted or lost their key.
  */
 export function resolveClashes(sqlite: Database, c: ActorColumn): number {
   const { unique } = c;
   if (unique === undefined) return 0;
   const who = respelled(`t.${c.column}`);
-  const ranked = `SELECT t.rowid AS rid, row_number() OVER (
-      PARTITION BY ${who}, ${unique.partition.map((p) => `t.${p}`).join(", ")}
-      ORDER BY t.${c.column} = ${who} DESC, ${unique.order}, t.rowid) AS n
+  const set = `PARTITION BY ${who}, ${unique.partition.map((p) => `t.${p}`).join(", ")}`;
+  const least = unique.least ?? [];
+  const greatest = unique.greatest ?? [];
+  const merged = [
+    ...least.map((col) => `min(t.${col}) OVER (${set}) AS ${col}`),
+    ...greatest.map((col) => `max(t.${col}) OVER (${set}) AS ${col}`),
+  ];
+  const ranked = `SELECT t.rowid AS rid, count(*) OVER (${set}) AS size, row_number() OVER (
+      ${set}
+      ORDER BY ${unique.stronger !== undefined ? `${unique.stronger}, ` : ""}t.${c.column} = ${who} DESC, ${unique.order}, t.rowid) AS n${merged.map((m) => `, ${m}`).join("")}
     FROM ${c.table} AS t WHERE ${involved(`t.${c.column}`)}${unique.where !== undefined ? ` AND ${unique.where}` : ""}`;
+  if (merged.length > 0) {
+    const cols = [...least, ...greatest];
+    sqlite.exec(
+      `UPDATE ${c.table} SET ${cols.map((col) => `${col} = r.${col}`).join(", ")}
+        FROM (${ranked}) AS r WHERE ${c.table}.rowid = r.rid AND r.n = 1 AND r.size > 1`,
+    );
+  }
   const losers = `SELECT rid FROM (${ranked}) WHERE n > 1`;
   const sql =
     unique.clear !== undefined
