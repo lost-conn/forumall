@@ -13,8 +13,10 @@ import {
   createSignal,
   on,
 } from "solid-js";
+import { channelRights } from "../../lib/channel-rights.ts";
 import { can, joinGroup, leaveGroup } from "../../lib/groups-api.ts";
 import { isolatedName } from "../../lib/names.ts";
+import { homePlace } from "../../stores/channel-places.ts";
 import { upsertChannel } from "../../stores/chat.ts";
 import { unreadCountFor } from "../../stores/read-markers.ts";
 import { session, sessionClient } from "../../stores/session.ts";
@@ -111,13 +113,8 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
   const g = (): Group | undefined => group.data;
   const canManage = () => can("manage", myRole(), g()?.permissions);
   const canModerate = () => can("moderate", myRole(), g()?.permissions);
-  const canPost = () => can("post", myRole(), g()?.permissions);
-  const canPostKind = (channel: Channel, kind: "memo" | "article"): boolean => {
-    const cp = channel.permissions as Record<string, string[] | undefined> | undefined;
-    const key = `post:${kind}`;
-    if (cp?.[key]) return can(key, myRole(), cp as never);
-    return canPost();
-  };
+  // The home provider's channels are reached through the session (§8.5).
+  const place = createMemo(() => (session.host ? homePlace() : null));
 
   const textChannels = () => (channels.data ?? []).filter((c) => c.type === "text");
 
@@ -448,13 +445,21 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
               <Switch>
                 <Match when={openChat()}>
                   {(ch) => (
-                    <ChatView
-                      channel={ch()}
-                      canPost={isMember() && canPost()}
-                      canPostMemo={isMember() && canPostKind(ch(), "memo")}
-                      canPostArticle={isMember() && canPostKind(ch(), "article")}
-                      canModerate={canModerate()}
-                    />
+                    <Show when={place()} keyed>
+                      {(home) => {
+                        const rights = () => channelRights(myRole(), g(), ch());
+                        return (
+                          <ChatView
+                            channel={ch()}
+                            place={home}
+                            canPost={rights().canPost}
+                            canPostMemo={rights().canPostMemo}
+                            canPostArticle={rights().canPostArticle}
+                            canModerate={rights().canModerate}
+                          />
+                        );
+                      }}
+                    </Show>
                   )}
                 </Match>
                 <Match when={true}>

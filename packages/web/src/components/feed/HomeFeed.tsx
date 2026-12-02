@@ -31,11 +31,11 @@ import {
   type FeedItem,
   activeFollows,
   feed,
-  feedItemGroupPath,
+  feedItemPath,
   mergedTimeline,
 } from "../../stores/feed.ts";
 import { clearFeed } from "../../stores/feed.ts";
-import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { session, sessionClient, sessionWs, signedOutSignal } from "../../stores/session.ts";
 import { MessageBody } from "../chat/MessageBody.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { Name } from "../shared/Name.tsx";
@@ -61,7 +61,9 @@ export const HomeFeed: Component = () => {
       setError("Not connected to your provider.");
       return;
     }
-    const { signal } = lifetime;
+    // The feed is the sign-in's: it ends with it too (a logout, here or in
+    // another tab), and with it every remote socket it leased.
+    const signal = AbortSignal.any([lifetime.signal, signedOutSignal()()]);
     void startFeed({ client, homeWs: ws, homeHost: host, actor, keyId, signal })
       .then((h) => {
         handle = h;
@@ -147,7 +149,7 @@ export const HomeFeed: Component = () => {
  * One merged-feed item, rendered with the same layout as a channel message
  * (avatar + author/time header + typed {@link MessageBody} + attachments +
  * reactions) so Home reads identically to a channel. The only feed addition is
- * the source channel/group badge (it links back to a home group); message actions
+ * the source channel/group badge (it opens the channel, on its provider); message actions
  * (reply/edit/react) are channel-local and intentionally omitted here.
  */
 const FeedRow: Component<{ item: FeedItem }> = (props) => {
@@ -156,7 +158,7 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
   const navigate = useNavigate();
   const reactions = () => reactionsFor(item().channelKey, item().id);
   const openSource = (): void => {
-    const path = feedItemGroupPath(item(), session.host);
+    const path = feedItemPath(item(), session.host);
     if (path) navigate(path);
   };
   return (
@@ -191,7 +193,7 @@ const FeedRow: Component<{ item: FeedItem }> = (props) => {
               (edited)
             </span>
           </Show>
-          {/* Source channel/group — feed-specific context; links back to a home group. */}
+          {/* Source channel/group — feed-specific context; opens the channel. */}
           <button
             type="button"
             class="ml-auto inline-flex items-center gap-1 rounded-md bg-surface-2 px-2 py-0.5 text-xs text-muted transition-colors hover:text-ink"

@@ -17,6 +17,7 @@ import {
   createSignal,
   on,
 } from "solid-js";
+import { placeKey } from "../../lib/channel-place.ts";
 import { COMPOSED_MIME } from "../../lib/content/body.ts";
 import { listMembers } from "../../lib/groups-api.ts";
 import { detectActiveMentionQuery, mentionRefFor } from "../../lib/mentions.ts";
@@ -24,7 +25,7 @@ import { nameInitials } from "../../lib/names.ts";
 import { PROMOTE_TAG_PREFIX } from "../../lib/promote-tag.ts";
 import type { ChatMessage } from "../../stores/chat.ts";
 import { displayNameForInGroup } from "../../stores/profiles.ts";
-import { session, sessionClient, sessionWs } from "../../stores/session.ts";
+import { session } from "../../stores/session.ts";
 import { holdSignIn } from "../../stores/sign-in-hold.ts";
 import { Icon, type IconName } from "../Icon.tsx";
 import { AttachmentChips } from "../shared/AttachmentChips.tsx";
@@ -33,6 +34,7 @@ import { ReplyContextPill } from "../shared/ReplyContextPill.tsx";
 import { useComposerTyping, useComposerUpload } from "../shared/composer.ts";
 import { Avatar } from "../social/Avatar.tsx";
 import { ArticleEditorOverlay } from "./ArticleEditorOverlay.tsx";
+import { useChannelPlace } from "./channel-place-context.ts";
 import { sendMessage, typingStart, typingStop } from "./chat-controller.ts";
 
 /** Throttle window for `typing.start` re-emits while composing (ms). */
@@ -57,17 +59,22 @@ export const ChatComposer: Component<{
 }> = (props) => {
   const channelId = () => props.channel.id;
   const groupId = () => props.channel.groupId;
-  const localDomain = () => session.actor?.split("@")[1] ?? "";
+  // The channel's provider: messages and typing go over its socket (§8.5), and
+  // it holds the messages, so it is the target of their uploads (§5.8).
+  const place = useChannelPlace();
+  const storeKey = () => placeKey(place, channelId());
+  const groupKey = () => placeKey(place, groupId());
+  // A bare `@handle` names a user of the provider hosting the channel (§10.1).
+  const hostingDomain = () => place.host;
   const [text, setText] = createSignal("");
   const [kind, setKind] = createSignal<ComposeKind>("message");
   // @mention autocomplete: the group's members (for candidate matching), the
   // active query being typed (caret-relative), and the highlighted candidate.
   let inputRef: HTMLTextAreaElement | undefined;
-  const [members] = createResource(groupId, (gid) => {
-    const c = sessionClient();
+  const [members] = createResource(groupId, (gid) =>
     // Suggestions only: without the list there are none.
-    return c ? listMembers(c, gid).catch(() => []) : Promise.resolve([]);
-  });
+    listMembers(place.client, gid).catch(() => []),
+  );
   const [mentionQ, setMentionQ] = createSignal<{ start: number; query: string } | null>(null);
   const [mentionIdx, setMentionIdx] = createSignal(0);
 
@@ -82,7 +89,7 @@ export const ChatComposer: Component<{
     for (const m of members() ?? []) {
       if (m.user === session.actor) continue;
       const handle = m.user.split("@")[0]?.toLowerCase() ?? "";
-      const name = displayNameForInGroup(m.user, groupId()).toLowerCase();
+      const name = displayNameForInGroup(m.user, groupKey()).toLowerCase();
       if (needle === "" || handle.includes(needle) || name.includes(needle)) {
         out.push(m);
         if (out.length >= 8) break;
@@ -103,7 +110,7 @@ export const ChatComposer: Component<{
   const acceptMention = (member: Member): void => {
     const q = mentionQ();
     if (!q) return;
-    const ref = mentionRefFor(member.user, localDomain());
+    const ref = mentionRefFor(member.user, hostingDomain());
     const insert = `@${ref} `;
     const value = text();
     const from = q.start;
@@ -120,7 +127,7 @@ export const ChatComposer: Component<{
     });
   };
   // §5.8: attachments are uploaded (to the home provider) with the channel's
-  // provider as their target: the provider this socket is to.
+  // provider as their target.
   const {
     pendingAttachments,
     attachmentsForSend,
@@ -132,7 +139,7 @@ export const ChatComposer: Component<{
     removeAttachment,
     setFileInput,
     openFilePicker,
-  } = useComposerUpload(() => sessionWs()?.host ?? null);
+  } = useComposerUpload(() => place.host);
   /** A send is preparing its attachments; a second Enter must not send twice. */
   let preparing = false;
   // Article composer → a full-screen editor overlay. Promote chat→article opens
@@ -167,16 +174,15 @@ export const ChatComposer: Component<{
 
   /** Publish an article from the overlay: assemble markdown + tags, then send. */
   const publishArticle = (args: { title: string; body: string; tags: string[] }): void => {
-    const ws = sessionWs();
-    if (!ws) return;
     const md = `${args.title ? `# ${args.title}\n\n` : ""}${args.body}`.trim();
     if (!md) return;
     const lineage = promotedFromChannel();
     const tags = [...args.tags, ...(lineage ? [`${PROMOTE_TAG_PREFIX}${lineage}`] : [])];
     sendMessage({
-      ws,
+      ws: place.ws,
       groupId: groupId(),
       channelId: channelId(),
+      storeKey: storeKey(),
       author: session.actor ?? "",
       text: md,
       type: "article",
@@ -189,14 +195,8 @@ export const ChatComposer: Component<{
   };
 
   const { notifyTyping, stopTyping } = useComposerTyping({
-    start: () => {
-      const ws = sessionWs();
-      if (ws) typingStart(ws, channelId());
-    },
-    stop: () => {
-      const ws = sessionWs();
-      if (ws) typingStop(ws, channelId());
-    },
+    start: () => typingStart(place.ws, channelId()),
+    stop: () => typingStop(place.ws, channelId()),
     throttleMs: TYPING_THROTTLE_MS,
     idleMs: TYPING_IDLE_MS,
   });
@@ -208,8 +208,8 @@ export const ChatComposer: Component<{
   };
 
   const doSend = (): void => {
-    const ws = sessionWs();
-    if (preparing || !ws) return;
+    const ws = place.ws;
+    if (preparing) return;
     const k = kind();
     const body = text().trim();
     if (body.length === 0 && pendingAttachments().length === 0) return;
@@ -220,6 +220,7 @@ export const ChatComposer: Component<{
     const author = session.actor ?? "";
     const gid = groupId();
     const cid = channelId();
+    const key = storeKey();
     const target = props.replyTarget();
     preparing = true;
     void attachmentsForSend()
@@ -232,6 +233,7 @@ export const ChatComposer: Component<{
           ws,
           groupId: gid,
           channelId: cid,
+          storeKey: key,
           author,
           text: body,
           type: k,
@@ -279,7 +281,7 @@ export const ChatComposer: Component<{
       <Show when={props.replyTarget()}>
         {(t) => (
           <ReplyContextPill
-            name={displayNameForInGroup(t().author, groupId())}
+            name={displayNameForInGroup(t().author, groupKey())}
             onCancel={() => props.onClearReply()}
           />
         )}
@@ -346,7 +348,7 @@ export const ChatComposer: Component<{
                       <span class="min-w-0 flex-1">
                         <Name
                           class="block truncate text-sm text-ink"
-                          name={displayNameForInGroup(m.user, groupId())}
+                          name={displayNameForInGroup(m.user, groupKey())}
                         />
                         <span class="block truncate text-xs text-faint">
                           @<Name name={m.user.split("@")[0] ?? ""} />

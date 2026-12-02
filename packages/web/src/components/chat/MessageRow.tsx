@@ -16,10 +16,11 @@ import {
 } from "solid-js";
 import { isolatedName, nameInitials } from "../../lib/names.ts";
 import { isStoredId } from "../../lib/optimistic-id.ts";
+import { heldBy } from "../../lib/reply-parent.ts";
 import { formatTime } from "../../lib/time.ts";
 import { type ChatMessage, type ReactionGroup, reactionsFor } from "../../stores/chat.ts";
 import { displayNameForInGroup } from "../../stores/profiles.ts";
-import { session, sessionWs } from "../../stores/session.ts";
+import { session } from "../../stores/session.ts";
 import { EditMessageForm } from "../shared/EditMessageForm.tsx";
 import { MessageStatus } from "../shared/MessageStatus.tsx";
 import { Name } from "../shared/Name.tsx";
@@ -30,6 +31,7 @@ import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
 import { Avatar } from "../social/Avatar.tsx";
 import { openUserProfile } from "../social/user-profile-store.ts";
 import { MessageBody } from "./MessageBody.tsx";
+import { useChannelPlace } from "./channel-place-context.ts";
 import {
   addReactionCmd,
   deleteMessage,
@@ -44,13 +46,18 @@ import {
 
 export const MessageNode: Component<{
   message: ChatMessage;
+  /** The channel id, as its provider names it (in commands). */
   channelId: string;
+  /** The channel's store key (`placeKey`). */
+  storeKey: string;
   groupId: string;
-  /** The authority holding the channel's messages (§5.3); `null` when unknown. */
-  holder: string | null;
+  /** The key the group's nicknames are kept under (`placeKey`). */
+  groupKey: string;
+  /** The authority holding the channel's messages (§5.3, §7.2). */
+  holder: string;
   canModerate: boolean;
   canPromote: boolean;
-  byId: Accessor<Map<string, ChatMessage>>;
+  byId: Accessor<ReadonlyMap<string, ChatMessage>>;
   highlightId: Accessor<string | null>;
   onJumpTo: (id: string) => void;
   onReply: (m: ChatMessage) => void;
@@ -59,9 +66,11 @@ export const MessageNode: Component<{
 }> = (props) => {
   const m = () => props.message;
 
+  // The parent is (reference.provider, reference.id) (§7.2): one of this
+  // channel's messages only when held by the channel's provider.
   const replyParent = () => {
-    const pid = m().reference?.id;
-    return pid ? props.byId().get(pid) : undefined;
+    const pid = heldBy(m().reference, props.holder);
+    return pid === undefined ? undefined : props.byId().get(pid);
   };
 
   return (
@@ -74,7 +83,7 @@ export const MessageNode: Component<{
                   id: (replyParent() as ChatMessage).id,
                   authorName: displayNameForInGroup(
                     (replyParent() as ChatMessage).author,
-                    props.groupId,
+                    props.groupKey,
                   ),
                   text: (replyParent() as ChatMessage).content.text ?? "",
                   deleted: (replyParent() as ChatMessage).deletedAt !== undefined,
@@ -88,12 +97,14 @@ export const MessageNode: Component<{
       <MessageRow
         message={m()}
         channelId={props.channelId}
+        storeKey={props.storeKey}
         groupId={props.groupId}
+        groupKey={props.groupKey}
         holder={props.holder}
         canModerate={props.canModerate}
         canPromote={props.canPromote}
         highlighted={() => props.highlightId() === m().id}
-        reactions={() => reactionsFor(props.channelId, m().id)}
+        reactions={() => reactionsFor(props.storeKey, m().id)}
         onReply={() => props.onReply(m())}
         onPromote={() => props.onPromote(m())}
         onOpenArticle={() => props.onOpenArticle(m())}
@@ -109,8 +120,10 @@ export const MessageNode: Component<{
 const MessageRow: Component<{
   message: ChatMessage;
   channelId: string;
+  storeKey: string;
   groupId: string;
-  holder: string | null;
+  groupKey: string;
+  holder: string;
   canModerate: boolean;
   canPromote: boolean;
   highlighted: () => boolean;
@@ -128,7 +141,9 @@ const MessageRow: Component<{
   const [editText, setEditText] = createSignal("");
   const [editError, setEditError] = createSignal<string | null>(null);
 
-  const ws = () => sessionWs();
+  // Commands go to the channel's provider, over its socket (§8.5).
+  const place = useChannelPlace();
+  const ws = () => place.ws;
 
   const startEdit = (): void => {
     setEditText(m().content.text ?? "");
@@ -209,12 +224,12 @@ const MessageRow: Component<{
         <button
           type="button"
           class="fa-ava transition-colors hover:border-accent"
-          aria-label={`${isolatedName(displayNameForInGroup(m().author, props.groupId))} profile`}
+          aria-label={`${isolatedName(displayNameForInGroup(m().author, props.groupKey))} profile`}
           onClick={() => openUserProfile(m().author)}
         >
           <Avatar
             actor={m().author}
-            initials={nameInitials(displayNameForInGroup(m().author, props.groupId))}
+            initials={nameInitials(displayNameForInGroup(m().author, props.groupKey))}
           />
         </button>
         <div class="flex min-w-0 flex-1 flex-col gap-1">
@@ -225,7 +240,7 @@ const MessageRow: Component<{
               data-testid="message-author"
               onClick={() => openUserProfile(m().author)}
             >
-              <Name name={displayNameForInGroup(m().author, props.groupId)} />
+              <Name name={displayNameForInGroup(m().author, props.groupKey)} />
             </button>
             <span class="fa-meta">{formatTime(m().createdAt)}</span>
             <Show when={m().editedAt && !isDeleted()}>
@@ -244,6 +259,7 @@ const MessageRow: Component<{
                     ws: w,
                     groupId: props.groupId,
                     channelId: props.channelId,
+                    storeKey: props.storeKey,
                     clientMessageId,
                   });
                 }
@@ -328,7 +344,7 @@ const MessageRow: Component<{
             reactions={props.reactions}
             myKeys={myReactionKeys}
             onToggle={toggleReaction}
-            resolveName={(a) => displayNameForInGroup(a, props.groupId)}
+            resolveName={(a) => displayNameForInGroup(a, props.groupKey)}
           />
         </div>
       </div>
@@ -340,10 +356,10 @@ const MessageRow: Component<{
 // Typing indicator
 // ---------------------------------------------------------------------------
 
-export const TypingLine: Component<{ actors: string[]; groupId: string }> = (props) => (
+export const TypingLine: Component<{ actors: string[]; groupKey: string }> = (props) => (
   <Show when={props.actors.length > 0}>
     <div class="px-[18px] py-1 text-xs text-faint" data-testid="typing-indicator">
-      <TypingNames names={props.actors.map((a) => displayNameForInGroup(a, props.groupId))} />
+      <TypingNames names={props.actors.map((a) => displayNameForInGroup(a, props.groupKey))} />
     </div>
   </Show>
 );

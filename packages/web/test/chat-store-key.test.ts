@@ -11,6 +11,7 @@ import type { WsEnvelope } from "@forumall/shared";
 import {
   type ChannelHandle,
   openChannel,
+  retrySend,
   sendMessage,
 } from "../src/components/chat/chat-controller.ts";
 import { backfillReactions } from "../src/components/chat/reaction-backfill.ts";
@@ -54,6 +55,8 @@ class Provider {
   private readonly listeners = new Map<string, Set<(e: WsEnvelope) => void>>();
   private readonly lifetime = new AbortController();
   handle: Promise<ChannelHandle> | undefined;
+  /** Every command sent on this provider's WS. */
+  readonly sent: { type: string; data: unknown }[] = [];
   readonly client = {
     get: (path: string) =>
       new Promise((resolve) => {
@@ -68,8 +71,13 @@ class Provider {
       return () => set.delete(fn);
     },
     subscribe: () => {},
+    // In force at once: this stand-in is always connected.
+    whenSubscribed: async () => {},
     unsubscribe: () => {},
-    send: () => FRAME,
+    send: (type: string, data: unknown) => {
+      this.sent.push({ type, data });
+      return FRAME;
+    },
   } as unknown as OfscpWsClient;
 
   constructor(readonly storeKey: string) {}
@@ -91,8 +99,7 @@ class Provider {
   open(): void {
     const { client, ws, storeKey } = this;
     const { signal } = this.lifetime;
-    const deps = { client, ws, groupId: "grp_1", channelId: CH, signal };
-    this.handle = openChannel(storeKey === CH ? deps : { ...deps, storeKey });
+    this.handle = openChannel({ client, ws, groupId: "grp_1", channelId: CH, storeKey, signal });
     this.handle.catch(() => {}); // closed at the end of the test
   }
 
@@ -119,7 +126,6 @@ afterEach(() => {
 describe("a pending send", () => {
   const echoes = (key: string) => messagesFor(key).map((m) => [m.id, m.failed ?? false]);
 
-  // The client only sends to home channels so far; the guards hold for either key.
   for (const own of [CH, REMOTE]) {
     /** Send to `own`; its echo's id, and the two providers. */
     const sent = () => {
@@ -127,7 +133,8 @@ describe("a pending send", () => {
       const cmid = sendMessage({
         ws,
         groupId: "grp_1",
-        channelId: own,
+        channelId: CH,
+        storeKey: own,
         author: BOB,
         text: "hi",
       });
@@ -154,7 +161,58 @@ describe("a pending send", () => {
       mine.event("error", { code: "forbidden" }, FRAME);
       expect(echoes(own)).toEqual([[echo, true]]);
     });
+
+    test(`of ${own} names the provider's own channel id, and is retried under its key`, () => {
+      const { cmid, mine, other } = sent();
+      const creates = () => mine.sent.filter((f) => f.type === "message.create").map((f) => f.data);
+      expect(creates()).toEqual([
+        expect.objectContaining({ channelId: CH, clientMessageId: cmid }),
+      ]);
+      expect(other.sent).toEqual([]);
+      mine.event("error", { code: "forbidden" }, FRAME);
+      retrySend({
+        ws: mine.ws,
+        groupId: "grp_1",
+        channelId: CH,
+        storeKey: own,
+        clientMessageId: cmid,
+      });
+      // The retry replaces the failed echo in its own channel, under the same id.
+      expect(messagesFor(own).map((m) => [m.clientMessageId, m.failed ?? false])).toEqual([
+        [cmid, false],
+      ]);
+      expect(messagesFor(other.storeKey)).toEqual([]);
+      expect(creates()).toHaveLength(2);
+      expect(creates()[1]).toEqual(
+        expect.objectContaining({ channelId: CH, clientMessageId: cmid }),
+      );
+      mine.event("message.created", { message: message("m_9"), cursor: "c" }, FRAME);
+      expect(messagesFor(own).map((m) => m.id)).toEqual(["m_9"]);
+    });
   }
+});
+
+describe("a live reaction (stored with its message, §7.1)", () => {
+  const keys = () => reactionsFor(REMOTE, M).map((r) => r.key);
+  const added = (key: string, provider?: string) =>
+    remote.event("reaction.added", {
+      reaction: {
+        ...reaction(key),
+        reference: { type: "message", id: M, ...(provider ? { provider } : {}) },
+      },
+    });
+
+  test("naming another provider's message is about none of this channel's", () => {
+    added("foreign", "other.test");
+    expect(keys()).toEqual([]);
+  });
+
+  test("naming the holder itself, or no provider, is about the holder's message", () => {
+    added("own", "x.test");
+    added("bare");
+    expect(keys().sort()).toEqual(["bare", "own"]);
+    expect(reactionsFor(CH, M)).toEqual([]);
+  });
 });
 
 describe("a reaction listing in flight", () => {

@@ -22,7 +22,7 @@
  * the Home feed automatically.
  */
 import { createStore, produce } from "solid-js/store";
-import { groupPath } from "../lib/app-paths.ts";
+import { groupPath, remoteChannelPath } from "../lib/app-paths.ts";
 import { compareByCursorThenId } from "../lib/cursor.ts";
 import { type ChatMessage, chat } from "./chat.ts";
 
@@ -154,14 +154,17 @@ export function mergedTimeline(): FeedItem[] {
 }
 
 /**
- * The route of the item's group, or `null` when there is none: the groups route
- * is the home provider's, where a remote group's id names nothing or another group.
+ * The screen of the item's channel, or `null` when there is none: the group's
+ * screen for a home channel (the groups route is the home provider's), the
+ * remote channel's own screen for a channel on another provider (§8.5).
  */
-export function feedItemGroupPath(item: FeedItem, homeHost: string | null): string | null {
-  return item.groupId && item.host === homeHost ? groupPath(item.groupId) : null;
+export function feedItemPath(item: FeedItem, homeHost: string | null): string | null {
+  if (!item.groupId) return null;
+  return item.host === homeHost
+    ? groupPath(item.groupId)
+    : remoteChannelPath(item.host, item.groupId, item.channelId);
 }
 
-/** Parse a message timestamp to ms (0 when absent/unparseable → sorts oldest). */
 function timeOf(m: ChatMessage): number {
   const t = m.createdAt ? Date.parse(m.createdAt) : Number.NaN;
   return Number.isNaN(t) ? 0 : t;

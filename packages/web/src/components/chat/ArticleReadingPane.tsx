@@ -21,7 +21,7 @@ import { isStoredId } from "../../lib/optimistic-id.ts";
 import { promotedFrom, topicTags } from "../../lib/promote-tag.ts";
 import { formatTime } from "../../lib/time.ts";
 import { type ChatMessage, reactionsFor } from "../../stores/chat.ts";
-import { session, sessionWs } from "../../stores/session.ts";
+import { session } from "../../stores/session.ts";
 import { Icon } from "../Icon.tsx";
 import { AttachmentView } from "../shared/AttachmentView.tsx";
 import {
@@ -32,6 +32,7 @@ import {
 } from "../shared/BodyContent.tsx";
 import { Name } from "../shared/Name.tsx";
 import { AttachmentLoadScope } from "../shared/attachment-load-scope.tsx";
+import { useChannelPlace } from "./channel-place-context.ts";
 import { addReactionCmd, removeReactionCmd, sendMessage } from "./chat-controller.ts";
 
 /** Local-part of an actor handle (full as fallback). */
@@ -53,10 +54,10 @@ export const ArticleReadingPane: Component<{
   kind?: "article" | "memo";
   groupId: string;
   channelId: string;
-  /** The authority holding the channel's messages (§5.3); `null` when unknown. */
-  holder: string | null;
+  /** The channel's store key (`placeKey`). */
+  storeKey: string;
   canPost: boolean;
-  replies: () => ChatMessage[];
+  replies: () => readonly ChatMessage[];
   onLoadReplies: () => void;
   onBack: () => void;
 }> = (props) => {
@@ -73,7 +74,9 @@ export const ArticleReadingPane: Component<{
     if (stored()) untrack(() => props.onLoadReplies());
   });
 
-  const reactions = () => reactionsFor(props.channelId, a().id);
+  // The channel's provider: it holds the messages (§5.3), and commands go to it (§8.5).
+  const place = useChannelPlace();
+  const reactions = () => reactionsFor(props.storeKey, a().id);
   const myKeys = createMemo(
     () =>
       new Set(
@@ -84,10 +87,8 @@ export const ArticleReadingPane: Component<{
   );
   const [showPicker, setShowPicker] = createSignal(false);
   const toggleReaction = (key: string, unicode: string): void => {
-    const ws = sessionWs();
-    if (!ws) return;
     const common = {
-      ws,
+      ws: place.ws,
       groupId: props.groupId,
       channelId: props.channelId,
       messageId: a().id,
@@ -100,13 +101,13 @@ export const ArticleReadingPane: Component<{
 
   const [replyText, setReplyText] = createSignal("");
   const sendReply = (): void => {
-    const ws = sessionWs();
     const body = replyText().trim();
-    if (!ws || !stored() || body.length === 0) return;
+    if (!stored() || body.length === 0) return;
     sendMessage({
-      ws,
+      ws: place.ws,
       groupId: props.groupId,
       channelId: props.channelId,
+      storeKey: props.storeKey,
       author: session.actor ?? "",
       text: body,
       type: "message",
@@ -146,7 +147,7 @@ export const ArticleReadingPane: Component<{
 
       {/* Body */}
       <div class="min-h-0 flex-1 overflow-auto px-6 py-6 fa-scroll">
-        <AttachmentLoadScope messageId={a().id} author={a().author} holder={props.holder}>
+        <AttachmentLoadScope messageId={a().id} author={a().author} holder={place.host}>
           <div class="mx-auto max-w-3xl">
             <Show when={lineage()}>
               {(from) => (
@@ -255,7 +256,7 @@ export const ArticleReadingPane: Component<{
                         <Name class="font-mono text-[13px] text-ink" name={displayName(r.author)} />
                         <span class="fa-meta">{formatTime(r.createdAt)}</span>
                       </div>
-                      <AttachmentLoadScope messageId={r.id} author={r.author} holder={props.holder}>
+                      <AttachmentLoadScope messageId={r.id} author={r.author} holder={place.host}>
                         <MessageContent message={r} class="text-sm text-ink" />
                       </AttachmentLoadScope>
                     </div>

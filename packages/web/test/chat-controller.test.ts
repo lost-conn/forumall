@@ -83,7 +83,13 @@ async function openConnected(): Promise<{ ws: OfscpWsClient; sock: FakeWebSocket
   sock.handshake();
   await connected;
   handles.push(
-    await openChannel({ client: emptyHistoryClient(), ws, groupId: GROUP, channelId: CHANNEL }),
+    await openChannel({
+      client: emptyHistoryClient(),
+      ws,
+      groupId: GROUP,
+      channelId: CHANNEL,
+      storeKey: CHANNEL,
+    }),
   );
   return { ws, sock };
 }
@@ -132,6 +138,7 @@ describe("sendMessage on the wire", () => {
       ws,
       groupId: GROUP,
       channelId: CHANNEL,
+      storeKey: CHANNEL,
       author: ME,
       text: "hi @bob and @carol@other.example, cc @bob",
     });
@@ -147,7 +154,14 @@ describe("sendMessage on the wire", () => {
 
   test("text naming nobody sends no `mentions`", async () => {
     const { ws, sock } = await openConnected();
-    sendMessage({ ws, groupId: GROUP, channelId: CHANNEL, author: ME, text: "mail a@b.example" });
+    sendMessage({
+      ws,
+      groupId: GROUP,
+      channelId: CHANNEL,
+      storeKey: CHANNEL,
+      author: ME,
+      text: "mail a@b.example",
+    });
     expect("mentions" in lastCreate(sock).data).toBe(false);
   });
 });
@@ -167,7 +181,14 @@ describe("duplicate-create answers (§7.1)", () => {
     });
     expect(cursorFor(CHANNEL)).toBe(CUR_5);
 
-    const cmid = sendMessage({ ws, groupId: GROUP, channelId: CHANNEL, author: ME, text: "hello" });
+    const cmid = sendMessage({
+      ws,
+      groupId: GROUP,
+      channelId: CHANNEL,
+      storeKey: CHANNEL,
+      author: ME,
+      text: "hello",
+    });
     const frame = lastCreate(sock);
     // The provider already had this create: it answers with the stored message
     // as it now stands (here, edited), correlated and without a cursor.
@@ -191,7 +212,14 @@ describe("duplicate-create answers (§7.1)", () => {
 
   test("a create dropped before its answer is re-sent; the duplicate answer settles the echo", async () => {
     const { ws, sock } = await openConnected();
-    const cmid = sendMessage({ ws, groupId: GROUP, channelId: CHANNEL, author: ME, text: "lost?" });
+    const cmid = sendMessage({
+      ws,
+      groupId: GROUP,
+      channelId: CHANNEL,
+      storeKey: CHANNEL,
+      author: ME,
+      text: "lost?",
+    });
     const original = lastCreate(sock);
     sock.drop();
 
@@ -230,6 +258,7 @@ describe("undeliverable sends and retry", () => {
       ws,
       groupId: GROUP,
       channelId: CHANNEL,
+      storeKey: CHANNEL,
       author: ME,
       text: "pic for @bob",
       type: "memo",
@@ -246,7 +275,13 @@ describe("undeliverable sends and retry", () => {
     const sock = FakeWebSocket.latest();
     sock.handshake();
     await connected;
-    retrySend({ ws: ws2, groupId: GROUP, channelId: CHANNEL, clientMessageId: cmid });
+    retrySend({
+      ws: ws2,
+      groupId: GROUP,
+      channelId: CHANNEL,
+      storeKey: CHANNEL,
+      clientMessageId: cmid,
+    });
 
     expect(lastCreate(sock).data).toEqual({
       groupId: GROUP,
@@ -269,7 +304,14 @@ describe("undeliverable sends and retry", () => {
     ws.close();
     let cmid = "";
     expect(() => {
-      cmid = sendMessage({ ws, groupId: GROUP, channelId: CHANNEL, author: ME, text: "late" });
+      cmid = sendMessage({
+        ws,
+        groupId: GROUP,
+        channelId: CHANNEL,
+        storeKey: CHANNEL,
+        author: ME,
+        text: "late",
+      });
     }).not.toThrow();
     // Reported once `send` has returned (a microtask later).
     await Promise.resolve();
@@ -289,7 +331,14 @@ describe("a correlated `error` answering a create (§7.1)", () => {
   ] as const) {
     test(`a ${status} marks the echo failed; a later frame with that id is not its answer`, async () => {
       const { ws, sock } = await openConnected();
-      const cmid = sendMessage({ ws, groupId: GROUP, channelId: CHANNEL, author: ME, text: "x" });
+      const cmid = sendMessage({
+        ws,
+        groupId: GROUP,
+        channelId: CHANNEL,
+        storeKey: CHANNEL,
+        author: ME,
+        text: "x",
+      });
       const frame = lastCreate(sock);
       sock.serverSend({
         id: "evt_err",
@@ -310,7 +359,11 @@ describe("a correlated `error` answering a create (§7.1)", () => {
         id: "evt_late",
         type: "message.created",
         correlationId: frame.id,
-        data: { channelId: CHANNEL, cursor: CUR_5, message: stored("msg_x", "cmid_x", "other") },
+        data: {
+          channelId: CHANNEL,
+          cursor: CUR_5,
+          message: stored("msg_x", "cmid_x", "other"),
+        },
       });
       expect(messagesFor(CHANNEL).map((m) => m.id)).toEqual([`optimistic:${cmid}`, "msg_x"]);
       expect(messagesFor(CHANNEL)[0]?.failed).toBe(true);
@@ -319,7 +372,14 @@ describe("a correlated `error` answering a create (§7.1)", () => {
 
   test("an uncorrelated `error`, or one for another frame, leaves the echo pending", async () => {
     const { ws, sock } = await openConnected();
-    sendMessage({ ws, groupId: GROUP, channelId: CHANNEL, author: ME, text: "x" });
+    sendMessage({
+      ws,
+      groupId: GROUP,
+      channelId: CHANNEL,
+      storeKey: CHANNEL,
+      author: ME,
+      text: "x",
+    });
     sock.serverSend({ id: "e1", type: "error", data: { code: "bad_request", status: 400 } });
     sock.serverSend({
       id: "e2",
@@ -356,7 +416,13 @@ describe("editMessage resends `mentions` (§5.3 authoritative; §7.1 keeps omitt
 
   test("an edit that names nobody any more sends `mentions: []`", async () => {
     const { ws, sock } = await openConnected();
-    editMessage({ ws, groupId: GROUP, channelId: CHANNEL, messageId: "msg_1", text: "no one" });
+    editMessage({
+      ws,
+      groupId: GROUP,
+      channelId: CHANNEL,
+      messageId: "msg_1",
+      text: "no one",
+    });
     expect((lastUpdate(sock)?.data as { mentions?: unknown }).mentions).toEqual([]);
   });
 });

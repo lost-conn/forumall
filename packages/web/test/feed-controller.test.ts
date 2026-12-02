@@ -61,6 +61,8 @@ function provider(list: Follow[], readable: string[] = [REAL], meta?: Promise<vo
     subscribe: () => {
       state.subscribed++;
     },
+    // The home socket is connected: a subscription is in force at once.
+    whenSubscribed: async () => {},
     unsubscribe: () => {
       state.subscribed--;
     },

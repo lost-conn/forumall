@@ -140,6 +140,8 @@ export class OfscpWsClient {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionalClose = false;
+  /** Whether the provider closed a connection `4003` (the device key was revoked). */
+  private revoked = false;
   /** Resolves once `authenticated` is received for the CURRENT connection. */
   private authWaiters: { resolve: () => void; reject: (e: Error) => void }[] = [];
   /** Commands waiting for an authenticated connection, in send order. */
@@ -175,6 +177,15 @@ export class OfscpWsClient {
     if (this._state === s) return;
     this._state = s;
     for (const l of this.stateListeners) l(s);
+  }
+
+  /**
+   * Whether the provider closed this client's connection `4003`: the device key
+   * it authenticates with was revoked, so no later connection with it can
+   * succeed (§7.1). The client is then `closed` for good.
+   */
+  get credentialsRevoked(): boolean {
+    return this.revoked;
   }
 
   /** Subscribe to connection-state changes (for a status indicator). */
@@ -347,7 +358,8 @@ export class OfscpWsClient {
     this.unanswered.clear();
     // 4003: the device key this connection authenticated with was revoked.
     // Retrying with the same credentials cannot succeed, so stop here.
-    if (this.intentionalClose || !this.autoReconnect || code === WS_CLOSE_CREDENTIALS_REVOKED) {
+    if (code === WS_CLOSE_CREDENTIALS_REVOKED) this.revoked = true;
+    if (this.intentionalClose || !this.autoReconnect || this.revoked) {
       this.setState("closed");
       this.failOutbox();
       return;
@@ -441,6 +453,38 @@ export class OfscpWsClient {
     if (this._state === "connected") this.sendSubscribe(channels);
   }
 
+  /**
+   * Resolves once the subscription to `channelId` is in force: the client is
+   * authenticated and a `subscribe` naming it has been written on this
+   * connection ({@link subscribe} writes it at once when connected; a
+   * (re)connect re-issues every remembered one before the state becomes
+   * `connected`). So history read after this resolves misses nothing the
+   * provider fans out later (§7.1: events go to current subscribers only).
+   *
+   * While the client is connecting or reconnecting it waits, however long that
+   * takes. Rejects once the client is closed for good (a `4003`, {@link close}),
+   * when the channel is no longer remembered at a state change, or with
+   * `signal`'s reason when it aborts.
+   */
+  whenSubscribed(channelId: string, signal?: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const settle = (): void => {
+        let failure: unknown;
+        if (signal?.aborted) failure = signal.reason;
+        else if (this._state === "closed") failure = new Error("connection closed");
+        else if (!this.subscriptions.has(channelId)) failure = new Error("not subscribed");
+        else if (this._state !== "connected") return;
+        offState();
+        signal?.removeEventListener("abort", settle);
+        if (failure === undefined) resolve();
+        else reject(failure);
+      };
+      const offState = this.onState(settle);
+      signal?.addEventListener("abort", settle, { once: true });
+      settle();
+    });
+  }
+
   /** Unsubscribe from `channels` and forget them. */
   unsubscribe(channels: string[]): void {
     for (const c of channels) this.subscriptions.delete(c);
@@ -515,34 +559,5 @@ export class OfscpWsClient {
     const ws = this.ws;
     if (!ws || ws.readyState !== ws.OPEN) return;
     ws.send(JSON.stringify(frame));
-  }
-}
-
-/**
- * Registry of one WS client per provider host (home + foreign). The home-feed /
- * federation cards open a client per host through here and reuse it.
- */
-export class OfscpWsRegistry {
-  private readonly clients = new Map<string, OfscpWsClient>();
-
-  /** Get (or create) the client for a host, configured with `config`. */
-  get(config: OfscpWsConfig): OfscpWsClient {
-    let client = this.clients.get(config.host);
-    if (!client) {
-      client = new OfscpWsClient(config);
-      this.clients.set(config.host, client);
-    }
-    return client;
-  }
-
-  /** An already-open client for a host, if any. */
-  peek(host: string): OfscpWsClient | undefined {
-    return this.clients.get(host);
-  }
-
-  /** Close + drop every client (logout / teardown). */
-  closeAll(): void {
-    for (const c of this.clients.values()) c.close();
-    this.clients.clear();
   }
 }
