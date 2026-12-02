@@ -14,7 +14,7 @@
  *  - {@link clearPref} removes the row (→ DELETE), reverting to inherited.
  *  - {@link clearNotificationPrefs} wipes the store on logout.
  */
-import { createStore } from "solid-js/store";
+import { createStore, reconcile } from "solid-js/store";
 import {
   type NotificationMode,
   type NotificationPref,
@@ -44,15 +44,21 @@ function keyOf(scopeType: NotificationScopeType, scopeId: string): string {
   return `${scopeType}:${scopeId}`;
 }
 
-/** GET the prefs on session start and seed the store. */
+/**
+ * GET the prefs on session start and seed the store. An answer that comes once
+ * `client`'s sign-in has ended is written nowhere (as `hydrateNotifications`).
+ */
 export async function hydrateNotificationPrefs(): Promise<void> {
   const client = sessionClient();
   if (!client) return;
   try {
     const prefs = await fetchNotificationPrefs(client);
+    if (sessionClient() !== client) return;
     const byScope: Record<string, NotificationMode> = {};
     for (const p of prefs) byScope[keyOf(p.scopeType, p.scopeId)] = p.mode;
-    setPrefState("byScope", byScope);
+    // `reconcile` replaces the map: a bare set would MERGE, keeping scopes the
+    // answer no longer has (and a previous account's).
+    setPrefState("byScope", reconcile(byScope));
   } catch {
     // Non-fatal: controls degrade to the inherited default.
   }
@@ -110,7 +116,7 @@ export function clearPref(scopeType: NotificationScopeType, scopeId: string): vo
 
 /** Wipe all preference state (logout). */
 export function clearNotificationPrefs(): void {
-  setPrefState("byScope", {});
+  setPrefState("byScope", reconcile({}));
 }
 
 /** All explicitly-set preferences (for a settings list). */

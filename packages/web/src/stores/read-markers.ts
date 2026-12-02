@@ -99,13 +99,18 @@ function setSummary(entries: ReadMarker[], issuedAt: number): void {
   setReadState("scopes", reconcile(next));
 }
 
-/** GET the unread summary (session start, every WS reconnect) and seed the store. */
+/**
+ * GET the unread summary (session start, every WS reconnect) and seed the store.
+ * An answer that comes once `client`'s sign-in has ended is written nowhere: the
+ * next account's badges are its own sign-in's to hydrate.
+ */
 export async function hydrateReadMarkers(): Promise<void> {
   const client = sessionClient();
   if (!client) return;
   const issuedAt = ledger.issueSummary();
   try {
     const scopes = await getReadMarkers(client);
+    if (sessionClient() !== client) return;
     setSummary(scopes, issuedAt);
   } catch {
     // Non-fatal: badges/divider degrade gracefully without the summary.
