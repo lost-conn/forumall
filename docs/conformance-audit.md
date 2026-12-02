@@ -130,7 +130,7 @@ Superseded for guest claim/merge by ofscp#52: see L79 in its section.
 | 85 | Tier UX | covered | — | — |
 | 86 | Federation latency and retries | partial | WS reconnect + `since` resume untested. | U13 |
 | 87 | DM `to`, pointer after cross-provider send, sent history from counterparty | partial | Sent history never read from the counterparty's provider; `to` and the pointer untested. | U15 |
-| 88 | Don't auto-load remote content | behaviour | Attachments of authors on other providers load automatically. | U15 |
+| 88 | Don't auto-load remote content | covered | Met by UC4a: an attachment of an author on another provider than the one holding the message (channel: the channel's provider; DM: the recipient's, so every cross-provider DM, sent or received) is a placeholder (name, type, size, host) with a per-attachment Load button, never auto-loaded, also not by the lightbox; no setting. Body-named remote images were already links (U14). | UC4a |
 | 89 | Set `mentions` | behaviour | Never set. | U13 |
 | 90 | Membership pointer after remote join/leave | partial | Pointers are listed, and removed after leaving, on the provider's own `404`, when the complete member list no longer names the user, or by the user's "Remove from list"; by decision never on a `403`, which may be a federation denial (U8, `my-groups.test.ts` and `group-departures.test.ts` in `packages/web`, `remote-groups.spec.ts`). No remote-group join, so none is recorded. Superseded by ofscp#57: see L124 in its section. | U15 |
 | 91 | Refresh a failing attachment `url` | behaviour | Not handled. | U15 |

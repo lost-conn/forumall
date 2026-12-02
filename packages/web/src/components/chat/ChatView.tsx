@@ -75,6 +75,11 @@ export const ChatView: Component<{
 }> = (props) => {
   const channelId = () => props.channel.id;
   const groupId = () => props.channel.groupId;
+  // The provider holding this channel's messages, which decides whose
+  // attachments load by themselves (§5.3). The chat view opens only the home
+  // provider's channels; the remote-channels unit (UC2a) must pass the
+  // channel's own provider here.
+  const holder = (): string | null => session.host;
 
   const [handle, setHandle] = createSignal<ChannelHandle | null>(null);
   const [loadingOlder, setLoadingOlder] = createSignal(false);
@@ -532,6 +537,7 @@ export const ChatView: Component<{
                               message={msg}
                               channelId={channelId()}
                               groupId={groupId()}
+                              holder={holder()}
                               canModerate={props.canModerate}
                               canPromote={(props.canPostArticle ?? props.canPost) === true}
                               byId={byId}
@@ -596,6 +602,7 @@ export const ChatView: Component<{
             kind={art().type === "memo" ? "memo" : "article"}
             groupId={groupId()}
             channelId={channelId()}
+            holder={holder()}
             canPost={props.canPost}
             replies={() => repliesByParent().get(art().id) ?? []}
             onLoadReplies={() => void loadArticleReplies(art().id)}
