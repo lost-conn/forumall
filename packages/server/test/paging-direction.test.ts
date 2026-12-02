@@ -10,14 +10,17 @@
  *  - `prevCursor` marks a page's first item: sent with the opposite direction it
  *    lists what came before that page, nearest first.
  *
- * Each listing is set up with five items at distinct, known times and read two
- * at a time, so every walk spans three pages.
+ * Each listing is set up with five items at known times and read two at a
+ * time, so every walk spans three pages: once at distinct times, and once with
+ * the middle three at one time, so that equal times straddle every page
+ * boundary of both walks and the id alone must keep each item listed exactly
+ * once (§5.7 "neither skips nor repeats").
  */
 import { describe, expect, test } from "bun:test";
 import { type Channel, deriveDmId } from "@forumall/shared";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
-import { channels, dmConversations, reactions } from "../src/db/schema.ts";
+import { channels, dmConversations, groupMembers, reactions } from "../src/db/schema.ts";
 import { featureGroup } from "../src/provider/discover-features.ts";
 import { upsertDmPointer } from "../src/provider/dms.ts";
 import { createMessage } from "../src/provider/messages.ts";
@@ -60,8 +63,29 @@ interface Listing {
 /** A base time well after any row the app writes itself while being set up. */
 const T0 = Date.now() + 60_000;
 
-/** The five items' times, oldest first, one second apart. */
-const TIMES = [0, 1, 2, 3, 4].map((i) => T0 + i * 1000);
+/** Five distinct times, oldest first, one second apart. */
+const DISTINCT_TIMES = [0, 1, 2, 3, 4].map((i) => T0 + i * 1000);
+
+/**
+ * Five times whose middle three are equal. Read two at a time, the forward walk
+ * pages [0 1] [2 3] [4] and the backward walk [4 3] [2 1] [0]: each boundary
+ * between the first two pages lies inside the tie, as do the prevCursor flips.
+ */
+const TIED_TIMES = [T0, T0 + 1000, T0 + 1000, T0 + 1000, T0 + 2000];
+
+/** An item of a listing: its key, its time and the id that breaks a tie. */
+interface Placed {
+  readonly key: string;
+  readonly t: number;
+  readonly id: string;
+}
+
+/** The keys in the listing's `(time, id)` order, oldest first. */
+function inKeysetOrder(items: readonly Placed[]): string[] {
+  return [...items]
+    .sort((a, b) => a.t - b.t || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((item) => item.key);
+}
 
 async function readJson(res: Response): Promise<Page> {
   expect(res.status).toBe(200);
@@ -103,22 +127,31 @@ function pagesOfTwo(keys: readonly string[]): string[][] {
 
 // -- the four listings --------------------------------------------------------
 
-async function membersListing(): Promise<Listing> {
+async function membersListing(times: readonly number[]): Promise<Listing> {
   const { app, db } = freshApp("members");
   const owner = await registerUserWithKey(app, "owner");
   const group = await createGroup(app, owner, { name: "G", tier: "public" });
-  // The owner joined when the group was created, before every seeded member.
   const others = ["member1", "member2", "member3", "member4"].map((h) => `${h}@providerb.test`);
-  others.forEach((user, i) => seedMember(db, group.id, user, "member", at(TIMES, i + 1)));
+  others.forEach((user, i) => seedMember(db, group.id, user, "member", at(times, i + 1)));
+  // The owner joined when the group was created, before every seeded member.
+  const ownerJoined = db.drizzle
+    .select({ joinedAt: groupMembers.joinedAt })
+    .from(groupMembers)
+    .where(and(eq(groupMembers.groupId, group.id), eq(groupMembers.user, owner.actor)))
+    .get();
+  if (!ownerJoined) throw new Error("the owner is not a member");
   return {
     read: async (query) =>
       readJson(await signedRequest(app, owner, "GET", `/api/groups/${group.id}/members?${query}`)),
     keyOf: (item) => field(item, "user"),
-    oldestFirst: [owner.actor, ...others],
+    oldestFirst: inKeysetOrder([
+      { key: owner.actor, t: ownerJoined.joinedAt, id: owner.actor },
+      ...others.map((user, i) => ({ key: user, t: at(times, i + 1), id: user })),
+    ]),
   };
 }
 
-async function reactionsListing(): Promise<Listing> {
+async function reactionsListing(times: readonly number[]): Promise<Listing> {
   const { app, config, db } = freshApp("reactions");
   const owner = await registerUserWithKey(app, "owner");
   const group = await createGroup(app, owner, { name: "G", tier: "public" });
@@ -134,9 +167,10 @@ async function reactionsListing(): Promise<Listing> {
   const authors = ["reactor1", "reactor2", "reactor3", "reactor4", "reactor5"].map(
     (h) => `${h}@providerb.test`,
   );
+  const placed: Placed[] = [];
   for (const i of [3, 0, 4, 1, 2]) {
     const author = at(authors, i);
-    addReaction(db, {
+    const { reaction } = addReaction(db, {
       messageId: message.id,
       channelId: channel.id,
       groupId: group.id,
@@ -146,19 +180,20 @@ async function reactionsListing(): Promise<Listing> {
     });
     db.drizzle
       .update(reactions)
-      .set({ createdAt: at(TIMES, i) })
+      .set({ createdAt: at(times, i) })
       .where(eq(reactions.author, author))
       .run();
+    placed.push({ key: author, t: at(times, i), id: reaction.id });
   }
   const path = `/api/groups/${group.id}/channels/${channel.id}/messages/${message.id}/reactions`;
   return {
     read: async (query) => readJson(await app.request(`${path}?${query}`)),
     keyOf: (item) => field(item, "author"),
-    oldestFirst: authors,
+    oldestFirst: inKeysetOrder(placed),
   };
 }
 
-async function discoverListing(): Promise<Listing> {
+async function discoverListing(times: readonly number[]): Promise<Listing> {
   const { app, db } = freshApp("discover", { ENABLE_DISCOVER_FEED: "true" });
   const owner = await registerUserWithKey(app, "owner");
   const group = await createGroup(app, owner, { name: "G", tier: "public" });
@@ -169,11 +204,11 @@ async function discoverListing(): Promise<Listing> {
     );
   }
   // Created in one order, dated in another, so the dates decide.
-  const oldestFirst = [3, 0, 4, 1, 2].map((i) => at(created, i).id);
-  oldestFirst.forEach((id, i) => {
+  const dated = [3, 0, 4, 1, 2].map((i) => at(created, i).id);
+  dated.forEach((id, i) => {
     db.drizzle
       .update(channels)
-      .set({ createdAt: at(TIMES, i) })
+      .set({ createdAt: at(times, i) })
       .where(eq(channels.id, id))
       .run();
   });
@@ -181,34 +216,34 @@ async function discoverListing(): Promise<Listing> {
   return {
     read: async (query) => readJson(await app.request(`/api/discover?${query}`)),
     keyOf: (item) => field(item, "channel"),
-    oldestFirst,
+    oldestFirst: inKeysetOrder(dated.map((id, i) => ({ key: id, t: at(times, i), id }))),
   };
 }
 
-async function conversationsListing(): Promise<Listing> {
+async function conversationsListing(times: readonly number[]): Promise<Listing> {
   const { app, db } = freshApp("conversations");
   const owner = await registerUserWithKey(app, "owner");
   const counterparties = ["peer1", "peer2", "peer3", "peer4", "peer5"].map(
     (h) => `${h}@providerb.test`,
   );
   // Started in one order, last active in another, so the activity decides.
-  const oldestFirst = [2, 4, 0, 3, 1].map((i) => deriveDmId(owner.actor, at(counterparties, i)));
+  const active = [2, 4, 0, 3, 1].map((i) => deriveDmId(owner.actor, at(counterparties, i)));
   for (const counterparty of counterparties) {
     expect(
       upsertDmPointer(db, owner.actor, deriveDmId(owner.actor, counterparty), counterparty),
     ).toBe(true);
   }
-  oldestFirst.forEach((dmId, i) => {
+  active.forEach((dmId, i) => {
     db.drizzle
       .update(dmConversations)
-      .set({ updatedAt: at(TIMES, i) })
+      .set({ updatedAt: at(times, i) })
       .where(eq(dmConversations.dmId, dmId))
       .run();
   });
   return {
     read: async (query) => readJson(await signedRequest(app, owner, "GET", `/api/me/dms?${query}`)),
     keyOf: (item) => field(item, "id"),
-    oldestFirst,
+    oldestFirst: inKeysetOrder(active.map((dmId, i) => ({ key: dmId, t: at(times, i), id: dmId }))),
   };
 }
 
@@ -225,53 +260,61 @@ async function createChannelIn(
 
 // -- the same behaviour on each ------------------------------------------------
 
-const LISTINGS: readonly [string, () => Promise<Listing>][] = [
+const LISTINGS: readonly [string, (times: readonly number[]) => Promise<Listing>][] = [
   ["GET /api/groups/{groupId}/members", membersListing],
   ["GET …/messages/{messageId}/reactions", reactionsListing],
   ["GET /api/discover", discoverListing],
   ["GET /api/me/dms", conversationsListing],
 ];
 
-for (const [name, setUp] of LISTINGS) {
-  describe(`${name}: §7.2 direction`, () => {
-    test("`forward` walks oldest → newest, each nextCursor continuing forward", async () => {
-      const listing = await setUp();
-      expect(await walk(listing, "forward")).toEqual(pagesOfTwo(listing.oldestFirst));
+const TIMINGS: readonly [string, readonly number[]][] = [
+  ["distinct times", DISTINCT_TIMES],
+  ["equal times across page boundaries", TIED_TIMES],
+];
+
+for (const [name, setUpAt] of LISTINGS) {
+  for (const [timing, times] of TIMINGS) {
+    const setUp = () => setUpAt(times);
+    describe(`${name}: §7.2 direction, ${timing}`, () => {
+      test("`forward` walks oldest → newest, each nextCursor continuing forward", async () => {
+        const listing = await setUp();
+        expect(await walk(listing, "forward")).toEqual(pagesOfTwo(listing.oldestFirst));
+      });
+
+      test("`backward` walks newest → oldest, each nextCursor continuing backward", async () => {
+        const listing = await setUp();
+        const newestFirst = [...listing.oldestFirst].reverse();
+        expect(await walk(listing, "backward")).toEqual(pagesOfTwo(newestFirst));
+      });
+
+      test("without `direction`, and with any other value, it walks backward", async () => {
+        const listing = await setUp();
+        const backward = await walk(listing, "backward");
+        expect(await walk(listing, null)).toEqual(backward);
+        for (const other of ["sideways", "Forward", "FORWARD", "", "forward "]) {
+          expect(await walk(listing, other)).toEqual(backward);
+        }
+      });
+
+      test("a page's prevCursor, sent with the opposite direction, lists what came before it", async () => {
+        const listing = await setUp();
+        const item = (i: number) => at(listing.oldestFirst, i);
+        const [a, b, c, d, e] = [item(0), item(1), item(2), item(3), item(4)];
+
+        const forward1 = await listing.read(pageQuery("forward"));
+        const forward2 = await listing.read(pageQuery("forward", forward1.page.nextCursor));
+        expect(forward2.items.map(listing.keyOf)).toEqual([c, d]);
+        const before = await listing.read(pageQuery("backward", forward2.page.prevCursor));
+        expect(before.items.map(listing.keyOf)).toEqual([b, a]);
+        expect(before.page.nextCursor).toBeUndefined();
+
+        const backward1 = await listing.read(pageQuery(null));
+        const backward2 = await listing.read(pageQuery(null, backward1.page.nextCursor));
+        const after = await listing.read(pageQuery("forward", backward2.page.prevCursor));
+        expect(backward2.items.map(listing.keyOf)).toEqual([c, b]);
+        expect(after.items.map(listing.keyOf)).toEqual([d, e]);
+        expect(after.page.nextCursor).toBeUndefined();
+      });
     });
-
-    test("`backward` walks newest → oldest, each nextCursor continuing backward", async () => {
-      const listing = await setUp();
-      const newestFirst = [...listing.oldestFirst].reverse();
-      expect(await walk(listing, "backward")).toEqual(pagesOfTwo(newestFirst));
-    });
-
-    test("without `direction`, and with any other value, it walks backward", async () => {
-      const listing = await setUp();
-      const backward = await walk(listing, "backward");
-      expect(await walk(listing, null)).toEqual(backward);
-      for (const other of ["sideways", "Forward", "FORWARD", "", "forward "]) {
-        expect(await walk(listing, other)).toEqual(backward);
-      }
-    });
-
-    test("a page's prevCursor, sent with the opposite direction, lists what came before it", async () => {
-      const listing = await setUp();
-      const item = (i: number) => at(listing.oldestFirst, i);
-      const [a, b, c, d, e] = [item(0), item(1), item(2), item(3), item(4)];
-
-      const forward1 = await listing.read(pageQuery("forward"));
-      const forward2 = await listing.read(pageQuery("forward", forward1.page.nextCursor));
-      expect(forward2.items.map(listing.keyOf)).toEqual([c, d]);
-      const before = await listing.read(pageQuery("backward", forward2.page.prevCursor));
-      expect(before.items.map(listing.keyOf)).toEqual([b, a]);
-      expect(before.page.nextCursor).toBeUndefined();
-
-      const backward1 = await listing.read(pageQuery(null));
-      const backward2 = await listing.read(pageQuery(null, backward1.page.nextCursor));
-      const after = await listing.read(pageQuery("forward", backward2.page.prevCursor));
-      expect(backward2.items.map(listing.keyOf)).toEqual([c, b]);
-      expect(after.items.map(listing.keyOf)).toEqual([d, e]);
-      expect(after.page.nextCursor).toBeUndefined();
-    });
-  });
+  }
 }

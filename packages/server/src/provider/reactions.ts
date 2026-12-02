@@ -17,11 +17,11 @@
  * reaction objects / `reaction.added`/`reaction.removed` events.
  *
  * ## Pagination
- * {@link listReactions} pages over the keyset `(created_at, id)` — a stable total
- * order (the unique `id` breaks `created_at` ties) — with the shared
- * `keyset-page.ts` pager, in either §7.2 `direction`. The canonical `Reaction.reference` is always
- * `{ type: "message", id: <messageId> }`, re-derived here from the stored
- * `message_id`.
+ * {@link listReactions} pages over the keyset `(created_at, id)` — a stable
+ * total order (the unique `id` breaks `created_at` ties) — with the shared
+ * `keyset-page.ts` pager, in either §7.2 `direction`. The canonical
+ * `Reaction.reference` is always `{ type: "message", id: <messageId> }`,
+ * re-derived here from the stored `message_id`.
  */
 import { type Reaction, ReactionSchema, rfc3339Timestamp } from "@forumall/shared";
 import { and, eq } from "drizzle-orm";

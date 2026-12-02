@@ -54,10 +54,10 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 |---|---|---|---|---|
 | Provider MUST | 68 | 58 | 10 | 0 |
 | Provider SHOULD | 4 | 4 | 0 | 0 |
-| Provider MAY (optional) | 13 | 8 | 5 | 0 |
+| Provider MAY (optional) | 13 | 9 | 4 | 0 |
 | Client MUST | 17 | 10 | 5 | 2 |
 | Client SHOULD | 10 | 3 | 4 | 3 |
-| **Total** | 112 | 83 | 24 | 5 |
+| **Total** | 112 | 84 | 23 | 5 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -278,10 +278,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 
 1. **covered**: Maintain and share a known-providers list at `GET /api/providers`, and advertise `capabilities.discovery.sharesKnownProviders` (§8.6)
     - Tests: `packages/server/test/discovery-feed.test.ts`
-2. **partial**: Compile a discovery feed at `GET /api/discover` from discoverable channels (local + known providers) as pointers, and advertise `capabilities.discovery.discoverFeed` (§11.2)
+2. **covered**: Compile a discovery feed at `GET /api/discover` from discoverable channels (local + known providers) as pointers, and advertise `capabilities.discovery.discoverFeed` (§11.2)
     - Tests: `packages/server/test/discovery-feed.test.ts`, `packages/server/test/admin-discover.test.ts`, `packages/server/test/paging-direction.test.ts`
-    - Note: Only local channels are compiled; aggregation from known providers is not implemented.
-    - Context: The feed is ranked by channel age (`createdAt`, `id`; §11.2 leaves the ranking to the provider) and paged in either §7.2 `direction`: newest channel first by default, oldest first `forward` (`paging-direction.test.ts`).
+    - Context: Compiled from this provider's own discoverable channels: §11.2 leaves how a feed is compiled and ranked to the provider, and the §8.6 known-providers list is optional, so a local-only feed meets the item (spec ruling S1, 2026-12-01). Items are pointers compiled at read time with a non-authoritative `sample`, the answer is `{ items, page }`, every item and its sample pass the §11.3 read check for the viewer, and discovery advertises `capabilities.discovery.discoverFeed` (`discovery-feed.test.ts`). Only featured groups' channels are listed (`admin-discover.test.ts`). The feed is ranked by channel age (`createdAt`, `id`) and paged in either §7.2 `direction`: newest channel first by default, oldest first `forward` (`paging-direction.test.ts`).
 3. **partial**: Offer guest upgrade via `/api/me/claim` (subject to the registration mode, §4.1.1) and `/api/me/merge` (§4.8.1)
     - Tests: `packages/server/test/guest-claim.test.ts`, `packages/server/test/guest-merge-dms.test.ts`, `packages/server/test/guest-merge-join-requests.test.ts`, `packages/server/test/guest-merge.test.ts`, `packages/server/test/ws-access-revocation.test.ts`, `packages/server/test/guest-owner-upgrade.test.ts`
     - Note: A guest with role `owner` beside the owner is demoted before its claim or merge (§4.8.1, §5.7) only under the current `DOMAIN`: a membership under a former `DOMAIN` keeps the role, and a later boot demotes it to `admin` rather than `guest`. No ownership is carried over from it. ofscp#59 (Q97) rules that it is demoted to `guest`, before the claim or merge, when the records show it to be that guest (unit U39). The rest is met.

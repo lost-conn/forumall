@@ -97,11 +97,12 @@ The old map (28 Provider + 7 Client MUST items) predated the spec PRs #23–#30;
 
 ## Provider MAY
 
-Five of six (known providers, guest claim/merge, notification
+All six (known providers, discover feed, guest claim/merge, notification
 feed/settings/Web Push, inline DM reactions, read markers) are implemented and
-tested. The discover feed is partial: the item says "local + known providers",
-and only local channels are compiled. Superseded for guest claim/merge by
-ofscp#52: see L79 in its section.
+tested. The discover feed is compiled from local discoverable channels only;
+spec ruling S1 (2026-12-01) settles that this meets the item, since §11.2
+leaves compiling to the provider and the §8.6 known-providers list is optional.
+Superseded for guest claim/merge by ofscp#52: see L79 in its section.
 
 ## Client MUST
 
