@@ -116,8 +116,8 @@ Remote actors verify because the signature middleware resolves their keys from t
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request and every push to `main`: `verify` (typecheck, Biome, unit, integration and conformance tests, web build) and `e2e` (Playwright). A run takes about 10–15 minutes.
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`: `verify` (typecheck, Biome, unit, integration and conformance tests, web build) and `e2e` (Playwright). A run takes about 7–15 minutes.
 
 - **Per PR and per landing:** the same full run. The PR's own green run is the landing gate; there's no batching.
-- **Per release:** nothing extra.
+- **Every landing is a production deploy.** When CI passes on `main`, `deploy-jkbase.yml` mirrors `main` to jkbase, which deploys it. Merging is releasing.
 - Work reaches `main` through a reviewed pull request (global rules: `~/.claude/rules/git-autonomy.md`, `batched-ci.md`).
