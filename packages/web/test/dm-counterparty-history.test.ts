@@ -61,6 +61,7 @@ function provider(host: string, pages: Pages) {
 const ws = {
   on: () => () => {},
   subscribe() {},
+  onResume: () => () => undefined,
   unsubscribe() {},
 } as unknown as OfscpWsClient;
 

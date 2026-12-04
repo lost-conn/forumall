@@ -260,6 +260,7 @@ describe("a copy of the message that carries its id confirms it", () => {
         return () => listeners.delete(cb);
       },
       subscribe() {},
+      onResume: () => () => undefined,
       unsubscribe() {},
     } as unknown as OfscpWsClient;
     const client = {

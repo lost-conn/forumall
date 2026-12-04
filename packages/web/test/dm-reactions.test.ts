@@ -200,6 +200,7 @@ describe("the provider's own dm.reaction", () => {
         return () => {};
       },
       subscribe() {},
+      onResume: () => () => undefined,
       unsubscribe() {},
     } as unknown as OfscpWsClient;
     // bob's message, which my provider holds (§7.4), as the page will show it.

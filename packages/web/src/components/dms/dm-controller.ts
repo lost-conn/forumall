@@ -54,6 +54,7 @@ import { untrack } from "solid-js";
 import { fetchDmMessages } from "../../lib/dm-api.ts";
 import type { DmSentStore, SentDmMessage } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
+import { BackfillGuard, type BackfillRetry, followResumes } from "../../lib/follow-resumes.ts";
 import { localVersionOf } from "../../lib/merge-message.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../../lib/ofscp-ws.ts";
@@ -86,6 +87,7 @@ import { hasUnsettledDmMutation } from "./dm-mutation-chain.ts";
 import { noteDmReactionEvent } from "./dm-reactions.ts";
 import { dmListingReader } from "./dm-reread.ts";
 import { type DmCopyContext, dmMessageOf, foldDmPage, retainDmCopy } from "./dm-server-copies.ts";
+import { type DmGapRead, applyDmGap, readDmGap } from "./dm-truncated-backfill.ts";
 
 /** History page size for the inbox backfill + each "load older" page. */
 export const DM_HISTORY_PAGE_SIZE = 50;
@@ -158,6 +160,8 @@ export interface OpenConversationDeps {
    * has succeeded.
    */
   onCounterpartyError(err: unknown): void;
+  /** Waits between failed backfills of a truncated resume (`lib/follow-resumes.ts`). */
+  backfillRetry?: BackfillRetry;
   /**
    * Ends the conversation from outside, as `close()` does. A view passes it so
    * a switch can close the old conversation while it is still opening (before
@@ -398,7 +402,10 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
    * current content, and must win over the client-retained sent copy of the same
    * message (which the server also returns, author-scoped, for a same-node peer).
    */
-  const fetchReceivedPage = async (cursor: string | null): Promise<Message[]> => {
+  const fetchReceivedPage = async (
+    cursor: string | null,
+    stale: () => boolean = () => false,
+  ): Promise<Message[] | null> => {
     let page: Awaited<ReturnType<typeof fetchDmMessages>>;
     try {
       page = await fetchDmMessages(client, dmId, {
@@ -414,11 +421,13 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
         "status" in err &&
         (err as { status: number }).status === 404
       ) {
+        if (stale()) return null;
         olderCursor = null;
         return [];
       }
       throw err;
     }
+    if (stale()) return null;
     for (const m of page.messages) {
       if (oldestReceivedAt === undefined || m.createdAt < oldestReceivedAt) {
         oldestReceivedAt = m.createdAt;
@@ -558,6 +567,29 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     setDmTyping(dmId, data.user, data.state === "start");
   });
 
+  // 2d) A truncated resume of the `dmId` (§7.4, §7.1 *Truncation*): the home
+  // provider's part of the gap is read and folded (`dm-truncated-backfill.ts`).
+  // An older inbox page read across one is dropped (`BackfillGuard`).
+  const backfills = new BackfillGuard();
+  const offResumes = followResumes({
+    ws,
+    subscription: dmId,
+    read: backfills.reading((runSignal) =>
+      readDmGap({ client, dmId, home, pageSize: DM_HISTORY_PAGE_SIZE, signal: runSignal }),
+    ),
+    apply: backfills.applying((r: DmGapRead) =>
+      applyDmGap({ dmId, home, me, fold: foldReceived, moveFloor }, r),
+    ),
+    ...(deps.backfillRetry ? { retry: deps.backfillRetry } : {}),
+  });
+  /** A backfill was applied: the window continues from the walk's end. */
+  function moveFloor(cursor: string | null, oldestAt: string | undefined): void {
+    olderCursor = cursor;
+    oldestReceivedAt = oldestAt;
+    hydrateSent();
+    if (firstPageSettled) publishOlderState();
+  }
+
   // 3) Subscribe with the `dm_` id as the channel (§7.4 live delivery).
   ws.subscribe([dmId]);
 
@@ -569,6 +601,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     offDm();
     offReaction();
     offTyping();
+    offResumes();
     ws.unsubscribe([dmId]);
     for (const unregister of unregisterReaders) unregister();
   };
@@ -589,7 +622,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   });
   let firstPage: Message[];
   try {
-    firstPage = await fetchReceivedPage(null);
+    firstPage = (await fetchReceivedPage(null)) ?? [];
   } catch (err) {
     // A failed open leaves nothing subscribed; a closed one reports the close.
     close();
@@ -634,9 +667,10 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       // back. Same fetch → hydrate → fold ordering as the initial load.
       if (signal.aborted) return false;
       const sentRead = readCounterpartyPage();
-      let page: Message[];
+      let page: Message[] | null;
+      const stale = backfills.mark();
       try {
-        page = olderCursor ? await fetchReceivedPage(olderCursor) : [];
+        page = olderCursor ? await fetchReceivedPage(olderCursor, stale) : [];
       } catch (err) {
         if (signal.aborted) return false;
         throw err;
@@ -644,9 +678,12 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       // Closed while the page was in flight: the thread belongs to whatever
       // opens this conversation next, so neither the page nor its cursor lands.
       if (signal.aborted) return false;
-      sentLimit += DM_HISTORY_PAGE_SIZE;
-      hydrateSent();
-      foldReceived(page);
+      // `null`: a truncated resume's backfill moved the window meanwhile.
+      if (page !== null) {
+        sentLimit += DM_HISTORY_PAGE_SIZE;
+        hydrateSent();
+        foldReceived(page);
+      }
       await sentRead;
       if (signal.aborted) return false;
       publishOlderState();

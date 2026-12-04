@@ -62,6 +62,7 @@ function fakeWs() {
       return () => set.delete(cb);
     },
     subscribe() {},
+    onResume: () => () => undefined,
     unsubscribe() {},
   } as unknown as OfscpWsClient;
   const dmMessage = (message: Message): void => {

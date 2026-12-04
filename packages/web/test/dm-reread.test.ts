@@ -86,6 +86,7 @@ function provider(
 const ws = {
   on: () => () => {},
   subscribe() {},
+  onResume: () => () => undefined,
   unsubscribe() {},
 } as unknown as OfscpWsClient;
 

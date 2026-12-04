@@ -24,11 +24,19 @@
  * events and the per-message reactions endpoint both feed a `(messageId → key →
  * Set<author>)` map, from which the UI derives counts, the emoji, and whether the
  * current user reacted.
+ *
+ * ## Truncated resumes (§7.1 *Truncation*)
+ * While a channel's resume gap is open ({@link openResumeGap}) its resume
+ * cursor stays where it was: live events only note theirs, which becomes the
+ * resume point once the gap is backfilled ({@link closeResumeGap}), or is
+ * dropped when a later resume replays the gap ({@link endResumeGap}). The
+ * backfill rebuilds the timeline with {@link applyBackfill}.
  */
 import type { Attachment, Reaction } from "@forumall/shared";
 import { createStore, produce } from "solid-js/store";
 import { cursorAdvances } from "../lib/cursor.ts";
 import { mergeCanonical } from "../lib/merge-message.ts";
+import { isStoredId } from "../lib/optimistic-id.ts";
 
 /** A message as the client cares about it (superset of the WS payload). */
 export interface ChatMessage {
@@ -100,6 +108,29 @@ interface ChatState {
   reactions: Record<string, Record<string, Record<string, ReactionGroup>>>;
   /** Typing actors per channel id (excludes self; cleared on stop/timeout). */
   typing: Record<string, string[]>;
+}
+
+/**
+ * Open resume gaps by store key: the newest live cursor seen since the gap
+ * opened. Bookkeeping, not rendered, so outside the reactive store. Closing a
+ * channel's view leaves its gap open (another view may still be filling it):
+ * the cursor stays where the gap began until a later resume of that channel
+ * replays in full, is backfilled, or `clearChat` empties the store.
+ */
+const resumeGaps = new Map<string, { latest?: string }>();
+
+/**
+ * Note the cursor of a timeline event of `channelId` on `s`: it advances the
+ * resume cursor, or, while the channel's gap is open, the gap's `latest`.
+ */
+function noteResumeCursor(s: ChatState, channelId: string, cursor: string | undefined): void {
+  if (cursor === undefined) return;
+  const gap = resumeGaps.get(channelId);
+  if (gap) {
+    if (cursorAdvances(gap.latest, cursor)) gap.latest = cursor;
+  } else if (cursorAdvances(s.cursors[channelId], cursor)) {
+    s.cursors[channelId] = cursor;
+  }
 }
 
 const [chat, setChat] = createStore<ChatState>({
@@ -180,9 +211,7 @@ export function upsertMessage(channelId: string, message: ChatMessage): void {
         );
         if (echoIdx !== -1) {
           mergeMessage(list[echoIdx], { ...message, pending: false, failed: false });
-          if (message.cursor && cursorAdvances(s.cursors[channelId], message.cursor)) {
-            s.cursors[channelId] = message.cursor;
-          }
+          noteResumeCursor(s, channelId, message.cursor);
           return;
         }
       }
@@ -192,9 +221,7 @@ export function upsertMessage(channelId: string, message: ChatMessage): void {
       if (idx === -1) list.push(message);
       else mergeMessage(list[idx], message);
 
-      if (message.cursor && cursorAdvances(s.cursors[channelId], message.cursor)) {
-        s.cursors[channelId] = message.cursor;
-      }
+      noteResumeCursor(s, channelId, message.cursor);
     }),
   );
 }
@@ -235,9 +262,7 @@ export function reconcileOptimistic(
       } else {
         mergeMessage(list[dupeIdx], message);
       }
-      if (message.cursor && cursorAdvances(s.cursors[channelId], message.cursor)) {
-        s.cursors[channelId] = message.cursor;
-      }
+      noteResumeCursor(s, channelId, message.cursor);
     }),
   );
 }
@@ -348,8 +373,119 @@ export function applyEdit(channelId: string, message: ChatMessage): void {
  * its own, §7.1 *Positions*), when it is newer than the one held.
  */
 export function advanceResumeCursor(channelId: string, cursor: string | undefined): void {
-  if (cursor === undefined || !cursorAdvances(chat.cursors[channelId], cursor)) return;
-  setChat("cursors", channelId, cursor);
+  setChat(produce((s) => noteResumeCursor(s, channelId, cursor)));
+}
+
+/**
+ * A resume of `channelId` was truncated (§7.1 *Truncation*): open its gap, so
+ * live events no longer move its resume cursor. One already open starts over:
+ * the live cursors it noted are past this gap too.
+ */
+export function openResumeGap(channelId: string): void {
+  resumeGaps.set(channelId, {});
+}
+
+/**
+ * The gap of `channelId` is backfilled: its resume cursor moves to the newest
+ * live cursor noted meanwhile, else to `cursor` (one of the backfill's reads),
+ * when that is newer. Does nothing when no gap is open.
+ */
+export function closeResumeGap(channelId: string, cursor?: string): void {
+  const gap = resumeGaps.get(channelId);
+  if (!gap) return;
+  resumeGaps.delete(channelId);
+  advanceResumeCursor(channelId, gap.latest ?? cursor);
+}
+
+/**
+ * A later resume of `channelId` replays its gap in full: drop the gap, keeping
+ * the resume cursor where it was; the replay moves it, in order.
+ */
+export function endResumeGap(channelId: string): void {
+  resumeGaps.delete(channelId);
+}
+
+/** Whether `channelId` has a resume gap open. */
+export function hasResumeGap(channelId: string): boolean {
+  return resumeGaps.has(channelId);
+}
+
+/** What a truncated resume's backfill read (§7.1 *Truncation*), for {@link applyBackfill}. */
+export interface BackfillResult {
+  /**
+   * The newest messages of the channel as history lists them now, OLDEST
+   * first: a contiguous run up to the newest.
+   */
+  walked: ChatMessage[];
+  /** The stored ids the timeline held when the backfill began. */
+  held: ReadonlySet<string>;
+  /**
+   * Held messages the walk did not reach that are kept, older than it: each
+   * with its re-read copy, or `null` to keep it as it is (a re-read that
+   * failed). Every other held message the walk did not reach is dropped.
+   * A kept message is placed before the whole walk. The walk is a contiguous
+   * run of history up to the newest, so a message it did not list is older
+   * than it, unless the provider's history left it out; even then views that
+   * nest a reply find it by `reference`, never by its place in the list.
+   */
+  kept: ReadonlyMap<string, ChatMessage | null>;
+}
+
+/**
+ * Rebuild the timeline of `channelId` from a truncated resume's backfill,
+ * IN PLACE (each message keeps its object, so its rendered row keeps its UI
+ * state): the kept older messages (merged with their re-read copies), then
+ * the walk in order, each merged into the copy held (a pending echo it
+ * confirms included), then messages that arrived meanwhile, then the echoes
+ * still pending or failed. The resume cursor is not touched.
+ */
+export function applyBackfill(channelId: string, result: BackfillResult): void {
+  setChat(
+    produce((s) => {
+      if (!s.messages[channelId]) s.messages[channelId] = [];
+      const list = s.messages[channelId];
+      const stored = new Map<string, ChatMessage>();
+      const echoes: ChatMessage[] = [];
+      for (const m of list) {
+        if (isStoredId(m.id)) stored.set(m.id, m);
+        else echoes.push(m);
+      }
+      const walked: ChatMessage[] = [];
+      const placed = new Set<string>();
+      for (const copy of result.walked) {
+        if (placed.has(copy.id)) continue;
+        placed.add(copy.id);
+        let target = stored.get(copy.id);
+        if (target === undefined && copy.clientMessageId !== undefined) {
+          const at = echoes.findIndex(
+            (m) =>
+              m.pending && m.clientMessageId === copy.clientMessageId && m.author === copy.author,
+          );
+          if (at !== -1) {
+            target = echoes.splice(at, 1)[0];
+            if (target) mergeMessage(target, { ...copy, pending: false, failed: false });
+            walked.push(target ?? copy);
+            continue;
+          }
+        }
+        if (target) mergeMessage(target, copy);
+        walked.push(target ?? copy);
+      }
+      const older: ChatMessage[] = [];
+      const arrived: ChatMessage[] = [];
+      for (const m of stored.values()) {
+        if (placed.has(m.id)) continue;
+        if (!result.held.has(m.id)) {
+          arrived.push(m);
+        } else if (result.kept.has(m.id)) {
+          const copy = result.kept.get(m.id);
+          if (copy) mergeMessage(m, copy);
+          older.push(m);
+        }
+      }
+      list.splice(0, list.length, ...older, ...walked, ...arrived, ...echoes);
+    }),
+  );
 }
 
 /**
@@ -475,6 +611,7 @@ export function olderCursorFor(channelId: string): string | null | undefined {
 
 /** Reset all chat state (logout). */
 export function clearChat(): void {
+  resumeGaps.clear();
   setChat({
     channels: {},
     messages: {},

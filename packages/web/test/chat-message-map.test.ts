@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
  * `summary`, `cover`), and adds none to a message that has none.
  */
 import type { Message } from "@forumall/shared";
-import { toChatMessage } from "../src/components/chat/chat-controller.ts";
+import { toChatMessage } from "../src/components/chat/chat-message.ts";
 
 const message = (over: Partial<Message>): Message => ({
   id: "m1",

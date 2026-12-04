@@ -55,9 +55,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 | Provider MUST | 69 | 67 | 2 | 0 |
 | Provider SHOULD | 4 | 4 | 0 | 0 |
 | Provider MAY (optional) | 13 | 13 | 0 | 0 |
-| Client MUST | 19 | 18 | 0 | 1 |
+| Client MUST | 19 | 19 | 0 | 0 |
 | Client SHOULD | 10 | 10 | 0 | 0 |
-| **Total** | 115 | 112 | 2 | 1 |
+| **Total** | 115 | 113 | 2 | 0 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -339,8 +339,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 10. **covered**: Support all message types or graceful fallback
     - Tests: `e2e/tests/chat.spec.ts`, `e2e/tests/unknown-content.spec.ts`, `packages/shared/test/schemas.test.ts`
     - Context: An unknown `type` renders as a generic message in the channel timeline (`chat.spec.ts`), the home feed and a DM (`unknown-content.spec.ts`, history rewritten in the browser, since a provider stores only the types it knows).
-11. **missing**: On a channel or `dmId` listed in a `subscribed` ack's `truncated`, not treat the timeline as complete since the `since` cursor, nor store a live event's cursor as the resume point before backfilling the gap: backfill from REST history, and re-read a held message that must be current, since history does not show edits or deletes (§7.1)
-    - Note: The web client ignores `truncated`: it keeps advancing a truncated channel's or conversation's resume cursor from live events and does not backfill the gap or re-read the messages it holds, so after a truncated reconnect of an open channel or DM, messages posted during the gap can stay missing from the timeline and edits or deletes to messages it already shows go unseen.
+11. **covered**: On a channel or `dmId` listed in a `subscribed` ack's `truncated`, not treat the timeline as complete since the `since` cursor, nor store a live event's cursor as the resume point before backfilling the gap: backfill from REST history, and re-read a held message that must be current, since history does not show edits or deletes (§7.1)
+    - Tests: `packages/web/test/truncated-resume.test.ts`, `packages/web/test/dm-truncated-resume.test.ts`, `packages/web/test/ofscp-ws-resume.test.ts`, `packages/web/test/chat-store-backfill.test.ts`
+    - Context: A truncated channel's or `dmId`'s resume cursor (the socket's `since`, and a channel's in the store) holds across live events and reconnects until the gap is backfilled: history read `backward` from the newest down to the held messages (at most 10 pages; a longer gap drops the held messages and "load older" reads them again), each held message it did not list re-read (`404` drops it), a channel's timeline rebuilt in order or the DM's home inbox folded into the thread, and a failed backfill tried again.
 12. **covered**: Treat the `message.created` that answers a duplicate create (no `cursor`) as the result of the pending send, not as a new message, and never store it as a resume point (§7.1)
     - Tests: `packages/web/test/chat-controller.test.ts`, `packages/web/test/ofscp-ws-outbox.test.ts`, `packages/web/test/chat-store.test.ts`, `packages/web/test/cursor.test.ts`, `packages/server/test/message-create.test.ts`
     - Context: An idempotent `message.create` the socket dropped before its answer is re-sent under the same frame id after the reconnect, so the duplicate answer correlates to the pending send.

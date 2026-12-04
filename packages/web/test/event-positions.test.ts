@@ -69,6 +69,7 @@ function fakeWs() {
     },
     subscribe() {},
     async whenSubscribed() {},
+    onResume: () => () => undefined,
     unsubscribe() {},
   } as unknown as OfscpWsClient;
   const emit = (type: string, data: Record<string, unknown>): void => {

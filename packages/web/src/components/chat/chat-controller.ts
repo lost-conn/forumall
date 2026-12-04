@@ -24,7 +24,11 @@
  *   5. record the channel's timeline head (`stores/timeline-heads.ts`) — the
  *      newest message the timeline delivered, which auto-mark-read names (§7.7):
  *      every live or resumed create moves it, and the newest history page
- *      settles it; older pages and reply listings never touch it.
+ *      settles it; older pages and reply listings never touch it,
+ *   6. follow each resume's outcome (§7.1 *Truncation*): when the `subscribed`
+ *      ack lists the channel in `truncated`, the gap is backfilled from history
+ *      and the held messages re-read (`truncated-backfill.ts`), the timeline
+ *      rebuilt from it, and only then does the resume cursor move on.
  *
  * The channel has one lifetime, ended by `close()` or by the caller's `signal`.
  * Every REST load made for it (the first page, older pages, the reaction
@@ -60,12 +64,12 @@ import {
   fetchReplies,
   newClientMessageId,
 } from "../../lib/chat-api.ts";
+import { BackfillGuard, type BackfillRetry, followResumes } from "../../lib/follow-resumes.ts";
 import { mentionedActors } from "../../lib/mentions.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../../lib/ofscp-ws.ts";
 import { optimisticId } from "../../lib/optimistic-id.ts";
 import { heldBy } from "../../lib/reply-parent.ts";
-import type { ChatMessage } from "../../stores/chat.ts";
 import {
   addOptimistic,
   addReactionAgg,
@@ -92,7 +96,14 @@ import {
 } from "../../stores/timeline-heads.ts";
 import { closedError, closedReason } from "../shared/open-session.ts";
 import { CHANNEL_HISTORY, channelListingReader } from "./channel-reread.ts";
+import { toChatMessage } from "./chat-message.ts";
 import { backfillReactions, noteLiveReaction } from "./reaction-backfill.ts";
+import {
+  type TruncatedBackfill,
+  applyTruncatedGap,
+  chatResumeGap,
+  readTruncatedGap,
+} from "./truncated-backfill.ts";
 
 /**
  * Pending `message.create` sends, keyed by the command frame id. The author's
@@ -107,33 +118,6 @@ const pendingSends = new Map<string, { storeKey: string; clientMessageId: string
 
 /** History page size for the initial + "load older" loads. */
 export const HISTORY_PAGE_SIZE = 50;
-
-/**
- * Map a canonical `Message` (§5.3) — a REST history item, or the full message a
- * `message.created` / `message.updated` event carries (ofscp#23) — to the
- * store's shape. `cursor` is the event's timeline cursor; a history item carries
- * its own (passthrough) `cursor`.
- */
-export function toChatMessage(m: Message, cursor?: string): ChatMessage {
-  return {
-    id: m.id,
-    author: m.author,
-    type: m.type,
-    content: m.content,
-    attachments: m.attachments,
-    reference: m.reference,
-    replyCount: m.replyCount,
-    tags: m.tags,
-    ...(m.title !== undefined ? { title: m.title } : {}),
-    ...(m.summary !== undefined ? { summary: m.summary } : {}),
-    ...(m.cover !== undefined ? { cover: m.cover } : {}),
-    createdAt: m.createdAt,
-    editedAt: m.editedAt,
-    deletedAt: m.deletedAt,
-    cursor: cursor ?? (m as { cursor?: string }).cursor,
-    ...(m.clientMessageId !== undefined ? { clientMessageId: m.clientMessageId } : {}),
-  };
-}
 
 export interface OpenChannelDeps {
   client: OfscpClient;
@@ -154,6 +138,8 @@ export interface OpenChannelDeps {
    * signal's reason.
    */
   signal?: AbortSignal;
+  /** Waits between failed backfills of a truncated resume (tests shorten them). */
+  backfillRetry?: BackfillRetry;
 }
 
 export interface ChannelHandle {
@@ -180,6 +166,9 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   const { client, ws, groupId, channelId, storeKey } = deps;
   deps.signal?.throwIfAborted();
   let olderCursor: string | null = null;
+  // An older page read across a truncated resume's backfill is dropped: it may
+  // not continue the timeline the backfill rebuilt (`BackfillGuard`).
+  const backfills = new BackfillGuard();
   // The channel's lifetime: every REST load below carries `signal`, and
   // `close()` aborts it (see the module doc).
   const lifetime = new AbortController();
@@ -272,6 +261,30 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     setTyping(storeKey, data.user, data.state === "start");
   });
 
+  // A truncated resume's backfill (§7.1 *Truncation*): the walk replaces the
+  // timeline's newest part, and "load older" continues from its end.
+  const applyGap = (r: TruncatedBackfill): void => {
+    olderCursor = r.olderCursor;
+    applyTruncatedGap(backfillDeps, r);
+  };
+  const offResumes = followResumes({
+    ws,
+    subscription: channelId,
+    store: chatResumeGap(storeKey),
+    read: backfills.reading((runSignal) =>
+      readTruncatedGap({
+        client,
+        groupId,
+        channelId,
+        storeKey,
+        pageSize: HISTORY_PAGE_SIZE,
+        signal: runSignal,
+      }),
+    ),
+    apply: backfills.applying(applyGap),
+    ...(deps.backfillRetry ? { retry: deps.backfillRetry } : {}),
+  });
+
   // 2) Subscribe NOW (before history) with any resume cursor we already hold for
   // this channel (e.g. a prior open). The server replays post-cursor messages;
   // the store de-dupes the overlap with the history we load next, by message id.
@@ -291,6 +304,7 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     deps.signal?.removeEventListener("abort", close);
     resetTimelineHead(storeKey);
     unregisterReader();
+    offResumes();
     offCreated();
     offError();
     offUpdated();
@@ -308,6 +322,7 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   // sent only when it authenticates, and what the provider fans out before then
   // would be lost between this read and that subscribe.
   let page: MessagesPageResult;
+  const rebuiltSinceOpen = backfills.markApplies();
   try {
     await ws.whenSubscribed(channelId, signal);
     page = await fetchHistory(client, groupId, channelId, {
@@ -322,11 +337,14 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   }
   // Closed while the page was in flight: write nothing.
   if (signal.aborted) throw closedReason(deps.signal) ?? closedError("channel");
-  olderCursor = page.nextCursor;
   // Publish the older cursor so the UI can offer "load older" / auto-page on a
   // scroll to the top. The closure variable above stays the fetch's own source
-  // of truth; the store copy is purely what the view renders off.
-  setOlderCursor(storeKey, olderCursor);
+  // of truth; the store copy is purely what the view renders off. A backfill
+  // that rebuilt the timeline meanwhile has set its own.
+  if (!rebuiltSinceOpen()) {
+    olderCursor = page.nextCursor;
+    setOlderCursor(storeKey, olderCursor);
+  }
   for (const m of [...page.messages].reverse()) {
     upsertMessage(storeKey, toChatMessage(m));
   }
@@ -350,6 +368,7 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     async loadOlder(applying: (apply: () => void) => void = (apply) => apply()): Promise<boolean> {
       if (!olderCursor || signal.aborted) return false;
       const cursor = olderCursor;
+      const stale = backfills.mark();
       let older: MessagesPageResult;
       try {
         older = await fetchHistory(client, groupId, channelId, {
@@ -365,6 +384,9 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
       // Closed while the page was in flight: the store belongs to whatever
       // opens this channel next, so neither the page nor its cursor lands.
       if (signal.aborted) return false;
+      // A backfill started, is reading, or rebuilt the timeline meanwhile: it
+      // sets where older pages continue, and this one may not.
+      if (stale()) return olderCursor !== null;
       // A backward page arrives NEWEST-first; reverse it so the block lands at
       // the front of the timeline in chronological order.
       olderCursor = older.nextCursor;

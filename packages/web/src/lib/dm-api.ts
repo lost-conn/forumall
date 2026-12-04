@@ -24,13 +24,19 @@ import {
   withReadableReference,
 } from "@forumall/shared";
 import { newClientMessageId } from "./chat-api.ts";
-import type { OfscpClient, RequestOptions } from "./ofscp-client.ts";
+import { type OfscpClient, OfscpHttpError, type RequestOptions } from "./ofscp-client.ts";
 
 /** Result of reading one page of a DM inbox timeline. */
 export interface DmMessagesPageResult {
   /** RECEIVED messages (the caller's inbox copies) for the conversation. */
   messages: Message[];
   nextCursor: string | null;
+  /**
+   * The cursor that walks back the other way from the page's first item, when
+   * the page has one: for the newest page read `backward`, the position of the
+   * newest message, where a truncated resume continues once backfilled.
+   */
+  prevCursor?: string;
 }
 
 /**
@@ -56,17 +62,42 @@ export async function fetchDmMessages(
   if (opts.limit) params.set("limit", String(opts.limit));
   params.set("direction", opts.direction ?? "forward");
   const qs = params.toString();
-  const res = await client.get<{ items: Message[]; page: { nextCursor?: string | null } }>(
-    `${apiPath`/api/dms/${dmId}/messages`}${qs ? `?${qs}` : ""}`,
-    {
-      ...(opts.signal ? { signal: opts.signal } : {}),
-      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-    },
-  );
+  const res = await client.get<{
+    items: Message[];
+    page: { nextCursor?: string | null; prevCursor?: string | null };
+  }>(`${apiPath`/api/dms/${dmId}/messages`}${qs ? `?${qs}` : ""}`, {
+    ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+  });
+  const prevCursor = res.data.page?.prevCursor;
   return {
     messages: res.data.items ?? [],
     nextCursor: res.data.page?.nextCursor ?? null,
+    ...(prevCursor ? { prevCursor } : {}),
   };
+}
+
+/**
+ * Read one message of the caller's inbox for `dmId` as it now stands
+ * (`GET /api/dms/{dmId}/messages/{messageId}`, §7.4): `null` when the provider
+ * answers `404` (it holds no such message: deleted and reaped, say).
+ */
+export async function fetchDmMessage(
+  client: OfscpClient,
+  dmId: string,
+  messageId: string,
+  signal?: AbortSignal,
+): Promise<Message | null> {
+  try {
+    const res = await client.get<Message>(
+      apiPath`/api/dms/${dmId}/messages/${messageId}`,
+      signal ? { signal } : {},
+    );
+    return res.data;
+  } catch (err) {
+    if (err instanceof OfscpHttpError && err.status === 404) return null;
+    throw err;
+  }
 }
 
 /**

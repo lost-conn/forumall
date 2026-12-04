@@ -294,6 +294,23 @@ export function addDmOptimistic(dmId: string, message: DmMessage): void {
   );
 }
 
+/**
+ * Remove the stored message `ref` names from a conversation: one its holder no
+ * longer has (a truncated resume's backfill found it reaped, or left it older
+ * than what it read). Its reactions go with it.
+ */
+export function removeDmMessage(dmId: string, ref: DmMessageRef): void {
+  setDms(
+    produce((s) => {
+      const list = s.threads[dmId];
+      const at = list?.findIndex((m) => !m.pending && !m.failed && sameDmMessage(m, ref)) ?? -1;
+      if (list && at !== -1) list.splice(at, 1);
+      const reactions = s.reactions[dmId];
+      if (reactions) delete reactions[dmMessageKey(ref)];
+    }),
+  );
+}
+
 /** Mark an optimistic echo failed (send error) so the UI can offer a retry. */
 export function markDmFailed(dmId: string, clientMessageId: string): void {
   setDms(
