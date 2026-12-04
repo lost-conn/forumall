@@ -506,7 +506,8 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     // re-send for an edit takes a new one, never its message's. It is the
     // message's own only for an unedited message, whose one event is its
     // creation; a creation replayed after an edit carries `editedAt` too, so an
-    // edited message never takes its event's cursor (a history read places it).
+    // edited message never takes its event's cursor (one is set by the history
+    // page that lists it, if one is read).
     // The resume point is the socket's (`OfscpWsClient`), from every event.
     const next = {
       ...dmMessageOf(m, home, me),

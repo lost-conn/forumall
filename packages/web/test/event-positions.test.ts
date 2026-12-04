@@ -176,6 +176,12 @@ describe("a DM outside the loaded window", () => {
     const { cursor: _new, ...created } = message("d_9", 9);
     emit("dm.message", { dmId: DM, message: created, cursor: cursor(9) });
     expect(dmThread(DM).find((m) => m.id === "d_9")?.cursor).toBe(cursor(9));
+
+    // A held, unedited message's event (its creation, re-sent or replayed) is
+    // at its own position.
+    const { cursor: _held, ...again } = message("d_5", 5);
+    emit("dm.message", { dmId: DM, message: again, cursor: cursor(5) });
+    expect(dmThread(DM).find((m) => m.id === "d_5")?.cursor).toBe(cursor(5));
     handle.close();
   });
 });
