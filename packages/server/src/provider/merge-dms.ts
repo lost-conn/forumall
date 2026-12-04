@@ -18,6 +18,7 @@ import {
 } from "../db/schema.ts";
 import { conversationDerivesDmId, rekeyCachedMessageAuthor } from "./dms.ts";
 import { deleteReadMarker, moveReadMarker } from "./read-markers.ts";
+import { deleteConversationEvents } from "./timeline-events.ts";
 
 /**
  * §4.8.1: a conversation between the guest and the target would become a
@@ -28,6 +29,7 @@ import { deleteReadMarker, moveReadMarker } from "./read-markers.ts";
 export function dropGuestTargetConversation(db: Db, guestActor: string, targetActor: string): void {
   const dmId = deriveDmId(guestActor, targetActor);
   db.drizzle.delete(dmReactions).where(eq(dmReactions.dmId, dmId)).run();
+  deleteConversationEvents(db, dmId);
   db.drizzle.delete(dmMessages).where(eq(dmMessages.dmId, dmId)).run();
   db.drizzle.delete(dmConversations).where(eq(dmConversations.dmId, dmId)).run();
   db.drizzle.delete(readMarkers).where(eq(readMarkers.scopeId, dmId)).run();

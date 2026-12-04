@@ -55,6 +55,7 @@ import {
   m0044UsersGuestGroup,
 } from "./migrations/identity.ts";
 import { m0049MediaLifecycle, m0054MediaTreatedRemote } from "./migrations/media.ts";
+import { m0056MessageEvents } from "./migrations/message-events.ts";
 import {
   m0010Messages,
   m0011MessagesClientMessageIdUnique,
@@ -159,6 +160,7 @@ export const migrations: readonly Migration[] = [
   m0053GroupPointers,
   m0054MediaTreatedRemote,
   m0055FurtherGroupOwners,
+  m0056MessageEvents,
 ];
 
 const LEDGER_DDL = `

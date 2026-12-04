@@ -69,6 +69,7 @@ import type { ChatMessage } from "../../stores/chat.ts";
 import {
   addOptimistic,
   addReactionAgg,
+  advanceResumeCursor,
   applyEdit,
   applyRereadCopy,
   cursorFor,
@@ -235,6 +236,7 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   const offUpdated = ws.on("message.updated", (e: WsEnvelope) => {
     const data = (e as WsMessageUpdated).data;
     if (data.channelId !== channelId) return;
+    // `data.cursor` is the edit's own position: `applyEdit` keeps it off the message.
     applyEdit(storeKey, toChatMessage(data.message, data.cursor));
   });
 
@@ -242,6 +244,8 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     const data = (e as WsMessageDeleted).data;
     if (data.channelId !== channelId) return;
     tombstoneMessage(storeKey, data.messageId, data.deletedAt ?? rfc3339Timestamp());
+    // The delete's own position (§7.1 *Positions*): a resume point, not the message's.
+    advanceResumeCursor(storeKey, data.cursor);
   });
 
   const offReactionAdded = ws.on("reaction.added", (e: WsEnvelope) => {

@@ -108,6 +108,8 @@ const NOT_SOURCES: Record<string, readonly string[]> = {
     "messages.author messages.type messages.reference messages.tags",
     "messages.client_message_id messages.reply_to messages.mentions invites.id",
     "invites.group_id invites.token_digest invites.channel_id invites.role invites.created_by",
+    "message_events.channel_id message_events.message_id message_events.kind",
+    "dm_message_events.message_id dm_message_events.kind",
   ],
 };
 

@@ -20,9 +20,10 @@ import {
  * `dm_id` is the deterministic two-party conversation id (`deriveDmId`, §7.4).
  * `author` is the sending actor (`handle@domain`); `content` / `attachments` /
  * `reference` mirror the §5.3 message fields (JSON text). `seq` is the SAME
- * globally-monotonic timeline position used by channel messages (`MAX(seq)+1`
- * across `messages` ∪ `dm_messages`), so the opaque history/`dm.message` cursor
- * is one shared space. `edited_at` / `deleted_at` support author edit/tombstone
+ * globally-monotonic timeline position used by channel messages (the next free
+ * position across every timeline, `provider/timeline-events.ts`), so the opaque
+ * history/`dm.message` cursor is one shared space. An edit or delete re-sent as
+ * `dm.message` takes a position of its own, in `dm_message_events` (§7.4). `edited_at` / `deleted_at` support author edit/tombstone
  * (§7.1 rules applied to the stored copy). `client_message_id` backs
  * `(owner, dm_id, author, client_message_id)` idempotency (§7.1).
  */

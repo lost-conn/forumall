@@ -25,7 +25,6 @@ import {
   MessagesPageSchema,
   PagedResponseSchema,
   ReactionSchema,
-  WsMessageUpdatedSchema,
 } from "@forumall/shared";
 import { type Context, Hono } from "hono";
 
@@ -36,7 +35,7 @@ import { AppError, slugForErrorCode } from "./errors.ts";
 import { readJsonBody, readJsonBodyOrUndefined, readOptionalBody } from "./json-body.ts";
 import { createChannelMessage } from "./message-create.ts";
 import { deleteChannelMessage } from "./message-delete.ts";
-import { editChannelMessage } from "./message-edit.ts";
+import { editChannelMessage, updatedEvent } from "./message-edit.ts";
 import type { MutationError } from "./message-mutations.ts";
 import { pageQuery } from "./page-query.ts";
 import { parseReactionPutBody, reactionExtras } from "./reaction-body.ts";
@@ -183,15 +182,7 @@ export function createMessagesRouter() {
     const { record } = outcome;
 
     // Reach WS subscribers exactly as the WS path does (REST/WS parity).
-    hub.publishToChannel(channelId, {
-      type: "message.updated",
-      data: WsMessageUpdatedSchema.shape.data.parse({
-        groupId,
-        channelId,
-        cursor: record.cursor,
-        message: record.message,
-      }),
-    });
+    hub.publishToChannel(channelId, updatedEvent(groupId, channelId, record));
 
     return c.json(MessageSchema.parse(record.message));
   });

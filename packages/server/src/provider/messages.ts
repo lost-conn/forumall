@@ -25,12 +25,17 @@
  *  - `nextCursor` continues in the requested direction; `prevCursor` is the
  *    cursor to walk back the other way from the first item of the page.
  *
- * The WS resume card replays timeline events strictly after a `since` cursor by
- * decoding it to a `seq` and selecting `seq > since` — the same keyset, so live
- * events and REST history interleave without gaps (§7.1). Tombstoned messages
- * (`deleted_at` set, §7.1) keep their `seq` and are still returned by history,
- * so reply references and resume cursors stay valid; the read query never
- * filters them out (delete itself is a later card).
+ * Every timeline event takes its own position from that one `seq` space
+ * (§7.1 *Positions*, `provider/timeline-events.ts`): a create takes the
+ * message's `seq`; an edit or a delete takes a NEW position, stored in
+ * `message_events`, and its `message.updated` / `message.deleted` carries that
+ * position's cursor. History lists only messages, so a cursor from an edit or
+ * delete pages from its position like any other, skipping the positions that
+ * hold no message (the keyset `seq > x` / `seq < x` does exactly that). The WS
+ * resume (`provider/channel-replay.ts`) replays both kinds after a `since`
+ * cursor. Tombstoned messages (`deleted_at` set, §7.1) keep their `seq` and are
+ * still returned by history, so reply references and resume cursors stay
+ * valid; the read query never filters them out.
  */
 import {
   type Attachment,
@@ -50,6 +55,7 @@ import { type MessageRow, messages } from "../db/schema.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { editWindowEnd } from "./edit-window.ts";
 import { storedReference } from "./stored-reference.ts";
+import { nextTimelineSeq, recordChannelEvent } from "./timeline-events.ts";
 
 /** `id` prefix per the §5.3 wire examples (`msg_…`). */
 const MESSAGE_ID_PREFIX = "msg_";
@@ -225,19 +231,24 @@ export interface CreateMessageInput {
   readonly clientMessageId?: string;
 }
 
-/** The stored record returned by {@link createMessage}: canonical + raw seq. */
+/**
+ * A message with the position of one timeline event of it (§7.1 *Positions*):
+ * the message's own position for its creation (and for a stored row read back,
+ * {@link rowToRecord}), or the new position an edit or delete took
+ * ({@link updateMessageFields}, {@link tombstoneMessage}).
+ */
 export interface MessageRecord {
   /** The canonical, schema-valid `Message`. */
   readonly message: Message;
-  /** This message's timeline position; basis of its opaque cursor (§7.2). */
+  /** The event's timeline position; basis of its opaque cursor (§7.2). */
   readonly seq: number;
-  /** The opaque history/resume cursor pointing at this message. */
+  /** The opaque history/resume cursor of that position. */
   readonly cursor: string;
 }
 
 /**
  * Insert a new message into `channelId`, assigning its `id`, `created_at`,
- * monotonic `seq` (= `MAX(seq)+1`), and `edit_until` (the end of the type's
+ * monotonic `seq` ({@link nextTimelineSeq}), and `edit_until` (the end of the type's
  * edit window from `created_at`, or null for none — `editWindowEnd`; surfaced
  * as `permissions.editUntil`). The seq read
  * + insert run in one transaction so concurrent creates get distinct, gap-free
@@ -251,11 +262,8 @@ export function createMessage(db: Db, config: Config, input: CreateMessageInput)
 
   let row!: MessageRow;
   db.sqlite.transaction(() => {
-    const maxRow = db.drizzle
-      .select({ max: sql<number | null>`MAX(${messages.seq})` })
-      .from(messages)
-      .all()[0];
-    const seq = (maxRow?.max ?? 0) + 1;
+    // One position space across every timeline (§7.1 *Positions*).
+    const seq = nextTimelineSeq(db);
     row = {
       id,
       channelId: input.channelId,
@@ -334,11 +342,12 @@ export function editedJsonColumns(update: MessageFieldsUpdate): {
 
 /**
  * Apply an edit (§7.1): replace each field `update` carries and stamp
- * `edited_at = now`. The caller is responsible for authorization (author-only),
- * the edit-window check and the field rules (`http/message-edit.ts`) BEFORE
- * calling this. Returns the updated canonical {@link MessageRecord} (message +
- * seq + cursor). Throws if the row does not exist (callers check existence
- * first).
+ * `edited_at = now`, and give the edit its own timeline position (§7.1
+ * *Positions*), in one transaction. The caller is responsible for authorization
+ * (author-only), the edit-window check and the field rules
+ * (`http/message-edit.ts`) BEFORE calling this. Returns the updated message at
+ * the edit's position and cursor, for its `message.updated`. Throws if the row
+ * does not exist (callers check existence first).
  */
 export function updateMessageFields(
   db: Db,
@@ -347,115 +356,51 @@ export function updateMessageFields(
   update: MessageFieldsUpdate,
 ): MessageRecord {
   const now = Date.now();
-  db.drizzle
-    .update(messages)
-    .set({
-      ...editedJsonColumns(update),
-      ...(update.title !== undefined ? { title: update.title } : {}),
-      ...(update.summary !== undefined ? { summary: update.summary } : {}),
-      ...(update.cover !== undefined ? { cover: update.cover } : {}),
-      editedAt: now,
-    })
-    .where(and(eq(messages.channelId, channelId), eq(messages.id, messageId)))
-    .run();
-  const row = getMessageRow(db, channelId, messageId);
-  if (!row) throw new Error(`updateMessageFields: no such message ${messageId}`);
-  return rowToRecord(row);
+  return db.sqlite.transaction(() => {
+    db.drizzle
+      .update(messages)
+      .set({
+        ...editedJsonColumns(update),
+        ...(update.title !== undefined ? { title: update.title } : {}),
+        ...(update.summary !== undefined ? { summary: update.summary } : {}),
+        ...(update.cover !== undefined ? { cover: update.cover } : {}),
+        editedAt: now,
+      })
+      .where(and(eq(messages.channelId, channelId), eq(messages.id, messageId)))
+      .run();
+    const row = getMessageRow(db, channelId, messageId);
+    if (!row) throw new Error(`updateMessageFields: no such message ${messageId}`);
+    return eventRecord(row, recordChannelEvent(db, channelId, messageId, "updated"));
+  })();
 }
 
 /**
  * Soft-delete (tombstone) a message (§7.1): keep its `id` and `seq` so reply
  * references and resume cursors stay valid, clear `content`, and stamp
- * `deleted_at = now`. The row is NOT removed and still appears in history as a
- * tombstone. The caller is responsible for authorization (author or `moderate`)
- * BEFORE calling. Returns the tombstoned canonical {@link MessageRecord}. Throws
- * if the row does not exist (callers check existence first).
+ * `deleted_at = now`, and give the delete its own timeline position (§7.1
+ * *Positions*), in one transaction. The row is NOT removed and still appears in
+ * history (at its own position) as a tombstone. The caller is responsible for
+ * authorization (author or `moderate`) BEFORE calling. Returns the tombstone at
+ * the delete's position and cursor, for its `message.deleted`. Throws if the
+ * row does not exist (callers check existence first).
  */
 export function tombstoneMessage(db: Db, channelId: string, messageId: string): MessageRecord {
   const now = Date.now();
-  db.drizzle
-    .update(messages)
-    .set({ content: JSON.stringify(TOMBSTONE_CONTENT), deletedAt: now })
-    .where(and(eq(messages.channelId, channelId), eq(messages.id, messageId)))
-    .run();
-  const row = getMessageRow(db, channelId, messageId);
-  if (!row) throw new Error(`tombstoneMessage: no such message ${messageId}`);
-  return rowToRecord(row);
+  return db.sqlite.transaction(() => {
+    db.drizzle
+      .update(messages)
+      .set({ content: JSON.stringify(TOMBSTONE_CONTENT), deletedAt: now })
+      .where(and(eq(messages.channelId, channelId), eq(messages.id, messageId)))
+      .run();
+    const row = getMessageRow(db, channelId, messageId);
+    if (!row) throw new Error(`tombstoneMessage: no such message ${messageId}`);
+    return eventRecord(row, recordChannelEvent(db, channelId, messageId, "deleted"));
+  })();
 }
 
-/**
- * Outcome of a WS resume request (§7.1 "Resuming after a disconnect") for one
- * channel + `since` cursor: either the post-cursor messages to replay or a
- * truncation signal telling the caller to fall back to REST history (§7.2).
- */
-export type ResumeOutcome =
-  | {
-      /** The gap is replayable: messages with `seq > sinceSeq`, ascending. */
-      readonly truncated: false;
-      readonly messages: MessageRecord[];
-    }
-  | {
-      /** The gap exceeds the cap (or predates retention) — backfill via REST. */
-      readonly truncated: true;
-      readonly messages?: undefined;
-    };
-
-/**
- * Resolve the channel timeline events to replay strictly after `sinceSeq`
- * (§7.1). Returns the post-cursor messages in **ascending** `seq` order, each in
- * its CURRENT canonical state (so edits/deletes since the cursor are reflected),
- * as {@link MessageRecord}s carrying the per-message resume cursor.
- *
- * Truncation (caller falls back to REST history, §7.2) when either:
- *  - the number of post-cursor messages exceeds `cap`; or
- *  - `sinceSeq` predates the channel's oldest RETAINED message — i.e. the oldest
- *    row has `seq > sinceSeq + 1`, so messages between the cursor and the oldest
- *    retained row may have been reaped and replay could leave a gap.
- *
- * Tombstoned messages keep their `seq` and are replayed as tombstones (§7.1), so
- * a delete after the cursor is reflected in the replayed copy.
- */
-export function resumeMessages(
-  db: Db,
-  channelId: string,
-  sinceSeq: number,
-  cap: number,
-): ResumeOutcome {
-  // Oldest retained row in the channel; if it sits strictly past `sinceSeq + 1`
-  // the cursor predates retention (older messages may have been reaped) → can't
-  // guarantee a gap-free replay.
-  const minRow = db.drizzle
-    .select({ min: sql<number | null>`MIN(${messages.seq})` })
-    .from(messages)
-    .where(eq(messages.channelId, channelId))
-    .all()[0];
-  const minSeq = minRow?.min ?? null;
-  if (minSeq != null && minSeq > sinceSeq + 1) {
-    return { truncated: true };
-  }
-
-  // Fetch one extra past the cap to detect "gap too large" without loading the
-  // whole tail.
-  const rows = db.drizzle
-    .select()
-    .from(messages)
-    .where(and(eq(messages.channelId, channelId), sql`${messages.seq} > ${sinceSeq}`))
-    .orderBy(sql`${messages.seq} ASC`)
-    .limit(cap + 1)
-    .all();
-
-  if (rows.length > cap) {
-    return { truncated: true };
-  }
-
-  const replay = rows.map(
-    (row): MessageRecord => ({
-      message: rowToMessage(row),
-      seq: row.seq,
-      cursor: encodeMessageCursor(row.seq),
-    }),
-  );
-  return { truncated: false, messages: replay };
+/** `row`'s message as it now stands, at the position `seq` of an edit or delete of it. */
+function eventRecord(row: MessageRow, seq: number): MessageRecord {
+  return { message: rowToMessage(row), seq, cursor: encodeMessageCursor(seq) };
 }
 
 /** Options for {@link listMessages}. */
@@ -600,7 +545,9 @@ export function readMessage(db: Db, channelId: string, messageId: string): Messa
  *    (`seq DESC`); `"forward"` returns oldest first (`seq ASC`).
  *  - `cursor` is **exclusive**: rows strictly past it in the travel direction
  *    are returned, so following `nextCursor` never repeats or skips. A malformed
- *    cursor is treated as the first page.
+ *    cursor is treated as the first page. A cursor of an edit or delete event
+ *    marks a position that holds no message (§7.1 *Positions*): the page lists
+ *    the messages beyond it, the keyset skipping such positions.
  *  - `nextCursor` is present only when a further page exists in `direction`.
  *  - `prevCursor` points just past the **first** item of this page in the
  *    opposite direction, so a client can walk back; it is `undefined` only for

@@ -31,6 +31,7 @@ import { type ChannelRow, channels, messages, reactions } from "../db/schema.ts"
 import { getGroupRow } from "./groups.ts";
 import { getMembership, roleListed } from "./permissions.ts";
 import { isPublicTier, tierReadableBy } from "./tiers.ts";
+import { deleteChannelEvents } from "./timeline-events.ts";
 
 /** `id` prefix per the §5.2 wire examples (`chn_…`). */
 const CHANNEL_ID_PREFIX = "chn_";
@@ -277,6 +278,7 @@ export function deleteChannel(db: Db, channelId: string): boolean {
   if (!existing) return false;
   db.sqlite.transaction(() => {
     db.drizzle.delete(reactions).where(eq(reactions.channelId, channelId)).run();
+    deleteChannelEvents(db, channelId);
     db.drizzle.delete(messages).where(eq(messages.channelId, channelId)).run();
     db.drizzle.delete(channels).where(eq(channels.id, channelId)).run();
   })();

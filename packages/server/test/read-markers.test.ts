@@ -8,6 +8,8 @@
  *  - Unread counts drop as a marker advances.
  *  - Tombstones still count as unread (they keep their id and timeline
  *    position, §7.1), for channels and DMs, and the count is exact.
+ *  - Edits and deletes, which take positions of their own (§7.1 *Positions*),
+ *    make nothing unread: counts are of messages.
  *
  * The wire surface (`GET`/`PATCH /api/me/read-markers`) is in
  * `read-markers-http.test.ts`; live-body schema conformance in
@@ -19,8 +21,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deriveDmId } from "@forumall/shared";
 
-import { tombstoneDmMessage } from "../src/provider/dm-edits.ts";
-import { tombstoneMessage } from "../src/provider/messages.ts";
+import { tombstoneDmMessage, updateDmMessageFields } from "../src/provider/dm-edits.ts";
+import { tombstoneMessage, updateMessageFields } from "../src/provider/messages.ts";
 import { getReadMarkers, getUnreadSummary, setReadMarkers } from "../src/provider/read-markers.ts";
 import { type Booted, boot, registerUserWithKey } from "./helpers/provider-harness.ts";
 import { dmTo, handleOf, post, seedGroupChannel } from "./helpers/read-markers-fixtures.ts";
@@ -173,5 +175,29 @@ describe("unread counts", () => {
       tombstoneDmMessage(b.db, handleOf(alice), dmId, doomed.id).message.deletedAt,
     ).toBeDefined();
     expect(unread(b, "alice", alice.actor, dmId)).toBe(2);
+  });
+
+  test("edits and deletes take positions of their own but are not messages: unread counts stay", async () => {
+    const b = start("rm-changes");
+    const alice = await registerUserWithKey(b, "alice");
+    const bob = await registerUserWithKey(b, "bob");
+    const { groupId, channelId } = seedGroupChannel(b, alice, [bob]);
+    const edited = post(b, groupId, channelId, bob, "to edit");
+    const doomed = post(b, groupId, channelId, bob, "to delete");
+    setReadMarkers(b.db, "alice", [{ scopeId: channelId, lastReadSeq: doomed.seq }]);
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    const dm = dmTo(b, dmId, alice, bob, "dm");
+    setReadMarkers(b.db, "alice", [{ scopeId: dmId, lastReadSeq: dm.seq }]);
+
+    // Each change takes a position past the marker (§7.1 *Positions*); none
+    // is a message, so nothing becomes unread.
+    const text = { content: { mime: "text/plain", text: "edited" } } as const;
+    expect(updateMessageFields(b.db, channelId, edited.id, text).seq).toBeGreaterThan(doomed.seq);
+    expect(tombstoneMessage(b.db, channelId, doomed.id).seq).toBeGreaterThan(doomed.seq);
+    expect(updateDmMessageFields(b.db, handleOf(alice), dmId, dm.id, text).seq).toBeGreaterThan(
+      dm.seq,
+    );
+    expect(unread(b, "alice", alice.actor, channelId)).toBe(0);
+    expect(unread(b, "alice", alice.actor, dmId)).toBe(0);
   });
 });
