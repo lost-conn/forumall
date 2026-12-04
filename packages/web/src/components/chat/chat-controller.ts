@@ -166,9 +166,15 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   const { client, ws, groupId, channelId, storeKey } = deps;
   deps.signal?.throwIfAborted();
   let olderCursor: string | null = null;
-  // Counts the timelines a truncated resume's backfill rebuilt: an older page
-  // read across one would land beside a timeline it no longer continues.
+  // A truncated resume's backfill snapshots the held timeline when its read
+  // starts and rebuilds it when it applies. An older page landing in between
+  // would be neither held nor walked, so it would be kept as if it had just
+  // arrived, below the newest messages. `rebuilds` counts the reads' starts and
+  // ends and the applies, and `backfillReads` the reads under way: "load older"
+  // drops a page that either says may land beside a timeline it does not
+  // continue.
   let rebuilds = 0;
+  let backfillReads = 0;
   // The channel's lifetime: every REST load below carries `signal`, and
   // `close()` aborts it (see the module doc).
   const lifetime = new AbortController();
@@ -272,15 +278,23 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     ws,
     channelId,
     storeKey,
-    read: (runSignal) =>
-      readTruncatedGap({
-        client,
-        groupId,
-        channelId,
-        storeKey,
-        pageSize: HISTORY_PAGE_SIZE,
-        signal: runSignal,
-      }),
+    read: async (runSignal) => {
+      rebuilds += 1;
+      backfillReads += 1;
+      try {
+        return await readTruncatedGap({
+          client,
+          groupId,
+          channelId,
+          storeKey,
+          pageSize: HISTORY_PAGE_SIZE,
+          signal: runSignal,
+        });
+      } finally {
+        backfillReads -= 1;
+        rebuilds += 1;
+      }
+    },
     apply: applyGap,
     ...(deps.backfillRetry ? { retry: deps.backfillRetry } : {}),
   });
@@ -384,9 +398,9 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
       // Closed while the page was in flight: the store belongs to whatever
       // opens this channel next, so neither the page nor its cursor lands.
       if (signal.aborted) return false;
-      // A backfill rebuilt the timeline meanwhile: it set where older pages
-      // continue, and this one may not.
-      if (rebuilds !== rebuildsAtRead) return olderCursor !== null;
+      // A backfill started, is reading, or rebuilt the timeline meanwhile: it
+      // sets where older pages continue, and this one may not.
+      if (rebuilds !== rebuildsAtRead || backfillReads > 0) return olderCursor !== null;
       // A backward page arrives NEWEST-first; reverse it so the block lands at
       // the front of the timeline in chronological order.
       olderCursor = older.nextCursor;

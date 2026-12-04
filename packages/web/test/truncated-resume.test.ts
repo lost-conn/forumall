@@ -11,6 +11,7 @@
  *    made during the gap; then both cursors move to the newest live one,
  *  - a gap longer than the walk drops the held messages, and "load older"
  *    continues from the walk's end,
+ *  - an older page that lands while the backfill reads is dropped,
  *  - a failed backfill is tried again; the gap stays open meanwhile,
  *  - when the ack does not list it, nothing is read again and the replay moves
  *    the cursors as usual.
@@ -188,6 +189,32 @@ describe("a truncated resume (§7.1 Truncation)", () => {
     expect(cursorFor(CHANNEL)).toBe(cursorAt(gapEnd));
     await handles[0]?.loadOlder();
     expect(heldSeqs()).toEqual(range(walkStart - 50, gapEnd));
+  });
+
+  test("an older page landing while the backfill reads is dropped, not kept below the newest", async () => {
+    const { http, ws } = await openOn(range(1, 120));
+    post(http, FakeWebSocket.latest(), 121);
+    for (const seq of range(122, 130)) http.messages.set(seq, messageAt(seq));
+    // History is held while the backfill reads, then let through for one
+    // older page only, so that page lands before the backfill does.
+    let releaseBackfill = (): void => undefined;
+    const backfillGate = new Promise<void>((resolve) => {
+      releaseBackfill = resolve;
+    });
+    http.gate = backfillGate;
+    const readsBefore = historyReads(http).length;
+    await reconnect(ws, { truncated: [CHANNEL] });
+    await until(() => historyReads(http).length > readsBefore);
+    http.gate = null;
+    await handles[0]?.loadOlder();
+    // Nothing landed: the backfill is still reading.
+    expect(heldSeqs()).toEqual(range(71, 121));
+    releaseBackfill();
+    await until(() => !ws.hasGap(CHANNEL));
+    expect(heldSeqs()).toEqual(range(31, 130));
+    // "Load older" continues from the walk's end.
+    await handles[0]?.loadOlder();
+    expect(heldSeqs()).toEqual(range(1, 130));
   });
 
   test("a failed backfill is tried again, the gap staying open until it succeeds", async () => {

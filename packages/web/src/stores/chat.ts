@@ -112,7 +112,10 @@ interface ChatState {
 
 /**
  * Open resume gaps by store key: the newest live cursor seen since the gap
- * opened. Bookkeeping, not rendered, so outside the reactive store.
+ * opened. Bookkeeping, not rendered, so outside the reactive store. Closing a
+ * channel's view leaves its gap open (another view may still be filling it):
+ * the cursor stays where the gap began until a later resume of that channel
+ * replays in full, is backfilled, or `clearChat` empties the store.
  */
 const resumeGaps = new Map<string, { latest?: string }>();
 
@@ -420,6 +423,10 @@ export interface BackfillResult {
    * Held messages the walk did not reach that are kept, older than it: each
    * with its re-read copy, or `null` to keep it as it is (a re-read that
    * failed). Every other held message the walk did not reach is dropped.
+   * A kept message is placed before the whole walk. The walk is a contiguous
+   * run of history up to the newest, so a message it did not list is older
+   * than it, unless the provider's history left it out; even then views that
+   * nest a reply find it by `reference`, never by its place in the list.
    */
   kept: ReadonlyMap<string, ChatMessage | null>;
 }
