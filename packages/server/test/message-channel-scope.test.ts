@@ -269,3 +269,13 @@ describe("a message of another channel under a readable channel's path (§11.3)"
     expect(((await res.json()) as { items: Message[] }).items).toHaveLength(1);
   });
 });
+
+describe("listReactions (provider)", () => {
+  test("lists a message's reactions only under the channel that holds it", async () => {
+    const w = await world("provider-filter");
+    for (const { message, channel } of w.foreign) {
+      expect(listReactions(w.db, w.here.id, message.id, {}).items).toEqual([]);
+      expect(listReactions(w.db, channel.id, message.id, {}).items).toHaveLength(1);
+    }
+  });
+});
