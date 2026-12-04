@@ -80,8 +80,11 @@ export interface ApplyDmGapDeps {
   /**
    * "Load older" continues from `olderCursor` (the walk's end), and the loaded
    * window's floor is `oldestAt` (the walk's oldest message, none for an empty
-   * inbox), so the sent window is aligned to it again. The walk reaches at
-   * least the oldest held message, or every held one is removed.
+   * inbox), from which the sent window is hydrated. Sent copies already shown
+   * below a floor that moved up stay, so below it only my side may show until
+   * "load older" reads further back (the hole the module doc of
+   * `dm-controller.ts` allows). The walk reaches at least the oldest held
+   * message, or every held one is removed.
    */
   moveFloor: (olderCursor: string | null, oldestAt: string | undefined) => void;
 }
