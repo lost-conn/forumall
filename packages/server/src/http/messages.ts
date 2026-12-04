@@ -14,6 +14,10 @@
  *  - `GET /{messageId}` (optional auth): the single-message read (§7.2 "A
  *    single message"): the same read gate, then the message as history lists
  *    it (a tombstone included), or `404` for one this channel does not hold.
+ *  - `GET /{messageId}/reactions` (optional auth): the message's reactions,
+ *    under the same gate and the same `404` for a message elsewhere.
+ *  - `GET /{messageId}/replies` (optional auth): the thread, scoped to this
+ *    channel; its parent need not exist (§7.2), so it is never a `404` for one.
  *  - `POST /` (signed): create a message (§7.1) — the REST equivalent of the WS
  *    `message.create`, sharing its logic (`message-create.ts`).
  *  - `PATCH` / `DELETE /{messageId}` (signed): edit / tombstone (§7.1), and
@@ -30,7 +34,7 @@ import { type Context, Hono } from "hono";
 
 import { listMessages, listReplies, readMessage } from "../provider/messages.ts";
 import { listReactions } from "../provider/reactions.ts";
-import { requireReadableChannel } from "./channel-access.ts";
+import { requireChannelMessage, requireReadableChannel } from "./channel-access.ts";
 import { AppError, slugForErrorCode } from "./errors.ts";
 import { readJsonBody, readJsonBodyOrUndefined, readOptionalBody } from "./json-body.ts";
 import { createChannelMessage } from "./message-create.ts";
@@ -123,11 +127,14 @@ export function createMessagesRouter() {
     const channelId = requireParam(c, "channelId");
     const messageId = requireParam(c, "messageId");
 
-    requireReadableChannel(db, groupId, channelId, c.var.actor?.actor ?? null);
-
-    const message = readMessage(db, channelId, messageId);
-    if (message === null) throw AppError.notFound({ detail: "no such message" });
-    return c.json(MessageSchema.parse(message));
+    const row = requireChannelMessage(
+      db,
+      groupId,
+      channelId,
+      messageId,
+      c.var.actor?.actor ?? null,
+    );
+    return c.json(MessageSchema.parse(readMessage(db, row)));
   });
 
   // -- POST .../messages (§7.1 create, signed) -----------------------------
@@ -208,16 +215,18 @@ export function createMessagesRouter() {
   // -- GET .../messages/:messageId/reactions (§7.1, optional auth) ----------
   // Paginated list of `Reaction` objects (history / late-joiners). Gated
   // exactly like the message-history read: an unknown group, or a missing or
-  // unreadable channel → 404 (§11.3).
+  // unreadable channel → 404 (§11.3); then a message this channel does not
+  // hold — unknown, or another channel's, readable or not — is the same 404,
+  // so a readable channel's path never lists another channel's reactions.
   router.get("/:messageId/reactions", optional, (c) => {
     const { db } = c.var;
     const groupId = requireParam(c, "groupId");
     const channelId = requireParam(c, "channelId");
     const messageId = requireParam(c, "messageId");
 
-    requireReadableChannel(db, groupId, channelId, c.var.actor?.actor ?? null);
+    requireChannelMessage(db, groupId, channelId, messageId, c.var.actor?.actor ?? null);
 
-    const page = listReactions(db, messageId, pageQuery(c));
+    const page = listReactions(db, channelId, messageId, pageQuery(c));
     // Validate against the generic `PagedResponse` shape (items are Reactions).
     return c.json(
       PagedResponseSchema.parse({

@@ -529,15 +529,16 @@ function pageBySeq(
 }
 
 /**
- * The single-message read (§7.2 "A single message"): `messageId` of
- * `channelId` exactly as {@link listMessages} would list it (its `cursor`, an
- * advisory `replyCount`, a tombstone as a tombstone), or `null` when the
- * channel holds no such message — never existed, reaped, or another channel's.
- * Authorization (channel read access) is the caller's job.
+ * The single-message read (§7.2 "A single message"): a stored message `row`
+ * exactly as {@link listMessages} would list it (its `cursor`, an advisory
+ * `replyCount`, a tombstone as a tombstone). Finding the row in the channel the
+ * request names, and authorization (channel read access), are the caller's
+ * job: `requireChannelMessage` (`http/channel-access.ts`) does both.
  */
-export function readMessage(db: Db, channelId: string, messageId: string): Message | null {
-  const row = getMessageRow(db, channelId, messageId);
-  return row ? (rowsToMessagesWithReplyCount(db, channelId, [row])[0] ?? null) : null;
+export function readMessage(db: Db, row: MessageRow): Message {
+  const [message] = rowsToMessagesWithReplyCount(db, row.channelId, [row]);
+  if (!message) throw new Error(`message ${row.id} did not render`);
+  return message;
 }
 
 /**

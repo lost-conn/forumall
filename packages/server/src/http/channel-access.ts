@@ -6,6 +6,8 @@
  * holds by construction on every surface that uses them:
  *
  *  - {@link requireReadableChannel} — REST routes: throws the `404` problem.
+ *  - {@link requireChannelMessage} — REST routes naming a message: the same
+ *    gate, then the message must be one this channel holds (`404` otherwise).
  *  - {@link CHANNEL_NOT_FOUND} — the structured error the shared message
  *    mutation helpers (`message-mutations.ts`) and WS commands answer with
  *    (`not_found` over WS, `404` over REST).
@@ -18,9 +20,10 @@
  * group join, so a hidden, foreign or missing channel id changes nothing.
  */
 import type { Db } from "../db/index.ts";
-import type { ChannelRow } from "../db/schema.ts";
+import type { ChannelRow, MessageRow } from "../db/schema.ts";
 import { getReadableChannel } from "../provider/channels.ts";
 import { getGroupRow } from "../provider/groups.ts";
+import { getMessageRow } from "../provider/messages.ts";
 import { AppError } from "./errors.ts";
 import type { MutationError } from "./message-mutations.ts";
 
@@ -42,5 +45,31 @@ export function requireReadableChannel(
   if (!getGroupRow(db, groupId)) throw AppError.notFound({ detail: "no such group" });
   const row = getReadableChannel(db, channelId, actor, groupId);
   if (!row) throw AppError.notFound({ detail: CHANNEL_NOT_FOUND.message });
+  return row;
+}
+
+/**
+ * The message a `…/channels/{channelId}/messages/{messageId}…` read names, as
+ * the stored row: {@link requireReadableChannel} first, then `messageId` must be
+ * a message `channelId` holds. One it does not hold — never existed, reaped, or
+ * another channel's, readable or not, in this group or another — throws the
+ * same `404` (§11.3: a hidden resource answers as a missing one), so a
+ * readable channel's path never reaches a message outside it. Message ids are
+ * unique across channels, so a row found here belongs to this channel alone.
+ *
+ * The mutations (`message-mutations.ts`) make the same check through
+ * `getMessageRow(db, channelId, …)`; the reply listing deliberately does not
+ * (its parent need not exist, §7.2) and is scoped to the channel instead.
+ */
+export function requireChannelMessage(
+  db: Db,
+  groupId: string,
+  channelId: string,
+  messageId: string,
+  actor: string | null,
+): MessageRow {
+  requireReadableChannel(db, groupId, channelId, actor);
+  const row = getMessageRow(db, channelId, messageId);
+  if (!row) throw AppError.notFound({ detail: "no such message" });
   return row;
 }
