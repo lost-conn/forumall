@@ -97,6 +97,28 @@ export function listDmMessages(
   };
 }
 
+/**
+ * The single-message read of a conversation (§7.4 `GET /api/dms/{dmId}/
+ * messages/{messageId}`): `messageId` exactly as {@link listDmMessages} would
+ * list it for `viewer` (with its `cursor`), or `null` when `viewer`'s view of
+ * `dmId` on this provider holds no such message. Participation is the caller's
+ * job; reactions are embedded by the route, as for history.
+ */
+export function readDmMessage(
+  db: Db,
+  dmId: string,
+  viewer: DmViewer,
+  messageId: string,
+): Message | null {
+  const row = db.drizzle
+    .select()
+    .from(dmMessages)
+    .where(and(viewScope(dmId, viewer), eq(dmMessages.id, messageId)))
+    .limit(1)
+    .all()[0];
+  return row ? { ...rowToDmMessage(row), cursor: encodeMessageCursor(row.seq) } : null;
+}
+
 /** The outcome of {@link resumeDmMessages}: a replay set, or "too large". */
 export type DmResumeOutcome =
   | { readonly truncated: true }

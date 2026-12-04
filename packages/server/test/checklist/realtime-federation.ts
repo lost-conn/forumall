@@ -87,7 +87,7 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
     status: "covered",
   },
   {
-    item: "Support WebSocket resume (`since` replay with per-message cursors, each replayed event carrying the message's current state, a since-deleted message replaying as a `message.created` with the tombstone followed by its `message.deleted`), accept a channel's event cursors as its REST history and reply-listing `cursor` and those listings' cursors as `since`, and likewise for a DM conversation's `dm.message` cursors, history and reply listing on the provider that issued them, and support the `ping`/`pong` heartbeat (§7.1, §7.2)",
+    item: "Support WebSocket resume (`since` replay with per-message cursors, each replayed event carrying the message's current state, a since-deleted message replaying as a `message.created` with the tombstone followed by its `message.deleted`), list in the `subscribed` ack's `truncated` each channel or `dmId` whose gap it will not replay in full (a cursor it cannot place included), replaying none of that gap, and omit `truncated` when none was, accept a channel's event cursors as its REST history and reply-listing `cursor` and those listings' cursors as `since`, and likewise for a DM conversation's `dm.message` cursors, history and reply listing on the provider that issued them, and support the `ping`/`pong` heartbeat (§7.1, §7.2)",
     level: "provider-must",
     covers: [
       "packages/server/test/ws-resume.test.ts",
@@ -95,9 +95,10 @@ export const REALTIME_FEDERATION: readonly ChecklistEntry[] = [
       "packages/server/test/ws-envelope-rules.test.ts",
       "packages/server/test/dm-subscriptions.test.ts",
     ],
-    status: "covered",
+    status: "partial",
+    note: "An edit or delete event keeps the position of the message it changes, not one of its own (§7.1: each event keeps its own position), so a resume replays only changes to messages after the cursor: an edit or delete made during the gap to a message at or before the cursor is not replayed. A client sees it only by re-reading the message.",
     context:
-      "A since-deleted message replays as `message.created` with the tombstone then `message.deleted`, same cursor (`ws-resume.test.ts`). Channel event cursors page history and replies, and both listings' page cursors resume a subscription; likewise for a DM conversation's `dm.message` cursors and listings (`cursor-interchange.test.ts`). `ping`/`pong`: `ws-envelope-rules.test.ts`.",
+      "A since-deleted message replays as `message.created` with the tombstone then `message.deleted`, same cursor (`ws-resume.test.ts`). A gap over `MAX_RESUME_REPLAY`, or a `since` cursor that does not decode, is listed in `truncated` with nothing replayed, and the ack omits `truncated` otherwise, for channels (`ws-resume.test.ts`) and DMs (`dm-subscriptions.test.ts`). Channel event cursors page history and replies, and both listings' page cursors resume a subscription; likewise for a DM conversation's `dm.message` cursors and listings (`cursor-interchange.test.ts`). `ping`/`pong`: `ws-envelope-rules.test.ts`.",
   },
   {
     item: "Support real-time presence over WebSocket: `presence.subscribe`/`set`, `presence.update` fan-out, connection-derived online/offline, and §6.1 visibility filtering consistent with the REST presence endpoint (§7.5)",

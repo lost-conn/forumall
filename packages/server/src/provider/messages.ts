@@ -582,6 +582,18 @@ function pageBySeq(
 }
 
 /**
+ * The single-message read (§7.2 "A single message"): `messageId` of
+ * `channelId` exactly as {@link listMessages} would list it (its `cursor`, an
+ * advisory `replyCount`, a tombstone as a tombstone), or `null` when the
+ * channel holds no such message — never existed, reaped, or another channel's.
+ * Authorization (channel read access) is the caller's job.
+ */
+export function readMessage(db: Db, channelId: string, messageId: string): Message | null {
+  const row = getMessageRow(db, channelId, messageId);
+  return row ? (rowsToMessagesWithReplyCount(db, channelId, [row])[0] ?? null) : null;
+}
+
+/**
  * Read one page of `channelId`'s timeline by keyset over `seq` (§7.2).
  *
  *  - `direction: "backward"` (default) returns the newest messages first

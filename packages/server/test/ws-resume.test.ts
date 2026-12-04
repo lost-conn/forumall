@@ -229,6 +229,40 @@ describe("WS resume (§7.1 Resuming after a disconnect)", () => {
     resumer.close();
   });
 
+  test("truncation: a `since` cursor the provider cannot place → `truncated`, no replay (§7.1)", async () => {
+    const b = boot("resume-unplaceable");
+    const alice = await registerUserWithKey(b, "alice");
+    const { groupId, channelId } = await makeGroupChannel(b, alice);
+    const poster = await connectAuthenticated(b, alice);
+    poster.send({
+      id: "p_sub",
+      type: "subscribe",
+      ts: rfc3339Timestamp(),
+      data: { channels: [channelId] },
+    });
+    await poster.ofType("subscribed");
+    await postMessage(poster, groupId, channelId, "before", "p0");
+
+    // Not a cursor this provider issued: the gap is unknown, so it must not
+    // pass for a complete (empty) replay.
+    const resumer = await connectAuthenticated(b, alice);
+    resumer.send({
+      id: "r_sub",
+      type: "subscribe",
+      ts: rfc3339Timestamp(),
+      data: { channels: [channelId], since: { [channelId]: "not-a-cursor" } },
+    });
+    const ack = await resumer.ofType("subscribed");
+    expect(ack.data).toEqual({ channels: [channelId], truncated: [channelId] });
+
+    const live = await postMessage(poster, groupId, channelId, "live", "pL");
+    const liveEvt = await resumer.ofType("message.created");
+    expect((liveEvt.data as { message: { id: string } }).message.id).toBe(live.messageId);
+
+    poster.close();
+    resumer.close();
+  });
+
   test("message.updated and message.deleted live events carry a cursor", async () => {
     const b = boot("resume-event-cursor");
     const alice = await registerUserWithKey(b, "alice");

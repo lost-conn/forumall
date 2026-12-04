@@ -365,6 +365,14 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       'The history and reply listing of messages that carry reactions hold no `Reaction` item, and a tombstoned reply stays in the reply listing (`messages.test.ts`, "history and replies hold messages only"). A tombstone stays in history (`message-edit-delete.test.ts:407`, `:568`). Both live pages validate against the spec\'s `messages-page` schema (`conformance.test.ts`), and `MessagesPageSchema`, which both routes parse with, rejects a page whose item is a `Reaction` (`schemas.test.ts`, "history and reply pages hold messages only").',
   },
   {
+    item: "Serve a single message at `GET /api/groups/{groupId}/channels/{channelId}/messages/{messageId}` (an anonymous-reader route) and `GET /api/dms/{dmId}/messages/{messageId}`, tombstones included and with fresh short-lived attachment `url`s, answering `404` for a hidden channel, a non-participant, and a message that is not one of that channel's or conversation's (a reaped tombstone included) (§4.5, §5.8, §7.2, §7.4, §11.3)",
+    level: "provider-must",
+    covers: ["packages/server/test/single-message.test.ts"],
+    status: "covered",
+    context:
+      "Each route answers with the very object its history lists, cursor and advisory fields included, validated against the spec's `message.json`; a tombstone is `200`. A hidden channel answers anonymously and to a non-member exactly as a missing one does, another channel's message (same group) and an unknown id are `404`; the DM route is `401` unsigned and `404` to a non-participant and for another conversation's message. Forumall mints no short-lived URLs (see the attachment checks), so the `url`s it returns are its stable ones. A reaped tombstone is absent from the table, so it falls under the unknown-id `404`.",
+  },
+  {
     item: "Accept `text/plain` and `text/markdown` bodies for every message type; store the article fields `title`, `summary` and `cover` (rejecting a `cover` that names none of the message's attachments) and ignore them on other types; store `mentions` (§5.3) and, if the provider offers the §10.1 feed, take a message's mentions from it in place of text parsing when present (§10.1)",
     level: "provider-must",
     covers: [

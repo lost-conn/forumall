@@ -62,13 +62,15 @@ import { dmReplayEvent, mayFollowDm, resolveDmReplay } from "./dm-subscriptions.
  * it is reported in the `subscribed` ack's `truncated` array so the client
  * backfills via REST history (§7.2).
  *
- * ## Known limitation (within §7.1 at-least-once + §8.5 REST-backfill)
- * The cursor space is REST-history (create) order, keyed on `seq`. Edits and
- * deletes to messages AT OR BEFORE the resume cursor are NOT individually
- * replayed (they carry the original message's `seq`, which is `<= sinceSeq`, so
- * `seq > sinceSeq` excludes them). A client reconciles such older edits/deletes
- * by re-reading REST history (§7.2). Only edits/deletes to post-cursor messages
- * are reflected here, via the message's current state in the replayed copy.
+ * ## Known limitation (OFSCP §7.1: each event keeps its own position)
+ * The cursor space is REST-history (create) order, keyed on `seq`, and an edit
+ * or delete keeps the `seq` of the message it changes rather than taking a new
+ * position of its own. So an edit or delete made during the gap to a message AT
+ * OR BEFORE the resume cursor is NOT replayed (`seq > sinceSeq` excludes it);
+ * only changes to post-cursor messages are reflected, through the message's
+ * current state in the replayed copy. A client sees such an older change only by
+ * re-reading the message (`GET …/messages/{messageId}`, §7.2). The §12 resume
+ * item is mapped `partial` for this.
  * `include`/ephemeral events (typing, presence) are never replayed.
  */
 export function handleSubscribe(
@@ -165,9 +167,13 @@ export function handleSubscribe(
       continue;
     }
     const sinceSeq = decodeMessageCursor(target.sinceCursor);
-    // A forged/garbage cursor decodes to null; treat it as "no replay" rather
-    // than replaying the whole channel from the start.
-    if (sinceSeq == null) continue;
+    // A forged/garbage cursor decodes to null: one we cannot place in the
+    // timeline, so the gap is unknown. That is a truncation (§7.1), never a
+    // silent "nothing to replay" and never a replay from the start.
+    if (sinceSeq == null) {
+      truncated.push(target.channelId);
+      continue;
+    }
     const outcome = resumeMessages(db, target.channelId, sinceSeq, config.maxResumeReplay);
     if (outcome.truncated) {
       truncated.push(target.channelId);

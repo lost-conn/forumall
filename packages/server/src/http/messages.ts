@@ -11,6 +11,9 @@
  *    `direction` (`backward` default | `forward`), `limit`. → `{ items, page:
  *    { nextCursor, prevCursor } }` per §7.2, validated against
  *    `MessagesPageSchema`.
+ *  - `GET /{messageId}` (optional auth): the single-message read (§7.2 "A
+ *    single message"): the same read gate, then the message as history lists
+ *    it (a tombstone included), or `404` for one this channel does not hold.
  *  - `POST /` (signed): create a message (§7.1) — the REST equivalent of the WS
  *    `message.create`, sharing its logic (`message-create.ts`).
  *  - `PATCH` / `DELETE /{messageId}` (signed): edit / tombstone (§7.1), and
@@ -26,7 +29,7 @@ import {
 } from "@forumall/shared";
 import { type Context, Hono } from "hono";
 
-import { listMessages, listReplies } from "../provider/messages.ts";
+import { listMessages, listReplies, readMessage } from "../provider/messages.ts";
 import { listReactions } from "../provider/reactions.ts";
 import { requireReadableChannel } from "./channel-access.ts";
 import { AppError, slugForErrorCode } from "./errors.ts";
@@ -108,6 +111,24 @@ export function createMessagesRouter() {
 
     const page = listReplies(db, channelId, messageId, pageQuery(c));
     return c.json(MessagesPageSchema.parse(page));
+  });
+
+  // -- GET .../messages/:messageId (§7.2 "A single message", optional auth) --
+  // An anonymous-reader route like history (§4.5). Read gate first (§11.3),
+  // then the message itself: one this channel does not hold — never existed,
+  // reaped, or another channel's, even in this group — is the same 404, so the
+  // route says nothing about messages outside the channel. A tombstone is 200.
+  router.get("/:messageId", optional, (c) => {
+    const { db } = c.var;
+    const groupId = requireParam(c, "groupId");
+    const channelId = requireParam(c, "channelId");
+    const messageId = requireParam(c, "messageId");
+
+    requireReadableChannel(db, groupId, channelId, c.var.actor?.actor ?? null);
+
+    const message = readMessage(db, channelId, messageId);
+    if (message === null) throw AppError.notFound({ detail: "no such message" });
+    return c.json(MessageSchema.parse(message));
   });
 
   // -- POST .../messages (§7.1 create, signed) -----------------------------

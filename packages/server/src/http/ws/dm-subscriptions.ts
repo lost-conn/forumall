@@ -61,8 +61,8 @@ export type DmReplay =
  * Resolve the `since` cursor of a `dmId` subscription to its replay (§7.4: "as
  * for a channel", §7.1): the subscriber's view of the conversation — the
  * `GET /api/dms/{dmId}/messages` rows — after the cursor, or `truncated` when
- * the gap exceeds `config.maxResumeReplay`. A cursor that does not decode is no
- * replay at all, never a replay from the start.
+ * the gap exceeds `config.maxResumeReplay` or the cursor does not decode (one
+ * we cannot place, §7.1 "Truncation"): never a replay from the start.
  */
 export function resolveDmReplay(
   db: Db,
@@ -71,8 +71,9 @@ export function resolveDmReplay(
   dmId: string,
   sinceCursor: string,
 ): DmReplay {
+  if (state.actor === undefined) return { kind: "none" };
   const sinceSeq = decodeMessageCursor(sinceCursor);
-  if (sinceSeq == null || state.actor === undefined) return { kind: "none" };
+  if (sinceSeq == null) return { kind: "truncated" };
   const viewer = {
     actor: state.actor,
     ...(state.localHandle !== undefined ? { localHandle: state.localHandle } : {}),

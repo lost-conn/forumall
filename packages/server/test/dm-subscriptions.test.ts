@@ -253,6 +253,19 @@ describe("a remote participant's dmId subscription (§7.4, §8.5)", () => {
     expect(ack).toEqual({ channels: [dmId], truncated: [dmId] });
     expect(await conn.none(isDm, 200)).toBe(true);
   });
+
+  test("a `since` cursor the provider cannot place is reported `truncated`, not replayed", async () => {
+    const fed = boot();
+    const alice = await registerOn(fed.a, "alice");
+    const bob = await registerOn(fed.b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    await send(fed.b, alice, dmId, "one", "cmsg_1");
+
+    const conn = await ws(fed.b, alice);
+    const ack = await subscribeDm(conn, dmId, "not-a-cursor");
+    expect(ack).toEqual({ channels: [dmId], truncated: [dmId] });
+    expect(await conn.none(isDm, 200)).toBe(true);
+  });
 });
 
 describe("local participants (§7.4)", () => {
