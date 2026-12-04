@@ -140,9 +140,14 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "On a channel or `dmId` listed in a `subscribed` ack's `truncated`, not treat the timeline as complete since the `since` cursor, nor store a live event's cursor as the resume point before backfilling the gap: backfill from REST history, and re-read a held message that must be current, since history does not show edits or deletes (§7.1)",
     level: "client-must",
-    covers: [],
-    status: "missing",
-    note: "The web client ignores `truncated`: it keeps advancing a truncated channel's or conversation's resume cursor from live events and does not backfill the gap or re-read the messages it holds, so after a truncated reconnect of an open channel or DM, messages posted during the gap can stay missing from the timeline and edits or deletes to messages it already shows go unseen.",
+    covers: [
+      "packages/web/test/truncated-resume.test.ts",
+      "packages/web/test/ofscp-ws-resume.test.ts",
+      "packages/web/test/chat-store-backfill.test.ts",
+    ],
+    status: "covered",
+    context:
+      "A truncated channel's resume cursor (the socket's `since` and the store's) holds across live events and reconnects until the gap is backfilled: history read `backward` from the newest down to the held timeline (at most 10 pages; a longer gap drops the held messages and \"load older\" reads them again), each held message it did not list re-read (`404` drops it), the timeline rebuilt in order, and a failed backfill tried again. The client sends no `since` for a `dmId`, so none is ever truncated.",
   },
   {
     item: "Treat the `message.created` that answers a duplicate create (no `cursor`) as the result of the pending send, not as a new message, and never store it as a resume point (§7.1)",

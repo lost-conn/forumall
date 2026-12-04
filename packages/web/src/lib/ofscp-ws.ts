@@ -18,7 +18,11 @@
  *  - replies to server `ping` with `pong` (heartbeat), and
  *  - auto-reconnects with exponential backoff, advancing per-channel `since`
  *    cursors from `message.created` / `message.updated` / `message.deleted`
- *    events so resume picks up exactly where it left off.
+ *    events so resume picks up exactly where it left off, and
+ *  - follows each resume's outcome (§7.1 *Truncation*): a channel the
+ *    `subscribed` ack lists in `truncated` got none of its gap, so its `since`
+ *    stays where it was (live events do not move it) until the caller reports
+ *    the gap backfilled ({@link OfscpWsClient.backfilled}); see {@link onResume}.
  *
  * The client is transport-only: it does not know about stores; callers wire
  * `on(type, cb)` to feed the channel/message/presence stores.
@@ -60,9 +64,32 @@ export const WS_CLOSE_CREDENTIALS_REVOKED = 4003;
 
 /** A subscription as the client remembers it (so it survives reconnects). */
 interface SubscriptionEntry {
-  /** Last cursor seen on this channel; replayed as `since` on (re)subscribe. */
+  /**
+   * The resume point: replayed as `since` on (re)subscribe. The last cursor
+   * seen on this channel, except while {@link gap} is open.
+   */
   since?: string;
+  /**
+   * Open while a truncated resume's gap (§7.1 *Truncation*) is not backfilled:
+   * `since` then stays at the cursor the provider would not replay from, since
+   * a resume from a later one would skip the gap for good. `latest` is the
+   * newest cursor of a live event seen meanwhile, the resume point once the
+   * caller reports the gap backfilled.
+   */
+  gap?: { id: number; latest?: string };
 }
+
+/**
+ * The outcome of resuming one channel (or `dmId`) from a `since` cursor, read
+ * from the `subscribed` ack answering the `subscribe` that carried it (§7.1).
+ *  - `replayed`: the provider replays every timeline event after the cursor;
+ *    the replay follows the ack.
+ *  - `truncated`: it replays none of the gap. The caller backfills from REST
+ *    history (§7.2) and then calls {@link OfscpWsClient.backfilled} with `gap`.
+ */
+export type ResumeOutcome =
+  | { channelId: string; truncated: false }
+  | { channelId: string; truncated: true; gap: number };
 
 /** Options for {@link OfscpWsClient.send}. */
 export interface WsSendOptions {
@@ -153,6 +180,16 @@ export class OfscpWsClient {
   private readonly unanswered = new Map<string, OutboxEntry>();
   /** The frame id of the last `authenticate` sent, to recognise the answer to it. */
   private authenticateId: string | null = null;
+  /**
+   * `subscribe` frames written on the CURRENT connection and not yet answered,
+   * by frame id: the channels each gave a `since` cursor, whose resume outcome
+   * its `subscribed` ack tells.
+   */
+  private readonly resuming = new Map<string, string[]>();
+  /** Resume-outcome listeners ({@link onResume}). */
+  private readonly resumeListeners = new Set<(outcome: ResumeOutcome) => void>();
+  /** The id of the last gap opened ({@link SubscriptionEntry.gap}). */
+  private gapCounter = 0;
 
   constructor(config: OfscpWsConfig) {
     this.config = config;
@@ -208,6 +245,17 @@ export class OfscpWsClient {
     }
     set.add(cb);
     return () => set?.delete(cb);
+  }
+
+  /**
+   * Register a listener for the outcome of every resume (§7.1): called once per
+   * channel that a `subscribe` gave a `since` cursor, when the `subscribed` ack
+   * answering it arrives, before any event the ack precedes is dispatched.
+   * Returns an unsubscribe fn.
+   */
+  onResume(cb: (outcome: ResumeOutcome) => void): () => void {
+    this.resumeListeners.add(cb);
+    return () => this.resumeListeners.delete(cb);
   }
 
   private dispatch(event: WsEnvelope): void {
@@ -285,6 +333,10 @@ export class OfscpWsClient {
         return;
       case "pong":
         return;
+      case "subscribed":
+        this.onSubscribed(frame);
+        this.dispatch(frame);
+        return;
       case "unsubscribed":
         // An UNPROMPTED `unsubscribed` (no correlationId) is the server ending
         // subscriptions we lost access to (`reason: "access_revoked"`, pending
@@ -348,6 +400,9 @@ export class OfscpWsClient {
 
   private onClose(code?: number): void {
     this.ws = null;
+    // A `subscribe` this connection never answered tells nothing: the next
+    // connection resumes from the same `since` cursors.
+    this.resuming.clear();
     // Reject any pending auth waiters for this connection.
     for (const w of this.authWaiters.splice(0)) {
       w.reject(new Error("connection closed before authenticated"));
@@ -390,6 +445,7 @@ export class OfscpWsClient {
     }
     this.ws?.close();
     this.ws = null;
+    this.resuming.clear();
     for (const w of this.authWaiters.splice(0)) w.reject(new Error("connection closed"));
     this.outbox.unshift(...this.unanswered.values());
     this.unanswered.clear();
@@ -510,8 +566,9 @@ export class OfscpWsClient {
       const cur = this.subscriptions.get(c)?.since;
       if (cur !== undefined) since[c] = cur;
     }
-    this.sendRaw({
-      id: nextFrameId("sub"),
+    const id = nextFrameId("sub");
+    const written = this.sendRaw({
+      id,
       type: "subscribe",
       ts: rfc3339Timestamp(),
       data: {
@@ -519,6 +576,61 @@ export class OfscpWsClient {
         ...(Object.keys(since).length > 0 ? { since } : {}),
       },
     });
+    if (written && Object.keys(since).length > 0) this.resuming.set(id, Object.keys(since));
+  }
+
+  /**
+   * Read a resume's outcome from the `subscribed` ack answering a `subscribe`
+   * that carried `since` cursors (§7.1 *Truncation*): a channel in `truncated`
+   * got none of its gap, so its gap opens (anew, if one was open: the live
+   * events seen since are past this gap too) and `since` stays put; any other
+   * is replayed in full from `since`, which closes a gap that was open (the
+   * replay follows the ack and moves `since` as usual).
+   */
+  private onSubscribed(frame: WsEnvelope): void {
+    const correlationId = frame.correlationId;
+    if (correlationId === undefined) return;
+    const resumed = this.resuming.get(correlationId);
+    if (resumed === undefined) return;
+    this.resuming.delete(correlationId);
+    const data = frame.data as { channels?: unknown; truncated?: unknown } | undefined;
+    const acked = Array.isArray(data?.channels) ? data.channels : [];
+    const truncated = Array.isArray(data?.truncated) ? data.truncated : [];
+    for (const channelId of resumed) {
+      const entry = this.subscriptions.get(channelId);
+      // Refused (not in the ack's `channels`), or unsubscribed since.
+      if (!entry || !acked.includes(channelId)) continue;
+      let outcome: ResumeOutcome;
+      if (truncated.includes(channelId)) {
+        this.gapCounter += 1;
+        entry.gap = { id: this.gapCounter };
+        outcome = { channelId, truncated: true, gap: this.gapCounter };
+      } else {
+        entry.gap = undefined;
+        outcome = { channelId, truncated: false };
+      }
+      for (const l of this.resumeListeners) l(outcome);
+    }
+  }
+
+  /**
+   * Report the gap `gap` of `channelId` backfilled from REST history (§7.1
+   * *Truncation*): `since` moves to the newest live cursor seen since the gap
+   * opened, else to `cursor` (a cursor of the backfill's reads, such as the
+   * newest history page's `prevCursor`), else stays. Ignored unless `gap` is
+   * the channel's open gap: a later resume opened another, or closed it.
+   */
+  backfilled(channelId: string, gap: number, cursor?: string): void {
+    const entry = this.subscriptions.get(channelId);
+    if (entry?.gap?.id !== gap) return;
+    const next = entry.gap.latest ?? cursor;
+    if (next !== undefined) entry.since = next;
+    entry.gap = undefined;
+  }
+
+  /** Whether `channelId`'s last resume was truncated and its gap is not yet backfilled. */
+  hasGap(channelId: string): boolean {
+    return this.subscriptions.get(channelId)?.gap !== undefined;
   }
 
   /**
@@ -546,18 +658,24 @@ export class OfscpWsClient {
   /**
    * Advance the stored `since` cursor from any timeline event that carries one,
    * keyed by `channelId`, so a later reconnect resumes from the latest delivered
-   * message (§7.1 "Resuming after a disconnect").
+   * message (§7.1 "Resuming after a disconnect"). While the channel's gap is
+   * open the cursor is only noted as the gap's `latest`: a live event's cursor
+   * is no resume point before the gap is backfilled (§7.1 *Truncation*).
    */
   private advanceCursor(frame: WsEnvelope): void {
     const data = frame.data as { channelId?: string; cursor?: string } | undefined;
     if (!data?.channelId || !data.cursor) return;
     const entry = this.subscriptions.get(data.channelId);
-    if (entry) entry.since = data.cursor;
+    if (!entry) return;
+    if (entry.gap) entry.gap.latest = data.cursor;
+    else entry.since = data.cursor;
   }
 
-  private sendRaw(frame: Record<string, unknown>): void {
+  /** Write `frame` if the socket is open; returns whether it was written. */
+  private sendRaw(frame: Record<string, unknown>): boolean {
     const ws = this.ws;
-    if (!ws || ws.readyState !== ws.OPEN) return;
+    if (!ws || ws.readyState !== ws.OPEN) return false;
     ws.send(JSON.stringify(frame));
+    return true;
   }
 }

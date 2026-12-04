@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
  * a DM's `mine`) survives a copy that omits it.
  */
 import type { Attachment, Message } from "@forumall/shared";
-import { toChatMessage } from "../src/components/chat/chat-controller.ts";
+import { toChatMessage } from "../src/components/chat/chat-message.ts";
 import { articleView, attachmentLayout, parseBody } from "../src/lib/content/body.ts";
 import {
   addOptimistic,

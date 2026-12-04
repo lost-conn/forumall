@@ -9,7 +9,12 @@
  */
 import type { Attachment, Message, Reaction } from "@forumall/shared";
 import { apiPath, canonicalAuthority } from "@forumall/shared";
-import { type OfscpClient, type RequestOptions, ofscpRequestMeta } from "./ofscp-client.ts";
+import {
+  type OfscpClient,
+  OfscpHttpError,
+  type RequestOptions,
+  ofscpRequestMeta,
+} from "./ofscp-client.ts";
 import { baseUrlForHost, resolveFileUrl } from "./provider.ts";
 
 /**
@@ -20,6 +25,12 @@ import { baseUrlForHost, resolveFileUrl } from "./provider.ts";
 export interface MessagesPageResult {
   messages: Message[];
   nextCursor: string | null;
+  /**
+   * The cursor that walks back the other way from the page's first item, when
+   * the provider gave one (§7.2). Of the newest page of a `backward` read it is
+   * the newest message's position: a resume point (§7.1).
+   */
+  prevCursor?: string;
 }
 
 /**
@@ -53,11 +64,44 @@ export async function fetchHistory(
   if (opts.limit) params.set("limit", String(opts.limit));
   params.set("direction", opts.direction ?? "backward");
   const qs = params.toString();
-  const res = await client.get<{ items: Message[]; page: { nextCursor?: string | null } }>(
+  const res = await client.get<{
+    items: Message[];
+    page: { nextCursor?: string | null; prevCursor?: string | null };
+  }>(
     `${apiPath`/api/groups/${groupId}/channels/${channelId}/messages`}${qs ? `?${qs}` : ""}`,
     signalOption(opts.signal),
   );
-  return { messages: res.data.items ?? [], nextCursor: res.data.page?.nextCursor ?? null };
+  const prevCursor = res.data.page?.prevCursor;
+  return {
+    messages: res.data.items ?? [],
+    nextCursor: res.data.page?.nextCursor ?? null,
+    ...(typeof prevCursor === "string" ? { prevCursor } : {}),
+  };
+}
+
+/**
+ * Read one message of a channel as it now stands (§7.2 "A single message"),
+ * tombstones included, or `null` when the provider answers `404`: the message
+ * is gone (deleted and reaped, §7.1) or the channel is not readable. Any other
+ * failure throws.
+ */
+export async function fetchMessage(
+  client: OfscpClient,
+  groupId: string,
+  channelId: string,
+  messageId: string,
+  signal?: AbortSignal,
+): Promise<Message | null> {
+  try {
+    const res = await client.get<Message>(
+      apiPath`/api/groups/${groupId}/channels/${channelId}/messages/${messageId}`,
+      signalOption(signal),
+    );
+    return res.data;
+  } catch (err) {
+    if (err instanceof OfscpHttpError && err.status === 404) return null;
+    throw err;
+  }
 }
 
 /**

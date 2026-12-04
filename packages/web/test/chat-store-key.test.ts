@@ -73,6 +73,7 @@ class Provider {
     subscribe: () => {},
     // In force at once: this stand-in is always connected.
     whenSubscribed: async () => {},
+    onResume: () => () => undefined,
     unsubscribe: () => {},
     send: (type: string, data: unknown) => {
       this.sent.push({ type, data });

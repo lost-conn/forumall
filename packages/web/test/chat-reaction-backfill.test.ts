@@ -93,6 +93,7 @@ function fakeWs() {
     subscribe() {},
     // In force at once: this stand-in is always connected.
     async whenSubscribed() {},
+    onResume: () => () => undefined,
     unsubscribe() {},
   } as unknown as OfscpWsClient;
   const emit = (type: string, data: Record<string, unknown>): void => {
