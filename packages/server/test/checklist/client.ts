@@ -159,7 +159,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "An idempotent `message.create` the socket dropped before its answer is re-sent under the same frame id after the reconnect, so the duplicate answer correlates to the pending send.",
   },
   {
-    item: "Hold one copy of each message per provider, keyed by `id`, and apply every timeline event for a held message to that copy rather than dropping it as a duplicate: a `message.created` or `message.updated` replaces the copy, and a `message.deleted` turns it into a tombstone (§7.1)",
+    item: "Hold at most one copy of each message per provider, keyed by `id`, and apply every timeline event for a held message to that copy rather than dropping it as a duplicate: a `message.created` or `message.updated` replaces the copy, and a `message.deleted` turns it into a tombstone (§7.1)",
     level: "client-must",
     covers: [
       "packages/web/test/event-positions.test.ts",
