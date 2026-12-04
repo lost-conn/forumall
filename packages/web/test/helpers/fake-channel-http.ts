@@ -1,5 +1,6 @@
 /**
- * A channel's REST surface (§7.2) as a `fetch` stub for an {@link OfscpClient}:
+ * A channel's REST surface (§7.2), or a DM conversation's (§7.4, with `base`
+ * set to `/api/dms/{dmId}/messages`), as a `fetch` stub for an {@link OfscpClient}:
  * history paged by `seq` keyset in either direction (exclusive cursors, the
  * server's `{ seq }` cursor encoding, `nextCursor` and `prevCursor`), the
  * single-message read (`404` for a message it does not hold), and empty
@@ -19,14 +20,17 @@ function seqOf(cursor: string): number {
   return (JSON.parse(atob(cursor.replace(/-/g, "+").replace(/_/g, "/"))) as { seq: number }).seq;
 }
 
-/** The message `msg_{seq}` as the provider stores it. */
-export function messageAt(seq: number, text = `m${seq}`): Message {
+/**
+ * The message `msg_{seq}` as the provider stores it, created `seq` seconds
+ * after 10:00 so that creation order is timeline order.
+ */
+export function messageAt(seq: number, text = `m${seq}`, author = "bob@providera.test"): Message {
   return {
     id: `msg_${seq}`,
-    author: "bob@providera.test",
+    author,
     type: "message",
     content: { mime: "text/plain", text },
-    createdAt: "2026-12-01T10:00:00Z",
+    createdAt: new Date(Date.UTC(2026, 11, 1, 10, 0, seq)).toISOString(),
   } as Message;
 }
 
@@ -54,11 +58,15 @@ export function fakeChannelHttp(opts: {
   groupId: string;
   channelId: string;
   seqs: Iterable<number>;
+  /** The history path, when not the channel's (a DM conversation's). */
+  base?: string;
+  /** The author of the messages `seqs` stores. */
+  author?: string;
 }): FakeChannelHttp {
-  const base = `/api/groups/${opts.groupId}/channels/${opts.channelId}/messages`;
+  const base = opts.base ?? `/api/groups/${opts.groupId}/channels/${opts.channelId}/messages`;
   const fake: FakeChannelHttp = {
     client: undefined as unknown as OfscpClient,
-    messages: new Map([...opts.seqs].map((seq) => [seq, messageAt(seq)])),
+    messages: new Map([...opts.seqs].map((seq) => [seq, messageAt(seq, undefined, opts.author)])),
     requests: [],
     gate: null,
     failHistory: 0,

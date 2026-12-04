@@ -500,6 +500,7 @@ async function open(me: string, history: Message[] = []) {
       return () => listeners.delete(type);
     },
     subscribe() {},
+    onResume: () => () => undefined,
     unsubscribe() {},
   } as unknown as OfscpWsClient;
   const client = new OfscpClient({

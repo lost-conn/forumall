@@ -196,6 +196,7 @@ async function reload(store: DmSentStore, sent: unknown[] = []) {
   const ws = {
     on: () => () => {},
     subscribe() {},
+    onResume: () => () => undefined,
     unsubscribe() {},
     send() {},
   } as unknown as OfscpWsClient;
@@ -324,7 +325,12 @@ describe("an unconfirmed delete", () => {
     const { client, requests } = heldClient();
     const pending = del(client);
     await until(() => requests.length === 1);
-    const ws = { on: () => () => {}, subscribe() {}, unsubscribe() {} } as unknown as OfscpWsClient;
+    const ws = {
+      on: () => () => {},
+      onResume: () => () => undefined,
+      subscribe() {},
+      unsubscribe() {},
+    } as unknown as OfscpWsClient;
     await openConversation({
       client: new OfscpClient({
         baseUrl: "https://h",

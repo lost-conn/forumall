@@ -142,12 +142,13 @@ export const CLIENT: readonly ChecklistEntry[] = [
     level: "client-must",
     covers: [
       "packages/web/test/truncated-resume.test.ts",
+      "packages/web/test/dm-truncated-resume.test.ts",
       "packages/web/test/ofscp-ws-resume.test.ts",
       "packages/web/test/chat-store-backfill.test.ts",
     ],
     status: "covered",
     context:
-      "A truncated channel's resume cursor (the socket's `since` and the store's) holds across live events and reconnects until the gap is backfilled: history read `backward` from the newest down to the held timeline (at most 10 pages; a longer gap drops the held messages and \"load older\" reads them again), each held message it did not list re-read (`404` drops it), the timeline rebuilt in order, and a failed backfill tried again. The client sends no `since` for a `dmId`, so none is ever truncated.",
+      "A truncated channel's or `dmId`'s resume cursor (the socket's `since`, and a channel's in the store) holds across live events and reconnects until the gap is backfilled: history read `backward` from the newest down to the held messages (at most 10 pages; a longer gap drops the held messages and \"load older\" reads them again), each held message it did not list re-read (`404` drops it), a channel's timeline rebuilt in order or the DM's home inbox folded into the thread, and a failed backfill tried again.",
   },
   {
     item: "Treat the `message.created` that answers a duplicate create (no `cursor`) as the result of the pending send, not as a new message, and never store it as a resume point (§7.1)",

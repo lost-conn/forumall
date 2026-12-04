@@ -657,15 +657,20 @@ export class OfscpWsClient {
 
   /**
    * Advance the stored `since` cursor from any timeline event that carries one,
-   * keyed by `channelId`, so a later reconnect resumes from the latest delivered
-   * message (§7.1 "Resuming after a disconnect"). While the channel's gap is
-   * open the cursor is only noted as the gap's `latest`: a live event's cursor
-   * is no resume point before the gap is backfilled (§7.1 *Truncation*).
+   * so a later reconnect resumes from the latest event delivered (§7.1
+   * "Resuming after a disconnect"). The cursor is the EVENT's own position: an
+   * edit or delete takes a new one, never its message's (§7.1 *Positions*).
+   * A channel's events name it in `channelId`; a `dm.message` names its
+   * conversation in `dmId`, which is also the subscription's id (§7.4
+   * "Resuming a `dmId` subscription"). While the subscription's gap is open
+   * the cursor is only noted as the gap's `latest`: a live event's cursor is
+   * no resume point before the gap is backfilled (§7.1 *Truncation*).
    */
   private advanceCursor(frame: WsEnvelope): void {
-    const data = frame.data as { channelId?: string; cursor?: string } | undefined;
-    if (!data?.channelId || !data.cursor) return;
-    const entry = this.subscriptions.get(data.channelId);
+    const data = frame.data as { channelId?: string; dmId?: string; cursor?: string } | undefined;
+    const subscription = frame.type === "dm.message" ? data?.dmId : data?.channelId;
+    if (!subscription || !data?.cursor) return;
+    const entry = this.subscriptions.get(subscription);
     if (!entry) return;
     if (entry.gap) entry.gap.latest = data.cursor;
     else entry.since = data.cursor;
