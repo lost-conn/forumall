@@ -9,9 +9,11 @@
  * lifecycle only.
  *
  * ## The seq / cursor contract (reused by the WS create/edit/delete/resume cards)
- * Every message carries a globally-monotonic integer `seq`, assigned
- * `MAX(seq)+1` inside the insert transaction. `seq` is the **absolute timeline
- * position**: messages within a channel are totally ordered by `seq` (and, since
+ * Every message carries a globally-monotonic integer `seq`, the next free
+ * timeline position ({@link nextTimelineSeq}, `provider/timeline-events.ts`),
+ * taken inside the insert transaction. An edit or delete takes a position of
+ * its own the same way (§7.1 *Positions*), stored in `message_events`, never
+ * the message's. `seq` is the **absolute timeline position**: messages within a channel are totally ordered by `seq` (and, since
  * `seq` is globally unique, never collide across channels). The §7.2 opaque
  * REST cursor and the §7.1 WS resume `since` cursor are **the same value** — an
  * opaque encoding of a `seq`. Concretely:

@@ -23,8 +23,9 @@ import {
  * globally-monotonic timeline position used by channel messages (the next free
  * position across every timeline, `provider/timeline-events.ts`), so the opaque
  * history/`dm.message` cursor is one shared space. An edit or delete re-sent as
- * `dm.message` takes a position of its own, in `dm_message_events` (§7.4). `edited_at` / `deleted_at` support author edit/tombstone
- * (§7.1 rules applied to the stored copy). `client_message_id` backs
+ * `dm.message` takes a position of its own, in `dm_message_events` (§7.4).
+ * `edited_at` / `deleted_at` support author edit/tombstone (§7.1 rules applied
+ * to the stored copy). `client_message_id` backs
  * `(owner, dm_id, author, client_message_id)` idempotency (§7.1).
  */
 export const dmMessages = sqliteTable(

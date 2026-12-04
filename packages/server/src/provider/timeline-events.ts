@@ -23,9 +23,15 @@ import {
 
 /**
  * The next free timeline position: one past the highest `seq` held by any of
- * `messages`, `dm_messages`, `message_events` and `dm_message_events`. Each
- * `MAX` is an index lookup. Call it inside the transaction that stores the
- * position, so concurrent writers never take the same one.
+ * `messages`, `dm_messages`, `message_events` and `dm_message_events`. The
+ * `MAX`es over `messages` and the event tables are index lookups; the one over
+ * `dm_messages` scans it, as its only `seq` index leads with `(owner, dm_id)`.
+ *
+ * Uniqueness across the four tables is not enforced by the schema (only
+ * `messages.seq` has a unique index). It holds because every write that takes a
+ * position runs in a SQLite write transaction on the one process that owns the
+ * database, so two of them never read the same `MAX`. Call this inside the
+ * transaction that stores the position.
  */
 export function nextTimelineSeq(db: Db): number {
   const row = db.sqlite
