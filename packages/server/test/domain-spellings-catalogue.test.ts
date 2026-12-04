@@ -145,6 +145,7 @@ const CATALOGUE: Record<string, Decision> = {
       last_sent_message: JSON.stringify({ id: "y", author: `cleo@${DOMAIN}`, mentions: [RAW] }),
     });
   }),
+  ...none(KEYS, ...["seq", "message_id", "kind"].map((c) => `dm_message_events.${c}`)),
   ...none(LOCAL_HANDLE, "dm_messages.owner"),
   "dm_messages.dm_id": dmId((db) => dmMessage(db, { owner: "ann", dm_id: OLD })),
   "dm_messages.author": actor((db) => dmMessage(db, { author: RAW })),
@@ -261,6 +262,7 @@ const CATALOGUE: Record<string, Decision> = {
     "media_references.own_only",
   ),
   ...none(KEYS, "media_removals.id", "media_removals.removed_at"),
+  ...none(KEYS, ...["seq", "channel_id", "message_id", "kind"].map((c) => `message_events.${c}`)),
   "messages.author": actor((db) => message_(db, { author: RAW })),
   "messages.mentions": list((db) => message_(db, { mentions: JSON.stringify([RAW]) })),
   "messages.content": left(TEXT),

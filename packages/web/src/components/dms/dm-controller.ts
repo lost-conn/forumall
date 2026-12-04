@@ -502,9 +502,11 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       tombstoneDmMessage(dmId, { holder: home, id: m.id }, m.deletedAt);
       return;
     }
+    // A re-send for an edit takes a position of its own (§7.4, §7.1
+    // *Positions*): a message already held keeps the cursor of its own.
     const next = {
       ...dmMessageOf(m, home, me),
-      ...(data.cursor ? { cursor: data.cursor } : {}),
+      ...(data.cursor && !facts.held ? { cursor: data.cursor } : {}),
     };
     if (m.editedAt) applyDmEdit(dmId, next);
     else upsertDmMessage(dmId, next);

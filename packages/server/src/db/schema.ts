@@ -6,6 +6,7 @@
 export * from "./tables/identity.ts";
 export * from "./tables/groups.ts";
 export * from "./tables/messages.ts";
+export * from "./tables/message-events.ts";
 export * from "./tables/media.ts";
 export * from "./tables/dms.ts";
 export * from "./tables/social.ts";

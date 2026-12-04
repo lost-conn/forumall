@@ -17,6 +17,7 @@ import type { Db } from "../../db/index.ts";
 import { resumeDmMessages } from "../../provider/dm-history.ts";
 import type { DmMessageRecord } from "../../provider/dms.ts";
 import { decodeMessageCursor } from "../../provider/messages.ts";
+import type { ReplayEvent } from "../../provider/timeline-replay.ts";
 import type { OutboundEvent } from "../../provider/ws-hub.ts";
 import { dmMessageEventData } from "../dm-events.ts";
 import { isDmCallerParticipant } from "../dm-request.ts";
@@ -51,18 +52,21 @@ export function mayFollowDm(
   );
 }
 
-/** What a `dmId` resume resolves to: replay these records, or report truncation. */
+/** What a `dmId` resume resolves to: replay these events, or report truncation. */
 export type DmReplay =
-  | { readonly kind: "replay"; readonly records: DmMessageRecord[] }
+  | { readonly kind: "replay"; readonly events: ReplayEvent<DmMessageRecord>[] }
   | { readonly kind: "truncated" }
   | { readonly kind: "none" };
 
 /**
- * Resolve the `since` cursor of a `dmId` subscription to its replay (§7.4: "as
- * for a channel", §7.1): the subscriber's view of the conversation — the
- * `GET /api/dms/{dmId}/messages` rows — after the cursor, or `truncated` when
- * the gap exceeds `config.maxResumeReplay`. A cursor that does not decode is no
- * replay at all, never a replay from the start.
+ * Resolve the `since` cursor of a `dmId` subscription to its replay (§7.4
+ * "Resuming a `dmId` subscription", §7.1): the `dm.message` events of the
+ * subscriber's view of the conversation after the cursor — a message created
+ * after it (a `GET /api/dms/{dmId}/messages` row), or an edit or delete made
+ * after it, each at its own position ({@link resumeDmMessages}) — or
+ * `truncated` when they exceed `config.maxResumeReplay` or the cursor does not
+ * decode (one we cannot place, §7.1 "Truncation"): never a replay from the
+ * start. An edit or delete cursor decodes like any other.
  */
 export function resolveDmReplay(
   db: Db,
@@ -71,17 +75,22 @@ export function resolveDmReplay(
   dmId: string,
   sinceCursor: string,
 ): DmReplay {
+  if (state.actor === undefined) return { kind: "none" };
   const sinceSeq = decodeMessageCursor(sinceCursor);
-  if (sinceSeq == null || state.actor === undefined) return { kind: "none" };
+  if (sinceSeq == null) return { kind: "truncated" };
   const viewer = {
     actor: state.actor,
     ...(state.localHandle !== undefined ? { localHandle: state.localHandle } : {}),
   };
   const outcome = resumeDmMessages(db, dmId, viewer, sinceSeq, config.maxResumeReplay);
-  return outcome.truncated ? { kind: "truncated" } : { kind: "replay", records: outcome.records };
+  return outcome.truncated ? { kind: "truncated" } : { kind: "replay", events: outcome.events };
 }
 
-/** A replayed `dm.message` (current state + cursor), correlated to the `subscribe`. */
+/**
+ * A replayed `dm.message` (the message as it now stands + the event's own
+ * cursor), correlated to the `subscribe`. A create, an edit and a delete all
+ * replay as `dm.message` (§7.4: no separate DM update event).
+ */
 export function dmReplayEvent(
   dmId: string,
   record: DmMessageRecord,

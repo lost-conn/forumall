@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type WsEnvelope, deriveDmId } from "@forumall/shared";
 
+import { decodeMessageCursor } from "../src/provider/messages.ts";
 import { type FedUser, connectTo, registerOn, signedTo } from "./helpers/federation-users.ts";
 import {
   type Federation,
@@ -84,6 +85,13 @@ interface DmMessageData {
 
 const isDm = (f: WsEnvelope) => f.type.startsWith("dm.");
 
+/** The timeline position a cursor this provider issued marks. */
+function positionOf(cursor: string): number {
+  const seq = decodeMessageCursor(cursor);
+  if (seq === null) throw new Error(`not a cursor of this provider: ${cursor}`);
+  return seq;
+}
+
 /** Deliver a DM from `from` to the conversation on `p` (§7.4 send path). */
 async function send(
   p: Federation["a"],
@@ -145,10 +153,13 @@ describe("a remote participant's dmId subscription (§7.4, §8.5)", () => {
     expect(edited.message.id).toBe(sent.id);
     expect(edited.message.content.text).toBe("hi bob!");
     expect(typeof edited.message.editedAt).toBe("string");
+    // Each re-send takes a new position of its own, past the message's (§7.4).
+    expect(positionOf(edited.cursor)).toBeGreaterThan(positionOf(created.cursor));
     expect((await signedTo(fed.b, alice, "DELETE", msgPath)).status).toBe(204);
     const deleted = (await aliceOnB.ofType("dm.message")).data as DmMessageData;
     expect(deleted.message.id).toBe(sent.id);
     expect(typeof deleted.message.deletedAt).toBe("string");
+    expect(positionOf(deleted.cursor)).toBeGreaterThan(positionOf(edited.cursor));
 
     // Each event arrived once: nothing DM-shaped is left over.
     expect(await aliceOnB.none(isDm, 300)).toBe(true);
@@ -226,12 +237,19 @@ describe("a remote participant's dmId subscription (§7.4, §8.5)", () => {
       const conn = await ws(fed.b, user);
       const ack = await subscribeDm(conn, dmId, since);
       expect(ack.truncated).toBeUndefined();
-      const first = await conn.ofType("dm.message");
-      const second = await conn.ofType("dm.message");
-      expect(first.correlationId).toBe("sub");
-      const [d1, d2] = [first.data as DmMessageData, second.data as DmMessageData];
-      expect([d1.message.id, d2.message.id]).toEqual([m2.id, m3.id]);
+      // m2 and m3 as they now stand, then m2's edit, re-sent at the position
+      // it took after m3 (§7.4, §7.1 *Positions*).
+      const replayed: DmMessageData[] = [];
+      for (let i = 0; i < 3; i++) {
+        const frame = await conn.ofType("dm.message");
+        expect(frame.correlationId).toBe("sub");
+        replayed.push(frame.data as DmMessageData);
+      }
+      const [d1, d2, d3] = replayed as [DmMessageData, DmMessageData, DmMessageData];
+      expect([d1.message.id, d2.message.id, d3.message.id]).toEqual([m2.id, m3.id, m2.id]);
       expect(d1.message.content.text).toBe("two (edited)");
+      expect(d3.message.content.text).toBe("two (edited)");
+      expect(positionOf(d3.cursor)).toBeGreaterThan(positionOf(d2.cursor));
       expect(await conn.none(isDm, 200)).toBe(true);
     }
   });
@@ -252,6 +270,104 @@ describe("a remote participant's dmId subscription (§7.4, §8.5)", () => {
     const ack = await subscribeDm(conn, dmId, since);
     expect(ack).toEqual({ channels: [dmId], truncated: [dmId] });
     expect(await conn.none(isDm, 200)).toBe(true);
+  });
+
+  test("a `since` cursor the provider cannot place is reported `truncated`, not replayed", async () => {
+    const fed = boot();
+    const alice = await registerOn(fed.a, "alice");
+    const bob = await registerOn(fed.b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    await send(fed.b, alice, dmId, "one", "cmsg_1");
+
+    const conn = await ws(fed.b, alice);
+    const ack = await subscribeDm(conn, dmId, "not-a-cursor");
+    expect(ack).toEqual({ channels: [dmId], truncated: [dmId] });
+    expect(await conn.none(isDm, 200)).toBe(true);
+  });
+});
+
+describe("DM edits and deletes take positions of their own (§7.4, §7.1 *Positions*)", () => {
+  /** The conversation's history items, oldest first, as `user` reads them on B. */
+  async function history(
+    fed: Federation,
+    user: FedUser,
+    dmId: string,
+  ): Promise<{ id: string; cursor: string }[]> {
+    const res = await signedTo(fed.b, user, "GET", `/api/dms/${dmId}/messages?direction=forward`);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { items: { id: string; cursor: string }[] }).items;
+  }
+
+  test("a resume replays an edit and a delete made after the cursor to messages sent before it, in order", async () => {
+    const fed = boot();
+    const alice = await registerOn(fed.a, "alice");
+    const bob = await registerOn(fed.b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+
+    const older = await send(fed.b, alice, dmId, "older", "cmsg_1");
+    const doomed = await send(fed.b, alice, dmId, "doomed", "cmsg_2");
+    await send(fed.b, alice, dmId, "anchor", "cmsg_3");
+    const since = (await history(fed, alice, dmId))[2]?.cursor as string;
+    const path = (id: string) => `/api/federation/dms/${dmId}/messages/${id}`;
+    const edit = await signedTo(fed.b, alice, "PATCH", path(older.id), {
+      content: { mime: "text/plain", text: "older, edited" },
+    });
+    expect(edit.status).toBe(200);
+    expect((await signedTo(fed.b, alice, "DELETE", path(doomed.id))).status).toBe(204);
+
+    for (const user of [alice, bob]) {
+      const conn = await ws(fed.b, user);
+      expect(await subscribeDm(conn, dmId, since)).toEqual({ channels: [dmId] });
+      const first = (await conn.ofType("dm.message")).data as DmMessageData;
+      const second = (await conn.ofType("dm.message")).data as DmMessageData;
+      expect(first.message.id).toBe(older.id);
+      expect(first.message.content.text).toBe("older, edited");
+      expect(positionOf(first.cursor)).toBeGreaterThan(positionOf(since));
+      expect(second.message.id).toBe(doomed.id);
+      expect(typeof second.message.deletedAt).toBe("string");
+      expect(positionOf(second.cursor)).toBeGreaterThan(positionOf(first.cursor));
+      expect(await conn.none(isDm, 200)).toBe(true);
+
+      // The edit's cursor is placed too: from it, only the delete replays.
+      const again = await ws(fed.b, user);
+      expect(await subscribeDm(again, dmId, first.cursor)).toEqual({ channels: [dmId] });
+      const after = (await again.ofType("dm.message")).data as DmMessageData;
+      expect(after.message.id).toBe(doomed.id);
+      expect(after.cursor).toBe(second.cursor);
+      expect(await again.none(isDm, 200)).toBe(true);
+    }
+  });
+
+  test("the replay cap counts re-sent edits and deletes", async () => {
+    const fed = boot({ envB: { MAX_RESUME_REPLAY: "2" } });
+    const alice = await registerOn(fed.a, "alice");
+    const bob = await registerOn(fed.b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    const sent = await send(fed.b, alice, dmId, "v1", "cmsg_1");
+    const since = (await history(fed, alice, dmId))[0]?.cursor as string;
+    const path = `/api/federation/dms/${dmId}/messages/${sent.id}`;
+    for (const text of ["v2", "v3"]) {
+      const res = await signedTo(fed.b, alice, "PATCH", path, {
+        content: { mime: "text/plain", text },
+      });
+      expect(res.status).toBe(200);
+    }
+
+    const atCap = await ws(fed.b, alice);
+    expect(await subscribeDm(atCap, dmId, since)).toEqual({ channels: [dmId] });
+    for (let i = 0; i < 2; i++) {
+      const data = (await atCap.ofType("dm.message")).data as DmMessageData;
+      expect(data.message.content.text).toBe("v3");
+    }
+    expect(await atCap.none(isDm, 200)).toBe(true);
+
+    expect((await signedTo(fed.b, alice, "DELETE", path)).status).toBe(204);
+    const overCap = await ws(fed.b, alice);
+    expect(await subscribeDm(overCap, dmId, since)).toEqual({
+      channels: [dmId],
+      truncated: [dmId],
+    });
+    expect(await overCap.none(isDm, 200)).toBe(true);
   });
 });
 

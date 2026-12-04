@@ -248,6 +248,7 @@ const SAMPLE_SCHEMAS: Record<string, z.ZodTypeAny> = {
   "ws-authenticated": WsAuthenticatedSchema,
   "ws-subscribe": WsSubscribeSchema,
   "ws-subscribed": WsSubscribedSchema,
+  "ws-subscribed-truncated": WsSubscribedSchema,
   "ws-unsubscribe": WsUnsubscribeSchema,
   "ws-unsubscribed": WsUnsubscribedSchema,
   "ws-unsubscribed-revoked": WsUnsubscribedSchema,

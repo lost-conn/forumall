@@ -67,9 +67,11 @@ function deletedAtOf(record: MessageRecord): string {
 
 /**
  * A validated `message.deleted` timeline event for a tombstone `record`,
- * carrying the message's `cursor` (§7.1 resume / §7.2 history share one cursor
- * space). `correlationId` is for a frame sent to one connection only (a resume
- * replay carries its `subscribe` command id); a live fan-out passes none and
+ * carrying `record`'s `cursor`: the delete's own position (§7.1 *Positions*;
+ * resume and history share one cursor space), or, replaying a delete made
+ * before positions were stored, the message's own. `correlationId` is for a
+ * frame sent to one connection only (a resume replay carries its `subscribe`
+ * command id); a live fan-out passes none and
  * lets {@link Hub.publishToChannel} correlate the requester's copy.
  */
 export function deletedEvent(

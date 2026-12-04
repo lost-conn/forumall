@@ -320,9 +320,36 @@ export function dropOptimistic(channelId: string, clientMessageId: string): void
   );
 }
 
-/** Apply an in-place edit (set new content + editedAt), de-duped by id. */
+/**
+ * Apply a `message.updated` (§7.1) to the message the timeline holds, in place.
+ * `message.cursor`, when present, is the cursor of the EDIT: an edit takes a
+ * timeline position of its own (§7.1 *Positions*), never the message's, so it
+ * only advances the channel's resume cursor ({@link advanceResumeCursor}); the
+ * stored message keeps its own. An edit of a message outside the loaded window
+ * adds nothing: it has no place there yet, and the history read that brings it
+ * brings it as it now stands.
+ */
 export function applyEdit(channelId: string, message: ChatMessage): void {
-  upsertMessage(channelId, message);
+  const { cursor, ...edited } = message;
+  setChat(
+    produce((s) => {
+      mergeMessage(
+        s.messages[channelId]?.find((m) => m.id === edited.id),
+        edited,
+      );
+    }),
+  );
+  advanceResumeCursor(channelId, cursor);
+}
+
+/**
+ * Advance the channel's resume cursor to `cursor`, the position of a timeline
+ * event just received (a `message.updated` or `message.deleted` takes one of
+ * its own, §7.1 *Positions*), when it is newer than the one held.
+ */
+export function advanceResumeCursor(channelId: string, cursor: string | undefined): void {
+  if (cursor === undefined || !cursorAdvances(chat.cursors[channelId], cursor)) return;
+  setChat("cursors", channelId, cursor);
 }
 
 /**

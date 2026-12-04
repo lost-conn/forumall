@@ -33,6 +33,7 @@ import {
   reactions,
 } from "../db/schema.ts";
 import { issuedUrl, rolesJson } from "./media-url.ts";
+import { deleteGroupEvents } from "./timeline-events.ts";
 
 /** `id` prefix per the §5.2 wire examples (`grp_…`). */
 const GROUP_ID_PREFIX = "grp_";
@@ -168,6 +169,7 @@ export function deleteGroup(db: Db, groupId: string): boolean {
   if (!existing) return false;
   db.sqlite.transaction(() => {
     db.drizzle.delete(reactions).where(eq(reactions.groupId, groupId)).run();
+    deleteGroupEvents(db, groupId);
     db.drizzle.delete(messages).where(eq(messages.groupId, groupId)).run();
     db.drizzle.delete(channels).where(eq(channels.groupId, groupId)).run();
     db.drizzle.delete(groupMembers).where(eq(groupMembers.groupId, groupId)).run();

@@ -30,6 +30,7 @@ import {
   MESSAGE_UPDATE_FIELDS,
   type Message,
   MessageUpdateRequestSchema,
+  WsMessageUpdatedSchema,
 } from "@forumall/shared";
 
 import type { Config } from "../config.ts";
@@ -39,6 +40,7 @@ import {
   type MessageRecord,
   updateMessageFields,
 } from "../provider/messages.ts";
+import type { OutboundEvent } from "../provider/ws-hub.ts";
 import {
   badRequestError,
   bodyIssue,
@@ -171,4 +173,31 @@ export function editChannelMessage(
 /** A JSON object: not `null`, an array, a primitive or `undefined` (no JSON body). */
 export function isJsonObject(body: unknown): body is Record<string, unknown> {
   return typeof body === "object" && body !== null && !Array.isArray(body);
+}
+
+/**
+ * A validated `message.updated` timeline event for an edited `record` (§7.1),
+ * carrying the message as it now stands and the `cursor` of the edit's own
+ * position (§7.1 *Positions*: never the position of the message it changes).
+ * `correlationId` is for a frame sent to one connection only (a resume replay
+ * carries its `subscribe` command id); a live fan-out passes none and lets
+ * {@link Hub.publishToChannel} correlate the editing connection's copy.
+ */
+export function updatedEvent(
+  groupId: string,
+  channelId: string,
+  record: MessageRecord,
+  correlationId?: string,
+): OutboundEvent {
+  const data = WsMessageUpdatedSchema.shape.data.parse({
+    groupId,
+    channelId,
+    cursor: record.cursor,
+    message: record.message,
+  });
+  return {
+    type: "message.updated",
+    ...(correlationId !== undefined ? { correlationId } : {}),
+    data,
+  };
 }

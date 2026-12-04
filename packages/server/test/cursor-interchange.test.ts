@@ -211,3 +211,119 @@ describe("a DM conversation's cursors share one space on its provider (§7.2, §
     resumer.close();
   });
 });
+
+describe("history from the cursor of an edit or delete (§7.1 *Positions*, §7.2)", () => {
+  test("channel history and replies page from an edit's or delete's position, listing only the messages beyond it", async () => {
+    const b = boot("cursor-channel-change");
+    const alice = await registerUserWithKey(b, "alice");
+    const ids = await makeGroupChannel(b, alice);
+    const base = `/api/groups/${ids.groupId}/channels/${ids.channelId}/messages`;
+    const poster = await connectAuthenticated(b, alice);
+    await subscribe(poster, ids.channelId);
+
+    let n = 0;
+    const command = async (type: string, data: Record<string, unknown>, answer: string) => {
+      const id = `c${n++}`;
+      poster.send({ id, type, ts: rfc3339Timestamp(), data: { ...ids, ...data } });
+      const evt = await poster.next((f) => f.type === answer && f.correlationId === id);
+      return evt.data as { cursor: string; message?: { id: string } };
+    };
+    const post = async (text: string, replyTo?: string) => {
+      const reference = replyTo !== undefined ? { reference: { type: "reply", id: replyTo } } : {};
+      const data = await command(
+        "message.create",
+        { content: { mime: "text/plain", text }, ...reference },
+        "message.created",
+      );
+      return (data.message as { id: string }).id;
+    };
+
+    // m1, r1 (reply to m1), then m1's edit; m2, r2 (reply to m1), then r1's
+    // delete; m3.
+    const m1 = await post("m1");
+    const r1 = await post("r1", m1);
+    const edit = await command(
+      "message.update",
+      { messageId: m1, content: { mime: "text/plain", text: "m1!" } },
+      "message.updated",
+    );
+    const m2 = await post("m2");
+    const r2 = await post("r2", m1);
+    const del = await command("message.delete", { messageId: r1 }, "message.deleted");
+    const m3 = await post("m3");
+
+    // History: forward lists what was created after the position, backward
+    // what was created before it; neither lists a change.
+    const at = (cursor: string, direction: string) =>
+      page(b, alice, `${base}?direction=${direction}&cursor=${cursor}`).then(idsOf);
+    expect(await at(edit.cursor, "forward")).toEqual([m2, r2, m3]);
+    expect(await at(edit.cursor, "backward")).toEqual([r1, m1]);
+    expect(await at(del.cursor, "forward")).toEqual([m3]);
+    expect(await at(del.cursor, "backward")).toEqual([r2, m2, r1, m1]);
+
+    // The reply listing alike.
+    const replies = (cursor: string, direction: string) =>
+      page(b, alice, `${base}/${m1}/replies?direction=${direction}&cursor=${cursor}`).then(idsOf);
+    expect(await replies(edit.cursor, "forward")).toEqual([r2]);
+    expect(await replies(edit.cursor, "backward")).toEqual([r1]);
+    expect(await replies(del.cursor, "forward")).toEqual([]);
+    expect(await replies(del.cursor, "backward")).toEqual([r2, r1]);
+
+    poster.close();
+  });
+
+  test("DM history and replies page from a re-sent dm.message's position, listing only the messages beyond it", async () => {
+    const b = boot("cursor-dm-change");
+    const alice = await registerUserWithKey(b, "alice");
+    const bob = await registerUserWithKey(b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    const base = `/api/dms/${dmId}/messages`;
+    const watcher = await connectAuthenticated(b, bob);
+    await subscribe(watcher, dmId);
+    const event = async () =>
+      (await watcher.next((f) => f.type === "dm.message")).data as {
+        cursor: string;
+        message: { id: string };
+      };
+    let n = 0;
+    const send = async (text: string, replyTo?: string) => {
+      const res = await signedReq(b, alice, "POST", `/api/federation/dms/${dmId}/messages`, {
+        clientMessageId: `cmsg_${n++}`,
+        content: { mime: "text/plain", text },
+        ...(replyTo !== undefined ? { reference: { type: "reply", id: replyTo } } : {}),
+      });
+      expect(res.status).toBe(201);
+      return (await event()).message.id;
+    };
+    const change = async (method: "PATCH" | "DELETE", id: string) => {
+      const body = method === "PATCH" ? { content: { mime: "text/plain", text: "!" } } : undefined;
+      const res = await signedReq(b, alice, method, `${base}/${id}`, body);
+      expect(res.status).toBe(method === "PATCH" ? 200 : 204);
+      return (await event()).cursor;
+    };
+
+    // d1, r1 (reply to d1), then d1's edit; d2, r2 (reply to d1), then r1's
+    // delete; d3.
+    const d1 = await send("d1");
+    const r1 = await send("r1", d1);
+    const edit = await change("PATCH", d1);
+    const d2 = await send("d2");
+    const r2 = await send("r2", d1);
+    const del = await change("DELETE", r1);
+    const d3 = await send("d3");
+
+    const at = (path: string, cursor: string, direction: string) =>
+      page(b, bob, `${path}?direction=${direction}&cursor=${cursor}`).then(idsOf);
+    expect(await at(base, edit, "forward")).toEqual([d2, r2, d3]);
+    expect(await at(base, edit, "backward")).toEqual([r1, d1]);
+    expect(await at(base, del, "forward")).toEqual([d3]);
+    expect(await at(base, del, "backward")).toEqual([r2, d2, r1, d1]);
+    const replies = `${base}/${d1}/replies`;
+    expect(await at(replies, edit, "forward")).toEqual([r2]);
+    expect(await at(replies, edit, "backward")).toEqual([r1]);
+    expect(await at(replies, del, "forward")).toEqual([]);
+    expect(await at(replies, del, "backward")).toEqual([r2, r1]);
+
+    watcher.close();
+  });
+});

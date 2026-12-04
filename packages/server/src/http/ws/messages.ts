@@ -1,15 +1,13 @@
 /**
  * §7.1 message commands — `message.create` (via the create logic shared with
  * REST, `http/message-create.ts`), `message.update` and `message.delete` — and
- * the `message.updated` event builder.
+ * their fan-out.
  */
-import { type Message, WsMessageDeleteSchema, WsMessageUpdatedSchema } from "@forumall/shared";
+import { WsMessageDeleteSchema } from "@forumall/shared";
 import { z } from "zod";
-import type { MessageRecord } from "../../provider/messages.ts";
-import type { OutboundEvent } from "../../provider/ws-hub.ts";
 import { createChannelMessage, duplicateCreatedEvent } from "../message-create.ts";
 import { deleteChannelMessage, repeatDeletedEvent } from "../message-delete.ts";
-import { editChannelMessage } from "../message-edit.ts";
+import { editChannelMessage, updatedEvent } from "../message-edit.ts";
 import { type ConnState, type WsContext, type WsCtx, errorEvent } from "./connection.ts";
 
 /** The `message.create` target: `groupId` / `channelId` beside the body. */
@@ -159,22 +157,4 @@ export function handleMessageDelete(
   } else if (outcome.kind === "already_deleted") {
     hub.send(ws, repeatDeletedEvent(groupId, channelId, outcome.record, frameId));
   }
-}
-
-/**
- * Build a validated `message.updated` event for an edited `record` (§7.1). Mirrors
- * {@link createdEvent}: uncorrelated here — the caller's fan-out correlates only
- * the editing connection's copy to the request id. The event carries the message's resume `cursor` (so clients can advance their
- * resume position off edits), and the payload is re-validated against the shared
- * `WsMessageUpdated` schema.
- */
-function updatedEvent(groupId: string, channelId: string, record: MessageRecord): OutboundEvent {
-  const message = record.message satisfies Message;
-  const data = WsMessageUpdatedSchema.shape.data.parse({
-    groupId,
-    channelId,
-    cursor: record.cursor,
-    message,
-  });
-  return { type: "message.updated", data };
 }

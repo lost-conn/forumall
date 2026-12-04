@@ -15,8 +15,9 @@
  *
  * ## The shared seq / cursor contract
  * DM messages reuse the SAME globally-monotonic `seq` space as channel messages
- * (`provider/messages.ts`): `seq = MAX(seq)+1` taken across BOTH `messages` and
- * `dm_messages`. The §7.2 opaque cursor (used by `GET …/messages` paging and the
+ * (`provider/timeline-events.ts`): one position space across `messages`,
+ * `dm_messages` and the positions of edits and deletes, which a DM edit or
+ * delete re-sent as `dm.message` takes too (§7.4, §7.1 *Positions*). The §7.2 opaque cursor (used by `GET …/messages` paging and the
  * `dm.message` event's `cursor`) is the same `{ seq }` encoding as channel
  * history, so the cursor codec ({@link encodeMessageCursor} /
  * {@link decodeMessageCursor}) is reused directly. The conversation listing's
@@ -43,7 +44,6 @@ import {
   type DmMessageRow,
   dmConversations,
   dmMessages,
-  messages,
 } from "../db/schema.ts";
 import {
   type KeysetPageInfo,
@@ -53,6 +53,7 @@ import {
 } from "./keyset-page.ts";
 import { encodeMessageCursor } from "./messages.ts";
 import { storedReference } from "./stored-reference.ts";
+import { nextTimelineSeq } from "./timeline-events.ts";
 
 /** `id` prefix per the §5.3 wire examples (`msg_…`). */
 const MESSAGE_ID_PREFIX = "msg_";
@@ -211,7 +212,7 @@ export interface StoreDmMessageInput {
 /**
  * Store a DM in `owner`'s inbox and upsert the `(owner, dmId)` conversation
  * summary, in one transaction. Assigns the message `id`, `created_at`, the
- * globally-monotonic `seq` (= `MAX(seq)+1` across `messages` ∪ `dm_messages`),
+ * globally-monotonic `seq` ({@link nextTimelineSeq}, shared with channels),
  * and `edit_until` (= `created_at + messageEditWindowSeconds`). Returns the
  * stored {@link DmMessageRecord}. The caller is responsible for recipient
  * resolution + the §8.3 `{dmId}` verification BEFORE calling.
@@ -227,16 +228,9 @@ export function storeDmMessage(
 
   let row!: DmMessageRow;
   db.sqlite.transaction(() => {
-    // Global seq across BOTH timelines so the cursor space is shared (§7.2/§7.4).
-    const maxRow = db.drizzle
-      .select({
-        max: sql<
-          number | null
-        >`(SELECT MAX(seq) FROM (SELECT seq FROM ${messages} UNION ALL SELECT seq FROM ${dmMessages}))`,
-      })
-      .from(sql`(SELECT 1)`)
-      .all()[0];
-    const seq = (maxRow?.max ?? 0) + 1;
+    // One position space across every timeline, so the cursor space is shared
+    // (§7.1 *Positions*, §7.2, §7.4).
+    const seq = nextTimelineSeq(db);
     row = {
       id,
       dmId: input.dmId,

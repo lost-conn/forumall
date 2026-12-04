@@ -3,16 +3,14 @@
  * resume replay) and `unsubscribe`.
  */
 import { WsSubscribeSchema, WsUnsubscribeSchema } from "@forumall/shared";
+import { resumeChannel } from "../../provider/channel-replay.ts";
 import { canViewChannel, getChannelRow } from "../../provider/channels.ts";
-import type { DmMessageRecord } from "../../provider/dms.ts";
-import {
-  type MessageRecord,
-  decodeMessageCursor,
-  resumeMessages,
-} from "../../provider/messages.ts";
+import { type MessageRecord, decodeMessageCursor } from "../../provider/messages.ts";
+import type { ReplayEvent } from "../../provider/timeline-replay.ts";
 import type { OutboundEvent } from "../../provider/ws-hub.ts";
 import { createdEvent } from "../message-create.ts";
 import { deletedEvent } from "../message-delete.ts";
+import { updatedEvent } from "../message-edit.ts";
 import { type ConnState, type WsContext, type WsCtx, errorEvent } from "./connection.ts";
 import { dmReplayEvent, mayFollowDm, resolveDmReplay } from "./dm-subscriptions.ts";
 
@@ -33,8 +31,9 @@ import { dmReplayEvent, mayFollowDm, resolveDmReplay } from "./dm-subscriptions.
  * connection — is a participant ({@link mayFollowDm}); anyone else is refused
  * in that same `not_found`, exactly as an unknown `dmId` is. It counts toward
  * the cap like a channel, and its `since` resumes in the DM cursor space
- * ({@link resolveDmReplay}): the subscriber's `GET /api/dms/{dmId}/messages`
- * rows after the cursor, replayed as `dm.message`, or reported `truncated`.
+ * ({@link resolveDmReplay}): the subscriber's `dm.message` events after the
+ * cursor — its `GET /api/dms/{dmId}/messages` rows created after it and the
+ * edits and deletes made after it, each at its own position — or `truncated`.
  *
  * ## Subscription cap (§7.1)
  * All-or-nothing against {@link Config.wsMaxSubscriptions}: if subscribing
@@ -44,31 +43,31 @@ import { dmReplayEvent, mayFollowDm, resolveDmReplay } from "./dm-subscriptions.
  * count, so the limit error reveals nothing about unreadable ones.
  *
  * ## Resume (§7.1 "Resuming after a disconnect")
- * For each authorized channel with a `since` cursor we decode it to `sinceSeq`
- * and replay every message with `seq > sinceSeq`, in ascending `seq` order, as
- * a `message.created` event carrying the message's CURRENT canonical state (so
- * an edit/delete since the cursor is reflected in the replayed copy) and its
- * `cursor`; a tombstone's `message.created` is followed by its
- * `message.deleted`, at the same position and `cursor` ({@link
- * channelReplayEvents}). We register the subscription FIRST, then replay synchronously —
- * the single-process hub means no live event for that channel can interleave
- * ahead of the replay, so the client sees the gap-closing replay strictly
- * before live events. (At-least-once delivery, §7.1: the boundary message MAY
- * re-appear if the client already has it; clients de-dupe by message `id`.)
+ * Every timeline event has its own position in the one `seq` space (§7.1
+ * *Positions*): a `message.created` the message's, a `message.updated` or
+ * `message.deleted` a new one taken when the edit or delete happened. For each
+ * authorized channel with a `since` cursor we decode it to `sinceSeq` and
+ * replay every event after it, in ascending position order
+ * ({@link resumeChannel}): a `message.created` for each message created after
+ * it, and a `message.updated` / `message.deleted` for each edit and delete made
+ * after it — to a message created before the cursor too. Each carries the
+ * message's CURRENT canonical state and its own event's `cursor`, so a
+ * since-deleted message replays as a tombstone `message.created` (and any
+ * `message.updated`) before its `message.deleted` ({@link channelReplayEvent}).
+ * An edit or delete cursor decodes like any other, so the client can resume
+ * from it. We register the subscription FIRST, then replay synchronously — the
+ * single-process hub means no live event for that channel can interleave ahead
+ * of the replay, so the client sees the gap-closing replay strictly before live
+ * events. (At-least-once delivery, §7.1: the boundary event MAY re-appear if
+ * the client already has it; clients de-dupe by message `id`.)
  *
  * ## Truncation
- * Replay is capped at {@link Config.maxResumeReplay}. If the gap exceeds the
- * cap (or the cursor predates retention), the channel is NOT replayed; instead
- * it is reported in the `subscribed` ack's `truncated` array so the client
- * backfills via REST history (§7.2).
+ * Replay is capped at {@link Config.maxResumeReplay} events (creates, edits and
+ * deletes alike). If the gap exceeds the cap (or the cursor predates
+ * retention, or does not decode), the channel is NOT replayed; instead it is
+ * reported in the `subscribed` ack's `truncated` array so the client backfills
+ * via REST history (§7.2).
  *
- * ## Known limitation (within §7.1 at-least-once + §8.5 REST-backfill)
- * The cursor space is REST-history (create) order, keyed on `seq`. Edits and
- * deletes to messages AT OR BEFORE the resume cursor are NOT individually
- * replayed (they carry the original message's `seq`, which is `<= sinceSeq`, so
- * `seq > sinceSeq` excludes them). A client reconciles such older edits/deletes
- * by re-reading REST history (§7.2). Only edits/deletes to post-cursor messages
- * are reflected here, via the message's current state in the replayed copy.
  * `include`/ephemeral events (typing, presence) are never replayed.
  */
 export function handleSubscribe(
@@ -159,22 +158,26 @@ export function handleSubscribe(
       if (replay.kind === "truncated") truncated.push(target.channelId);
       if (replay.kind === "replay") {
         replays.push(
-          replay.records.map((r: DmMessageRecord) => dmReplayEvent(target.channelId, r, frameId)),
+          replay.events.map((event) => dmReplayEvent(target.channelId, event.record, frameId)),
         );
       }
       continue;
     }
     const sinceSeq = decodeMessageCursor(target.sinceCursor);
-    // A forged/garbage cursor decodes to null; treat it as "no replay" rather
-    // than replaying the whole channel from the start.
-    if (sinceSeq == null) continue;
-    const outcome = resumeMessages(db, target.channelId, sinceSeq, config.maxResumeReplay);
+    // A forged/garbage cursor decodes to null: one we cannot place in the
+    // timeline, so the gap is unknown. That is a truncation (§7.1), never a
+    // silent "nothing to replay" and never a replay from the start.
+    if (sinceSeq == null) {
+      truncated.push(target.channelId);
+      continue;
+    }
+    const outcome = resumeChannel(db, target.channelId, sinceSeq, config.maxResumeReplay);
     if (outcome.truncated) {
       truncated.push(target.channelId);
     } else {
       replays.push(
-        outcome.messages.flatMap((record: MessageRecord) =>
-          channelReplayEvents(target.groupId, target.channelId, record, frameId),
+        outcome.events.map((event) =>
+          channelReplayEvent(target.groupId, target.channelId, event, frameId),
         ),
       );
     }
@@ -201,21 +204,25 @@ export function handleSubscribe(
 }
 
 /**
- * The resume replay of one channel message (§7.1 "Resuming after a
- * disconnect"): a `message.created` carrying the message as it now stands and,
- * for a message deleted since, its `message.deleted` right after it. Both keep
- * the message's own position and `cursor` (edits and deletes never move a
- * message in the timeline), and correlate to the `subscribe` being answered.
+ * One replayed channel event (§7.1 "Resuming after a disconnect"): the
+ * `message.created`, `message.updated` or `message.deleted` it is, carrying the
+ * message as it now stands and the event's own position and `cursor`,
+ * correlated to the `subscribe` being answered.
  */
-function channelReplayEvents(
+function channelReplayEvent(
   groupId: string,
   channelId: string,
-  record: MessageRecord,
+  event: ReplayEvent<MessageRecord>,
   frameId: string,
-): OutboundEvent[] {
-  const created = createdEvent(groupId, channelId, record, frameId);
-  if (record.message.deletedAt === undefined) return [created];
-  return [created, deletedEvent(groupId, channelId, record, frameId)];
+): OutboundEvent {
+  switch (event.kind) {
+    case "created":
+      return createdEvent(groupId, channelId, event.record, frameId);
+    case "updated":
+      return updatedEvent(groupId, channelId, event.record, frameId);
+    case "deleted":
+      return deletedEvent(groupId, channelId, event.record, frameId);
+  }
 }
 
 /** §7.1: remove channels from the connection's set and ack `unsubscribed`. */

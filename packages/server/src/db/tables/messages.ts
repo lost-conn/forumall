@@ -23,13 +23,16 @@ import {
  * are nullable.
  *
  * ## Timeline position (`seq`)
- * `seq` is a globally-monotonic integer (assigned `MAX(seq)+1` within the
- * insert transaction) that defines a message's absolute timeline position and
- * is the **basis of the opaque history cursor** (§7.2) — REST history and the
- * WS resume `since` cursor (§7.1) share this one cursor space. The
- * `(channel_id, seq)` index makes per-channel keyset paging over `seq` a range
- * scan. `seq` is globally unique (a UNIQUE index enforces it), so a cursor
- * never collides across channels.
+ * `seq` is a globally-monotonic integer (the next free position across every
+ * timeline, `provider/timeline-events.ts`, taken within the insert transaction)
+ * that defines a message's absolute timeline position — that of its
+ * `message.created` — and is the **basis of the opaque history cursor** (§7.2)
+ * — REST history and the WS resume `since` cursor (§7.1) share this one cursor
+ * space. Edits and deletes take positions of their own, in `message_events`
+ * (§7.1 *Positions*). The `(channel_id, seq)` index makes per-channel keyset
+ * paging over `seq` a range scan. `seq` is globally unique (a UNIQUE index
+ * enforces it within this table; the shared allocation across tables), so a
+ * cursor never collides across channels.
  *
  * `edit_until` is the absolute time (epoch millis) after which the message may
  * no longer be edited (§5.3 `permissions.editUntil`); edits over REST and WS

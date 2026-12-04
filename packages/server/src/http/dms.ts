@@ -11,6 +11,8 @@
  *  - `GET /api/dms/{dmId}/messages` and `…/{messageId}/replies` — paged
  *    history: the caller's FULL conversation view (what they received ∪ what
  *    they sent), participant-only (§7.4): this module.
+ *  - `GET /api/dms/{dmId}/messages/{messageId}` — the single-message read: one
+ *    message of that view, or `404`: this module.
  *  - `PUT`/`DELETE /api/dms/{dmId}/messages/{messageId}/reactions/{key}`:
  *    `dm-reaction-routes.ts`.
  *  - `PATCH`/`DELETE /api/dms/{dmId}/messages/{messageId}`:
@@ -37,9 +39,9 @@
  * §8.3 rule that `{dmId}` MUST equal the id derived from `{author, recipient}`,
  * blocking inbox poisoning into a conversation the author is not part of.
  */
-import { MessagesPageSchema, canonicalAuthority } from "@forumall/shared";
+import { MessageSchema, MessagesPageSchema, canonicalAuthority } from "@forumall/shared";
 import { Hono } from "hono";
-import { listDmMessages } from "../provider/dm-history.ts";
+import { listDmMessages, readDmMessage } from "../provider/dm-history.ts";
 import { listDmReplies, withDmReactions } from "../provider/dm-reactions.ts";
 import type { DmViewer } from "../provider/dms.ts";
 import { resolveHoldingProvider } from "../provider/reference-provider.ts";
@@ -92,6 +94,27 @@ export function createDmsRouter() {
     return c.json(
       MessagesPageSchema.parse({ items: withDmReactions(db, dmId, page.items), page: page.page }),
     );
+  });
+
+  // -- GET /{dmId}/messages/{messageId} (§7.4 — signed, participant-only) --
+  // One message of the caller's view, exactly as history lists it (reactions
+  // embedded, a tombstone included). A non-participant gets the unknown-dmId
+  // 404 first; then a message this view does not hold — never existed, reaped,
+  // another conversation's — is the same 404.
+  router.get("/:dmId/messages/:messageId", signed, (c) => {
+    const { config, db } = c.var;
+    const actor = c.var.actor;
+    if (!actor) throw AppError.unauthorized();
+    const dmId = requireParam(c, "dmId");
+    const messageId = requireParam(c, "messageId");
+
+    if (!isDmCallerParticipant(db, config, actor, dmId)) {
+      throw AppError.notFound({ detail: "no such conversation" });
+    }
+    const message = readDmMessage(db, dmId, dmViewerOf(actor), messageId);
+    if (message === null) throw AppError.notFound({ detail: "no such message" });
+    const [withReactions] = withDmReactions(db, dmId, [message]);
+    return c.json(MessageSchema.parse(withReactions));
   });
 
   // -- GET /{dmId}/messages/{messageId}/replies?provider=… (§7.4 — signed) --

@@ -25,8 +25,9 @@ import { resolveMessageEdit } from "./message-edit.ts";
 
 /**
  * Build the `data` payload of a `dm.message` event for a stored record (§7.4),
- * validated against `WsDmMessageSchema`: the `dmId`, the message's opaque
- * `cursor`, and the full canonical `Message` — the same object
+ * validated against `WsDmMessageSchema`: the `dmId`, the event's opaque
+ * `cursor` (the message's own position for a delivery, the edit's or delete's
+ * own for a re-send, §7.4), and the full canonical `Message` — the same object
  * `GET /api/dms/{dmId}/messages` returns, carrying the delivery's
  * `clientMessageId` so the recipient's devices can de-dupe.
  */
