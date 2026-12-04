@@ -123,6 +123,9 @@ const READS: Record<string, () => Read> = {
   "/api/groups/:groupId/channels": () => ({ path: group("/channels") }),
   "/api/groups/:groupId/channels/:channelId": () => ({ path: channel() }),
   "/api/groups/:groupId/channels/:channelId/messages": () => ({ path: channel("/messages") }),
+  "/api/groups/:groupId/channels/:channelId/messages/:messageId": () => ({
+    path: channel(`/messages/${messageId}`),
+  }),
   "/api/groups/:groupId/channels/:channelId/messages/:messageId/replies": () => ({
     path: channel(`/messages/${messageId}/replies`),
   }),
@@ -147,6 +150,9 @@ const READS: Record<string, () => Read> = {
   "/api/users/:userRef/groups": () => ({ path: "/api/users/alice/groups" }),
   "/api/users/:userRef/presence": () => ({ path: "/api/users/alice/presence" }),
   "/api/dms/:dmId/messages": () => ({ path: `/api/dms/${dmId}/messages` }),
+  "/api/dms/:dmId/messages/:messageId": () => ({
+    path: `/api/dms/${dmId}/messages/${dmMessageId}`,
+  }),
   "/api/dms/:dmId/messages/:messageId/replies": () => ({
     path: `/api/dms/${dmId}/messages/${dmMessageId}/replies`,
   }),

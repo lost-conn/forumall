@@ -48,10 +48,15 @@ export const WsSubscribedSchema = wsEvent(
   z
     .object({
       channels: z.array(z.string().min(1)),
-      // Channels whose resume (`since`) gap exceeded what the provider will
-      // replay (§7.1 "Resuming after a disconnect"): the client MUST fall back to
-      // REST history (§7.2) to backfill. Present only when non-empty.
-      truncated: z.array(z.string().min(1)).optional(),
+      // Channels and `dmId`s whose resume (`since`) gap the provider will not
+      // replay in full, an unplaceable cursor included (§7.1 "Truncation"): none
+      // of the gap is replayed and the client backfills from REST history (§7.2).
+      // Omitted when none was, never `[]`; each listed once.
+      truncated: z
+        .array(z.string().min(1))
+        .min(1)
+        .refine((ids) => new Set(ids).size === ids.length, { message: "duplicate id" })
+        .optional(),
     })
     .passthrough(),
 );
