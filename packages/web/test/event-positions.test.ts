@@ -7,7 +7,8 @@
  *  - a channel's `message.updated` / `message.deleted` cursor advances the
  *    channel's resume cursor, and the held message keeps its own cursor;
  *  - an edit of a message outside the loaded window adds nothing to it;
- *  - a DM re-sent for an edit leaves the held message's cursor as it was.
+ *  - a DM re-sent for an edit leaves the held message's cursor as it was, and
+ *    gives a message outside the window none (a new delivery takes its own).
  */
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Message, WsEnvelope } from "@forumall/shared";
@@ -145,6 +146,42 @@ describe("a DM re-sent for an edit", () => {
     const d1 = dmThread(DM).find((m) => m.id === "d_1");
     expect(d1?.content.text).toBe("edited");
     expect(d1?.cursor).toBe(cursor(1));
+    handle.close();
+  });
+});
+
+describe("a DM outside the loaded window", () => {
+  test("re-sent for an edit is shown without the edit's cursor; a new delivery takes its own", async () => {
+    const { ws, emit } = fakeWs();
+    const handle = await openConversation({
+      client: fakeClient([message("d_5", 5)]),
+      ws,
+      dmId: DM,
+      me: ME,
+      counterparty: BOB,
+      sentStore: new DmSentStore(ME, memBackend()),
+      ...SAME_PROVIDER,
+    });
+    // As the wire carries it: the message itself has no listing cursor.
+    const { cursor: _old, ...edited } = message("d_1", 1, {
+      content: { mime: "text/plain", text: "edited" },
+      editedAt: "2026-06-05T00:01:00Z",
+    });
+    emit("dm.message", { dmId: DM, message: edited, cursor: cursor(8) });
+    const d1 = dmThread(DM).find((m) => m.id === "d_1");
+    expect(d1?.content.text).toBe("edited");
+    // cursor(8) is the edit's position, not d_1's (which is 1, before d_5).
+    expect(d1?.cursor).toBeUndefined();
+
+    const { cursor: _new, ...created } = message("d_9", 9);
+    emit("dm.message", { dmId: DM, message: created, cursor: cursor(9) });
+    expect(dmThread(DM).find((m) => m.id === "d_9")?.cursor).toBe(cursor(9));
+
+    // A held, unedited message's event (its creation, re-sent or replayed) is
+    // at its own position.
+    const { cursor: _held, ...again } = message("d_5", 5);
+    emit("dm.message", { dmId: DM, message: again, cursor: cursor(5) });
+    expect(dmThread(DM).find((m) => m.id === "d_5")?.cursor).toBe(cursor(5));
     handle.close();
   });
 });
