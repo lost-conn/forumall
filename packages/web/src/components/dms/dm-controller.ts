@@ -502,11 +502,15 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       tombstoneDmMessage(dmId, { holder: home, id: m.id }, m.deletedAt);
       return;
     }
-    // A re-send for an edit takes a position of its own (§7.4, §7.1
-    // *Positions*): a message already held keeps the cursor of its own.
+    // The event's `cursor` is the EVENT's position (§7.1 *Positions*, §7.4): a
+    // re-send for an edit takes a new one, never its message's. It is the
+    // message's own only for an unedited message, whose one event is its
+    // creation; a creation replayed after an edit carries `editedAt` too, so an
+    // edited message never takes its event's cursor (a history read places it).
+    // The resume point is the socket's (`OfscpWsClient`), from every event.
     const next = {
       ...dmMessageOf(m, home, me),
-      ...(data.cursor && !facts.held ? { cursor: data.cursor } : {}),
+      ...(data.cursor && !facts.edited ? { cursor: data.cursor } : {}),
     };
     if (m.editedAt) applyDmEdit(dmId, next);
     else upsertDmMessage(dmId, next);

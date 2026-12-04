@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AuthBootstrapResponse,
+  deriveDmId,
   generateKeyPair,
   publicKeyFromPrivate,
 } from "@forumall/shared";
@@ -217,6 +218,42 @@ describe("OfscpWsClient subscriptions + dispatch (§7.1)", () => {
     });
     await got;
     expect(client.cursorFor(channelId)).toBe("cur_42");
+
+    client.close();
+  });
+
+  test("a dmId subscription's resume cursor advances from each dm.message's own cursor (§7.4)", async () => {
+    const b = boot("ws-dm-resume");
+    const alice = await registerUser(b, "alice");
+    const bob = await registerUser(b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+
+    const client = wsClientFor(b, alice);
+    const subscribed = new Promise<string[]>((resolve) => {
+      client.on("subscribed", (e) => resolve((e.data as { channels: string[] }).channels));
+    });
+    await client.connect();
+    client.subscribe([dmId]);
+    expect(await subscribed).toEqual([dmId]);
+
+    // A delivery, then an edit's re-send at a position of its own (§7.1
+    // *Positions*): the resume point is the later EVENT's cursor.
+    let seen = 0;
+    const two = new Promise<void>((resolve) =>
+      client.on("dm.message", () => {
+        if (++seen === 2) resolve();
+      }),
+    );
+    b.hub.publishToActor(alice.actor, {
+      type: "dm.message",
+      data: { dmId, cursor: "cur_create", message: { id: "msg_1" } },
+    });
+    b.hub.publishToActor(alice.actor, {
+      type: "dm.message",
+      data: { dmId, cursor: "cur_edit", message: { id: "msg_1", editedAt: "x" } },
+    });
+    await two;
+    expect(client.cursorFor(dmId)).toBe("cur_edit");
 
     client.close();
   });
