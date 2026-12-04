@@ -180,17 +180,24 @@ export interface ReactionPage {
 }
 
 /**
- * One §7.2 page of a message's reactions (§7.1 history / late joiners),
- * ordered by `(createdAt, id)`: `backward` (the default) lists the newest
- * reaction first, `forward` the oldest first. A malformed `cursor` reads as
- * none.
+ * One §7.2 page of the reactions to `messageId` in `channelId` (§7.1 history /
+ * late joiners), ordered by `(createdAt, id)`: `backward` (the default) lists
+ * the newest reaction first, `forward` the oldest first. A malformed `cursor`
+ * reads as none. The caller first checks that the channel holds the message
+ * (`requireChannelMessage`); the channel filter here keeps a listing to that
+ * channel's reactions even so.
  */
-export function listReactions(db: Db, messageId: string, opts: KeysetPageOptions): ReactionPage {
+export function listReactions(
+  db: Db,
+  channelId: string,
+  messageId: string,
+  opts: KeysetPageOptions,
+): ReactionPage {
   const query = keysetQuery(reactions.createdAt, reactions.id, opts);
   const rows = db.drizzle
     .select()
     .from(reactions)
-    .where(and(eq(reactions.messageId, messageId), query.where))
+    .where(and(eq(reactions.channelId, channelId), eq(reactions.messageId, messageId), query.where))
     .orderBy(...query.orderBy)
     .limit(query.fetch)
     .all();
