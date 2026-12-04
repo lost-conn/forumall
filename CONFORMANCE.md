@@ -55,9 +55,9 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 | Provider MUST | 69 | 67 | 2 | 0 |
 | Provider SHOULD | 4 | 4 | 0 | 0 |
 | Provider MAY (optional) | 13 | 13 | 0 | 0 |
-| Client MUST | 18 | 17 | 0 | 1 |
+| Client MUST | 19 | 18 | 0 | 1 |
 | Client SHOULD | 10 | 10 | 0 | 0 |
-| **Total** | 114 | 111 | 2 | 1 |
+| **Total** | 115 | 112 | 2 | 1 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -309,7 +309,7 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 13. **covered**: Keep read markers and unread counts by message id, with `unreadCount` exact and counting tombstones (§7.7)
     - Tests: `packages/server/test/read-markers.test.ts`, `packages/server/test/read-markers-http.test.ts`, `packages/server/test/read-markers-conformance.test.ts`, `packages/server/test/guest-claim.test.ts`
 
-### Client MUST (18 items)
+### Client MUST (19 items)
 
 1. **covered**: Support Ed25519 request signing over the §4.4.2 canonical string (fresh per-request nonce, body digest) for all authenticated requests, sending and signing only conforming targets (§4.4.2)
     - Tests: `packages/web/test/ofscp-client.test.ts`, `packages/web/test/ofscp-client-retry.test.ts`, `packages/shared/test/signing.test.ts`, `packages/shared/test/conformance.test.ts`, `packages/shared/test/api-path.test.ts`
@@ -344,21 +344,24 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 12. **covered**: Treat the `message.created` that answers a duplicate create (no `cursor`) as the result of the pending send, not as a new message, and never store it as a resume point (§7.1)
     - Tests: `packages/web/test/chat-controller.test.ts`, `packages/web/test/ofscp-ws-outbox.test.ts`, `packages/web/test/chat-store.test.ts`, `packages/web/test/cursor.test.ts`, `packages/server/test/message-create.test.ts`
     - Context: An idempotent `message.create` the socket dropped before its answer is re-sent under the same frame id after the reconnect, so the duplicate answer correlates to the pending send.
-13. **covered**: Set an avatar by uploading it to the home provider (`POST /api/media`) and then sending its `url` in `PATCH /api/me/profile` (§6.3)
+13. **covered**: Hold one copy of each message per provider, keyed by `id`, and apply every timeline event for a held message to that copy rather than dropping it as a duplicate: a `message.created` or `message.updated` replaces the copy, and a `message.deleted` turns it into a tombstone (§7.1)
+    - Tests: `packages/web/test/event-positions.test.ts`, `packages/web/test/chat-store.test.ts`, `packages/web/test/message-merge.test.ts`
+    - Context: A channel's timeline is one store per channel, keyed by message `id` (`packages/web/src/stores/chat.ts`). The channel controller (`packages/web/src/components/chat/chat-controller.ts`) folds a `message.created` for a held id into that copy (`upsertMessage`), a `message.updated` into it (`applyEdit`), and a `message.deleted` turns it into a tombstone in place (`tombstoneMessage`); none adds a second row or is dropped. `event-positions.test.ts` drives the controller with an edit and a delete of held messages; `chat-store.test.ts` asserts a repeated `message.created` keeps one copy and the tombstone keeps its row. Copies merge by version (`mergeCanonical`), so a stale history page cannot undo an edit or a delete (`message-merge.test.ts`).
+14. **covered**: Set an avatar by uploading it to the home provider (`POST /api/media`) and then sending its `url` in `PATCH /api/me/profile` (§6.3)
     - Tests: `e2e/tests/social.spec.ts`, `packages/web/test/profile-form.test.ts`
-14. **covered**: Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message (for a reaction's `image`, the message reacted to), and reusing an upload only in messages and reactions on its target, uploading again for any other provider (§5.8)
+15. **covered**: Upload every attachment to the home provider, including for posts to remote channels and DMs, naming as `target` the provider that will hold the message (for a reaction's `image`, the message reacted to), and reusing an upload only in messages and reactions on its target, uploading again for any other provider (§5.8)
     - Tests: `packages/web/test/media-upload.test.ts`, `packages/web/test/dm-compose.test.ts`, `packages/web/test/composer-upload.test.ts`, `packages/web/test/reaction-sends.test.ts`, `e2e/tests/remote-channel.spec.ts`, `e2e/tests/dm-upload-target.spec.ts`, `e2e/tests/chat.spec.ts`, `e2e/tests/dms.spec.ts`
     - Context: The holding provider is the channel's home for a channel message and the recipient's provider for a DM. Composer uploads remember their target and are uploaded again when sent to another provider (`retargetUploads`: `media-upload.test.ts`; the DM composer's send, `dm-compose.test.ts`; the shared composer hook's `attachmentsForSend`, `composer-upload.test.ts`). A channel composer's target is its place's host, fixed for the composer's life (`ChatView` reads its place once, and each channel view has its own composer and pending uploads), so its uploads always match and none is uploaded again; only a DM composer's target changes, with the conversation. A remote channel's composer and a DM composer writing to a user on another provider both upload to the home provider with the holding provider as `target` (`remote-channel.spec.ts`, `dm-upload-target.spec.ts` read the request's host and its `target` part; the DM then reaches the recipient's provider with that upload). Reaction images: the client offers none, so no reaction it sends carries an `image` and the clauses on its target and reuse hold vacuously; `reaction-sends.test.ts` pins that every reaction it sends (`reaction.add`, the DM `PUT`) has exactly its listed fields, that the sending functions take exactly their listed parameters (a type check run by `bun run typecheck`), and that nothing else in its source sends one.
-15. **covered**: Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)
+16. **covered**: Never sign an attachment `GET`, or the `GET` of a URL it redirects to (§5.8)
     - Tests: `e2e/tests/attachment-requests.spec.ts`
     - Context: An attachment, or any other image, is loaded only through an element or opened by a link (`AttachmentView`, `MediaLightbox`, `BodyContent`, the avatars), so the browser makes the request and follows its redirect; no code fetches one, and the service worker leaves `/api/` and other origins alone (`packages/web/public/sw.js`). `attachment-requests.spec.ts` answers each attachment `GET` with a `307` and asserts that neither it nor the redirected `GET` (timeline and lightbox) carries an `X-OFSCP-*` header.
-16. **covered**: Render `text/plain` and CommonMark `text/markdown`, showing raw HTML in Markdown as text; render `text/html` only through the §5.3 allow-list sanitizer (or as text with tags removed); make only `http`, `https`, `mailto` and `attachment:` links active (§5.3)
+17. **covered**: Render `text/plain` and CommonMark `text/markdown`, showing raw HTML in Markdown as text; render `text/html` only through the §5.3 allow-list sanitizer (or as text with tags removed); make only `http`, `https`, `mailto` and `attachment:` links active (§5.3)
     - Tests: `packages/web/test/content-markdown.test.ts`, `packages/web/test/content-html.test.ts`, `packages/web/test/content-links.test.ts`, `packages/web/test/content-body.test.ts`, `e2e/tests/rendering.spec.ts`
     - Context: Dispatch is on `content.mime`; an unrecognised mime renders as `text/plain`. Markdown is CommonMark (markdown-it, raw HTML off) with soft line breaks shown as breaks. `text/html` goes through the §5.3 allow-list (parse5, no `innerHTML`). Scheme-less and relative links are inactive (a message has no base URL, ofscp#31).
-17. **covered**: Resolve `attachment:<id>` references against the message's own attachments, show unreferenced attachments after the body, and, when an article has no `title`, use its body's first block as the title if that block is a level-1 heading (ATX or Setext, or `<h1>`) (§5.3)
+18. **covered**: Resolve `attachment:<id>` references against the message's own attachments, show unreferenced attachments after the body, and, when an article has no `title`, use its body's first block as the title if that block is a level-1 heading (ATX or Setext, or `<h1>`) (§5.3)
     - Tests: `packages/web/test/content-body.test.ts`, `packages/web/test/content-markdown.test.ts`, `packages/web/test/content-html.test.ts`, `e2e/tests/rendering.spec.ts`
     - Context: An `attachment:` id the message lacks renders as its caption or link text. An article with no `title` and no leading level-1 heading is shown as untitled. An article's `cover` is shown above the body and not repeated after it.
-18. **covered**: Treat attachment metadata and files as untrusted, never opening a fetched file as an active document: a plain link to its `url` is allowed, `blob:`/`data:` URLs, `srcdoc` and frames are not (§5.8)
+19. **covered**: Treat attachment metadata and files as untrusted, never opening a fetched file as an active document: a plain link to its `url` is allowed, `blob:`/`data:` URLs, `srcdoc` and frames are not (§5.8)
     - Tests: `packages/web/test/content-links.test.ts`, `packages/web/test/chat-api.test.ts`, `e2e/tests/rendering.spec.ts`
     - Context: Only `http`/`https` attachment URLs are used, as plain top-level links or `<img>`/`<video>`/`<audio>` elements; any other URL shows the file name with no link. A `text/html` or `image/svg+xml` attachment is a link or an `<img>`, never framed, and no `blob:`/`data:`/`srcdoc` is ever used (asserted in the browser).
 

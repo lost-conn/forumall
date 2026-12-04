@@ -159,6 +159,18 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "An idempotent `message.create` the socket dropped before its answer is re-sent under the same frame id after the reconnect, so the duplicate answer correlates to the pending send.",
   },
   {
+    item: "Hold one copy of each message per provider, keyed by `id`, and apply every timeline event for a held message to that copy rather than dropping it as a duplicate: a `message.created` or `message.updated` replaces the copy, and a `message.deleted` turns it into a tombstone (§7.1)",
+    level: "client-must",
+    covers: [
+      "packages/web/test/event-positions.test.ts",
+      "packages/web/test/chat-store.test.ts",
+      "packages/web/test/message-merge.test.ts",
+    ],
+    status: "covered",
+    context:
+      "A channel's timeline is one store per channel, keyed by message `id` (`packages/web/src/stores/chat.ts`). The channel controller (`packages/web/src/components/chat/chat-controller.ts`) folds a `message.created` for a held id into that copy (`upsertMessage`), a `message.updated` into it (`applyEdit`), and a `message.deleted` turns it into a tombstone in place (`tombstoneMessage`); none adds a second row or is dropped. `event-positions.test.ts` drives the controller with an edit and a delete of held messages; `chat-store.test.ts` asserts a repeated `message.created` keeps one copy and the tombstone keeps its row. Copies merge by version (`mergeCanonical`), so a stale history page cannot undo an edit or a delete (`message-merge.test.ts`).",
+  },
+  {
     item: "Set an avatar by uploading it to the home provider (`POST /api/media`) and then sending its `url` in `PATCH /api/me/profile` (§6.3)",
     level: "client-must",
     covers: ["e2e/tests/social.spec.ts", "packages/web/test/profile-form.test.ts"],
