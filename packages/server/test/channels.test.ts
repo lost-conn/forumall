@@ -495,20 +495,16 @@ describe("DELETE /api/groups/{groupId}/channels/{channelId} (§5.5)", () => {
 // ---------------------------------------------------------------------------
 
 describe("channel `callLimit` (§5.5, §9.6)", () => {
-  test("create: on a text channel, or not a positive integer → 400", async () => {
+  test("create: on a text channel → 400", async () => {
     const { app } = freshApp("chan-calllimit-create");
     const alice = await registerUserWithKey(app, "alice");
     const group = await createGroup(app, alice, { name: "G", tier: "public" });
     const path = `/api/groups/${group.id}/channels`;
-    // A `call` channel is refused anyway (§9.1); these are refused by the body
-    // schema first, whatever the type.
+    // Only `text` bodies: a `call` channel is refused whatever its `callLimit`
+    // (§9.1), so a malformed limit is tested on update (a stored call channel).
     for (const body of [
       { type: "text", callLimit: 4 },
       { type: "text", callLimit: null },
-      { type: "call", callLimit: 0 },
-      { type: "call", callLimit: 2.5 },
-      { type: "call", callLimit: "4" },
-      { type: "call", callLimit: null },
     ]) {
       const res = await signedRequest(app, alice, "POST", path, body);
       expect({ body, status: res.status }).toEqual({ body, status: 400 });
@@ -526,6 +522,7 @@ describe("channel `callLimit` (§5.5, §9.6)", () => {
       [text, null],
       [voice, 0],
       [voice, 1.5],
+      [voice, "4"],
     ];
     for (const [channel, callLimit] of cases) {
       const res = await signedRequest(

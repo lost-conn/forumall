@@ -101,6 +101,12 @@ export type NotificationCounts = z.infer<typeof NotificationCountsSchema>;
  * GET /api/me/notifications response: a newest-first page of the caller's
  * notifications plus the per-type unseen counts (badges). `nextCursor` is the
  * opaque cursor for the following page, absent at the end.
+ *
+ * This is the page Forumall serves, and its client reads only its own
+ * provider's feed: its `items` are channel entries ({@link NotificationSchema}),
+ * since a provider that hosts no calls (§9.1) makes no `missedCall` entry. The
+ * spec's `notifications-response.json` also admits `missedCall` entries
+ * ({@link FeedNotificationSchema}); widen `items` to that when calls are built.
  */
 export const NotificationsResponseSchema = z
   .object({
