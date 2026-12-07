@@ -21,10 +21,10 @@
  * The store is transport-agnostic: the DM controller feeds received messages
  * (REST history + WS) and the sent-store hydrate/echo here.
  */
-import type { Attachment, Reaction } from "@forumall/shared";
+import type { Attachment } from "@forumall/shared";
 import { createStore, produce } from "solid-js/store";
 import { compareByCursorThenId } from "../lib/cursor.ts";
-import { type DmMessageRef, dmMessageKey, sameDmMessage } from "../lib/dm-reference.ts";
+import { type DmMessageRef, sameDmMessage } from "../lib/dm-reference.ts";
 import {
   type LocalVersion,
   detachedLocalVersion,
@@ -32,6 +32,7 @@ import {
   localVersionOf,
   mergeCanonical,
 } from "../lib/merge-message.ts";
+import { clearDmReactions, forgetDmReactions } from "./dm-reactions.ts";
 
 /** A DM message as the thread renders it (received OR locally-retained sent). */
 export interface DmMessage {
@@ -84,14 +85,6 @@ export interface DmMessage {
   failed?: boolean;
 }
 
-/** Aggregated reactions for one DM message: key → { unicode, authors }. */
-export interface DmReactionGroup {
-  key: string;
-  unicode?: string;
-  image?: string;
-  authors: string[];
-}
-
 /** A conversation summary for the sidebar list. */
 export interface DmConversationSummary {
   dmId: string;
@@ -108,8 +101,6 @@ interface DmState {
   conversations: Record<string, DmConversationSummary>;
   /** Merged message timeline per dmId (ascending by createdAt). */
   threads: Record<string, DmMessage[]>;
-  /** Reaction aggregation: dmId → message key (`dmMessageKey`) → key → DmReactionGroup. */
-  reactions: Record<string, Record<string, Record<string, DmReactionGroup>>>;
   /** Typing actors per dmId (the counterparty; cleared on stop/timeout). */
   typing: Record<string, string[]>;
   /**
@@ -130,7 +121,6 @@ interface DmState {
 const [dms, setDms] = createStore<DmState>({
   conversations: {},
   threads: {},
-  reactions: {},
   typing: {},
   olderCursors: {},
   hasOlder: {},
@@ -305,10 +295,9 @@ export function removeDmMessage(dmId: string, ref: DmMessageRef): void {
       const list = s.threads[dmId];
       const at = list?.findIndex((m) => !m.pending && !m.failed && sameDmMessage(m, ref)) ?? -1;
       if (list && at !== -1) list.splice(at, 1);
-      const reactions = s.reactions[dmId];
-      if (reactions) delete reactions[dmMessageKey(ref)];
     }),
   );
+  forgetDmReactions(dmId, ref);
 }
 
 /** Mark an optimistic echo failed (send error) so the UI can offer a retry. */
@@ -503,61 +492,15 @@ export function tombstoneDmMessage(
 }
 
 // ---------------------------------------------------------------------------
-// Reactions (client-side aggregation — mirrors the chat store)
+// Reactions live in `dm-reactions.ts` (the set, and pending toggles over it)
 // ---------------------------------------------------------------------------
 
-/**
- * Fold a `Reaction` (from a `dm.reaction` added event or the history embed) on
- * the message `reaction.reference.id` that `holder` holds: a reaction is stored
- * beside its message (§7.4), so it names a message of the provider it came from.
- */
-export function addDmReactionAgg(dmId: string, holder: string, reaction: Reaction): void {
-  const messageKey = dmMessageKey({ holder, id: reaction.reference.id });
-  setDms(
-    produce((s) => {
-      if (!s.reactions[dmId]) s.reactions[dmId] = {};
-      const byMsg = s.reactions[dmId];
-      if (!byMsg[messageKey]) byMsg[messageKey] = {};
-      const byKey = byMsg[messageKey];
-      const group: DmReactionGroup = byKey[reaction.key] ?? {
-        key: reaction.key,
-        ...(reaction.unicode !== undefined ? { unicode: reaction.unicode } : {}),
-        ...(reaction.image !== undefined ? { image: reaction.image } : {}),
-        authors: [],
-      };
-      byKey[reaction.key] = group;
-      if (reaction.unicode !== undefined) group.unicode = reaction.unicode;
-      if (reaction.image !== undefined) group.image = reaction.image;
-      if (!group.authors.includes(reaction.author)) group.authors.push(reaction.author);
-    }),
-  );
-}
-
-/** Remove an actor's reaction `key` from a DM message (folds `dm.reaction` removed). */
-export function removeDmReactionAgg(
-  dmId: string,
-  ref: DmMessageRef,
-  key: string,
-  author: string,
-): void {
-  setDms(
-    produce((s) => {
-      const byMsg = s.reactions[dmId]?.[dmMessageKey(ref)];
-      const group = byMsg?.[key];
-      if (!byMsg || !group) return;
-      const idx = group.authors.indexOf(author);
-      if (idx !== -1) group.authors.splice(idx, 1);
-      if (group.authors.length === 0) delete byMsg[key];
-    }),
-  );
-}
-
-/** Aggregated reaction groups for a DM message (non-empty groups only). */
-export function dmReactionsFor(dmId: string, ref: DmMessageRef): DmReactionGroup[] {
-  const byKey = dms.reactions[dmId]?.[dmMessageKey(ref)];
-  if (!byKey) return [];
-  return Object.values(byKey).filter((g) => g.authors.length > 0);
-}
+export {
+  type DmReactionGroup,
+  addDmReactionAgg,
+  dmReactionsFor,
+  removeDmReactionAgg,
+} from "./dm-reactions.ts";
 
 // ---------------------------------------------------------------------------
 // Typing indicators
@@ -631,10 +574,10 @@ export function dmConversations(): DmConversationSummary[] {
 
 /** Reset all DM state (logout / account switch). */
 export function clearDms(): void {
+  clearDmReactions();
   setDms({
     conversations: {},
     threads: {},
-    reactions: {},
     typing: {},
     olderCursors: {},
     hasOlder: {},

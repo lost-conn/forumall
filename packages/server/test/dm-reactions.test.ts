@@ -153,6 +153,59 @@ describe("DM reactions — local path", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Tests — event order and identity (§7.1 *Repeated and reordered reaction events*)
+// ---------------------------------------------------------------------------
+
+describe("DM reactions — event order and identity (§7.1, §7.4)", () => {
+  test("concurrent adds and removes reach each participant in the order they took effect; added carries messageId = reference.id", async () => {
+    const b = boot("dmreact-order");
+    const alice = await register(b, "alice");
+    const bob = await register(b, "bob");
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    const sent = await sendDm(b, alice, dmId, { text: "hi bob", clientMessageId: "m1" });
+    expect(sent.status).toBe(201);
+    const msgId = ((await sent.json()) as { id: string }).id;
+    const aliceWs = await connectAuthenticated(b.url, b.domain, alice);
+    const bobWs = await connectAuthenticated(b.url, b.domain, bob);
+
+    // bob's adds and removes of one key, all in flight at once: whatever order the
+    // provider applies them in, every connection sees that same order.
+    const path = `/api/dms/${dmId}/messages/${msgId}/reactions/heart`;
+    const methods = ["PUT", "DELETE", "PUT", "DELETE", "PUT"];
+    await Promise.all(methods.map((m) => signedReq(b, bob, m, path)));
+
+    // A removed event comes only after an add took effect, and the provider's
+    // final state matches the last event each connection saw.
+    const seenBy: string[][] = [];
+    for (const ws of [aliceWs, bobWs]) {
+      const seen: string[] = [];
+      for (;;) {
+        const evt = await ws.next((f) => f.type === "dm.reaction", 1000).catch(() => null);
+        if (!evt) break;
+        const d = evt.data as {
+          messageId: string;
+          state: string;
+          reaction?: { reference: { id: string } };
+        };
+        if (d.state === "added") expect(d.reaction?.reference.id).toBe(d.messageId);
+        seen.push(d.state);
+      }
+      seenBy.push(seen);
+    }
+    expect(seenBy[0]).toEqual(seenBy[1]);
+    // The held state, from the inline `reactions` of bob's history (§7.4).
+    const hist = await signedReq(b, bob, "GET", `/api/dms/${dmId}/messages`);
+    const items = ((await hist.json()) as { items: { id: string; reactions?: unknown[] }[] }).items;
+    const held = (items.find((m) => m.id === msgId)?.reactions?.length ?? 0) > 0;
+    expect(seenBy[0]?.at(-1)).toBe(held ? "added" : "removed");
+    // States alternate: no event repeats the state set by the one before it.
+    for (const [i, state] of (seenBy[0] ?? []).entries()) {
+      expect({ i, state }).toEqual({ i, state: i % 2 === 0 ? "added" : "removed" });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Tests — cross-provider (storage-follows-message, §8.3)
 // ---------------------------------------------------------------------------
 

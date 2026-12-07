@@ -227,10 +227,12 @@ describe("a truncated DM resume (§7.4, §7.1 Truncation)", () => {
 });
 
 describe("a DM resume replayed in full", () => {
-  test("reads nothing again, and the replay moves `since`", async () => {
+  test("reads no history again, only the reactions; the replay moves `since`", async () => {
     const { http, ws } = await openOn(range(1, 10));
     deliver(http, FakeWebSocket.latest(), 11);
     const readsBefore = historyReads(http).length;
+    await Bun.sleep(20);
+    const requestsBefore = http.requests.length;
     const { sock, since } = await reconnect(ws, {});
     expect(since).toBe(cursorAt(11));
     expect(ws.hasGap(DM)).toBe(false);
@@ -238,6 +240,17 @@ describe("a DM resume replayed in full", () => {
     expect(ws.cursorFor(DM)).toBe(cursorAt(12));
     await Bun.sleep(20);
     expect(historyReads(http).slice(readsBefore)).toEqual([]);
-    expect(http.requests.filter((r) => r.startsWith(`GET ${BASE}/`))).toEqual([]);
+    // Reaction events are never replayed (§7.1 *Gaps*): the new connection
+    // re-reads the reactions of every message held before it, once each.
+    expect(
+      http.requests
+        .slice(requestsBefore)
+        .filter((r) => r.startsWith(`GET ${BASE}/`))
+        .sort(),
+    ).toEqual(
+      range(1, 11)
+        .map((n) => `GET ${BASE}/msg_${n}/reactions?direction=forward`)
+        .sort(),
+    );
   });
 });

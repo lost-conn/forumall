@@ -73,6 +73,11 @@ class Provider {
     subscribe: () => {},
     // In force at once: this stand-in is always connected.
     whenSubscribed: async () => {},
+    // One connection, the subscription written on it (`ReactionTracker`).
+    connection: 1,
+    state: "connected",
+    onState: () => () => undefined,
+    hasSubscription: () => true,
     onResume: () => () => undefined,
     unsubscribe: () => {},
     send: (type: string, data: unknown) => {
@@ -258,6 +263,8 @@ describe("a reaction listing in flight", () => {
   test("still loses to a live removal once another load of its channel has ended", async () => {
     const deps = { client: remote.client, groupId: "grp_1", channelId: CH, storeKey: REMOTE };
     const other = backfillReactions(deps, ["m_other"]);
+    // The listing is sent once the subscription is seen in force.
+    await settled();
     await remote.answer("/m_other/reactions", list([]));
     await other;
     removed(remote);

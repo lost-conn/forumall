@@ -1,3 +1,4 @@
+import { forgetDmListingSupport } from "../components/dms/dm-reaction-state.ts";
 import { resetFollowCache } from "../components/feed/FollowToggle.tsx";
 /**
  * Auth controller (P8): the single orchestration point the UI calls. It runs the
@@ -267,6 +268,7 @@ function clearAccount(): void {
   // The sockets to other providers authenticate as this account (§8.5).
   closeRemotePlaces();
   clearDms();
+  forgetDmListingSupport();
   // A failed post kept here would offer the next account to retry it.
   clearChat();
   clearFeed();

@@ -88,6 +88,11 @@ const ws = {
   subscribe() {},
   onResume: () => () => undefined,
   unsubscribe() {},
+  // One connection, taking the conversation's events (`ReactionTracker`).
+  connection: 1,
+  state: "connected",
+  onState: () => () => undefined,
+  async whenSubscribed() {},
 } as unknown as OfscpWsClient;
 
 const handles: ConversationHandle[] = [];

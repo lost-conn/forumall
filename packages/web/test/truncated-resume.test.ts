@@ -232,7 +232,7 @@ describe("a truncated resume (§7.1 Truncation)", () => {
 });
 
 describe("a resume replayed in full", () => {
-  test("reads nothing again, and the replay moves the resume cursor", async () => {
+  test("reads no history again, only the reactions; the replay moves the resume cursor", async () => {
     const { http, ws } = await openOn(range(1, 10));
     post(http, FakeWebSocket.latest(), 11);
     const requestsBefore = http.requests.length;
@@ -244,6 +244,15 @@ describe("a resume replayed in full", () => {
     expect(cursorFor(CHANNEL)).toBe(cursorAt(12));
     expect(heldSeqs()).toEqual(range(1, 12));
     await Bun.sleep(20);
-    expect(http.requests.slice(requestsBefore)).toEqual([]);
+    // Reaction events are never replayed (§7.1 *Gaps*): the new connection
+    // re-reads the reactions of every message held before it, once each.
+    expect(http.requests.slice(requestsBefore).sort()).toEqual(
+      range(1, 11)
+        .map(
+          (n) =>
+            `GET /api/groups/grp_1/channels/chn_1/messages/msg_${n}/reactions?direction=forward`,
+        )
+        .sort(),
+    );
   });
 });

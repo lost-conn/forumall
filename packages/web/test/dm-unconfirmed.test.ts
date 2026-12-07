@@ -198,6 +198,11 @@ async function reload(store: DmSentStore, sent: unknown[] = []) {
     subscribe() {},
     onResume: () => () => undefined,
     unsubscribe() {},
+    // One connection, taking the conversation's events (`ReactionTracker`).
+    connection: 1,
+    state: "connected",
+    onState: () => () => undefined,
+    async whenSubscribed() {},
     send() {},
   } as unknown as OfscpWsClient;
   const page = (items: unknown[]) => Response.json({ items, page: {} });
@@ -330,6 +335,11 @@ describe("an unconfirmed delete", () => {
       onResume: () => () => undefined,
       subscribe() {},
       unsubscribe() {},
+      // One connection, taking the conversation's events (`ReactionTracker`).
+      connection: 1,
+      state: "connected",
+      onState: () => () => undefined,
+      async whenSubscribed() {},
     } as unknown as OfscpWsClient;
     await openConversation({
       client: new OfscpClient({

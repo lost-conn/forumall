@@ -64,6 +64,11 @@ function fakeWs() {
     subscribe() {},
     onResume: () => () => undefined,
     unsubscribe() {},
+    // One connection, taking the conversation's events (`ReactionTracker`).
+    connection: 1,
+    state: "connected",
+    onState: () => () => undefined,
+    async whenSubscribed() {},
   } as unknown as OfscpWsClient;
   const dmMessage = (message: Message): void => {
     for (const cb of listeners.get("dm.message") ?? []) {

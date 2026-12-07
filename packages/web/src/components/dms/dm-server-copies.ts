@@ -12,18 +12,19 @@
  * retained in the sent store, and confirms an unanswered send or settles a late
  * edit, exactly as a live `dm.message` does.
  */
-import type { Message, Reaction } from "@forumall/shared";
+import type { Message } from "@forumall/shared";
 import type { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
+import type { ReactionMark } from "../../lib/reaction-tracker.ts";
 import type { TabAccount } from "../../lib/tab-storage.ts";
 import {
   type DmMessage,
-  addDmReactionAgg,
+  dmMessage,
   tombstoneDmMessage,
   upsertDmMessage,
 } from "../../stores/dms.ts";
 import { settleLateEdits } from "./dm-late-edits.ts";
-import { hasUnsettledDmReaction } from "./dm-reactions.ts";
+import { dmReactionState } from "./dm-reaction-state.ts";
 import { retainServerCopy } from "./dm-sent-copies.ts";
 import { confirmUnsentDm } from "./dm-unsent.ts";
 
@@ -76,11 +77,22 @@ export function retainDmCopy(ctx: DmCopyContext, holder: string, m: Message): vo
 
 /**
  * Fold a page `holder` served into the thread: each message under its
- * (holder, `id`), tombstoned in place when deleted, with the reactions the
- * provider embeds on it.
+ * (holder, `id`), tombstoned in place when deleted, then the reactions the
+ * provider embeds on them, by the open conversation's rules
+ * (`dm-reaction-state.ts`). `mark` is where the page's read started, when the
+ * reader took one: only then can home's inline arrays be applied as reads.
+ * Returns the ids whose reactions it read, or had read on their own.
  */
-export function foldDmPage(ctx: DmCopyContext, holder: string, messages: readonly Message[]): void {
+export function foldDmPage(
+  ctx: DmCopyContext,
+  holder: string,
+  messages: readonly Message[],
+  mark?: ReactionMark,
+): ReadonlySet<string> {
   const { dmId, me } = ctx;
+  const wasHeld = new Set(
+    messages.filter((m) => dmMessage(dmId, { holder, id: m.id }) !== undefined).map((m) => m.id),
+  );
   for (const m of messages) {
     // Upsert the message into the thread first (so it has a row + position),
     // then tombstone in place when it's deleted. A tombstoned message the
@@ -90,12 +102,6 @@ export function foldDmPage(ctx: DmCopyContext, holder: string, messages: readonl
     upsertDmMessage(dmId, dmMessageOf(m, holder, me));
     if (m.deletedAt) tombstoneDmMessage(dmId, { holder, id: m.id }, m.deletedAt);
     retainDmCopy(ctx, holder, m);
-    for (const r of (m as { reactions?: Reaction[] }).reactions ?? []) {
-      // A page has no order among the caller's own unsettled toggles.
-      if (r.author === me && hasUnsettledDmReaction(me, dmId, { holder, id: m.id }, r.key)) {
-        continue;
-      }
-      addDmReactionAgg(dmId, holder, r);
-    }
   }
+  return dmReactionState(dmId)?.applyPage(holder, messages, wasHeld, mark) ?? new Set();
 }

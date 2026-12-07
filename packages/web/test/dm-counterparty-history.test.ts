@@ -63,6 +63,11 @@ const ws = {
   subscribe() {},
   onResume: () => () => undefined,
   unsubscribe() {},
+  // One connection, taking the conversation's events (`ReactionTracker`).
+  connection: 1,
+  state: "connected",
+  onState: () => () => undefined,
+  async whenSubscribed() {},
 } as unknown as OfscpWsClient;
 
 const rows = () => dmThread(DM).map((m) => [m.holder, m.id, m.author === ME]);

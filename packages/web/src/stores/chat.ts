@@ -20,10 +20,12 @@
  * live overlap is also de-duped by `id`.
  *
  * ## Reactions
- * Reaction counts are aggregated CLIENT-SIDE: `reaction.added` / `reaction.removed`
- * events and the per-message reactions endpoint both feed a `(messageId → key →
- * Set<author>)` map, from which the UI derives counts, the emoji, and whether the
- * current user reacted.
+ * Reaction counts are aggregated CLIENT-SIDE from the reactions held per
+ * message, keyed by (author, key) (§7.1): each `reaction.added` /
+ * `reaction.removed` sets one reaction's state, and a read of the message's
+ * reactions replaces its set (`replaceReactionsAgg`, see
+ * `lib/reaction-tracker.ts`). The UI derives counts, the emoji, and whether
+ * the current user reacted from the `(messageId → key → authors)` map.
  *
  * ## Truncated resumes (§7.1 *Truncation*)
  * While a channel's resume gap is open ({@link openResumeGap}) its resume
@@ -37,6 +39,7 @@ import { createStore, produce } from "solid-js/store";
 import { cursorAdvances } from "../lib/cursor.ts";
 import { mergeCanonical } from "../lib/merge-message.ts";
 import { isStoredId } from "../lib/optimistic-id.ts";
+import { type ReactionEvent, eventMessageId } from "../lib/reaction-tracker.ts";
 
 /** A message as the client cares about it (superset of the WS payload). */
 export interface ChatMessage {
@@ -523,44 +526,84 @@ export function tombstoneMessage(channelId: string, messageId: string, deletedAt
 // Reactions (client-side aggregation)
 // ---------------------------------------------------------------------------
 
-/** Fold a `Reaction` (from a `reaction.added` event or the history endpoint). */
-export function addReactionAgg(channelId: string, reaction: Reaction): void {
-  const messageId = reaction.reference.id;
-  setChat(
-    produce((s) => {
-      if (!s.reactions[channelId]) s.reactions[channelId] = {};
-      const byMsg = s.reactions[channelId];
-      if (!byMsg[messageId]) byMsg[messageId] = {};
-      const byKey = byMsg[messageId];
-      const group: ReactionGroup = byKey[reaction.key] ?? {
-        key: reaction.key,
-        ...(reaction.unicode !== undefined ? { unicode: reaction.unicode } : {}),
-        ...(reaction.image !== undefined ? { image: reaction.image } : {}),
-        authors: [],
-      };
-      byKey[reaction.key] = group;
-      if (reaction.unicode !== undefined) group.unicode = reaction.unicode;
-      if (reaction.image !== undefined) group.image = reaction.image;
-      if (!group.authors.includes(reaction.author)) group.authors.push(reaction.author);
-    }),
-  );
+/** Store `reaction` in a message's groups, replacing any of its (author, key). */
+function storeReaction(byKey: Record<string, ReactionGroup>, reaction: Reaction): void {
+  const group: ReactionGroup = byKey[reaction.key] ?? { key: reaction.key, authors: [] };
+  byKey[reaction.key] = group;
+  if (reaction.unicode !== undefined) group.unicode = reaction.unicode;
+  if (reaction.image !== undefined) group.image = reaction.image;
+  if (!group.authors.includes(reaction.author)) group.authors.push(reaction.author);
 }
 
-/** Remove an actor's reaction `key` from a message (folds a `reaction.removed`). */
+/** Delete `author`'s reaction `key` from a message's groups (none held: nothing). */
+function deleteReaction(byKey: Record<string, ReactionGroup>, key: string, author: string): void {
+  const group = byKey[key];
+  if (!group) return;
+  const idx = group.authors.indexOf(author);
+  if (idx !== -1) group.authors.splice(idx, 1);
+  if (group.authors.length === 0) delete byKey[key];
+}
+
+/**
+ * Store a `Reaction` (a `reaction.added`): it replaces any held for its
+ * (author, key), so a repeated add changes nothing (§7.1).
+ */
+export function addReactionAgg(channelId: string, reaction: Reaction): void {
+  applyReactionEvent(channelId, { kind: "added", reaction });
+}
+
+/** Delete an actor's reaction `key` from a message (a `reaction.removed`; none held: no-op). */
 export function removeReactionAgg(
   channelId: string,
   messageId: string,
   key: string,
   author: string,
 ): void {
+  applyReactionEvent(channelId, { kind: "removed", messageId, key, author });
+}
+
+/**
+ * Apply reaction events in order, each setting its reaction's state (§7.1
+ * *Events set state*): an add stores, a remove deletes.
+ */
+export function applyReactionEvent(channelId: string, ...events: ReactionEvent[]): void {
   setChat(
     produce((s) => {
-      const byMsg = s.reactions[channelId]?.[messageId];
-      const group = byMsg?.[key];
-      if (!byMsg || !group) return;
-      const idx = group.authors.indexOf(author);
-      if (idx !== -1) group.authors.splice(idx, 1);
-      if (group.authors.length === 0) delete byMsg[key];
+      if (!s.reactions[channelId]) s.reactions[channelId] = {};
+      const byMsg = s.reactions[channelId];
+      for (const e of events) {
+        const messageId = eventMessageId(e);
+        if (!byMsg[messageId]) byMsg[messageId] = {};
+        const byKey = byMsg[messageId];
+        if (e.kind === "added") storeReaction(byKey, e.reaction);
+        else deleteReaction(byKey, e.key, e.author);
+      }
+    }),
+  );
+}
+
+/**
+ * Apply a read of a message's reactions (§7.1 *Reads and live events
+ * together*): its set becomes the read's, then `since` (the events received
+ * after the read was sent) are applied again, in order.
+ */
+export function replaceReactionsAgg(
+  channelId: string,
+  messageId: string,
+  reactions: readonly Reaction[],
+  since: readonly ReactionEvent[] = [],
+): void {
+  setChat(
+    produce((s) => {
+      if (!s.reactions[channelId]) s.reactions[channelId] = {};
+      const byKey: Record<string, ReactionGroup> = {};
+      for (const r of reactions) if (r.reference.id === messageId) storeReaction(byKey, r);
+      for (const e of since) {
+        if (eventMessageId(e) !== messageId) continue;
+        if (e.kind === "added") storeReaction(byKey, e.reaction);
+        else deleteReaction(byKey, e.key, e.author);
+      }
+      s.reactions[channelId][messageId] = byKey;
     }),
   );
 }
