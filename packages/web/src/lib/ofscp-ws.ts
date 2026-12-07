@@ -190,6 +190,8 @@ export class OfscpWsClient {
   private readonly resumeListeners = new Set<(outcome: ResumeOutcome) => void>();
   /** The id of the last gap opened ({@link SubscriptionEntry.gap}). */
   private gapCounter = 0;
+  /** How many connections have authenticated ({@link connection}). */
+  private connections = 0;
 
   constructor(config: OfscpWsConfig) {
     this.config = config;
@@ -208,6 +210,15 @@ export class OfscpWsClient {
 
   get state(): WsConnectionState {
     return this._state;
+  }
+
+  /**
+   * Which authenticated connection this is: 0 before the first, then one more
+   * for each, counted before its subscriptions are re-issued. Events of one
+   * connection are ordered among themselves only (§7.1 *Order*).
+   */
+  get connection(): number {
+    return this.connections;
   }
 
   private setState(s: WsConnectionState): void {
@@ -387,6 +398,7 @@ export class OfscpWsClient {
 
   private onAuthenticated(): void {
     this.reconnectAttempts = 0;
+    this.connections += 1;
     // Re-issue every remembered subscription with its resume cursor, then the
     // commands that waited for this connection, in the order they were sent —
     // all BEFORE the state becomes `connected`, so a state listener's own send

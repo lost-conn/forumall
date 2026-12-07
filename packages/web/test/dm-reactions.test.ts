@@ -1,6 +1,8 @@
 /**
  * The caller's DM reaction toggles (`dm-reactions.ts`): ordered per message and
- * key, bounded, and settled on what the provider is known to have.
+ * key, bounded, shown as pending over the message's reaction set, and never
+ * folded into that set by their own answers (§7.1 *Order*): only the
+ * provider's `dm.reaction` events and reads change it.
  */
 import { beforeEach, describe, expect, test } from "bun:test";
 import { openConversation } from "../src/components/dms/dm-controller.ts";
@@ -13,7 +15,14 @@ import {
 import { DmSentStore } from "../src/lib/dm-store.ts";
 import { OfscpClient, OfscpHttpError } from "../src/lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
-import { addDmReactionAgg, clearDms, dmReactionsFor, upsertDmMessage } from "../src/stores/dms.ts";
+import { dmReactionSetHas } from "../src/stores/dm-reactions.ts";
+import {
+  addDmReactionAgg,
+  clearDms,
+  dmReactionsFor,
+  removeDmReactionAgg,
+  upsertDmMessage,
+} from "../src/stores/dms.ts";
 import { DM, SAME_PROVIDER, memBackend, reaction } from "./helpers/dm-fixtures.ts";
 import { CREATED, HOLDER, type Held, M1, ME, drain, heldClient, until } from "./helpers/dm-held.ts";
 
@@ -39,6 +48,16 @@ const toggle = (extra: Partial<Parameters<typeof toggleDmReaction>[0]> = {}) =>
     ...extra,
   }).catch((e: unknown) => e);
 const methods = () => requests.map((r) => r.method);
+/**
+ * The home socket's `dm.reaction` about the caller's "heart", as the open
+ * conversation applies it (`dm-reaction-state.ts`): noted for the toggles,
+ * then set in the message's reactions.
+ */
+const providerEvent = (added: boolean, author = ME): void => {
+  noteDmReactionEvent(author, DM, M1, "heart", added);
+  if (added) addDmReactionAgg(DM, HOLDER, reaction({ author, key: "heart" }));
+  else removeDmReactionAgg(DM, M1, "heart", author);
+};
 
 describe("order", () => {
   test("a remove waits for the add before it", async () => {
@@ -84,7 +103,7 @@ describe("order", () => {
     await Promise.all(all);
   });
 
-  test("a refused remove shows the add confirmed before it", async () => {
+  test("a refused remove shows the set: the add's answer is not in it, its event is", async () => {
     const add = toggle();
     const remove = toggle();
     await until(() => requests.length === 1);
@@ -93,7 +112,24 @@ describe("order", () => {
     requests[1]?.answer(403, { errorCode: "forbidden" });
     expect(await add).toBeUndefined();
     expect(await remove).toBeInstanceOf(OfscpHttpError);
+    expect(shows()).toBe(false);
+    providerEvent(true);
     expect(shows()).toBe(true);
+  });
+
+  test("a confirmed toggle shows until its event reaches the set, then the set rules", async () => {
+    const add = toggle();
+    await until(() => requests.length === 1);
+    requests[0]?.answer(200, {});
+    expect(await add).toBeUndefined();
+    // Shown, but only as pending: the answer to the PUT is not applied (§7.1).
+    expect(shows()).toBe(true);
+    expect(dmReactionSetHas(DM, M1, "heart", ME)).toBe(false);
+    providerEvent(true);
+    expect(dmReactionSetHas(DM, M1, "heart", ME)).toBe(true);
+    // The pending display is gone: a later removal shows at once.
+    providerEvent(false);
+    expect(shows()).toBe(false);
   });
 });
 
@@ -140,7 +176,7 @@ describe("the provider's own dm.reaction", () => {
   test("before the failure: the toggle is confirmed", async () => {
     const add = toggle();
     await until(() => requests.length === 1);
-    expect(noteDmReactionEvent(ME, DM, M1, "heart", true)).toBe(true);
+    providerEvent(true);
     requests[0]?.answer(500);
     expect(await add).toBeUndefined();
     expect(shows()).toBe(true);
@@ -149,7 +185,7 @@ describe("the provider's own dm.reaction", () => {
   test("a contrary one, then the failure: shown as the provider has it", async () => {
     const add = toggle();
     await until(() => requests.length === 1);
-    noteDmReactionEvent(ME, DM, M1, "heart", false);
+    providerEvent(false);
     expect(shows()).toBe(true);
     requests[0]?.answer(500);
     expect(await add).toBeInstanceOf(DmUnconfirmedError);
@@ -160,7 +196,7 @@ describe("the provider's own dm.reaction", () => {
     const add = toggle();
     toggle();
     await until(() => requests.length === 1);
-    noteDmReactionEvent(ME, DM, M1, "heart", false);
+    providerEvent(false);
     requests[0]?.answer(200, {});
     await add;
     await until(() => requests.length === 2);
@@ -169,8 +205,9 @@ describe("the provider's own dm.reaction", () => {
     await until(() => requests.length === 3);
     requests[2]?.answer(403, {});
     expect(await third).toBeInstanceOf(OfscpHttpError);
-    // The add is the last thing known: neither the remove nor the third landed for sure.
-    expect(shows()).toBe(true);
+    // Neither the remove nor the third landed for sure: the set shows what
+    // the provider's own event said, and the add's answer is no event.
+    expect(shows()).toBe(false);
   });
 
   test("an event of the first toggle does not confirm the third", async () => {
@@ -178,18 +215,21 @@ describe("the provider's own dm.reaction", () => {
     toggle();
     const third = toggle();
     await until(() => requests.length === 1);
-    noteDmReactionEvent(ME, DM, M1, "heart", true);
+    providerEvent(true);
     requests[0]?.answer(200, {});
     await until(() => requests.length === 2);
     requests[1]?.answer(204);
     await until(() => requests.length === 3);
     requests[2]?.answer(500);
     expect(await third).toBeInstanceOf(DmUnconfirmedError);
-    expect(shows()).toBe(false);
+    // The remove's answer is no event: the set has what the first's event set.
+    expect(shows()).toBe(true);
   });
 
-  test("with nothing unsettled it is the caller's to apply", () => {
-    expect(noteDmReactionEvent(ME, DM, M1, "heart", true)).toBe(false);
+  test("with nothing unsettled an event is simply the set's", () => {
+    providerEvent(true);
+    expect(shows()).toBe(true);
+    expect(hasUnsettledDmReaction(ME, DM, M1, "heart")).toBe(false);
   });
 
   test("the open conversation routes them, and only the user's own", async () => {
@@ -202,6 +242,11 @@ describe("the provider's own dm.reaction", () => {
       subscribe() {},
       onResume: () => () => undefined,
       unsubscribe() {},
+      // One connection, taking the conversation's events (`ReactionTracker`).
+      connection: 1,
+      state: "connected",
+      onState: () => () => undefined,
+      async whenSubscribed() {},
     } as unknown as OfscpWsClient;
     // bob's message, which my provider holds (§7.4), as the page will show it.
     upsertDmMessage(DM, {
@@ -267,7 +312,6 @@ test("another account's hung toggle of it holds up and decides nothing", async (
   await until(() => requests.length === 1);
   clearDms();
   expect(hasUnsettledDmReaction(bob, DM, M1, "heart")).toBe(false);
-  expect(noteDmReactionEvent(bob, DM, M1, "heart", true)).toBe(false);
   const bobs = toggle({ me: bob, has: false });
   await until(() => requests.length === 2);
   requests[0]?.answer(200, {});

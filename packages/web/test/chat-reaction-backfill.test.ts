@@ -14,6 +14,7 @@ import { loadReplies, openChannel } from "../src/components/chat/chat-controller
 import {
   REACTION_FETCH_CONCURRENCY,
   backfillReactions,
+  trackChannelReactions,
 } from "../src/components/chat/reaction-backfill.ts";
 import type { OfscpClient } from "../src/lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
@@ -93,6 +94,11 @@ function fakeWs() {
     subscribe() {},
     // In force at once: this stand-in is always connected.
     async whenSubscribed() {},
+    // One connection, the subscription written on it (`ReactionTracker`).
+    connection: 1,
+    state: "connected",
+    onState: () => () => undefined,
+    hasSubscription: () => true,
     onResume: () => () => undefined,
     unsubscribe() {},
   } as unknown as OfscpWsClient;
@@ -115,7 +121,19 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 const keysFor = (messageId: string) =>
   reactionsFor(CH, messageId).map((g) => `${g.key}:${g.authors.join(",")}`);
 
-beforeEach(() => clearChat());
+/**
+ * Let `ws` deliver the channel's events, as an open channel does: a backfill
+ * reads only for a channel whose connection it can keep its reads current on.
+ */
+let untrackChannel: () => void = () => {};
+const trackChannel = (ws: OfscpWsClient = fakeWs().ws): void => {
+  untrackChannel = trackChannelReactions(ws, CH, CH).untrack;
+};
+
+beforeEach(() => {
+  untrackChannel();
+  clearChat();
+});
 
 describe("every REST message load backfills reactions", () => {
   test("the first page fetches each message's reactions", async () => {
@@ -171,6 +189,7 @@ describe("every REST message load backfills reactions", () => {
       [`${BASE}/r1/reactions?direction=forward`]: { items: [reaction("r1", "eyes")] },
       [`${BASE}/r2/reactions?direction=forward`]: { items: [] },
     });
+    trackChannel();
     await loadReplies({ client, groupId: G, channelId: CH, storeKey: CH, messageId: "p1" });
     expect(messagesFor(CH).map((m) => m.id)).toEqual(["r1", "r2"]);
     expect(keysFor("r1")).toEqual(["eyes:bob@h"]);
@@ -179,6 +198,7 @@ describe("every REST message load backfills reactions", () => {
 
   test("a failing listing is skipped; the others still land", async () => {
     const { client, pending } = fakeClient({});
+    trackChannel();
     const done = backfillReactions({ client, groupId: G, channelId: CH, storeKey: CH }, [
       "m1",
       "m2",
@@ -197,6 +217,7 @@ describe("bounded and in order", () => {
   test("requests start in the given order, never more than the cap at once", async () => {
     const ids = Array.from({ length: REACTION_FETCH_CONCURRENCY * 2 + 1 }, (_, i) => `m${i}`);
     const { client, gets, pending } = fakeClient({});
+    trackChannel();
     const done = backfillReactions({ client, groupId: G, channelId: CH, storeKey: CH }, ids);
     await settle();
     expect(pending.length).toBe(REACTION_FETCH_CONCURRENCY);
@@ -226,7 +247,9 @@ describe("live reaction events win over an in-flight listing", () => {
     emit("reaction.added", { channelId: CH, reaction: reaction("m1", "+1", "carol@h") });
     listing?.resolve({ items: [reaction("m1", "+1", "bob@h"), reaction("m1", "heart")] });
     const handle = await opening;
-    expect(keysFor("m1")).toEqual(["+1:carol@h", "heart:bob@h"]);
+    // The listing replaced the set, then the events since it was sent were
+    // applied again: bob's "+1" went, carol's came (after "heart").
+    expect(keysFor("m1")).toEqual(["heart:bob@h", "+1:carol@h"]);
     handle.close();
   });
 
@@ -306,8 +329,12 @@ describe("closing the channel cancels its backfill", () => {
       apply();
       steps.push(before, seen());
     });
+    // The page, then each listing in page order (newest first): a read with
+    // no reactions is applied too, as it replaces the message's set.
     expect(steps).toEqual([
       [["m3"], "c_old", []],
+      [["m1", "m2", "m3"], null, []],
+      [["m1", "m2", "m3"], null, []],
       [["m1", "m2", "m3"], null, []],
       [["m1", "m2", "m3"], null, []],
       [["m1", "m2", "m3"], null, ["+1:bob@h"]],
@@ -396,6 +423,7 @@ describe("closing the channel cancels its backfill", () => {
       ]),
     });
     const lifetime = new AbortController();
+    trackChannel();
     const loading = loadReplies({
       client,
       groupId: G,

@@ -262,6 +262,11 @@ describe("a copy of the message that carries its id confirms it", () => {
       subscribe() {},
       onResume: () => () => undefined,
       unsubscribe() {},
+      // One connection, taking the conversation's events (`ReactionTracker`).
+      connection: 1,
+      state: "connected",
+      onState: () => () => undefined,
+      async whenSubscribed() {},
     } as unknown as OfscpWsClient;
     const client = {
       async get(path: string) {

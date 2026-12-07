@@ -502,13 +502,25 @@ async function open(me: string, history: Message[] = []) {
     subscribe() {},
     onResume: () => () => undefined,
     unsubscribe() {},
+    // One connection, taking the conversation's events (`ReactionTracker`).
+    connection: 1,
+    state: "connected",
+    onState: () => () => undefined,
+    async whenSubscribed() {},
   } as unknown as OfscpWsClient;
   const client = new OfscpClient({
     baseUrl: `https://${HOST}`,
-    fetch: (async () =>
-      new Response(JSON.stringify({ items: history, page: { nextCursor: null } }), {
+    fetch: (async (url: string) => {
+      // A message's reactions listing lists what its history copy embeds.
+      const listing = /\/messages\/([^/?]+)\/reactions/.exec(String(url));
+      const items = listing
+        ? ((history.find((m) => m.id === listing[1]) as { reactions?: unknown[] } | undefined)
+            ?.reactions ?? [])
+        : history;
+      return new Response(JSON.stringify({ items, page: { nextCursor: null } }), {
         headers: { "content-type": "application/json" },
-      })) as unknown as typeof fetch,
+      });
+    }) as unknown as typeof fetch,
   });
   const handle = await openConversation({
     client,
@@ -678,6 +690,8 @@ describe("after a logout,", () => {
       logOutHere();
       signIn(next);
       const { handle } = await open(ALICE, [message("old")]);
+      // The open reads the reactions of the message it did not hold (§7.1).
+      await Bun.sleep(5);
       // Asked for again in this sign-in, or not listed by the provider any more.
       if (action === REACT) addDmReactionAgg(DM, HOST, reaction({ author: ALICE }));
       const loaded = reactors();

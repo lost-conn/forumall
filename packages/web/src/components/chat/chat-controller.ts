@@ -97,7 +97,13 @@ import {
 import { closedError, closedReason } from "../shared/open-session.ts";
 import { CHANNEL_HISTORY, channelListingReader } from "./channel-reread.ts";
 import { toChatMessage } from "./chat-message.ts";
-import { backfillReactions, noteLiveReaction } from "./reaction-backfill.ts";
+import {
+  backfillReactions,
+  noteLiveReaction,
+  rereadShownReactions,
+  shownMessageIds,
+  trackChannelReactions,
+} from "./reaction-backfill.ts";
 import {
   type TruncatedBackfill,
   applyTruncatedGap,
@@ -187,6 +193,14 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
   // nothing about what this one has delivered.
   resetTimelineHead(storeKey);
 
+  // Reaction reads are applied against the events of this channel's connection
+  // (`reaction-backfill.ts`); a new connection lost the gap's, so every message
+  // shown is read again.
+  const reactions = trackChannelReactions(ws, channelId, storeKey);
+  const offReconnect = reactions.tracker.onNewConnection(() => {
+    void rereadShownReactions(backfillDeps);
+  });
+
   // 1) Wire WS events → store. Each listener filters to THIS channel.
   const offCreated = ws.on("message.created", (e: WsEnvelope) => {
     const data = (e as WsMessageCreated).data;
@@ -244,14 +258,15 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     // A reaction is stored with its message (§7.1): one naming a message of
     // another provider is about none of this channel's.
     if (heldBy(reaction.reference, ws.host) === undefined) return;
-    noteLiveReaction(storeKey, reaction.reference.id, reaction.key, reaction.author);
+    noteLiveReaction(storeKey, { kind: "added", reaction });
     addReactionAgg(storeKey, reaction);
   });
 
   const offReactionRemoved = ws.on("reaction.removed", (e: WsEnvelope) => {
     const data = (e as WsReactionRemoved).data;
     if (data.channelId !== channelId) return;
-    noteLiveReaction(storeKey, data.messageId, data.key, data.author);
+    const { messageId, key, author } = data;
+    noteLiveReaction(storeKey, { kind: "removed", messageId, key, author });
     removeReactionAgg(storeKey, data.messageId, data.key, data.author);
   });
 
@@ -311,6 +326,8 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
     offDeleted();
     offReactionAdded();
     offReactionRemoved();
+    offReconnect();
+    reactions.untrack();
     offTyping();
     ws.unsubscribe([channelId]);
   };
@@ -357,11 +374,12 @@ export async function openChannel(deps: OpenChannelDeps): Promise<ChannelHandle>
 
   // A history page holds messages only (§7.2), so each loaded message's
   // reactions come from its own `…/reactions` listing; older pages and reply
-  // listings go through the same backfill.
-  await backfillReactions(
-    backfillDeps,
-    page.messages.map((m) => m.id),
-  );
+  // listings go through the same backfill. Messages held from an earlier open
+  // missed the events of the time between (§7.1 *Gaps*): read them too.
+  await backfillReactions(backfillDeps, [
+    ...page.messages.map((m) => m.id),
+    ...shownMessageIds(storeKey),
+  ]);
   if (signal.aborted) throw closedReason(deps.signal) ?? closedError("channel");
 
   return {

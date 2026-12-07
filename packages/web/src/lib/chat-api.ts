@@ -16,6 +16,7 @@ import {
   ofscpRequestMeta,
 } from "./ofscp-client.ts";
 import { baseUrlForHost, resolveFileUrl } from "./provider.ts";
+import { readReactionListing } from "./reaction-listing.ts";
 
 /**
  * One page of channel history or replies (§7.2 messages-page). Its items are
@@ -131,7 +132,7 @@ export async function fetchReplies(
 }
 
 /**
- * Fetch the reaction history for one message (late-joiner / history backfill).
+ * Read one message's reactions: every page of its listing (§7.1), oldest first.
  * `signal` aborts the request (the channel closed).
  */
 export async function fetchReactions(
@@ -141,13 +142,11 @@ export async function fetchReactions(
   messageId: string,
   signal?: AbortSignal,
 ): Promise<Reaction[]> {
-  // Oldest first (§7.2 `forward`), the order the reactions were added in.
-  const query = new URLSearchParams({ direction: "forward" });
-  const res = await client.get<{ items: Reaction[] }>(
-    `${apiPath`/api/groups/${groupId}/channels/${channelId}/messages/${messageId}/reactions`}?${query.toString()}`,
-    signalOption(signal),
+  return readReactionListing(
+    client,
+    apiPath`/api/groups/${groupId}/channels/${channelId}/messages/${messageId}/reactions`,
+    signal,
   );
-  return res.data.items ?? [];
 }
 
 // ---------------------------------------------------------------------------

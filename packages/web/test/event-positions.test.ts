@@ -69,6 +69,11 @@ function fakeWs() {
     },
     subscribe() {},
     async whenSubscribed() {},
+    // One connection, the subscription written on it (`ReactionTracker`).
+    connection: 1,
+    state: "connected",
+    onState: () => () => undefined,
+    hasSubscription: () => true,
     onResume: () => () => undefined,
     unsubscribe() {},
   } as unknown as OfscpWsClient;

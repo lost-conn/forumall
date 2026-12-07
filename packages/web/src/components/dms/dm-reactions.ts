@@ -4,20 +4,31 @@
  *
  * Toggles of one (account, message, key) are serialized, in the order the user made them,
  * so a slow add cannot land after the remove that follows it. Until the last of
- * them settles the row shows the user's latest choice; then it shows what the
- * provider is known to have: the last confirmed toggle, or the state a
- * `dm.reaction` event reported meanwhile.
+ * them settles the row shows the user's latest choice, as a PENDING toggle kept
+ * apart from the message's reaction set (`stores/dm-reactions.ts`).
+ *
+ * The answer to the `PUT`/`DELETE` never changes the set: it travels outside
+ * the connection the message's events come on, so it is not ordered with them
+ * (§7.1 *Order*). The change reaches the set as the `dm.reaction` event of the
+ * home socket (home holds the message), or through a read of the message's
+ * reactions at the provider holding it (another provider holds it, and no
+ * connection delivers its events: `readAfterToggle`). A settled toggle keeps
+ * showing until that event or read lands; a failed one stops at once.
  */
-import { type Reaction, rfc3339Timestamp } from "@forumall/shared";
 import {
   addDmReaction as apiAddDmReaction,
   removeDmReaction as apiRemoveDmReaction,
 } from "../../lib/dm-api.ts";
 import { type DmMessageRef, dmMessageKey } from "../../lib/dm-reference.ts";
 import { type OfscpClient, wasNotApplied } from "../../lib/ofscp-client.ts";
-import { addDmReactionAgg, removeDmReactionAgg } from "../../stores/dms.ts";
+import {
+  dmReactionSetHas,
+  setPendingDmReaction,
+  settlePendingDmReaction,
+} from "../../stores/dm-reactions.ts";
 import { type SignInHold, holdSignIn } from "../../stores/sign-in-hold.ts";
 import { DmUnconfirmedError } from "./dm-errors.ts";
+import { readAfterToggle } from "./dm-reaction-state.ts";
 import { DM_MUTATION_TIMEOUT_MS, type DmDeliveryClient, changeTarget } from "./dm-target.ts";
 
 export interface DmReactionArgs {
@@ -51,8 +62,6 @@ export interface DmReactionArgs {
 
 /** The unsettled toggles of one (message, key). */
 interface Toggles {
-  /** Whether the provider is known to have the reaction. */
-  known: boolean;
   unsettled: number;
   /** Resolves when the newest toggle settles: the next one's turn. */
   tail: Promise<void>;
@@ -78,10 +87,10 @@ export function hasUnsettledDmReaction(
 }
 
 /**
- * Take a `dm.reaction` event about the caller's own reaction while toggles of it
- * are unsettled: it is what the provider has, for their settle to install, and
- * does not disturb the user's latest choice on screen. Returns `false` (the event
- * is the caller's to apply) when there are none.
+ * Note a `dm.reaction` event about the caller's own reaction (the event itself
+ * goes to the set, which ends a settled toggle's showing): while toggles of it
+ * are unsettled, it tells whether the provider has it as the current request
+ * asks, should that request's answer be lost.
  */
 export function noteDmReactionEvent(
   me: string,
@@ -89,12 +98,9 @@ export function noteDmReactionEvent(
   message: DmMessageRef,
   key: string,
   added: boolean,
-): boolean {
+): void {
   const own = toggles.get(togglesKey(me, dmId, message, key));
-  if (own === undefined) return false;
-  own.known = added;
-  own.event = added;
-  return true;
+  if (own !== undefined) own.event = added;
 }
 
 /**
@@ -121,13 +127,8 @@ export async function toggleDmReaction(args: DmReactionArgs): Promise<void> {
   const signIn = args.signIn ?? holdSignIn();
   signIn.assertActive();
   const add = !has;
-  const show = (reacted: boolean): void => {
-    if (reacted) addDmReactionAgg(dmId, holder, optimisticReaction(messageId, me, key, unicode));
-    else removeDmReactionAgg(dmId, message, key, me);
-  };
   const id = togglesKey(me, dmId, message, key);
   const own: Toggles = toggles.get(id) ?? {
-    known: has,
     unsettled: 0,
     tail: Promise.resolve(),
     event: undefined,
@@ -140,7 +141,14 @@ export async function toggleDmReaction(args: DmReactionArgs): Promise<void> {
     release = resolve;
   });
   const target = changeTarget(args);
-  show(add);
+  setPendingDmReaction(dmId, message, key, {
+    author: me,
+    reacted: add,
+    ...(unicode !== undefined ? { unicode } : {}),
+  });
+  /** Where the request went, once it did: the read after it goes there too. */
+  let sentTo: OfscpClient | undefined;
+  let confirmed = false;
 
   try {
     await turn;
@@ -153,38 +161,43 @@ export async function toggleDmReaction(args: DmReactionArgs): Promise<void> {
       ...(signIn.signal ? { retrySignal: signIn.signal } : {}),
     };
     const request = add ? apiAddDmReaction : apiRemoveDmReaction;
+    sentTo = resolved.holder.client;
     try {
       await request(resolved.holder, dmId, messageId, key, limit);
-      own.known = add;
     } catch (err) {
       if (wasNotApplied(err)) throw err;
       // The provider's own event says it is as the user asked: nothing is unknown.
       if (own.event !== add) throw new DmUnconfirmedError(err);
     }
+    confirmed = true;
   } finally {
     own.unsettled -= 1;
     release();
     if (own.unsettled === 0) {
       toggles.delete(id);
-      if (signIn.isCurrent()) show(own.known);
+      if (signIn.isCurrent()) settleShown({ dmId, message, key, me, add }, confirmed, sentTo);
     }
   }
 }
 
-/** Build a canonical-shaped `Reaction` for an optimistic local aggregate fold. */
-function optimisticReaction(
-  messageId: string,
-  author: string,
-  key: string,
-  unicode?: string,
-): Reaction {
-  return {
-    id: `optimistic:${author}:${key}`,
-    author,
-    key,
-    reference: { type: "message", id: messageId },
-    createdAt: rfc3339Timestamp(),
-    metadata: [],
-    ...(unicode !== undefined ? { unicode } : {}),
-  } as Reaction;
+/**
+ * The last toggle of (message, key) settled. A failed one stops showing: the set
+ * shows what the provider is known to have. A confirmed one shows until the set
+ * hears of the reaction (`settlePendingDmReaction`): at once when it already has
+ * the change, else when the home socket's event about it arrives, or a read of
+ * the message lands, such as the one made here when no connection delivers the
+ * message's events.
+ */
+function settleShown(
+  t: { dmId: string; message: DmMessageRef; key: string; me: string; add: boolean },
+  confirmed: boolean,
+  sentTo: OfscpClient | undefined,
+): void {
+  const { dmId, message, key, me, add } = t;
+  if (!confirmed || sentTo === undefined || dmReactionSetHas(dmId, message, key, me) === add) {
+    setPendingDmReaction(dmId, message, key, undefined);
+    return;
+  }
+  settlePendingDmReaction(dmId, message, key);
+  void readAfterToggle(dmId, message, sentTo);
 }

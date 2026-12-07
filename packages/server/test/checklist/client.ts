@@ -177,6 +177,16 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "A channel's timeline is one store per channel, keyed by message `id` (`packages/web/src/stores/chat.ts`). The channel controller (`packages/web/src/components/chat/chat-controller.ts`) folds a `message.created` for a held id into that copy (`upsertMessage`), a `message.updated` into it (`applyEdit`), and a `message.deleted` turns it into a tombstone in place (`tombstoneMessage`); none adds a second row or is dropped. `event-positions.test.ts` drives the controller with an edit and a delete of held messages; `chat-store.test.ts` asserts a repeated `message.created` keeps one copy and the tombstone keeps its row. Copies merge by version (`mergeCanonical`), so a stale history page cannot undo an edit or a delete (`message-merge.test.ts`).",
   },
   {
+    item: "Apply reaction events as state, never as count increments: keep each message's reactions keyed by (`author`, `key`), identifying a reaction by its holding provider, message, `author` and `key` (never its `id`); store the `Reaction` of an add, replacing any held for that key, and delete on a remove (a no-op when none is held); apply one connection's events in arrival order, and a message's events from one connection only, never applying a REST answer or an answer received on another connection; apply a reactions read by replacing the message's set and then re-applying the events received since the read was sent; treat a DM message without a `reactions` array as no read of its reactions; ignore a `dm.reaction` whose `messageId` differs from its `reaction.reference.id`; and re-read the reactions of the messages it shows after connecting, reconnecting, subscribing or switching to another connection for a message's events, since reaction events are never replayed (§7.1, §7.4)",
+    level: "client-must",
+    covers: [
+      "packages/web/test/reaction-rules.test.ts",
+      "packages/web/test/dm-reaction-rules.test.ts",
+    ],
+    status: "partial",
+    note: "The web client applies channel and DM reaction events as state keyed by (holding provider, message, author, key), takes each message's events from one connection, replaces its set on a listing read and re-applies the events since, re-reads after connecting, reconnecting, subscribing or switching connection, treats a DM message without `reactions` as no read, ignores a mismatched `dm.reaction`, and shows its own REST toggles only as a pending overlay. Missing: this provider serves no DM reactions listing (`GET /api/dms/{dmId}/messages/{messageId}/reactions`) and omits empty inline arrays, so when the listing answers `404` the client falls back to the message's inline array and cannot learn that a DM message's last reaction was removed during a gap.",
+  },
+  {
     item: "Set an avatar by uploading it to the home provider (`POST /api/media`) and then sending its `url` in `PATCH /api/me/profile` (§6.3)",
     level: "client-must",
     covers: ["e2e/tests/social.spec.ts", "packages/web/test/profile-form.test.ts"],

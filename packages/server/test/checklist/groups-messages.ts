@@ -25,6 +25,36 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "`GET`/`PATCH`/`DELETE` of a channel the caller cannot read answer `404` before the `manage` check; `GET …/channels` of an unreadable group answers `403`, as `GET /api/groups/{groupId}` does (§5.5). Only the member in the group's `owner` field with role `owner` (`isGroupOwner`, `provider/group-ownership.ts`) deletes the group, nobody while the ownership is disputed (`disputed-ownership.test.ts`).",
   },
   {
+    item: 'Answer `GET /api/groups/{groupId}/channels` as `GET /api/groups/{groupId}` answers the same caller: `404` only for a group that does not exist, `403` `forbidden` for a group the caller cannot read (a non-member, signed or not, of a `private`- or `group`-tier group, or of one whose tier is unknown), `403` `federation_denied` for a request refused by federation policy, `401` for a signed request that fails §4.5 or a provider-signed request from a permitted provider, and otherwise `200` listing only the channels the caller can read, `{ "items": [] }` when it can read none (§5.5, §11.3)',
+    level: "provider-must",
+    covers: [
+      "packages/server/test/channels.test.ts",
+      "packages/server/test/provider-signed-routes.test.ts",
+    ],
+    status: "covered",
+    context:
+      "The list answers as `GET /api/groups/{groupId}` for the same caller: unknown group `404`, an unreadable `private`- or `group`-tier group `403` `forbidden` signed or not, a readable group with no readable channel `200` `[]`, each compared route by route (`channels.test.ts`); `federation_denied` and the provider-signed `401` are asserted for this route with every other anonymous-reader route (`provider-signed-routes.test.ts`).",
+  },
+  {
+    item: "Refuse with `400`, changing nothing, a channel `PATCH` whose body has a `callLimit` member when the channel is a `text` channel, `null` included, and, on a `call` channel, one whose `callLimit` is neither a positive integer nor `null` (§5.5, §9.6)",
+    level: "provider-must",
+    covers: ["packages/server/test/channels.test.ts"],
+    status: "covered",
+    context:
+      "A `callLimit` on a stored `text` channel, `null` included, is `400` after the `404` and `403`, and a refused body's `topic` and `name` are not applied (`channels.test.ts`).",
+  },
+  {
+    item: "When not advertising `capabilities.calls`: refuse to create a `call` channel with `400` (`bad_request`); answer every call command (`call.join`, `call.leave`, `call.update`, `call.signal`, `call.decline`) with an `error` `bad_request` carrying the command's `id` in `correlationId`, as a standard command it does not support; and answer every call REST route (`GET …/channels/{channelId}/call`, `GET /api/dms/{dmId}/call`, and the `…/call/participants/{userRef}`, `…/call/participants/{userRef}/move` and `…/call/end` routes) with `404` (§7.1, §9.1)",
+    level: "provider-must",
+    covers: [
+      "packages/server/test/channels.test.ts",
+      "packages/server/test/ws-envelope-rules.test.ts",
+    ],
+    status: "covered",
+    context:
+      "Forumall advertises no `capabilities.calls`. Creating a `call` channel is `400` (`channels.test.ts`), each of the five call commands gets a correlated `bad_request` (`ws-envelope-rules.test.ts`), and every channel and DM call route answers `404`, on a text channel and on a stored legacy `call` channel (`channels.test.ts`).",
+  },
+  {
     item: "Support group membership: join/leave, member listing, roles, per-group nicknames, `member.updated`, and the `request` approval flow (§5.7)",
     level: "provider-must",
     covers: [
@@ -338,6 +368,17 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     status: "covered",
     context:
       "Create, update, react, unreact and delete each give the requesting connection exactly one correlated copy, whether unsubscribed, subscribed, or alone in the channel, while other subscribers get it uncorrelated (`ws-requester-copy.test.ts`).",
+  },
+  {
+    item: "Deliver the reaction events (`reaction.added`, `reaction.removed`, `dm.reaction`) of one message to each connection in the order the changes took effect, never delivering an event for a reaction (message, `author`, `key`) after a later event for it on that connection, and ordering the answer to a repeated add or a no-op remove as a change at the moment it found the state it reports; in a `dm.reaction` with `state` `added`, set `messageId` to the `Reaction`'s `reference.id` (§7.1, §7.4)",
+    level: "provider-must",
+    covers: [
+      "packages/server/test/ws-reaction-order.test.ts",
+      "packages/server/test/dm-reactions.test.ts",
+    ],
+    status: "covered",
+    context:
+      "Forumall runs each change and its fan-out synchronously in one process, so events leave in the order the changes took effect. A burst of adds and removes of one key, with a repeated add and a no-op remove, reaches the requester as every correlated answer in order and a watcher as only the changes in order (`ws-reaction-order.test.ts`); concurrent DM `PUT`s and `DELETE`s reach both participants in one alternating order ending in the held state, and every `added` carries `messageId` equal to `reaction.reference.id` (`dm-reactions.test.ts`).",
   },
   {
     item: "Accept `typing.start` only from an actor who can read the channel and holds a `post:<type>` grant there (`not_found` for a missing or unreadable channel, `forbidden` otherwise), send no acknowledgement of a successful one, and send nothing for a `typing.stop` with no active `start` (§7.1)",

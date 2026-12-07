@@ -242,7 +242,25 @@ export const WsDmReactionSchema = wsEvent(
       key: z.string().min(1).optional(),
       reaction: ReactionSchema.optional(),
     })
-    .passthrough(),
+    .passthrough()
+    // Each state names its reaction (§7.1 *Repeated and reordered reaction
+    // events*, ws/dm-reaction.json): `added` by its `reaction`, `removed` by
+    // `key` + `author`.
+    .superRefine((data, ctx) => {
+      const missing =
+        data.state === "added"
+          ? data.reaction === undefined
+            ? ["reaction"]
+            : []
+          : (["key", "author"] as const).filter((field) => data[field] === undefined);
+      for (const field of missing) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: `\`${field}\` is required on state=${data.state}`,
+        });
+      }
+    }),
 );
 export type WsDmReaction = z.infer<typeof WsDmReactionSchema>;
 

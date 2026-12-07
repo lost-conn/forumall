@@ -42,14 +42,7 @@
  * Sends live in `dm-send.ts`, reactions / edit / delete in `dm-mutations.ts`,
  * the typing signals in `dm-typing.ts`.
  */
-import type {
-  Message,
-  Reaction,
-  WsDmMessage,
-  WsDmReaction,
-  WsDmTyping,
-  WsEnvelope,
-} from "@forumall/shared";
+import type { Message, WsDmMessage, WsDmTyping, WsEnvelope } from "@forumall/shared";
 import { untrack } from "solid-js";
 import { fetchDmMessages } from "../../lib/dm-api.ts";
 import type { DmSentStore, SentDmMessage } from "../../lib/dm-store.ts";
@@ -58,12 +51,11 @@ import { BackfillGuard, type BackfillRetry, followResumes } from "../../lib/foll
 import { localVersionOf } from "../../lib/merge-message.ts";
 import type { OfscpClient } from "../../lib/ofscp-client.ts";
 import type { OfscpWsClient } from "../../lib/ofscp-ws.ts";
+import type { ReactionMark } from "../../lib/reaction-tracker.ts";
 import {
-  addDmReactionAgg,
   applyDmEdit,
   dmMessage,
   hasUnsettledDmCopy,
-  removeDmReactionAgg,
   setDmOlderCursor,
   setDmTyping,
   tombstoneDmMessage,
@@ -84,7 +76,7 @@ import {
   DM_COUNTERPARTY_HISTORY_TIMEOUT_MS,
 } from "./dm-counterparty-history.ts";
 import { hasUnsettledDmMutation } from "./dm-mutation-chain.ts";
-import { noteDmReactionEvent } from "./dm-reactions.ts";
+import { followDmReactions } from "./dm-reaction-state.ts";
 import { dmListingReader } from "./dm-reread.ts";
 import { type DmCopyContext, dmMessageOf, foldDmPage, retainDmCopy } from "./dm-server-copies.ts";
 import { type DmGapRead, applyDmGap, readDmGap } from "./dm-truncated-backfill.ts";
@@ -405,8 +397,10 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   const fetchReceivedPage = async (
     cursor: string | null,
     stale: () => boolean = () => false,
-  ): Promise<Message[] | null> => {
+  ): Promise<{ messages: Message[]; mark: ReactionMark } | null> => {
     let page: Awaited<ReturnType<typeof fetchDmMessages>>;
+    // Taken before the request, so the page's inline reactions are a read (§7.1).
+    const mark = reactions.mark();
     try {
       page = await fetchDmMessages(client, dmId, {
         ...(cursor ? { cursor } : {}),
@@ -423,7 +417,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       ) {
         if (stale()) return null;
         olderCursor = null;
-        return [];
+        return { messages: [], mark };
       }
       throw err;
     }
@@ -439,11 +433,12 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       page.messages.map((m) => m.id),
       { listing: { kind: "history" }, ...(cursor ? { cursor } : {}), direction: "backward" },
     );
-    return page.messages;
+    return { messages: page.messages, mark };
   };
 
   /** Fold a fetched inbox page into the thread (see {@link fetchReceivedPage}). */
-  const foldReceived = (messages: Message[]): void => foldDmPage(copies, home, messages);
+  const foldReceived = (messages: Message[], mark?: ReactionMark): ReadonlySet<string> =>
+    foldDmPage(copies, home, messages, mark);
 
   /**
    * The reference an edited, unheld delivery is compared with (see
@@ -533,31 +528,10 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     });
   });
 
-  // 2b) `dm.reaction` — fold add/remove into the per-message reaction aggregate
-  // (mirrors the chat store). The event is fanned to BOTH participants, so this
-  // covers our own optimistic toggles being confirmed AND the counterparty's.
-  // It is about a message the home provider holds (§7.4 "Events from two
-  // providers"), never about a same-id message the counterparty's holds.
-  const offReaction = ws.on("dm.reaction", (e: WsEnvelope) => {
-    const data = (e as WsDmReaction).data;
-    if (data.dmId !== dmId) return;
-    const target = { holder: home, id: data.messageId };
-    const author = data.reaction?.author ?? data.author;
-    const key = data.reaction?.key ?? data.key;
-    // The caller's own, while toggles of it are unsettled: their settle decides.
-    if (
-      author === me &&
-      key &&
-      noteDmReactionEvent(me, dmId, target, key, data.state === "added")
-    ) {
-      return;
-    }
-    if (data.state === "added" && data.reaction) {
-      addDmReactionAgg(dmId, home, data.reaction as Reaction);
-    } else if (data.state === "removed" && data.author && data.key) {
-      removeDmReactionAgg(dmId, target, data.key, data.author);
-    }
-  });
+  // 2b) `dm.reaction`, reads of reactions and re-reads after a gap, by §7.1's
+  // rules (`dm-reaction-state.ts`). Its events are about messages the home
+  // provider holds (§7.4 "Events from two providers").
+  const reactions = followDmReactions({ ws, client, dmId, me, home, signal });
 
   // 2c) `dm.typing` — drive the counterparty's typing indicator (DM-scoped).
   const offTyping = ws.on("dm.typing", (e: WsEnvelope) => {
@@ -599,7 +573,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
     deps.signal?.removeEventListener("abort", close);
     resetTimelineHead(dmId);
     offDm();
-    offReaction();
+    reactions.off();
     offTyping();
     offResumes();
     ws.unsubscribe([dmId]);
@@ -620,9 +594,9 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   void readCounterpartyPage().then(() => {
     if (!signal.aborted && firstPageSettled) publishOlderState();
   });
-  let firstPage: Message[];
+  let firstRead: { messages: Message[]; mark?: ReactionMark };
   try {
-    firstPage = (await fetchReceivedPage(null)) ?? [];
+    firstRead = (await fetchReceivedPage(null)) ?? { messages: [] };
   } catch (err) {
     // A failed open leaves nothing subscribed; a closed one reports the close.
     close();
@@ -631,7 +605,10 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
   // Closed while the page was in flight: write nothing.
   if (signal.aborted) throw closedReason(deps.signal) ?? closedError("conversation");
   hydrateSent();
-  foldReceived(firstPage);
+  const firstPage = firstRead.messages;
+  // Messages held from an earlier open missed the reaction events of the time
+  // between (§7.1 *Gaps*): those the first page did not read are read again.
+  reactions.rereadShown(foldReceived(firstPage, firstRead.mark));
   // The newest inbox page (newest first) settles the head against any delivery
   // that arrived while it was in flight; only received messages qualify.
   settleTimelineHead(
@@ -667,10 +644,10 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       // back. Same fetch → hydrate → fold ordering as the initial load.
       if (signal.aborted) return false;
       const sentRead = readCounterpartyPage();
-      let page: Message[] | null;
+      let page: { messages: Message[]; mark?: ReactionMark } | null;
       const stale = backfills.mark();
       try {
-        page = olderCursor ? await fetchReceivedPage(olderCursor, stale) : [];
+        page = olderCursor ? await fetchReceivedPage(olderCursor, stale) : { messages: [] };
       } catch (err) {
         if (signal.aborted) return false;
         throw err;
@@ -682,7 +659,7 @@ export async function openConversation(deps: OpenConversationDeps): Promise<Conv
       if (page !== null) {
         sentLimit += DM_HISTORY_PAGE_SIZE;
         hydrateSent();
-        foldReceived(page);
+        foldReceived(page.messages, page.mark);
       }
       await sentRead;
       if (signal.aborted) return false;

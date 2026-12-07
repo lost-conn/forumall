@@ -25,6 +25,7 @@ import {
 } from "@forumall/shared";
 import { newClientMessageId } from "./chat-api.ts";
 import { type OfscpClient, OfscpHttpError, type RequestOptions } from "./ofscp-client.ts";
+import { readReactionListing } from "./reaction-listing.ts";
 
 /** Result of reading one page of a DM inbox timeline. */
 export interface DmMessagesPageResult {
@@ -98,6 +99,23 @@ export async function fetchDmMessage(
     if (err instanceof OfscpHttpError && err.status === 404) return null;
     throw err;
   }
+}
+
+/**
+ * Read one DM message's reactions at the provider `client` speaks to, every
+ * page of `GET /api/dms/{dmId}/messages/{messageId}/reactions` (§7.4).
+ */
+export function fetchDmReactions(
+  client: OfscpClient,
+  dmId: string,
+  messageId: string,
+  signal?: AbortSignal,
+): Promise<Reaction[]> {
+  return readReactionListing(
+    client,
+    apiPath`/api/dms/${dmId}/messages/${messageId}/reactions`,
+    signal,
+  );
 }
 
 /**

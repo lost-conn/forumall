@@ -151,6 +151,11 @@ async function start(): Promise<FeedHandle> {
     subscribe: (ids: string[]) => homeSubscribed.push(...ids),
     // The home socket is connected: a subscription is in force at once.
     whenSubscribed: async () => {},
+    // One connection, the subscription written on it (`ReactionTracker`).
+    connection: 1,
+    state: "connected",
+    onState: () => () => undefined,
+    hasSubscription: () => true,
     onResume: () => () => undefined,
     unsubscribe: (ids: string[]) => {
       homeSubscribed = homeSubscribed.filter((id) => !ids.includes(id));
