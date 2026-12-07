@@ -28,15 +28,14 @@ export async function createGroup(
   return decodeURIComponent(m[1] as string);
 }
 
-/** Create a channel in the currently-open group view. */
+/** Create a (`text`) channel in the currently-open group view. */
 export async function createChannel(
   page: Page,
-  opts: { name: string; tier?: string; type?: "text" | "call" },
+  opts: { name: string; tier?: string },
 ): Promise<void> {
   await page.getByTestId("open-create-channel").click();
   await page.getByTestId("create-channel-modal").waitFor({ state: "visible" });
   await page.getByTestId("channel-name").fill(opts.name);
-  if (opts.type) await page.getByTestId(`channel-type-${opts.type}`).click();
   if (opts.tier) await page.getByTestId("channel-tier").selectOption(opts.tier);
   await page.getByTestId("create-channel-submit").click();
   await page.getByTestId("create-channel-modal").waitFor({ state: "hidden" });

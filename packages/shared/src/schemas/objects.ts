@@ -1,7 +1,7 @@
 /**
- * OFSCP v0.1 miscellaneous object schemas — problem-details (RFC 7807), the
- * call signaling/session/state shapes (calls are deferred but the shapes are
- * modeled), notifications, and the provider discovery document.
+ * OFSCP v0.1 miscellaneous object schemas — problem-details (RFC 7807),
+ * notifications, and the provider discovery document. The call shapes (§9) are
+ * in `calls.ts`.
  */
 import { z } from "zod";
 
@@ -30,90 +30,6 @@ export const ProblemDetailsSchema = z
   })
   .passthrough();
 export type ProblemDetails = z.infer<typeof ProblemDetailsSchema>;
-
-// ---------------------------------------------------------------------------
-// Call signaling payloads (call-offer / call-answer / call-ice)
-// ---------------------------------------------------------------------------
-
-/** WebRTC offer SDP payload (`call-offer`). */
-export const CallOfferSchema = z
-  .object({
-    sdp: z.string().min(1),
-    type: z.enum(["offer"]).optional(),
-  })
-  .passthrough();
-export type CallOffer = z.infer<typeof CallOfferSchema>;
-
-/** WebRTC answer SDP payload (`call-answer`). */
-export const CallAnswerSchema = z
-  .object({
-    sdp: z.string().min(1),
-    type: z.enum(["answer"]).optional(),
-  })
-  .passthrough();
-export type CallAnswer = z.infer<typeof CallAnswerSchema>;
-
-/** WebRTC ICE candidate payload (`call-ice`). */
-export const CallIceSchema = z
-  .object({
-    candidate: z.string().min(1),
-    sdpMid: z.string().optional(),
-    sdpMLineIndex: z.number().int().min(0).optional(),
-  })
-  .passthrough();
-export type CallIce = z.infer<typeof CallIceSchema>;
-
-// ---------------------------------------------------------------------------
-// Call channel state + session (call-channel-state / call-session)
-// ---------------------------------------------------------------------------
-
-/** Per-participant media descriptors within a call. */
-export const CallParticipantMediaSchema = z
-  .object({
-    audio: z.string().optional(),
-    video: z.string().optional(),
-  })
-  .passthrough();
-export type CallParticipantMedia = z.infer<typeof CallParticipantMediaSchema>;
-
-/** A participant in a call's channel state. */
-export const CallStateParticipantSchema = z
-  .object({
-    user: UserRefSchema,
-    role: z.string().min(1),
-    media: CallParticipantMediaSchema,
-  })
-  .passthrough();
-export type CallStateParticipant = z.infer<typeof CallStateParticipantSchema>;
-
-/** Authoritative call state for a channel (the `call` sub-object). */
-export const CallStateSchema = z
-  .object({
-    state: z.enum(["inactive", "active"]),
-    participants: z.array(CallStateParticipantSchema),
-    metadata: MetadataListSchema,
-  })
-  .passthrough();
-export type CallState = z.infer<typeof CallStateSchema>;
-
-/** Call channel state document (`call-channel-state`). */
-export const CallChannelStateSchema = z
-  .object({
-    channel: z.string().min(1),
-    call: CallStateSchema,
-  })
-  .passthrough();
-export type CallChannelState = z.infer<typeof CallChannelStateSchema>;
-
-/** Response from call start/join (`call-session`): state + ICE servers. */
-export const CallSessionSchema = z
-  .object({
-    channel: z.string().min(1),
-    call: CallStateSchema,
-    iceServers: z.array(IceServerSchema),
-  })
-  .passthrough();
-export type CallSession = z.infer<typeof CallSessionSchema>;
 
 // ---------------------------------------------------------------------------
 // Notifications (notifications-webhook-registration / notifications-delivery)
@@ -206,6 +122,43 @@ const ProviderInfoSchema = z
   })
   .passthrough();
 
+/** A topology's limits in `capabilities.calls` (§9.1). */
+const CallTopologyCapabilitySchema = z
+  .object({
+    maxParticipants: z.number().int().min(2),
+    maxVideoTracks: z.number().int().min(0),
+  })
+  .passthrough();
+
+/**
+ * `capabilities.calls` (§9.1): present when the provider hosts calls. At least
+ * one of `mesh` and `sfu`; `ringSeconds` whenever `directCalls` is true.
+ * Forumall hosts none and does not advertise it.
+ */
+export const CallsCapabilitySchema = z
+  .object({
+    mesh: CallTopologyCapabilitySchema.optional(),
+    sfu: CallTopologyCapabilitySchema.extend({ simulcast: z.boolean().optional() })
+      .passthrough()
+      .optional(),
+    directCalls: z.boolean().optional(),
+    ringSeconds: z.number().int().min(1).optional(),
+  })
+  .passthrough()
+  .superRefine((calls, ctx) => {
+    if (calls.mesh === undefined && calls.sfu === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "name mesh, sfu or both" });
+    }
+    if (calls.directCalls === true && calls.ringSeconds === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ringSeconds"],
+        message: "direct calls need ringSeconds",
+      });
+    }
+  });
+export type CallsCapability = z.infer<typeof CallsCapabilitySchema>;
+
 const ProviderCapabilitiesSchema = z
   .object({
     messageTypes: z.array(z.enum(["memo", "article", "message", "reaction"])).optional(),
@@ -230,6 +183,7 @@ const ProviderCapabilitiesSchema = z
       })
       .passthrough()
       .optional(),
+    calls: CallsCapabilitySchema.optional(),
   })
   .passthrough();
 

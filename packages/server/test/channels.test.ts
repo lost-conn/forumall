@@ -27,6 +27,7 @@ import { type Argon2Params, type Config, loadConfig } from "../src/config.ts";
 import { openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
 import { groupMembers } from "../src/db/schema.ts";
+import { createChannel as storeChannel } from "../src/provider/channels.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
 const DOMAIN = "providera.test";
@@ -129,6 +130,14 @@ async function createChannel(
   return (await res.json()) as Channel;
 }
 
+/**
+ * Store a `call` channel directly, as a database from before §9.1's refusal
+ * holds one: the API no longer creates them (this provider hosts no calls).
+ */
+function storeLegacyCallChannel(db: Db, groupId: string): Channel {
+  return storeChannel(db, groupId, { type: "call", name: "voice" });
+}
+
 // ---------------------------------------------------------------------------
 // POST /api/groups/{groupId}/channels
 // ---------------------------------------------------------------------------
@@ -153,12 +162,43 @@ describe("POST /api/groups/{groupId}/channels (§5.5)", () => {
     expect(channel.tier).toBe("private"); // RECOMMENDED default
   });
 
-  test("call channel carries a derived static call summary", async () => {
-    const { app } = freshApp("chan-call");
+  test("a call channel is refused (400): this provider hosts no calls (§9.1)", async () => {
+    const { app } = freshApp("chan-call-refused");
     const alice = await registerUserWithKey(app, "alice");
     const group = await createGroup(app, alice, { name: "G", tier: "public" });
-    const channel = await createChannel(app, alice, group.id, { type: "call", name: "voice" });
-    expect(channel.call).toEqual({ active: false, participants: [] });
+    const path = `/api/groups/${group.id}/channels`;
+    const res = await signedRequest(app, alice, "POST", path, { type: "call", name: "voice" });
+    expect(res.status).toBe(400);
+    const list = await signedRequest(app, alice, "GET", path);
+    expect(((await list.json()) as { items: Channel[] }).items).toEqual([]);
+  });
+
+  test("the call refusal is a body check: before the unknown group's 404 (§9.1)", async () => {
+    const { app } = freshApp("chan-call-refused-order");
+    const alice = await registerUserWithKey(app, "alice");
+    const res = await signedRequest(app, alice, "POST", "/api/groups/grp_nope/channels", {
+      type: "call",
+    });
+    expect(res.status).toBe(400);
+  });
+
+  test("a stored call channel carries the inactive call summary; a text channel none (§5.2)", async () => {
+    const { app, db } = freshApp("chan-call");
+    const alice = await registerUserWithKey(app, "alice");
+    const group = await createGroup(app, alice, { name: "G", tier: "public" });
+    const voice = storeLegacyCallChannel(db, group.id);
+    const res = await signedRequest(
+      app,
+      alice,
+      "GET",
+      `/api/groups/${group.id}/channels/${voice.id}`,
+    );
+    expect(res.status).toBe(200);
+    const served = (await res.json()) as Channel;
+    expect(served.call).toEqual({ state: "inactive" });
+    expect(() => ChannelSchema.parse(served)).not.toThrow();
+    const text = await createChannel(app, alice, group.id, { type: "text", name: "general" });
+    expect("call" in text).toBe(false);
   });
 
   test("non-manager (plain member) → 403", async () => {
@@ -447,5 +487,74 @@ describe("DELETE /api/groups/{groupId}/channels/{channelId} (§5.5)", () => {
     // The group is gone (404) and so is its channel (404 — group missing).
     const groupGone = await app.request(`/api/groups/${group.id}/channels/${channel.id}`);
     expect(groupGone.status).toBe(404);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// callLimit (§5.5, §9.6): call channels only, a positive integer
+// ---------------------------------------------------------------------------
+
+describe("channel `callLimit` (§5.5, §9.6)", () => {
+  test("create: on a text channel → 400", async () => {
+    const { app } = freshApp("chan-calllimit-create");
+    const alice = await registerUserWithKey(app, "alice");
+    const group = await createGroup(app, alice, { name: "G", tier: "public" });
+    const path = `/api/groups/${group.id}/channels`;
+    // Only `text` bodies: a `call` channel is refused whatever its `callLimit`
+    // (§9.1), so a malformed limit is tested on update (a stored call channel).
+    for (const body of [
+      { type: "text", callLimit: 4 },
+      { type: "text", callLimit: null },
+    ]) {
+      const res = await signedRequest(app, alice, "POST", path, body);
+      expect({ body, status: res.status }).toEqual({ body, status: 400 });
+    }
+  });
+
+  test("update: on a text channel (null included), or not a positive integer → 400", async () => {
+    const { app, db } = freshApp("chan-calllimit-patch");
+    const alice = await registerUserWithKey(app, "alice");
+    const group = await createGroup(app, alice, { name: "G", tier: "public" });
+    const text = await createChannel(app, alice, group.id, { type: "text" });
+    const voice = storeLegacyCallChannel(db, group.id);
+    const cases: [Channel, unknown][] = [
+      [text, 4],
+      [text, null],
+      [voice, 0],
+      [voice, 1.5],
+      [voice, "4"],
+    ];
+    for (const [channel, callLimit] of cases) {
+      const res = await signedRequest(
+        app,
+        alice,
+        "PATCH",
+        `/api/groups/${group.id}/channels/${channel.id}`,
+        { callLimit },
+      );
+      const got = { type: channel.type, callLimit, status: res.status };
+      expect(got).toEqual({ type: channel.type, callLimit, status: 400 });
+    }
+  });
+
+  test("update: a stored call channel's callLimit, or null, is accepted and not kept", async () => {
+    const { app, db } = freshApp("chan-calllimit-patch-ok");
+    const alice = await registerUserWithKey(app, "alice");
+    const group = await createGroup(app, alice, { name: "G", tier: "public" });
+    const voice = storeLegacyCallChannel(db, group.id);
+    for (const callLimit of [3, null]) {
+      const res = await signedRequest(
+        app,
+        alice,
+        "PATCH",
+        `/api/groups/${group.id}/channels/${voice.id}`,
+        { callLimit },
+      );
+      expect(res.status).toBe(200);
+      const channel = (await res.json()) as Channel;
+      expect(channel.call).toEqual({ state: "inactive" });
+      // No calls are hosted (§9.1), so the MAY limit (§9.6) is not kept.
+      expect("callLimit" in channel).toBe(false);
+    }
   });
 });

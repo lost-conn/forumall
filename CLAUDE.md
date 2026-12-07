@@ -112,7 +112,7 @@ Remote actors verify because the signature middleware resolves their keys from t
 `Dockerfile` (multi-stage, single process, runs as non-root, `/data` volume, `/api/health` healthcheck), `docker-compose.yml` + `Caddyfile` (auto-TLS), `.github/workflows/ci.yml`, `scripts/backup.sh`/`restore.sh` (SQLite `VACUUM INTO` hot copy + media dir), `.env.example`, `README.md` (5-minute quickstart). All state is the SQLite DB + media dir under `DATA_DIR`. Migrations run automatically on boot (upgrade path).
 
 ## Deferred
-**WebRTC Calls (§9)** — 2 cards in the Forumall board BACKLOG. `call`-type channels are already modeled; the signaling (`POST …/call/{start,join,leave,end,offer,answer,ice}`, one active session per channel → 409, `call.*` WS events, TURN/ICE) + the call UI are not built. Not in the spec's Provider-MUST checklist.
+**WebRTC Calls (§9)** — 2 cards in the Forumall board BACKLOG. Forumall advertises no `capabilities.calls`, so it follows §9.1's rules for a provider that hosts no calls: creating a `call` channel is `400` (the web client offers only `text`), every `call.*` command is answered `bad_request` as an unsupported standard command (`UNSUPPORTED_COMMANDS` in `http/ws.ts`), and the call REST routes do not exist (`404`). A `call` channel stored before that rule is served with the summary `{ "state": "inactive" }`. The call schemas are mirrored in `packages/shared` (`schemas/calls.ts`, `ws-call-frames.ts`). Hosting calls (`call.join`/`leave`/`update`/`signal`/`decline`, call sessions, `iceServers`, `GET …/call`, direct calls and rings) and the call UI are not built. All of it is provider-MAY in §12.
 
 ## CI
 

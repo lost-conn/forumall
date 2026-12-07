@@ -21,6 +21,7 @@ import {
   ChannelSchema,
   type ChannelType,
   type ChannelUpdateRequest,
+  INACTIVE_CALL_SUMMARY,
   type MetadataList,
   rfc3339Timestamp,
 } from "@forumall/shared";
@@ -84,9 +85,10 @@ export function rowToChannel(row: ChannelRow): Channel {
     ...(row.topic != null ? { topic: row.topic } : {}),
     ...(tags.length > 0 ? { tags } : {}),
     ...(permissions ? { permissions } : {}),
-    // A call channel carries a derived, read-time call summary (§9). Calls are
-    // otherwise deferred, so this is a static projection: nothing is live yet.
-    ...(row.type === "call" ? { call: { active: false, participants: [] } } : {}),
+    // A call channel carries its derived, read-time call summary (§5.2, §9.6).
+    // This provider hosts no calls (§9.1; §9 is deferred), so none is ever
+    // active. New call channels are refused; this serves ones stored before.
+    ...(row.type === "call" ? { call: INACTIVE_CALL_SUMMARY } : {}),
     createdAt: rfc3339Timestamp(new Date(row.createdAt)),
     updatedAt: rfc3339Timestamp(new Date(row.updatedAt)),
     metadata,
@@ -218,6 +220,12 @@ export function canViewChannelWith(
  * Create a channel in `groupId`, applying the §5.5 defaults for any omitted
  * field. `type` is REQUIRED in the request and fixed here. Returns the canonical
  * `Channel`. Authorization (group `manage`) is the caller's responsibility.
+ *
+ * Refusing a `call` channel is the route's (§9.1: this provider hosts no
+ * calls); this function still stores one, as databases from before that rule
+ * hold. A `call` channel's `callLimit` (a MAY, §9.6) is not kept: with no calls
+ * there is nothing for a limit to apply to. The request schema refuses one on
+ * a `text` channel, or one that is not a positive integer (§5.5).
  */
 export function createChannel(db: Db, groupId: string, req: ChannelCreateRequest): Channel {
   const now = Date.now();
@@ -242,7 +250,10 @@ export function createChannel(db: Db, groupId: string, req: ChannelCreateRequest
  * Apply a partial update to `channelId` (name/tier/topic/tags/metadata), bumping
  * `updated_at`. `type` is immutable and is never written here. Returns the
  * updated canonical `Channel`, or `null` if the channel does not exist.
- * Authorization is the caller's responsibility (`canActor("manage", …)`).
+ * Authorization is the caller's responsibility (`canActor("manage", …)`), and so
+ * is refusing a `callLimit` for a `text` channel (§5.5); a `call` channel's
+ * (one stored before §9.1's rule) `callLimit` is not kept, as in
+ * {@link createChannel}.
  */
 export function updateChannel(
   db: Db,

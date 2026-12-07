@@ -68,6 +68,12 @@ export const PushPayloadSchema = z
         channelId: z.string().min(1).optional(),
         messageId: z.string().min(1).optional(),
         dmId: z.string().min(1).optional(),
+        /** The call of a `call`, `callEnded` or `missedCall` push (§10.3). */
+        callId: z.string().min(1).optional(),
+        /** Whether a `call` or `missedCall` push is for a video call (§10.3). */
+        video: z.boolean().optional(),
+        /** Why a `callEnded` push's ring ended (§10.3). */
+        reason: z.string().min(1).optional(),
         targetUrl: z.string().optional(),
       })
       .passthrough(),

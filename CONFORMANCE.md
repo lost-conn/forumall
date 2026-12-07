@@ -54,10 +54,10 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 |---|---|---|---|---|
 | Provider MUST | 69 | 67 | 2 | 0 |
 | Provider SHOULD | 4 | 4 | 0 | 0 |
-| Provider MAY (optional) | 13 | 13 | 0 | 0 |
-| Client MUST | 19 | 19 | 0 | 0 |
-| Client SHOULD | 10 | 10 | 0 | 0 |
-| **Total** | 115 | 113 | 2 | 0 |
+| Provider MAY (optional) | 18 | 13 | 1 | 4 |
+| Client MUST | 20 | 19 | 0 | 1 |
+| Client SHOULD | 11 | 10 | 0 | 1 |
+| **Total** | 122 | 113 | 3 | 6 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -270,7 +270,7 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `packages/server/test/message-edit-window.test.ts`
     - Context: Articles get no window (no `editUntil`) unless `ARTICLE_EDIT_WINDOW_SECONDS` sets one; chat types keep `MESSAGE_EDIT_WINDOW_SECONDS`.
 
-### Provider MAY (optional) (13 items)
+### Provider MAY (optional) (18 items)
 
 1. **covered**: Maintain and share a known-providers list at `GET /api/providers`, and advertise `capabilities.discovery.sharesKnownProviders` (§8.6)
     - Tests: `packages/server/test/discovery-feed.test.ts`
@@ -308,8 +308,19 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Context: A `reference.type` other than `"reply"` is refused with the other reply checks, after the duplicate lookup (§7.4), from a local sender and from another provider; a retry of a stored message gets that message whatever its reference, a malformed one included (`dm-replies.test.ts`, `dm-send-order.test.ts`).
 13. **covered**: Keep read markers and unread counts by message id, with `unreadCount` exact and counting tombstones (§7.7)
     - Tests: `packages/server/test/read-markers.test.ts`, `packages/server/test/read-markers-http.test.ts`, `packages/server/test/read-markers-conformance.test.ts`, `packages/server/test/guest-claim.test.ts`
+14. **missing**: Host calls (§9): advertise `capabilities.calls` (§9.1); bind each participation to the WebSocket connection that joined; start a `call` channel's call on its first `call.join` and end it when the last participant leaves; check a `call.join` in the §9.3 order (`bad_request`, `not_found`, `forbidden`, `call_full`, `too_many_requests`), changing nothing on a refusal; leave the joiner's own participation in that call, active or suspended, out of the `call_full` count; keep one participation per actor per host, ending the earlier one with `switched`, and swap a participant's session in place, without ending the call, when it joins the same call again; end a dropped participation `disconnected` after a grace of at most 30 seconds, and rebind it to a new connection of the same actor on a `resume` join; never change a call's `topology`; include `iceServers` in every call session; answer `GET …/call` for a readable `call` channel with no call as `{ "state": "inactive" }` (§9.1–§9.3)
+    - Note: Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). Nothing of it is built: no `capabilities.calls` in discovery, no `call.join` / `call.leave` handling, no participations or sessions, no `iceServers`, and no `GET …/call` route. What §9.1 asks of a provider that hosts no calls is followed instead: creating a `call` channel is `400` (`channels.test.ts`), every `call.*` command is answered `bad_request` as an unsupported standard command (`ws-envelope-rules.test.ts`), and the call REST routes do not exist, so they answer `404`.
+15. **missing**: For call signalling: deliver a `call.signal` only to the participant it names in `to`, with `from` set, after checking that sender and target are participants of the same call and the sender is bound to this connection (`"sfu"` only in an `sfu` call), and never to a suspended participant; if rate-limiting signals, allow at least 50 in any one second, and accept a signal of at least 64 KiB (§9.4, §9.9)
+    - Note: Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). `call.signal` is not handled.
+16. **missing**: For call state: keep the §9.5 participant flags, refuse a `call.update` that would exceed `maxVideoTracks` with `video_limit`, and let no participant clear its own `serverMuted` or `serverDeafened`; in `sfu`, forward no audio from a participant who is muted, server-muted or server-deafened, no audio to one who is server-deafened, and no camera or screen track whose flag is `false`; refuse a `call.join` or `call.update` that would leave a participant deafened but not muted with `bad_request`; admit a join or move past the video cap with its `camera` and `screen` flags cleared (§9.5)
+    - Note: Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). There are no participant flags, no `call.update` handling and no forwarding unit; `video_limit` is in the error-code registry (§7.3) but never sent.
+17. **partial**: For channel calls: carry the `call` summary on every `call` channel; gate joining by `call:join` and moderation by `call:mute`, `call:deafen`, `call:remove`, `call:move` and `call:end`, falling back to the group's permissions and then to read access (`call:join`) or `moderate` (the rest), with the subset rule against a member target; apply `callLimit` to joins except by `call:move` holders, and not to moves; emit call events to the channel's subscribers and every participant's connection, with the §9.8 reasons (§5.2.1, §9.6, §9.8)
+    - Tests: `packages/server/test/channels.test.ts`, `packages/server/test/conformance.test.ts`
+    - Note: Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). Creating a `call` channel is refused (§9.1). Only the `call` summary is built, for the `call` channels a database holds from before that refusal: each carries `{ "state": "inactive" }`, since no call is ever active, and a `text` channel carries none (`channels.test.ts`; validated against `channel.json` in `conformance.test.ts`). The `call:*` permission actions are stored like any other channel permission but gate nothing, such a channel's `callLimit` is accepted on update and not kept (one on a `text` channel, or one that is not a positive integer, is `400`), and no call events are emitted.
+18. **missing**: For direct calls (advertising `directCalls` and `ringSeconds`): host a call at the callee's home provider, checking the conversation as for a DM delivery when the join creates the call, and treating the call's caller and callee as the conversation's participants on every direct-call surface; ring with `call.ring` to every connection of the callee, including those that authenticate while it rings, and a ring push to each subscription whose device key has no live connection; end the ring `declined`, `cancelled` or `missed`; send the ring-ended push to the subscriptions that got the ring push; and (SHOULD) create a `missedCall` feed entry and send the missed-call push (§9.7, §10.1, §10.3)
+    - Note: Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). Nothing of it is built: no `directCalls` or `ringSeconds` in discovery, no rings, no ring pushes and no `missedCall` entries.
 
-### Client MUST (19 items)
+### Client MUST (20 items)
 
 1. **covered**: Support Ed25519 request signing over the §4.4.2 canonical string (fresh per-request nonce, body digest) for all authenticated requests, sending and signing only conforming targets (§4.4.2)
     - Tests: `packages/web/test/ofscp-client.test.ts`, `packages/web/test/ofscp-client-retry.test.ts`, `packages/shared/test/signing.test.ts`, `packages/shared/test/conformance.test.ts`, `packages/shared/test/api-path.test.ts`
@@ -365,8 +376,10 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 19. **covered**: Treat attachment metadata and files as untrusted, never opening a fetched file as an active document: a plain link to its `url` is allowed, `blob:`/`data:` URLs, `srcdoc` and frames are not (§5.8)
     - Tests: `packages/web/test/content-links.test.ts`, `packages/web/test/chat-api.test.ts`, `e2e/tests/rendering.spec.ts`
     - Context: Only `http`/`https` attachment URLs are used, as plain top-level links or `<img>`/`<video>`/`<audio>` elements; any other URL shows the file name with no link. A `text/html` or `image/svg+xml` attachment is a link or an `<img>`, never framed, and no `blob:`/`data:`/`srcdoc` is ever used (asserted in the browser).
+20. **missing**: When supporting calls: re-read a call's snapshot after connecting, reconnecting, or a `subscribe` answered with `truncated`; support both `mesh` and `sfu`; in `mesh`, make initial offers only to participants who joined earlier and resolve renegotiation collisions by perfect negotiation, the earlier joiner polite; label the tracks it sends in every `offer` and `answer`; set `camera` or `screen` and receive the acknowledgement before sending that track; send no audio while muted, server-muted or server-deafened, and in `mesh` play no audio from a server-muted or server-deafened participant, close its peer connection with a session that has left, and answer no offer from a session that is not a current participant; offer Opus and support VP8 (§9.2–§9.5)
+    - Note: The web client does not support calls (§9 is deferred, as on the provider), so the item's condition does not arise; nothing of it is built or tested.
 
-### Client SHOULD (10 items)
+### Client SHOULD (11 items)
 
 1. **covered**: Render metadata extensions when schemas known
     - Tests: `e2e/tests/unknown-content.spec.ts`
@@ -395,6 +408,8 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 10. **covered**: Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)
     - Tests: `packages/web/test/push-controller.test.ts`, `packages/web/test/push-controller-tabs.test.ts`, `packages/web/test/push-controller-late.test.ts`, `e2e/tests/push.spec.ts`
     - Context: Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The rotation clause holds vacuously: the client never rotates a device key. A key is made only at register, login and guest redemption (`lib/auth.ts`), each a new sign-in, which re-subscribes; one is revoked only at logout (its own, after unsubscribing) or from Settings › Devices (another key of the account, never the signing one), and neither replaces the key a session signs with.
+11. **missing**: Resolve crossing direct calls by the §9.7 glare rule, and keep speaking indicators and push-to-talk client-side, without toggling `muted` on each key press (§9.5, §9.7)
+    - Note: The web client does not support calls (§9 is deferred), so it has no direct calls to resolve, no speaking indicators and no push-to-talk; nothing of it is built or tested.
 
 ## Beyond §12: WebSocket limits
 

@@ -7,7 +7,8 @@
  *    each channel's per-channel `view` override (§5.2.1) — not just tier +
  *    membership. → `{ items: [Channel] }`.
  *  - `POST /` (signed): caller must satisfy the group's `manage` action; `type`
- *    is REQUIRED + immutable. → 201 the created `Channel`.
+ *    is REQUIRED + immutable, and `call` is refused `400` (§9.1: Forumall
+ *    hosts no calls). → 201 the created `Channel`.
  *  - `GET /:channelId` (optional auth): the §11.3 read gate — group tier,
  *    channel tier and any `view` override; a missing group → 404, and a channel
  *    that is missing or unreadable → the same 404 ("hidden channels answer as
@@ -108,6 +109,12 @@ export function createChannelsRouter() {
         extensions: { errors: parsed.error.flatten() },
       });
     }
+    // §9.1: a provider that advertises no `capabilities.calls` hosts no calls
+    // and MUST refuse to create a `call` channel. A body check, so it comes
+    // with the other `400`s, before the group's `404` and `403`.
+    if (parsed.data.type === "call") {
+      throw AppError.badRequest({ detail: "this provider hosts no calls: no `call` channels" });
+    }
 
     // 404 before 403: an unknown group is not found, regardless of caller.
     if (!getGroupRow(db, groupId)) throw AppError.notFound({ detail: "no such group" });
@@ -156,9 +163,13 @@ export function createChannelsRouter() {
 
     // Read access before `manage` (§11.3): a manager left out of `view` cannot
     // see the channel, so cannot change it; a non-reader cannot learn it exists.
-    requireReadableChannel(db, groupId, channelId, actor.actor);
+    const row = requireReadableChannel(db, groupId, channelId, actor.actor);
     if (!canActor(db, "manage", groupId, actor.actor)) {
       throw AppError.forbidden({ detail: "you may not manage this group" });
+    }
+    // `callLimit` is for call channels only (§5.5, §9.6), `null` included.
+    if (row.type !== "call" && parsed.data.callLimit !== undefined) {
+      throw AppError.badRequest({ detail: "`callLimit` is for call channels only" });
     }
 
     const updated = updateChannel(db, channelId, parsed.data);

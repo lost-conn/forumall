@@ -8,11 +8,12 @@
  * `type` (`z.infer`).
  *
  * Organized to mirror `defs/`: common, identity, groups, messaging, privacy,
- * objects (misc), and ws.
+ * calls, objects (misc), and ws.
  */
 export * from "./common.ts";
 export * from "./identity.ts";
 export * from "./groups.ts";
+export * from "./calls.ts";
 export * from "./messaging.ts";
 export * from "./notifications.ts";
 export * from "./privacy.ts";
