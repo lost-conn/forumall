@@ -147,11 +147,31 @@ export interface WsHandlerDeps {
 }
 
 /**
- * The post-auth commands (§7.1, §7.5), by envelope `type`. Typed over every
- * standard command but `authenticate` (handled by `onMessage`), so a standard
- * command added to the shared schema cannot be left without a handler here.
+ * The call commands (§9). Forumall hosts no calls (it advertises no
+ * `capabilities.calls`), so §9.1 has each answered as an unsupported standard
+ * command: `routeCommand` finds no handler and sends a correlated
+ * `bad_request` (§7.1).
  */
-const COMMANDS: Readonly<Record<Exclude<WsCommandType, "authenticate">, CommandHandler>> = {
+const UNSUPPORTED_COMMANDS = [
+  "call.join",
+  "call.leave",
+  "call.update",
+  "call.signal",
+  "call.decline",
+] as const satisfies readonly WsCommandType[];
+
+/**
+ * The post-auth commands (§7.1, §7.5), by envelope `type`. Typed over every
+ * standard command but `authenticate` (handled by `onMessage`) and the
+ * {@link UNSUPPORTED_COMMANDS}, so a standard command added to the shared
+ * schema cannot be left without a handler, or a decision not to have one.
+ */
+const COMMANDS: Readonly<
+  Record<
+    Exclude<WsCommandType, "authenticate" | (typeof UNSUPPORTED_COMMANDS)[number]>,
+    CommandHandler
+  >
+> = {
   ping: handlePing,
   pong: handlePong,
   subscribe: handleSubscribe,

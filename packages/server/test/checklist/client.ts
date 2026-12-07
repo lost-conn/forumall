@@ -247,6 +247,13 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "Only `http`/`https` attachment URLs are used, as plain top-level links or `<img>`/`<video>`/`<audio>` elements; any other URL shows the file name with no link. A `text/html` or `image/svg+xml` attachment is a link or an `<img>`, never framed, and no `blob:`/`data:`/`srcdoc` is ever used (asserted in the browser).",
   },
   {
+    item: "When supporting calls: re-read a call's snapshot after connecting, reconnecting, or a `subscribe` answered with `truncated`; support both `mesh` and `sfu`; in `mesh`, make initial offers only to participants who joined earlier and resolve renegotiation collisions by perfect negotiation, the earlier joiner polite; label the tracks it sends in every `offer` and `answer`; set `camera` or `screen` and receive the acknowledgement before sending that track; send no audio while muted, server-muted or server-deafened, and in `mesh` play no audio from a server-muted or server-deafened participant, close its peer connection with a session that has left, and answer no offer from a session that is not a current participant; offer Opus and support VP8 (§9.2–§9.5)",
+    level: "client-must",
+    covers: [],
+    status: "missing",
+    note: "The web client does not support calls (§9 is deferred, as on the provider), so the item's condition does not arise; nothing of it is built or tested.",
+  },
+  {
     item: "Render metadata extensions when schemas known",
     level: "client-should",
     covers: ["e2e/tests/unknown-content.spec.ts"],
@@ -363,5 +370,12 @@ export const CLIENT: readonly ChecklistEntry[] = [
     status: "covered",
     context:
       "Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The rotation clause holds vacuously: the client never rotates a device key. A key is made only at register, login and guest redemption (`lib/auth.ts`), each a new sign-in, which re-subscribes; one is revoked only at logout (its own, after unsubscribing) or from Settings › Devices (another key of the account, never the signing one), and neither replaces the key a session signs with.",
+  },
+  {
+    item: "Resolve crossing direct calls by the §9.7 glare rule, and keep speaking indicators and push-to-talk client-side, without toggling `muted` on each key press (§9.5, §9.7)",
+    level: "client-should",
+    covers: [],
+    status: "missing",
+    note: "The web client does not support calls (§9 is deferred), so it has no direct calls to resolve, no speaking indicators and no push-to-talk; nothing of it is built or tested.",
   },
 ];

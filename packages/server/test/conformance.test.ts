@@ -30,6 +30,7 @@ import { type AppWithWebSocket, createApp } from "../src/app.ts";
 import { type Argon2Params, type Config, loadConfig } from "../src/config.ts";
 import { openDb } from "../src/db/index.ts";
 import { migrate } from "../src/db/migrate.ts";
+import { createChannel as storeChannel } from "../src/provider/channels.ts";
 import { OFSCP_REPO, type SchemaValidator, makeOfscpCompiler } from "./helpers/ofscp-schemas.ts";
 
 const FAST_ARGON2: Argon2Params = { memoryKib: 1024, iterations: 1, parallelism: 1 };
@@ -394,11 +395,33 @@ describe("live schema validation: groups, channels, messaging (§5, §7)", () =>
     expect(cpRes.status).toBe(201);
     await expectValid("channel.json", await cpRes.json());
 
+    // A `call` channel carries its `call` summary (§5.2, §9.6). Forumall hosts
+    // no calls, so §9.1 refuses to create one (`400`); one stored before that
+    // rule is served with the `inactive` summary.
+    const callRes = await signedReq(alice, "POST", `/api/groups/${group.id}/channels`, {
+      type: "call",
+      name: "voice",
+      tier: "public",
+    });
+    expect(callRes.status).toBe(400);
+    const legacyCall = storeChannel(b.db, group.id, {
+      type: "call",
+      name: "voice",
+      tier: "public",
+    });
+    const legacyRes = await signedReq(
+      alice,
+      "GET",
+      `/api/groups/${group.id}/channels/${legacyCall.id}`,
+    );
+    expect(legacyRes.status).toBe(200);
+    await expectValid("channel.json", await legacyRes.json());
+
     // Channel list (§5.5): `{ items: [Channel] }`, not paginated (no `page`).
     const listRes = await signedReq(alice, "GET", `/api/groups/${group.id}/channels`);
     expect(listRes.status).toBe(200);
     const channelList = (await listRes.json()) as { items: unknown[]; page?: unknown };
-    expect(channelList.items.length).toBe(2);
+    expect(channelList.items.length).toBe(3);
     expect(channelList.page).toBeUndefined();
     for (const ch of channelList.items) await expectValid("channel.json", ch);
     if (HAS_CHANNEL_LIST_SCHEMA) await expectValid("channel-list.json", channelList);

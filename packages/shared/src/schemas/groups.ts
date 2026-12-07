@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 
+import { CallSummarySchema } from "./calls.ts";
 import {
   HttpsUriSchema,
   MetadataListSchema,
@@ -79,15 +80,6 @@ export const ChannelPermissionsSchema = z
   })
   .catchall(z.array(z.string().min(1)));
 export type ChannelPermissions = z.infer<typeof ChannelPermissionsSchema>;
-
-/** Derived call-status projection for a call channel (`CallSummary`). */
-export const CallSummarySchema = z
-  .object({
-    active: z.boolean(),
-    participants: z.array(UserRefSchema).optional(),
-  })
-  .passthrough();
-export type CallSummary = z.infer<typeof CallSummarySchema>;
 
 // ---------------------------------------------------------------------------
 // Group (group.json → defs/groups.json#/$defs/Group)
@@ -166,7 +158,14 @@ export type GroupUpdateRequest = z.infer<typeof GroupUpdateRequestSchema>;
 // Channel (channel.json → defs/groups.json#/$defs/Channel)
 // ---------------------------------------------------------------------------
 
-/** Canonical channel object (`Channel`). */
+/** The most participants a `call` channel's call may hold (`callLimit`, §9.6). */
+export const CallLimitSchema = z.number().int().min(1);
+
+/**
+ * Canonical channel object (`Channel`). A `call` channel carries its `call`
+ * summary (§5.2) and may carry `callLimit` (§9.6); a `text` channel carries
+ * neither.
+ */
 export const ChannelSchema = z
   .object({
     id: z.string().min(1),
@@ -177,12 +176,34 @@ export const ChannelSchema = z
     topic: z.string().optional(),
     tags: z.array(z.string()).optional(),
     permissions: ChannelPermissionsSchema.optional(),
+    callLimit: CallLimitSchema.optional(),
     call: CallSummarySchema.optional(),
     createdAt: Rfc3339DateTimeSchema,
     updatedAt: Rfc3339DateTimeSchema,
     metadata: MetadataListSchema,
   })
-  .passthrough();
+  .passthrough()
+  .superRefine((channel, ctx) => {
+    if (channel.type === "call") {
+      if (channel.call === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["call"],
+          message: "a call channel carries its call summary",
+        });
+      }
+      return;
+    }
+    for (const key of ["call", "callLimit"] as const) {
+      if (channel[key] !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "only a call channel carries this",
+        });
+      }
+    }
+  });
 export type Channel = z.infer<typeof ChannelSchema>;
 
 /**
@@ -205,9 +226,19 @@ export const ChannelCreateRequestSchema = z
     topic: z.string().optional(),
     tags: z.array(z.string()).optional(),
     permissions: ChannelPermissionsSchema.optional(),
+    callLimit: CallLimitSchema.optional(),
     metadata: MetadataListSchema.optional(),
   })
-  .passthrough();
+  .passthrough()
+  .superRefine((req, ctx) => {
+    if (req.type === "text" && req.callLimit !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["callLimit"],
+        message: "callLimit is for call channels only",
+      });
+    }
+  });
 export type ChannelCreateRequest = z.infer<typeof ChannelCreateRequestSchema>;
 
 /** PATCH channel body (`channel-update-request`). All optional; type immutable. */
@@ -218,6 +249,8 @@ export const ChannelUpdateRequestSchema = z
     topic: z.string().optional(),
     tags: z.array(z.string()).optional(),
     permissions: ChannelPermissionsSchema.optional(),
+    /** A `call` channel's limit (§9.6); `null` removes it. */
+    callLimit: CallLimitSchema.nullable().optional(),
     metadata: MetadataListSchema.optional(),
   })
   .passthrough();

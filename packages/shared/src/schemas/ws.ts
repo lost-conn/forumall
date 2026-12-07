@@ -11,8 +11,10 @@
  * (e.g. after switching on `type`) which frame you're handling.
  *
  * Split by role: `ws-envelope.ts` (envelope, type enums, heartbeat + error),
- * `ws-commands.ts` (client → server) and `ws-events.ts` (server → client).
+ * `ws-commands.ts` (client → server), `ws-events.ts` (server → client) and
+ * `ws-call-frames.ts` (the `call.*` commands and events, §9).
  */
 export * from "./ws-envelope.ts";
 export * from "./ws-commands.ts";
 export * from "./ws-events.ts";
+export * from "./ws-call-frames.ts";

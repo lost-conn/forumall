@@ -3,7 +3,8 @@
  * (spec §7.1 *WebSocket message envelope*, *WebSocket message types*, *Close
  * codes*, *Heartbeat & liveness*; §2.3): `ts` optional and ignored on
  * commands, `bad_request` for a missing `id`, malformed `data` or an
- * unsupported standard command, unknown types ignored, and the RFC 6455 close
+ * unsupported standard command (the `call.*` commands, §9.1), unknown types
+ * ignored, and the RFC 6455 close
  * codes for idle (1000), shutdown (1001) and oversized frames (1009).
  *
  * See `helpers/ws-harness.ts` for the real-socket harness.
@@ -111,6 +112,28 @@ describe("WS envelope rules (§7.1)", () => {
       client.close();
     });
   }
+
+  test("a call command → bad_request correlated to it: no calls are hosted (§9.1)", async () => {
+    const { b, alice, client } = await authed("call-unsupported");
+    const { groupId, channelId } = await makeGroupChannel(b, alice);
+    const commands = [
+      ["call.join", { groupId, channelId }],
+      ["call.leave", { call: "cal_1" }],
+      ["call.update", { call: "cal_1", muted: true }],
+      ["call.signal", { call: "cal_1", to: "ses_1", kind: "ice", candidate: { candidate: "" } }],
+      ["call.decline", { call: "cal_1" }],
+    ] as const;
+    for (const [type, data] of commands) {
+      client.send({ id: `cli_${type}`, type, data });
+      const err = await client.ofType("error");
+      expect({ type, correlationId: err.correlationId, data: err.data }).toMatchObject({
+        type,
+        correlationId: `cli_${type}`,
+        data: { code: "bad_request", status: 400 },
+      });
+    }
+    client.close();
+  });
 
   test("an unknown non-standard command type is ignored (§2.3)", async () => {
     const { client } = await authed("unknown-type");

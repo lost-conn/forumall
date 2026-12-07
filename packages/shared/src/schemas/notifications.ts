@@ -12,7 +12,7 @@
  */
 import { z } from "zod";
 
-import { Rfc3339DateTimeSchema } from "./common.ts";
+import { DmIdSchema, LocalIdSchema, Rfc3339DateTimeSchema } from "./common.ts";
 
 /**
  * Notification kind:
@@ -53,6 +53,31 @@ export const NotificationSchema = z
   .passthrough();
 export type Notification = z.infer<typeof NotificationSchema>;
 
+/**
+ * A `missedCall` entry (§10.1): a direct-call ring the provider hosted ended
+ * `missed` or `cancelled`. `author` is the caller; `callId`, `dmId` and `video`
+ * stand in for the source message, channel and group. Forumall hosts no direct
+ * calls (§9 is deferred), so its own feed holds none.
+ */
+export const MissedCallNotificationSchema = z
+  .object({
+    id: z.string().min(1),
+    type: z.literal("missedCall"),
+    callId: LocalIdSchema,
+    dmId: DmIdSchema,
+    author: z.string().min(1),
+    video: z.boolean().optional(),
+    createdAt: Rfc3339DateTimeSchema,
+    seenAt: Rfc3339DateTimeSchema.optional(),
+    readAt: Rfc3339DateTimeSchema.optional(),
+  })
+  .passthrough();
+export type MissedCallNotification = z.infer<typeof MissedCallNotificationSchema>;
+
+/** Any §10.1 feed entry this mirror knows: a channel entry or a `missedCall` (`notification.json`). */
+export const FeedNotificationSchema = z.union([NotificationSchema, MissedCallNotificationSchema]);
+export type FeedNotification = z.infer<typeof FeedNotificationSchema>;
+
 /** Unread/unseen counts per type, for the inbox-tab badges. */
 export const NotificationCountsSchema = z
   .object({
@@ -66,6 +91,8 @@ export const NotificationCountsSchema = z
      * and a client reads it as 0.
      */
     message: z.number().int().nonnegative().optional(),
+    /** Unseen `missedCall` entries (§10.1); absent where there are none to count. */
+    missedCall: z.number().int().nonnegative().optional(),
   })
   .passthrough();
 export type NotificationCounts = z.infer<typeof NotificationCountsSchema>;

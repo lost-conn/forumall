@@ -60,6 +60,14 @@ export const ERROR_CODE_REGISTRY = {
   },
   not_found: { status: 404, meaning: "No such resource, or not visible to the caller." },
   conflict: { status: 409, meaning: "The request conflicts with current state." },
+  call_full: {
+    status: 409,
+    meaning: "A call.join or move would take a call past its participant limit (OFSCP §9.3, §9.6).",
+  },
+  video_limit: {
+    status: 409,
+    meaning: "A call.update would take a call past its video-track limit (OFSCP §9.5).",
+  },
   subscription_limit: {
     status: 409,
     meaning:

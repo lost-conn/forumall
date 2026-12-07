@@ -1,9 +1,11 @@
 /**
- * Create / manage channel modals (P8, §5.5). Create takes name, type
- * (text/call), tier, topic; manage edits name/tier/topic or deletes (type is
- * immutable server-side). Manager-only — gated by the caller in the group view.
+ * Create / manage channel modals (P8, §5.5). Create takes name, tier, topic and
+ * always makes a `text` channel: Forumall hosts no calls, so its provider
+ * refuses `call` channels (§9.1). Manage edits name/tier/topic or deletes
+ * (type is immutable server-side). Manager-only — gated by the caller in the
+ * group view.
  */
-import type { Channel, ChannelType } from "@forumall/shared";
+import type { Channel } from "@forumall/shared";
 import { useQuery } from "@tanstack/solid-query";
 import { type Component, For, Show, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
@@ -11,8 +13,6 @@ import { createChannel, deleteChannel, updateChannel } from "../../lib/groups-ap
 import { sessionClient } from "../../stores/session.ts";
 import { tiersQuery, useInvalidateGroup } from "./queries.ts";
 import { ErrorLine, Field, Modal, TierSelect, errorMessage } from "./ui.tsx";
-
-const CHANNEL_TYPES: ChannelType[] = ["text", "call"];
 
 /** Comma-separated role list → trimmed non-empty string[]. */
 function roleList(s: string): string[] {
@@ -46,7 +46,6 @@ export const CreateChannelModal: Component<{
   const tiers = useQuery(tiersQuery);
   const invalidate = useInvalidateGroup();
   const [name, setName] = createSignal("");
-  const [type, setType] = createSignal<ChannelType>("text");
   const [tier, setTier] = createSignal("group");
   const [topic, setTopic] = createSignal("");
   const [busy, setBusy] = createSignal(false);
@@ -61,7 +60,7 @@ export const CreateChannelModal: Component<{
       if (!client) throw new Error("not authenticated");
       await createChannel(client, props.groupId, {
         ...(name().trim() ? { name: name().trim() } : {}),
-        type: type(),
+        type: "text",
         tier: tier(),
         ...(topic().trim() ? { topic: topic().trim() } : {}),
       });
@@ -86,26 +85,6 @@ export const CreateChannelModal: Component<{
             disabled={busy()}
             data-testid="channel-name"
           />
-        </Field>
-        <Field label="Type">
-          <div class="grid grid-cols-2 gap-1 rounded-lg bg-surface-2 p-1 text-xs">
-            <For each={CHANNEL_TYPES}>
-              {(t) => (
-                <button
-                  type="button"
-                  class="rounded-md px-2 py-1.5 font-medium capitalize transition-colors"
-                  classList={{
-                    "bg-accent text-white": type() === t,
-                    "text-muted hover:text-ink": type() !== t,
-                  }}
-                  onClick={() => setType(t)}
-                  data-testid={`channel-type-${t}`}
-                >
-                  {t}
-                </button>
-              )}
-            </For>
-          </div>
         </Field>
         <Field label="Tier">
           <TierSelect tiers={tiers.data} value={tier()} onChange={setTier} testid="channel-tier" />
