@@ -33,7 +33,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     ],
     status: "covered",
     context:
-      "The list answers as `GET /api/groups/{groupId}` for the same caller: unknown group `404`, an unreadable `private`- or `group`-tier group `403` `forbidden` signed or not, a readable group with no readable channel `200` `[]`, each compared route by route (`channels.test.ts`); `federation_denied` and the provider-signed `401` are asserted for this route with every other anonymous-reader route (`provider-signed-routes.test.ts`).",
+      "The list answers as `GET /api/groups/{groupId}` for the same caller: unknown group `404`, an unreadable `private`-, `group`- or unknown-tier group `403` `forbidden` signed or not, a readable group with no readable channel `200` `[]`, each compared route by route (`channels.test.ts`); `federation_denied` and the provider-signed `401` are asserted for this route with every other anonymous-reader route (`provider-signed-routes.test.ts`).",
   },
   {
     item: "Refuse with `400`, changing nothing, a channel `PATCH` whose body has a `callLimit` member when the channel is a `text` channel, `null` included, and, on a `call` channel, one whose `callLimit` is neither a positive integer nor `null` (§5.5, §9.6)",
@@ -41,7 +41,7 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     covers: ["packages/server/test/channels.test.ts"],
     status: "covered",
     context:
-      "A `callLimit` on a stored `text` channel, `null` included, is `400` after the `404` and `403`, and a refused body's `topic` and `name` are not applied (`channels.test.ts`).",
+      "A `callLimit` on a stored `text` channel, `null` included, is `400` after the `404` (an unknown or unreadable channel) and the `403` (a reader who may not manage), each tested, and a refused body's `topic` and `name` are not applied (`channels.test.ts`).",
   },
   {
     item: "When not advertising `capabilities.calls`: refuse to create a `call` channel with `400` (`bad_request`); answer every call command (`call.join`, `call.leave`, `call.update`, `call.signal`, `call.decline`) with an `error` `bad_request` carrying the command's `id` in `correlationId`, as a standard command it does not support; and answer every call REST route (`GET …/channels/{channelId}/call`, `GET /api/dms/{dmId}/call`, and the `…/call/participants/{userRef}`, `…/call/participants/{userRef}/move` and `…/call/end` routes) with `404` (§7.1, §9.1)",

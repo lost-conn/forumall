@@ -7,6 +7,9 @@
  * set, keyed by those.
  */
 
+import type { Reaction } from "@forumall/shared";
+import type { OfscpClient } from "./ofscp-client.ts";
+
 /** Whether `item` carries what identifies a reaction (§7.1). */
 function identifiesReaction(item: unknown): item is Reaction {
   const r = item as { author?: unknown; key?: unknown; reference?: { id?: unknown } } | null;
@@ -16,10 +19,12 @@ function identifiesReaction(item: unknown): item is Reaction {
     typeof r.reference?.id === "string"
   );
 }
-import type { Reaction } from "@forumall/shared";
-import type { OfscpClient } from "./ofscp-client.ts";
 
-/** Read every page of the reactions listing at `path` (no query string). */
+/**
+ * Read every page of the reactions listing at `path` (no query string).
+ * Rejects when a page fails or the listing repeats a cursor: either way what
+ * was read is not the whole listing.
+ */
 export async function readReactionListing(
   client: OfscpClient,
   path: string,
@@ -39,8 +44,13 @@ export async function readReactionListing(
       if (identifiesReaction(item)) all.push(item);
     }
     const next = res.data.page?.nextCursor ?? undefined;
-    // A provider repeating a cursor would page forever: what was read stands.
-    if (next === undefined || seen.has(next)) return all;
+    if (next === undefined) return all;
+    // A provider repeating a cursor would page forever, and the pages read so
+    // far are not the whole listing, so they are no read: it must not replace
+    // the message's set.
+    if (seen.has(next)) {
+      throw new Error(`reactions listing at ${path} repeats cursor ${next}`);
+    }
     seen.add(next);
     cursor = next;
   }

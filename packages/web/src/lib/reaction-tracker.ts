@@ -151,8 +151,12 @@ export interface CurrentRead {
  * Read a message's reactions on the place's current connection: wait until it
  * takes the place's events, mark, read, and apply, or read again when the
  * connection changed meanwhile (a read from before a reconnect is not brought
- * up to date by the new connection's events). Resolves whether it is `applied`;
- * a failed read, an abort or a closed connection gives up and keeps the set.
+ * up to date by the new connection's events). A read that fails after the
+ * connection changed, or stopped taking the place's events for a while, is
+ * read again too once it takes them, since the re-read after a reconnect
+ * leaves a message with a read in flight to that read. Resolves whether it is
+ * `applied`; a read failing on the current connection, an abort or a closed
+ * connection gives up and keeps the set.
  */
 export async function readCurrentReactions(read: CurrentRead): Promise<boolean> {
   const { tracker, signal } = read;
@@ -168,7 +172,10 @@ export async function readCurrentReactions(read: CurrentRead): Promise<boolean> 
     try {
       reactions = await read.fetch(signal);
     } catch {
-      return false;
+      // A read that fails on a connection since replaced is read again on the
+      // new one: the re-read after that reconnect left this message to it.
+      if (signal?.aborted || tracker.isCurrent(mark)) return false;
+      continue;
     }
     if (signal?.aborted) return false;
     if (!tracker.isCurrent(mark)) continue;

@@ -153,7 +153,7 @@ describe("DM reactions — local path", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Tests — cross-provider (storage-follows-message, §8.3)
+// Tests — event order and identity (§7.1 *Repeated and reordered reaction events*)
 // ---------------------------------------------------------------------------
 
 describe("DM reactions — event order and identity (§7.1, §7.4)", () => {
@@ -204,6 +204,10 @@ describe("DM reactions — event order and identity (§7.1, §7.4)", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Tests — cross-provider (storage-follows-message, §8.3)
+// ---------------------------------------------------------------------------
 
 describe("DM reactions — cross-provider, with a conversation on both sides", () => {
   test("alice@a reacts to a message she SENT to bob@b directly at b → stored there", async () => {

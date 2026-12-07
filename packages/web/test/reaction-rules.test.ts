@@ -49,6 +49,7 @@ const page = (items: unknown[], nextCursor: string | null = null) => ({
 interface Pending {
   path: string;
   resolve(data: unknown): void;
+  reject(err: Error): void;
 }
 
 /** A client: `routes` answer at once (a function is asked each time); others wait. */
@@ -62,8 +63,8 @@ function fakeClient(routes: Record<string, unknown | (() => unknown)>) {
         const r = routes[path];
         return { data: typeof r === "function" ? (r as () => unknown)() : r };
       }
-      return new Promise((resolve) => {
-        pending.push({ path, resolve: (data) => resolve({ data }) });
+      return new Promise((resolve, reject) => {
+        pending.push({ path, resolve: (data) => resolve({ data }), reject });
       });
     },
   } as unknown as OfscpClient;
@@ -149,6 +150,20 @@ describe("a read replaces the message's set", () => {
     const read = await fetchReactions(client, G, CH, "m1");
     expect(read.map((r) => r.key)).toEqual(["+1", "heart"]);
   });
+
+  test("a listing whose cursor repeats is no read: the set stays", async () => {
+    const { client } = fakeClient({
+      [`${BASE}?limit=50&direction=backward`]: page([message("m1")]),
+      [listingOf("m1")]: page([reaction("m1", "+1")], "c2"),
+      [`${BASE}/m1/reactions?direction=forward&cursor=c2`]: page([], "c2"),
+    });
+    await expect(fetchReactions(client, G, CH, "m1")).rejects.toThrow("repeats cursor");
+    addReactionAgg(CH, reaction("m1", "heart", "carol@h"));
+    const { ws } = fakeWs();
+    const handle = await openChannel({ client, ws, groupId: G, channelId: CH, storeKey: CH });
+    expect(keysFor("m1")).toEqual(["heart:carol@h"]);
+    handle.close();
+  });
 });
 
 describe("events received since the read was sent are applied again", () => {
@@ -158,7 +173,8 @@ describe("events received since the read was sent are applied again", () => {
     });
     const { ws, emit } = fakeWs();
     const opening = openChannel({ client, ws, groupId: G, channelId: CH, storeKey: CH });
-    // Before the listing is sent: carol adds, then (still before) removes.
+    // Before the listing is sent: carol adds. The listing no longer has her
+    // reaction: she removed it on a connection this one did not hear.
     emit("reaction.added", { channelId: CH, reaction: reaction("m1", "+1", "carol@h") });
     await settle();
     const listing = pending.find((p) => p.path === listingOf("m1"));
@@ -234,6 +250,41 @@ describe("gaps: reaction events are never replayed", () => {
     again[1]?.resolve(page([reaction("m1", "fresh")]));
     const handle = await opening;
     expect(keysFor("m1")).toEqual(["fresh:bob@h"]);
+    handle.close();
+  });
+
+  test("a listing that fails after the connection changed is read again on the new one", async () => {
+    const { client, pending } = fakeClient({
+      [`${BASE}?limit=50&direction=backward`]: page([message("m1")]),
+    });
+    const { ws, reconnect } = fakeWs();
+    const opening = openChannel({ client, ws, groupId: G, channelId: CH, storeKey: CH });
+    await settle();
+    const first = pending.find((p) => p.path === listingOf("m1"));
+    // The reconnect's re-read leaves m1 to its read in flight, which then fails
+    // (the old socket's network is gone).
+    reconnect();
+    first?.reject(new Error("network down"));
+    await settle();
+    const again = pending.filter((p) => p.path === listingOf("m1"));
+    expect(again.length).toBe(2);
+    again[1]?.resolve(page([reaction("m1", "fresh")]));
+    const handle = await opening;
+    expect(keysFor("m1")).toEqual(["fresh:bob@h"]);
+    handle.close();
+  });
+
+  test("a listing that fails on the current connection gives up and keeps the set", async () => {
+    const { client, pending } = fakeClient({
+      [`${BASE}?limit=50&direction=backward`]: page([message("m1")]),
+    });
+    const { ws } = fakeWs();
+    const opening = openChannel({ client, ws, groupId: G, channelId: CH, storeKey: CH });
+    await settle();
+    pending.find((p) => p.path === listingOf("m1"))?.reject(new Error("500"));
+    const handle = await opening;
+    expect(pending.filter((p) => p.path === listingOf("m1")).length).toBe(1);
+    expect(keysFor("m1")).toEqual([]);
     handle.close();
   });
 

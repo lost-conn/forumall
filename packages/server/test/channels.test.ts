@@ -347,10 +347,6 @@ describe("GET /api/groups/{groupId}/channels (§5.5, visibility)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// GET single — tier rules
-// ---------------------------------------------------------------------------
-
 describe("GET /api/groups/{groupId}/channels answers as GET /api/groups/{groupId} (§5.5, §11.3)", () => {
   test("same status and errorCode for every caller; 404 only for an unknown group; [] when no channel is readable", async () => {
     const { app } = freshApp("chan-list-unreadable-group");
@@ -359,6 +355,8 @@ describe("GET /api/groups/{groupId}/channels answers as GET /api/groups/{groupId
     const privateGroup = await createGroup(app, alice, { name: "P", tier: "private" });
     const groupTier = await createGroup(app, alice, { name: "M", tier: "group" });
     const publicGroup = await createGroup(app, alice, { name: "Pub", tier: "public" });
+    // A provider-defined tier this provider does not know fails closed (§11).
+    const unknownTier = await createGroup(app, alice, { name: "U", tier: "members-plus" });
     // A readable group whose only channel the caller cannot read.
     await createChannel(app, alice, publicGroup.id, { type: "text", tier: "private" });
 
@@ -371,6 +369,8 @@ describe("GET /api/groups/{groupId}/channels answers as GET /api/groups/{groupId
       ["private group, unsigned", privateGroup.id, unsigned, 403, "forbidden"],
       ["group-tier group, signed non-member", groupTier.id, asBob, 403, "forbidden"],
       ["group-tier group, unsigned", groupTier.id, unsigned, 403, "forbidden"],
+      ["unknown-tier group, signed non-member", unknownTier.id, asBob, 403, "forbidden"],
+      ["unknown-tier group, unsigned", unknownTier.id, unsigned, 403, "forbidden"],
       ["public group, signed non-member", publicGroup.id, asBob, 200],
       ["public group, unsigned", publicGroup.id, unsigned, 200],
     ];
@@ -393,6 +393,10 @@ describe("GET /api/groups/{groupId}/channels answers as GET /api/groups/{groupId
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// GET single — tier rules
+// ---------------------------------------------------------------------------
 
 describe("GET /api/groups/{groupId}/channels/{channelId} (§5.5, tier)", () => {
   test("public channel readable by non-member → 200", async () => {
@@ -538,34 +542,6 @@ describe("DELETE /api/groups/{groupId}/channels/{channelId} (§5.5)", () => {
 // callLimit (§5.5, §9.6): call channels only, a positive integer
 // ---------------------------------------------------------------------------
 
-describe("call REST routes answer 404: this provider hosts no calls (§9.1)", () => {
-  test("every channel and DM call route, on a text or a stored call channel → 404", async () => {
-    const { app, db } = freshApp("call-routes-404");
-    const alice = await registerUserWithKey(app, "alice");
-    const bob = await registerUserWithKey(app, "bob");
-    const group = await createGroup(app, alice, { name: "G", tier: "public" });
-    const text = await createChannel(app, alice, group.id, { type: "text" });
-    const voice = storeLegacyCallChannel(db, group.id);
-    const dmId = deriveDmId(alice.actor, bob.actor);
-    const routes: [string, string, unknown?][] = [["GET", `/api/dms/${dmId}/call`]];
-    for (const channel of [text, voice]) {
-      const call = `/api/groups/${group.id}/channels/${channel.id}/call`;
-      const participant = `${call}/participants/${encodeURIComponent(bob.actor)}`;
-      routes.push(
-        ["GET", call],
-        ["PATCH", participant, { serverMuted: true }],
-        ["DELETE", participant],
-        ["POST", `${participant}/move`, { channelId: text.id }],
-        ["POST", `${call}/end`],
-      );
-    }
-    for (const [method, path, body] of routes) {
-      const res = await signedRequest(app, alice, method, path, body);
-      expect({ method, path, status: res.status }).toEqual({ method, path, status: 404 });
-    }
-  });
-});
-
 describe("channel `callLimit` (§5.5, §9.6)", () => {
   test("create: on a text channel → 400", async () => {
     const { app } = freshApp("chan-calllimit-create");
@@ -625,6 +601,26 @@ describe("channel `callLimit` (§5.5, §9.6)", () => {
     expect({ topic: after.topic, name: after.name }).toEqual({ topic: "before", name: text.name });
   });
 
+  test("update: the text-channel callLimit 400 comes after the route's 404 and 403 (§5.5)", async () => {
+    const { app } = freshApp("chan-calllimit-order");
+    const alice = await registerUserWithKey(app, "alice");
+    const bob = await registerUserWithKey(app, "bob");
+    const group = await createGroup(app, alice, { name: "G", tier: "public" });
+    const text = await createChannel(app, alice, group.id, { type: "text", tier: "public" });
+    const hidden = await createChannel(app, alice, group.id, { type: "text", tier: "private" });
+    const patch = (who: Signer, channelId: string) =>
+      signedRequest(app, who, "PATCH", `/api/groups/${group.id}/channels/${channelId}`, {
+        callLimit: null,
+      });
+    // A channel that does not exist, and one bob cannot read: 404, not 400.
+    expect((await patch(alice, "chn_nope")).status).toBe(404);
+    expect((await patch(bob, hidden.id)).status).toBe(404);
+    // A channel bob reads but may not manage: 403, not 400.
+    const res = await patch(bob, text.id);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { errorCode?: string }).errorCode).toBe("forbidden");
+  });
+
   test("update: a stored call channel's callLimit, or null, is accepted and not kept", async () => {
     const { app, db } = freshApp("chan-calllimit-patch-ok");
     const alice = await registerUserWithKey(app, "alice");
@@ -643,6 +639,38 @@ describe("channel `callLimit` (§5.5, §9.6)", () => {
       expect(channel.call).toEqual({ state: "inactive" });
       // No calls are hosted (§9.1), so the MAY limit (§9.6) is not kept.
       expect("callLimit" in channel).toBe(false);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Call REST routes (§9.1): this provider hosts no calls
+// ---------------------------------------------------------------------------
+
+describe("call REST routes answer 404: this provider hosts no calls (§9.1)", () => {
+  test("every channel and DM call route, on a text or a stored call channel → 404", async () => {
+    const { app, db } = freshApp("call-routes-404");
+    const alice = await registerUserWithKey(app, "alice");
+    const bob = await registerUserWithKey(app, "bob");
+    const group = await createGroup(app, alice, { name: "G", tier: "public" });
+    const text = await createChannel(app, alice, group.id, { type: "text" });
+    const voice = storeLegacyCallChannel(db, group.id);
+    const dmId = deriveDmId(alice.actor, bob.actor);
+    const routes: [string, string, unknown?][] = [["GET", `/api/dms/${dmId}/call`]];
+    for (const channel of [text, voice]) {
+      const call = `/api/groups/${group.id}/channels/${channel.id}/call`;
+      const participant = `${call}/participants/${encodeURIComponent(bob.actor)}`;
+      routes.push(
+        ["GET", call],
+        ["PATCH", participant, { serverMuted: true }],
+        ["DELETE", participant],
+        ["POST", `${participant}/move`, { channelId: text.id }],
+        ["POST", `${call}/end`],
+      );
+    }
+    for (const [method, path, body] of routes) {
+      const res = await signedRequest(app, alice, method, path, body);
+      expect({ method, path, status: res.status }).toEqual({ method, path, status: 404 });
     }
   });
 });

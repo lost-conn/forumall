@@ -55,6 +55,15 @@ export const DM_REACTION_READ_CONCURRENCY = 6;
 const noListing = new Set<string>();
 
 /**
+ * Forget which providers were found without a DM reactions listing (logout /
+ * account switch): the next account asks again, and so learns of a provider
+ * that has added one since.
+ */
+export function forgetDmListingSupport(): void {
+  noListing.clear();
+}
+
+/**
  * Read message `messageId`'s reactions at `holder` through `client`: the
  * listing, or, where `holder` has none, the message's inline array. `null`
  * when nothing could be read (the message is gone, or carries no array).
