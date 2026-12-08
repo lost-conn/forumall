@@ -3,6 +3,7 @@ import { useNavigate } from "@solidjs/router";
 import { useQuery } from "@tanstack/solid-query";
 import { type Component, For, Show, createMemo, createSignal } from "solid-js";
 import { resolveAttachmentUrl, uploadMedia } from "../../lib/chat-api.ts";
+import { avatarEdit } from "../../lib/group-avatar.ts";
 import { deleteGroup, updateGroup } from "../../lib/groups-api.ts";
 /**
  * Group settings (P8, §5.5 / §5.2). Managers edit name/description/tier/
@@ -128,11 +129,10 @@ export const GroupSettingsModal: Component<{
     try {
       const client = sessionClient();
       if (!client) throw new Error("not authenticated");
-      // `avatar` is constrained to an https:// URI server-side, so an empty
-      // field must be omitted (not sent as "") or the update is rejected.
-      const avatarUrl = avatar().trim();
-      if (avatarUrl && !/^https:\/\//.test(avatarUrl)) {
-        setError("Avatar must be an https:// URL.");
+      // `avatar` is sent only to change it: the new URL, or null to remove it.
+      const avatarChange = avatarEdit(props.group.avatar, avatar());
+      if (!avatarChange.ok) {
+        setError(avatarChange.error);
         return;
       }
       // Only persist grants for roles still in the catalogue; drop empty actions.
@@ -149,7 +149,7 @@ export const GroupSettingsModal: Component<{
         joinPolicy: joinPolicy(),
         permissions,
         roles: roles(),
-        ...(avatarUrl ? { avatar: avatarUrl } : {}),
+        ...avatarChange.patch,
       });
       invalidate(props.group.id);
       props.onClose();

@@ -139,12 +139,16 @@ export const GroupCreateRequestSchema = z
   .passthrough();
 export type GroupCreateRequest = z.infer<typeof GroupCreateRequestSchema>;
 
-/** PATCH /api/groups/{groupId} body (`group-update-request`). All optional. */
+/**
+ * PATCH /api/groups/{groupId} body (`group-update-request`). All optional;
+ * `avatar: null` removes the avatar.
+ */
 export const GroupUpdateRequestSchema = z
   .object({
     name: z.string().min(1).optional(),
     description: z.string().optional(),
-    avatar: HttpsUriSchema.optional(),
+    /** A new image (§5.5, *Setting a group's avatar*), or `null` to remove it. */
+    avatar: HttpsUriSchema.nullable().optional(),
     tier: TierSchema.optional(),
     joinPolicy: JoinPolicySchema.optional(),
     permissions: GroupPermissionsSchema.optional(),

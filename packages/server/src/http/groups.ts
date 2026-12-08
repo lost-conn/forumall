@@ -7,6 +7,7 @@
  *    group readable only by an authenticated member. 404 missing, 403 private. A
  *    signed member's answer carries its own `membership`.
  *  - `PATCH /:id` (signed): caller must satisfy the group's `manage` action. → 200.
+ *    An `avatar` on create or update is checked as in §5.5 (`provider/group-avatar.ts`).
  *  - `DELETE /:id` (signed): owner only. → 204.
  *
  * Authorization decisions delegate to `provider/permissions.ts` so every card
@@ -17,6 +18,7 @@ import { Hono } from "hono";
 
 import { revalidateGroupSubscriptions } from "../provider/access-revocation.ts";
 import { isProviderAdmin } from "../provider/admin.ts";
+import { type AvatarCaller, checkedGroupAvatar } from "../provider/group-avatar.ts";
 import { publishMembershipListChange } from "../provider/group-list.ts";
 import { isGroupOwner } from "../provider/group-ownership.ts";
 import { getGroupCreationPolicy } from "../provider/group-policy.ts";
@@ -74,7 +76,14 @@ export function createGroupsRouter() {
       });
     }
 
-    const group: Group = createGroup(db, actor.actor, parsed.data);
+    // §5.5 *Setting a group's avatar*: checked, then stored with no `await`
+    // in between (see `provider/group-avatar.ts`).
+    const { avatar: sent, ...fields } = parsed.data;
+    const avatar = checkedGroupAvatar(db, config, avatarCaller(actor), sent, null);
+    const group: Group = createGroup(db, actor.actor, {
+      ...fields,
+      ...(avatar != null ? { avatar } : {}),
+    });
     publishMembershipListChange(c.var, group.id, [actor.actor]);
     return c.json(group, 201);
   });
@@ -107,7 +116,7 @@ export function createGroupsRouter() {
 
   // -- PATCH /api/groups/{id} (§5.5, signed; requires `manage`) -------------
   router.patch("/:id", signed, async (c) => {
-    const { db, hub } = c.var;
+    const { config, db, hub } = c.var;
     const actor = c.var.actor;
     if (!actor) throw AppError.unauthorized(); // unreachable
     const id = c.req.param("id");
@@ -122,12 +131,21 @@ export function createGroupsRouter() {
     }
 
     // 404 before 403: an unknown group is not found, regardless of caller.
-    if (!getGroupRow(db, id)) throw AppError.notFound({ detail: "no such group" });
+    const row = getGroupRow(db, id);
+    if (!row) throw AppError.notFound({ detail: "no such group" });
     if (!canActor(db, "manage", id, actor.actor)) {
       throw AppError.forbidden({ detail: "you may not manage this group" });
     }
 
-    const updated = updateGroup(db, id, parsed.data);
+    // §5.5 *Setting a group's avatar*: changing or removing it needs nothing
+    // beyond `manage`. Checked, then stored with no `await` in between (see
+    // `provider/group-avatar.ts`); a failed check changes nothing.
+    const { avatar: sent, ...fields } = parsed.data;
+    const avatar = checkedGroupAvatar(db, config, avatarCaller(actor), sent, row.avatar);
+    const updated = updateGroup(db, id, {
+      ...fields,
+      ...(avatar !== undefined ? { avatar } : {}),
+    });
     if (!updated) throw AppError.notFound({ detail: "no such group" }); // raced delete
     // Channel readability is derived from group state too (membership + roles);
     // re-check so a group change can never leave a stale live subscription.
@@ -167,4 +185,12 @@ export function createGroupsRouter() {
   router.route("/:groupId", createMembershipRouter());
 
   return router;
+}
+
+/** The signer, as the avatar checks see it (§5.5). */
+function avatarCaller(actor: {
+  readonly actor: string;
+  readonly localHandle?: string;
+}): AvatarCaller {
+  return { actor: actor.actor, local: actor.localHandle !== undefined };
 }

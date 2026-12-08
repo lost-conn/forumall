@@ -11,7 +11,8 @@
  * needed. Each field is one row under a `branding.*` key; an absent row means
  * "unset" (the read falls back to documented defaults). The public read endpoint
  * `GET /api/provider` surfaces these so the web client can apply them on boot,
- * possibly pre-login.
+ * possibly pre-login. When the icon resolves to an absolute `https` URL it is
+ * also the discovery document's `provider.icon` (§3.1, {@link discoveryIcon}).
  */
 import { eq } from "drizzle-orm";
 
@@ -143,4 +144,20 @@ export function setBranding(db: Db, config: Config, patch: BrandingPatch): Brand
   }
 
   return getBranding(db, config);
+}
+
+/**
+ * The discovery document's `provider.icon` (§3.1) for the configured
+ * `iconUrl`, or `undefined` to leave it out. A path is resolved against
+ * `https://{domain}`, as discovery's own endpoints are; an upload of this
+ * provider is already stored as its issued, stable `https` URL (`setBranding`).
+ * An icon that is not `https` (an absolute `http` URL) is left out: §3.1 makes
+ * the `icon` an `https` URL, and a reader ignores one that is not.
+ */
+export function discoveryIcon(config: Config, iconUrl: string | null): string | undefined {
+  if (iconUrl === null) return undefined;
+  const base = `https://${config.domain}`;
+  if (!URL.canParse(iconUrl, base)) return undefined;
+  const url = new URL(iconUrl, base);
+  return url.protocol === "https:" ? url.href : undefined;
 }

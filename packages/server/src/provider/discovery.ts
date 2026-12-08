@@ -11,6 +11,7 @@ import { OFSCP_VERSION, type ProviderDiscovery, rfc3339Timestamp } from "@foruma
 import packageJson from "../../package.json" with { type: "json" };
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
+import { discoveryIcon, getBranding } from "./branding.ts";
 import { getProviderSigningKey, toPublicKey } from "./signing-key.ts";
 import { TIER_IDS } from "./tiers.ts";
 
@@ -26,6 +27,8 @@ function absoluteUrl(domain: string, path: string): string {
 export function buildDiscoveryDocument(config: Config, db: Db): ProviderDiscovery {
   const signingKey = getProviderSigningKey(db);
   const pub = toPublicKey(signingKey);
+  // The admin's branding icon (§3.1 `provider.icon`), when it is an https URL.
+  const icon = discoveryIcon(config, getBranding(db, config).iconUrl);
 
   const doc: ProviderDiscovery = {
     provider: {
@@ -54,6 +57,7 @@ export function buildDiscoveryDocument(config: Config, db: Db): ProviderDiscover
       // domain (port stripped) so operators get a working discovery doc with
       // zero config and we never advertise an empty contact.
       contact: config.contact ?? `mailto:admin@${config.domain.split(":")[0]}`,
+      ...(icon !== undefined ? { icon } : {}),
     },
     capabilities: {
       messageTypes: ["memo", "article", "message", "reaction"],

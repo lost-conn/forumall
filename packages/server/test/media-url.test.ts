@@ -207,6 +207,10 @@ describe("every image field keeps its file, however the URL is spelled", () => {
         const url = spell(id);
         // These fields' schemas refuse an upper-case scheme; roles have none.
         if (url.startsWith("HTTPS:") && !/^(role|DM)/.test(name)) continue;
+        // A group's avatar must be the upload's URL itself, as a user's must
+        // (§5.5, §6.3): one with a query or fragment is refused
+        // (`group-avatar.test.ts`).
+        if (/[?#]/.test(url) && name.startsWith("group avatar")) continue;
         const ref = await show(url);
         expect({ url, refs: refs(b.db, id) }).toEqual({ url, refs: [ref] });
         const sweeper = new MediaSweeper(b.db, new FsStorage(b.config.mediaDir), {
@@ -220,11 +224,12 @@ describe("every image field keeps its file, however the URL is spelled", () => {
     });
   }
 
+  // A group's avatar is not among them: from a local caller, a URL this
+  // provider does not host is refused (§5.5, `group-avatar.test.ts`).
   test("any other URL, and the rest of a role, is stored as given", async () => {
     const roles = [role("https://img.example/%61.png"), { name: "member", icon: 7 }];
-    const avatar = "https://img.example/./a";
-    const res = await signedReq(b, alice, "PATCH", groupPath(), { avatar, roles });
-    expect(await res.json()).toMatchObject({ avatar, roles });
+    const res = await signedReq(b, alice, "PATCH", groupPath(), { roles });
+    expect(await res.json()).toMatchObject({ roles });
   });
 });
 
