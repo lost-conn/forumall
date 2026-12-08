@@ -32,6 +32,7 @@ import {
   messages,
   reactions,
 } from "../db/schema.ts";
+import { shownGroupAvatar } from "./group-avatar.ts";
 import { issuedUrl, rolesJson } from "./media-url.ts";
 import { deleteGroupEvents } from "./timeline-events.ts";
 
@@ -82,11 +83,12 @@ export function rowToGroup(row: GroupRow): Group {
   const permissions = JSON.parse(row.permissions) as GroupPermissions;
   const roles = JSON.parse(row.roles) as RoleDefinition[];
   const metadata = JSON.parse(row.metadata) as MetadataList;
+  const avatar = shownGroupAvatar(row.avatar);
   return GroupSchema.parse({
     id: row.id,
     name: row.name,
     ...(row.description != null ? { description: row.description } : {}),
-    ...(row.avatar != null ? { avatar: row.avatar } : {}),
+    ...(avatar !== undefined ? { avatar } : {}),
     owner: row.owner,
     joinPolicy: row.joinPolicy as JoinPolicy,
     tier: row.tier,
@@ -106,7 +108,8 @@ export function getGroupRow(db: Db, groupId: string): GroupRow | null {
 /**
  * Create a group owned by `owner` (canonical `handle@domain`), applying the
  * §5.5 defaults for any omitted field, and insert `owner` as the `owner`
- * member. Returns the canonical `Group`.
+ * member. Returns the canonical `Group`. An `avatar` must already have passed
+ * `checkedGroupAvatar` (`provider/group-avatar.ts`).
  */
 export function createGroup(db: Db, owner: string, req: GroupCreateRequest): Group {
   const now = Date.now();
@@ -137,9 +140,11 @@ export function createGroup(db: Db, owner: string, req: GroupCreateRequest): Gro
 }
 
 /**
- * Apply a partial update to `groupId` (name/description/tier/joinPolicy/
- * permissions/metadata), bumping `updated_at`. Returns the updated canonical
- * `Group`, or `null` if the group does not exist. Authorization is the caller's
+ * Apply a partial update to `groupId` (name/description/avatar/tier/joinPolicy/
+ * permissions/roles/metadata), bumping `updated_at`. `avatar: null` removes the
+ * avatar; an `avatar` string must already have passed `checkedGroupAvatar`
+ * (`provider/group-avatar.ts`). Returns the updated canonical `Group`, or
+ * `null` if the group does not exist. Authorization is the caller's
  * responsibility (`canActor("manage", …)`).
  */
 export function updateGroup(db: Db, groupId: string, req: GroupUpdateRequest): Group | null {
@@ -149,7 +154,9 @@ export function updateGroup(db: Db, groupId: string, req: GroupUpdateRequest): G
   const patch: Partial<GroupRow> = { updatedAt: Date.now() };
   if (req.name !== undefined) patch.name = req.name;
   if (req.description !== undefined) patch.description = req.description;
-  if (req.avatar !== undefined) patch.avatar = issuedUrl(db, req.avatar);
+  if (req.avatar !== undefined) {
+    patch.avatar = req.avatar === null ? null : issuedUrl(db, req.avatar);
+  }
   if (req.tier !== undefined) patch.tier = req.tier;
   if (req.joinPolicy !== undefined) patch.joinPolicy = req.joinPolicy;
   if (req.permissions !== undefined) patch.permissions = JSON.stringify(req.permissions);

@@ -288,3 +288,30 @@ export const m0053GroupPointers: Migration = {
     `);
   },
 };
+
+export const m0057GroupsHttpsAvatars: Migration = {
+  // A group's `avatar` is an `https` URL, and its provider never returns one
+  // that is not (§5.5, *Setting a group's avatar*): it SHOULD clear a value
+  // stored before that rule. `rowToGroup` already leaves one out of every
+  // `Group`; this clears what is stored, once. Checked as
+  // `provider/group-avatar.ts` checks one (`isHttpsUrl`): written with a leading
+  // `https://`, as the `Group` schema requires, and read as `https` by the URL
+  // parser, which SQL does not have. Spelt out here so that a later change to
+  // that check does not change what this migration did.
+  id: "0057_groups_https_avatars",
+  up: (sqlite) => {
+    const rows = sqlite
+      .query<{ id: string; avatar: string }, []>(
+        "SELECT id, avatar FROM groups WHERE avatar IS NOT NULL",
+      )
+      .all();
+    const clear = sqlite.prepare("UPDATE groups SET avatar = NULL WHERE id = ?");
+    for (const { id, avatar } of rows) {
+      const https =
+        avatar.startsWith("https://") &&
+        URL.canParse(avatar) &&
+        new URL(avatar).protocol === "https:";
+      if (!https) clear.run(id);
+    }
+  },
+};
