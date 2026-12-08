@@ -28,7 +28,14 @@
  *        as does one stored with role `owner` (§5.7: only by transfer).
  *      - `POST /invites/{token}/guest`  (**unsigned**): provision a guest
  *        account (§4.8) + bind its first device key → 201. The guest's role
- *        is always `guest`, whatever the invite's `role`.
+ *        is always `guest`, whatever the invite's `role`. Checked in §5.6's
+ *        order: 400 body, 404 unknown/expired token, 409 exhausted, 403
+ *        (`grantsGuest` not true). A refusal makes nothing and consumes no use.
+ *
+ * Each `redeem` that creates a membership and each successful `guest` consumes
+ * one use, in the same transaction as what it creates, through the conditional
+ * UPDATE of `consumeInviteUse` (§5.6, *Uses*); an existing member's `200`
+ * consumes none.
  *
  * Tokens appear in these paths, so nothing here logs a request path or a
  * token.
@@ -277,12 +284,14 @@ export function createInvitesRouter() {
     const role = guest ? "guest" : invite.role;
 
     // Consume a use atomically, respecting maxUses → 409 if a concurrent
-    // redemption took the last one since the check above (§5.6).
-    if (consumeInviteUse(db, invite.id) === "exhausted") {
-      throw AppError.conflict({ detail: "this invite has reached its maximum uses" });
-    }
-
-    addMember(db, invite.groupId, actor.actor, role);
+    // redemption took the last one since the check above (§5.6, *Uses*). The
+    // use and the membership commit together, so a failure consumes nothing.
+    db.sqlite.transaction(() => {
+      if (consumeInviteUse(db, invite.id) === "exhausted") {
+        throw AppError.conflict({ detail: "this invite has reached its maximum uses" });
+      }
+      addMember(db, invite.groupId, actor.actor, role);
+    })();
     publishMembershipListChange(c.var, invite.groupId, [actor.actor]);
     return c.json(redeemBody(db, invite, role), 200);
   });
@@ -325,36 +334,44 @@ export function createInvitesRouter() {
       throw AppError.notFound({ detail: "unknown or expired invite" });
     }
 
+    // §5.6 order: 400 body (above), 404 token (above), 409 exhausted, then
+    // 403 policy. An exhausted invite is 409 even when it grants no guests.
+    if (isInviteExhausted(invite)) {
+      throw AppError.conflict({ detail: "this invite has reached its maximum uses" });
+    }
+
     // Guests require the invite to opt in (§4.8). Otherwise a full account is
     // required to redeem → 403.
     if (!invite.grantsGuest) {
       throw AppError.forbidden({ detail: "this invite does not grant guest access" });
     }
 
-    // Consume a use atomically, respecting maxUses → 409 if exhausted (§5.6).
-    if (consumeInviteUse(db, invite.id) === "exhausted") {
-      throw AppError.conflict({ detail: "this invite has reached its maximum uses" });
-    }
-
-    // Provision the guest account, bind its device key, and add the membership.
+    // Consume a use and provision the guest account, its device key and its
+    // membership in one transaction (§5.6, *Uses*): the conditional UPDATE
+    // answers 409 if a concurrent request took the last use since the check
+    // above, and a refusal or failure leaves no use consumed and nothing made.
     // A guest's role is always `guest`, whatever the invite's `role` (§4.8,
     // §5.6); the invite's channel plays no part, so a since-deleted one does
     // not block the join.
     const guestRole = "guest";
-    const user = createGuestUser(db, {
-      groupId: invite.groupId,
-      displayName: parsed.data.displayName,
-      expiresAt: invite.expiresAt ?? undefined,
-    });
-
-    const keyRecord = registerDeviceKey(db, {
-      handle: user.handle,
-      publicKey: parsed.data.public_key,
-      deviceName: parsed.data.device_name,
-    });
-
-    const actor = `${user.handle}@${config.domain}`;
-    addMember(db, invite.groupId, actor, guestRole);
+    const { user, keyRecord, actor } = db.sqlite.transaction(() => {
+      if (consumeInviteUse(db, invite.id) === "exhausted") {
+        throw AppError.conflict({ detail: "this invite has reached its maximum uses" });
+      }
+      const user = createGuestUser(db, {
+        groupId: invite.groupId,
+        displayName: parsed.data.displayName,
+        expiresAt: invite.expiresAt ?? undefined,
+      });
+      const keyRecord = registerDeviceKey(db, {
+        handle: user.handle,
+        publicKey: parsed.data.public_key,
+        deviceName: parsed.data.device_name,
+      });
+      const actor = `${user.handle}@${config.domain}`;
+      addMember(db, invite.groupId, actor, guestRole);
+      return { user, keyRecord, actor };
+    })();
     publishMembershipListChange(c.var, invite.groupId, [actor]);
 
     const profile = buildUserProfile(db, config.domain, user.handle);

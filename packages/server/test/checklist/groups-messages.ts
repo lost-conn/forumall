@@ -188,6 +188,30 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "An invite whose custom role the group no longer defines answers a non-member `403`, consuming no use; a guest rejoining its own group ignores the role and joins as `guest`, and an expired guest that is still a member gets the already-a-member `200` with its current role, consuming no use (`guest-rejoin.test.ts`). An invite stored with role `owner` (creation refuses it) answers a non-member `403` with no use consumed and no membership, a member, the owner included, `200` with their current role, and a guest rejoining its own group joins as `guest` (`invite-redemption.test.ts`).",
   },
   {
+    item: "Consume one use of an invite (`uses` incremented) for each `redeem` that creates a membership and each successful `/guest`, and none for a refused request or an already-a-member `200`; check exhaustion and consume the use atomically, so that concurrent requests never take `uses` past `maxUses`, and of two racing for the last use, answer the loser `409` (§5.6)",
+    level: "provider-must",
+    covers: [
+      "packages/server/test/invite-redemption.test.ts",
+      "packages/server/test/invite-uses.test.ts",
+      "packages/server/test/invites.test.ts",
+    ],
+    status: "covered",
+    context:
+      "`consumeInviteUse` (`provider/invites.ts`) is one conditional `UPDATE … SET uses = uses + 1 WHERE id = ? AND (max_uses IS NULL OR uses < max_uses)`, run in the same transaction as the membership (`/redeem`) or the guest account, device key and membership (`/guest`), so a refusal or failure consumes nothing; an existing member's `200` returns before it. `invite-uses.test.ts` races concurrent requests and two connections for the last use.",
+  },
+  {
+    item: "On `/invites/{token}/guest`, check in this order and answer the first failure: `400` for the body (zero-length or non-JSON, not matching `guest-create-request.json`, a `public_key` that is not exactly 32 bytes or an `algorithm` other than `Ed25519`, or a `displayName` with a control character), then `404` for an unknown or expired token, then `409` for an exhausted invite, then `403` when `grantsGuest` is not true, guests are unsupported or other policy forbids (a provider without guest support may answer every request with that `403` before the token lookup, and a `413`, `429` or `503` may come before any step, a `429` or `503` not based on the token's invite or its state); create no account, device key or membership and consume no use on a refusal (§5.6)",
+    level: "provider-must",
+    covers: [
+      "packages/server/test/invite-redemption.test.ts",
+      "packages/server/test/invite-uses.test.ts",
+      "packages/server/test/invites.test.ts",
+    ],
+    status: "covered",
+    context:
+      "`http/invites.ts` checks the body (`readJsonBody`, `GuestCreateRequestSchema`, control characters, `algorithm`, 32-byte key), then the token (`404`), then `isInviteExhausted` (`409`), then `grantsGuest` (`403`). Forumall supports guests, so it never answers the early unsupported-guests `403`. `invite-uses.test.ts` checks each step's precedence and that a refusal creates no account, device key or membership and consumes no use.",
+  },
+  {
     item: "Give a guest provisioned through `/invites/{token}/guest` role `guest`, whatever the invite's `role`, and join it to the group even when the invite names a since-deleted channel; let a guest that left or was removed rejoin its own group (redeem or join) only as `guest`, and refuse with `403` a join or redemption by a guest who is not a member of the group and is bound to another group, has no recorded binding or is past its `expiresAt`, while a guest who is already a member gets the usual already-a-member `200` even past its `expiresAt` (§4.8, §5.6, §5.7, §8.2)",
     level: "provider-must",
     covers: [
