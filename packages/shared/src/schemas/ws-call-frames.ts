@@ -180,6 +180,7 @@ export type WsCallEnded = z.infer<typeof WsCallEndedSchema>;
 /**
  * `call.participant` (§9.8): a participant joined, changed its state, or left.
  * A departure has a `reason`; `moved` names `movedTo` and `by`, `removed` `by`.
+ * `resumed: true` marks the `updated` a resume emits (§9.3), and only that.
  */
 export const WsCallParticipantSchema = wsEvent(
   "call.participant",
@@ -194,9 +195,17 @@ export const WsCallParticipantSchema = wsEvent(
       reason: ParticipantLeftReasonSchema.optional(),
       movedTo: z.string().min(1).optional(),
       by: UserRefSchema.optional(),
+      resumed: z.literal(true).optional(),
     })
     .passthrough()
     .superRefine((event, ctx) => {
+      if (event.resumed !== undefined && event.state !== "updated") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["resumed"],
+          message: "only an `updated` marks a resume",
+        });
+      }
       if (event.state === "left") requireKeys(event, ["reason"], ctx);
       if (event.reason === "moved") requireKeys(event, ["movedTo", "by"], ctx);
       if (event.reason === "removed") requireKeys(event, ["by"], ctx);
