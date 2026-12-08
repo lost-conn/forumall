@@ -144,7 +144,9 @@ const RawEnvFields = z.object({
   /** `/api/auth/device-keys` window length in seconds. Default 60. */
   RATE_LIMIT_DEVICE_KEYS_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
   /**
-   * Max `/api/auth/recover` hits per key (IP or handle) per window. Default 5.
+   * Max `/api/auth/recover` hits per client (IP) per window. Default 5. Keyed
+   * by the client only, never by the handle requested, so the limit reveals
+   * nothing about any account (§4.1.3).
    * Not wired to a route yet (reconciliation #27 — no recovery endpoint), but
    * configured ready for it.
    */

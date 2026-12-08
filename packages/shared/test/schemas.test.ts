@@ -8,6 +8,8 @@ import {
   AttachmentSchema,
   AuthBootstrapResponseSchema,
   AuthLoginRequestSchema,
+  AuthRecoverConfirmRequestSchema,
+  AuthRecoverRequestSchema,
   AuthRegistrationRequestSchema,
   CallMoveRequestSchema,
   CallParticipantUpdateRequestSchema,
@@ -186,6 +188,8 @@ const SAMPLE_SCHEMAS: Record<string, z.ZodTypeAny> = {
   // Identity / auth
   "auth-bootstrap-response": AuthBootstrapResponseSchema,
   "auth-login-request": AuthLoginRequestSchema,
+  "auth-recover-confirm-request": AuthRecoverConfirmRequestSchema,
+  "auth-recover-request": AuthRecoverRequestSchema,
   "auth-registration-request": AuthRegistrationRequestSchema,
   "device-key-registration": DeviceKeyRegistrationSchema,
   "device-key-response": DeviceKeyResponseSchema,
@@ -572,6 +576,51 @@ describe("negative cases: missing required fields are rejected", () => {
       extra: "nope",
     });
     expect(result.success).toBe(false);
+  });
+
+  test("account-recovery confirm enforces token and newPassword lengths (§4.1.3)", () => {
+    const ok = { token: "rt_x", newPassword: "12345678" };
+    expect(AuthRecoverConfirmRequestSchema.safeParse(ok).success).toBe(true);
+    expect(AuthRecoverConfirmRequestSchema.safeParse({ ...ok, token: "" }).success).toBe(false);
+    expect(
+      AuthRecoverConfirmRequestSchema.safeParse({ ...ok, newPassword: "1234567" }).success,
+    ).toBe(false);
+  });
+
+  test("discovery `recovery_endpoint` must be an https URI (§3.1, §4.1.3)", () => {
+    const sample = JSON.parse(
+      readFileSync(join(SAMPLES_DIR, "provider-discovery.sample.json"), "utf8"),
+    );
+    const withEndpoint = (recovery_endpoint: string) => ({
+      ...sample,
+      provider: {
+        ...sample.provider,
+        authentication: { ...sample.provider.authentication, recovery_endpoint },
+      },
+    });
+    expect(
+      ProviderDiscoverySchema.safeParse(withEndpoint("https://social.example/api/auth/recover"))
+        .success,
+    ).toBe(true);
+    expect(
+      ProviderDiscoverySchema.safeParse(withEndpoint("http://social.example/api/auth/recover"))
+        .success,
+    ).toBe(false);
+  });
+
+  test("account-recovery requests pass unknown keys through (§4.1.3)", () => {
+    const recover = AuthRecoverRequestSchema.safeParse({ handle: "alice", extra: 1 });
+    expect(recover.success && recover.data).toEqual({ handle: "alice", extra: 1 });
+    const confirm = AuthRecoverConfirmRequestSchema.safeParse({
+      token: "rt_x",
+      newPassword: "correct horse",
+      extra: 1,
+    });
+    expect(confirm.success && confirm.data).toEqual({
+      token: "rt_x",
+      newPassword: "correct horse",
+      extra: 1,
+    });
   });
 
   test("a WS authenticate frame with a wrong `type` is rejected", () => {

@@ -96,6 +96,36 @@ export const GuestClaimRequestSchema = z
   .strict();
 export type GuestClaimRequest = z.infer<typeof GuestClaimRequestSchema>;
 
+/**
+ * POST /api/auth/recover body (`auth-recover-request`, OFSCP §4.1.3). The handle
+ * is the `common.json#/$defs/Handle` pattern (§2.2.1), a bare handle and never an
+ * actor: a recovery handle is never lowercased or rewritten, so one that fails it
+ * is a `400`. `additionalProperties: true` → `.passthrough()`. Forumall does not
+ * implement account recovery (it advertises no `recovery_endpoint`); the schema
+ * pins the wire shape.
+ */
+export const AuthRecoverRequestSchema = z
+  .object({
+    handle: z.string().regex(/^[a-z0-9_-]{3,32}$/, {
+      message: "must be a handle (OFSCP §2.2.1)",
+    }),
+  })
+  .passthrough();
+export type AuthRecoverRequest = z.infer<typeof AuthRecoverRequestSchema>;
+
+/**
+ * POST /api/auth/recover/confirm body (`auth-recover-confirm-request`, OFSCP
+ * §4.1.3): spends the mailed recovery token to set `newPassword`.
+ * `additionalProperties: true` → `.passthrough()`.
+ */
+export const AuthRecoverConfirmRequestSchema = z
+  .object({
+    token: z.string().min(1),
+    newPassword: z.string().min(8),
+  })
+  .passthrough();
+export type AuthRecoverConfirmRequest = z.infer<typeof AuthRecoverConfirmRequestSchema>;
+
 /** Bootstrap-token response from login/register (`auth-bootstrap-response`). */
 export const AuthBootstrapResponseSchema = z
   .object({
