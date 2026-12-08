@@ -119,6 +119,12 @@ const ProviderInfoSchema = z
       .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/),
     software: ProviderSoftwareSchema,
     contact: z.string(),
+    /**
+     * Optional image representing the provider (§3.1). Deliberately any
+     * string, as in the JSON Schema: a reader ignores an `icon` that is not
+     * `https` and does not reject the document for it.
+     */
+    icon: z.string().optional(),
     authentication: ProviderAuthenticationSchema,
     publicKeys: z.array(ProviderPublicKeySchema).min(1),
   })

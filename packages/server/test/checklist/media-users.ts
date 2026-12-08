@@ -105,6 +105,14 @@ export const MEDIA_USERS: readonly ChecklistEntry[] = [
       "A hosted avatar's `url` is the upload's stable `url` (Forumall mints no short-lived URLs). The uploads refused as remote include those of the deviation noted at the attachment checks (stored between migrations 0048 and 0049, without a thumbnail). A new avatar is stored as the URL issued for its upload now; re-sending the stored one unchanged is always accepted.",
   },
   {
+    item: "If discovery carries a `provider.icon`, make it a stable `https` URL, never short-lived; as a reader, ignore a non-`https` `icon` without rejecting the document (§3.1)",
+    level: "provider-must",
+    covers: ["packages/server/test/provider-icon.test.ts", "packages/shared/test/schemas.test.ts"],
+    status: "covered",
+    context:
+      "The icon is the admin's branding `iconUrl` (`PUT /api/provider`, a Forumall extension), published only when it resolves to an absolute `https` URL; an upload here is its stable `url`. That the icon is an image (`image/*`), a SHOULD on a value the operator sets, is not checked. As a reader, the shared discovery schema the federation cache and the web client parse with takes any string as `icon`, and nothing reads it.",
+  },
+  {
     item: "Refuse with `400` `bad_request` a C0, DEL or C1 control character wherever a local user's `displayName` is set (profile update, registration however the account is made, guest creation and claim) and in every `displayNameOverride` after trimming, one set for or by a remote member included, serving names already stored unchanged and neither refusing nor rewriting the `displayName` of a remote provider's user (§5.1.1, §5.7)",
     level: "provider-must",
     covers: ["packages/server/test/name-characters.test.ts", "packages/shared/test/names.test.ts"],

@@ -43,6 +43,7 @@ import {
   m0043InvitesTokenDigest,
   m0050GuestRolesReset,
   m0053GroupPointers,
+  m0057GroupsHttpsAvatars,
 } from "./migrations/groups.ts";
 import {
   m0001AppMeta,
@@ -161,6 +162,7 @@ export const migrations: readonly Migration[] = [
   m0054MediaTreatedRemote,
   m0055FurtherGroupOwners,
   m0056MessageEvents,
+  m0057GroupsHttpsAvatars,
 ];
 
 const LEDGER_DDL = `

@@ -25,6 +25,18 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
       "`GET`/`PATCH`/`DELETE` of a channel the caller cannot read answer `404` before the `manage` check; `GET …/channels` of an unreadable group answers `403`, as `GET /api/groups/{groupId}` does (§5.5). Only the member in the group's `owner` field with role `owner` (`isGroupOwner`, `provider/group-ownership.ts`) deletes the group, nobody while the ownership is disputed (`disputed-ownership.test.ts`).",
   },
   {
+    item: 'Accept an optional group `avatar` on create and on update (`manage`), clear it on `"avatar": null`, treat one that matches, as an exact string, the `avatar` it returns as no change and skip its checks, never return a non-`https` stored one, otherwise reject with `400`, changing nothing, a non-`https` one or a hosted one that another actor uploaded (SHOULD also reject a hosted one whose `mime` is not `image/*` or that is a remote upload, and one it does not host from a local caller), and keep a hosted one\'s `url` stable, never short-lived (§5.5)',
+    level: "provider-must",
+    covers: [
+      "packages/server/test/group-avatar.test.ts",
+      "packages/server/test/media-image-fields.test.ts",
+      "packages/shared/test/schemas.test.ts",
+    ],
+    status: "covered",
+    context:
+      "Forumall mints no short-lived URLs: a hosted avatar is stored as its upload's stable `url`, issued now. A URL it does not host is accepted from a remote manager (the MAY) and stored as sent, without fetching it. Stored non-`https` values are left out of every `Group` and cleared once by migration 0057.",
+  },
+  {
     item: 'Answer `GET /api/groups/{groupId}/channels` as `GET /api/groups/{groupId}` answers the same caller: `404` only for a group that does not exist, `403` `forbidden` for a group the caller cannot read (a non-member, signed or not, of a `private`- or `group`-tier group, or of one whose tier is unknown), `403` `federation_denied` for a request refused by federation policy, `401` for a signed request that fails §4.5 or a provider-signed request from a permitted provider, and otherwise `200` listing only the channels the caller can read, `{ "items": [] }` when it can read none (§5.5, §11.3)',
     level: "provider-must",
     covers: [
