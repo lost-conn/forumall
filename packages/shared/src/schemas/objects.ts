@@ -90,6 +90,8 @@ const ProviderAuthenticationSchema = z
   .object({
     login_endpoint: HttpsUriSchema,
     registration_endpoint: HttpsUriSchema.optional(),
+    /** POST /api/auth/recover (§4.1.3); absent means recovery is unsupported. */
+    recovery_endpoint: HttpsUriSchema.optional(),
   })
   .passthrough();
 

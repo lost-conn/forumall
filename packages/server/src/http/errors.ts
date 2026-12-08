@@ -36,6 +36,13 @@ export const ERROR_CODE_REGISTRY = {
     status: 400,
     meaning: "Invalid payload, parameters, or schema mismatch.",
   },
+  // Forumall does not implement account recovery (§4.1.3, a SHOULD), so it never
+  // sends this; it is listed because the registry is the spec's whole §7.3 table.
+  recovery_token_invalid: {
+    status: 400,
+    meaning:
+      "The account-recovery token is unknown, expired, already used, superseded, or for an account since disabled or deleted (OFSCP §4.1.3). Never says which.",
+  },
   unauthorized: {
     status: 401,
     meaning: "Missing or invalid signature or credentials (OFSCP §4.5).",

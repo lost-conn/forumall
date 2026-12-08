@@ -8,6 +8,8 @@ import {
   AttachmentSchema,
   AuthBootstrapResponseSchema,
   AuthLoginRequestSchema,
+  AuthRecoverConfirmRequestSchema,
+  AuthRecoverRequestSchema,
   AuthRegistrationRequestSchema,
   CallMoveRequestSchema,
   CallParticipantUpdateRequestSchema,
@@ -186,6 +188,8 @@ const SAMPLE_SCHEMAS: Record<string, z.ZodTypeAny> = {
   // Identity / auth
   "auth-bootstrap-response": AuthBootstrapResponseSchema,
   "auth-login-request": AuthLoginRequestSchema,
+  "auth-recover-confirm-request": AuthRecoverConfirmRequestSchema,
+  "auth-recover-request": AuthRecoverRequestSchema,
   "auth-registration-request": AuthRegistrationRequestSchema,
   "device-key-registration": DeviceKeyRegistrationSchema,
   "device-key-response": DeviceKeyResponseSchema,
