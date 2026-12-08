@@ -230,7 +230,7 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     note: "Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). `call.signal` is not handled.",
   },
   {
-    item: "For call state: keep the §9.5 participant flags, refuse a `call.update` that would exceed `maxVideoTracks` with `video_limit`, and let no participant clear its own `serverMuted` or `serverDeafened`; in `sfu`, forward no audio from a participant who is muted, server-muted or server-deafened, no audio to one who is server-deafened, and no camera or screen track whose flag is `false`; refuse a `call.join` or `call.update` that would leave a participant deafened but not muted with `bad_request`; admit a join or move past the video cap with its `camera` and `screen` flags cleared (§9.5)",
+    item: "For call state: keep the §9.5 participant flags, refuse a `call.update` that would exceed `maxVideoTracks` with `video_limit`, and let no participant clear its own `serverMuted` or `serverDeafened`; in `sfu`, forward no microphone audio from a participant who is muted, no audio at all (screen audio included) from one who is server-muted or server-deafened, no audio to one who is server-deafened, no camera or screen track whose flag is `false`, and no screen audio while `screen` is `false`; refuse a `call.join` or `call.update` that would leave a participant deafened but not muted with `bad_request`; admit a join or move past the video cap with its `camera` and `screen` flags cleared (§9.5)",
     level: "provider-may",
     covers: [],
     status: "missing",
