@@ -336,6 +336,7 @@ export const SAMPLE_SCHEMAS: Record<string, z.ZodTypeAny> = {
   "ws-call-ended-missed": WsCallEndedSchema,
   "ws-call-participant": WsCallParticipantSchema,
   "ws-call-participant-moved": WsCallParticipantSchema,
+  "ws-call-participant-resumed": WsCallParticipantSchema,
   "ws-call-ring": WsCallRingSchema,
   "ws-ping": WsPingSchema,
   "ws-pong": WsPongSchema,
