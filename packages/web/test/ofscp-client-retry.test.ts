@@ -140,3 +140,36 @@ describe("OfscpClient: 503 + Retry-After", () => {
     expect(calls.length).toBe(1);
   });
 });
+
+describe("OfscpClient: definitive refusals (§6.8, §6.9, §12 Client SHOULD)", () => {
+  const refusal = (errorCode: string) => () =>
+    new Response(JSON.stringify({ errorCode, detail: "refused" }), {
+      status: 403,
+      headers: { "content-type": "application/problem+json", "retry-after": "1" },
+    });
+
+  for (const code of ["dm_refused", "dm_request_pending", "contact_refused"]) {
+    test(`a 403 \`${code}\` is surfaced at once, never retried, even when idempotent`, async () => {
+      const keyed = harness([refusal(code), ok]);
+      const err = await keyed.client
+        .post(
+          "/api/federation/dms/dm_1/messages",
+          { clientMessageId: "c1", content: { mime: "text/plain", text: "hi" } },
+          { idempotent: true },
+        )
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(OfscpHttpError);
+      expect((err as OfscpHttpError).status).toBe(403);
+      expect(keyed.calls.length).toBe(1);
+      expect(keyed.waits).toEqual([]);
+
+      const plain = harness([refusal(code), ok]);
+      const err2 = await plain.client
+        .post("/api/federation/contacts", { action: "request", from: "a@a.com", to: "b@b.com" })
+        .catch((e: unknown) => e);
+      expect((err2 as OfscpHttpError).status).toBe(403);
+      expect(plain.calls.length).toBe(1);
+      expect(plain.waits).toEqual([]);
+    });
+  }
+});

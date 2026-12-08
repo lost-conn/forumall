@@ -54,10 +54,10 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 |---|---|---|---|---|
 | Provider MUST | 75 | 73 | 2 | 0 |
 | Provider SHOULD | 4 | 4 | 0 | 0 |
-| Provider MAY (optional) | 18 | 13 | 1 | 4 |
+| Provider MAY (optional) | 20 | 13 | 1 | 6 |
 | Client MUST | 21 | 19 | 1 | 1 |
-| Client SHOULD | 11 | 10 | 0 | 1 |
-| **Total** | 129 | 119 | 4 | 6 |
+| Client SHOULD | 12 | 11 | 0 | 1 |
+| **Total** | 132 | 120 | 4 | 8 |
 
 ## §12 Compliance Checklist coverage map
 
@@ -288,7 +288,7 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Tests: `packages/server/test/message-edit-window.test.ts`
     - Context: Articles get no window (no `editUntil`) unless `ARTICLE_EDIT_WINDOW_SECONDS` sets one; chat types keep `MESSAGE_EDIT_WINDOW_SECONDS`.
 
-### Provider MAY (optional) (18 items)
+### Provider MAY (optional) (20 items)
 
 1. **covered**: Maintain and share a known-providers list at `GET /api/providers`, and advertise `capabilities.discovery.sharesKnownProviders` (§8.6)
     - Tests: `packages/server/test/discovery-feed.test.ts`
@@ -337,6 +337,10 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
     - Note: Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). Creating a `call` channel is refused (§9.1). Only the `call` summary is built, for the `call` channels a database holds from before that refusal: each carries `{ "state": "inactive" }`, since no call is ever active, and a `text` channel carries none (`channels.test.ts`; validated against `channel.json` in `conformance.test.ts`). The `call:*` permission actions are stored like any other channel permission but gate nothing, such a channel's `callLimit` is accepted on update and not kept (one on a `text` channel, or one that is not a positive integer, is `400`), and no call events are emitted.
 18. **missing**: For direct calls (advertising `directCalls` and `ringSeconds`): host a call at the callee's home provider, checking the conversation as for a DM delivery when the join creates the call, and treating the call's caller and callee as the conversation's participants on every direct-call surface; ring with `call.ring` to every connection of the callee, including those that authenticate while it rings, and a ring push to each subscription whose device key has no live connection; end the ring `declined`, `cancelled` or `missed`; send the ring-ended push to the subscriptions that got the ring push; and (SHOULD) create a `missedCall` feed entry and send the missed-call push (§9.7, §10.1, §10.3)
     - Note: Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). Nothing of it is built: no `directCalls` or `ringSeconds` in discovery, no rings, no ring pushes and no `missedCall` entries.
+19. **missing**: Support blocking (§6.8): advertise `capabilities.blocking`; keep blocks at `GET /api/me/blocks` and `PUT`/`DELETE /api/me/blocks/{userRef}` (`201` new, `200` existing, `204` on every `DELETE`, `400` for the caller, `409` past the limit) and never federate them; while a user blocks an actor, keep no contact entry for the pair (also after a guest claim or merge), refusing the actor's new contact requests `403` `contact_refused` and the user's own `409` at the *Blocks* step (an accept finding no entry, `404`) of the §6.7 orders of checks; refuse the actor's new DMs, edits, reaction adds and rings to the user `dm_refused`, and answer its `typing.start` with an `error` `dm_refused`, while letting it delete, remove its reactions and read; treat it as in the user's `denyList` (§6.1); create no feed entry or push for what it writes; and answer each refusal exactly as the same refusal for any other reason (§6.8)
+    - Note: Forumall does not support blocking (§6.8 is OPTIONAL): discovery advertises no `capabilities.blocking`, and there are no `/api/me/blocks` routes, so they answer `404`. Contact requests (§6.7) therefore skip the *Blocks* step, which applies only on a provider that supports blocking, and `contact_refused` (in the error-code registry, §7.3) is never sent.
+20. **missing**: Support DM consent (§6.9): advertise `capabilities.dmConsent`; keep `GET`/`PUT /api/me/dm-settings` (full replace, `400` for a missing or unknown value); decide each new DM in the §6.9 order (block, `declined`, `accepted` or inside `allow`, `others: refuse`, request), after the `400` checks, the duplicate lookup and the federation policy, refusing `dm_refused` or, past a request limit of at least 1, `dm_request_pending`; apply the same decision to edits, reaction adds, typing and rings; serve `consent` in `DmConversation` and emit `dm.conversation` before the `dm.message` when a delivery creates the entry or changes its state; send no Web Push for a request; support `POST /api/me/dms/{dmId}/accept` and `…/decline` (`200` with the `DmConversation`, `404` outside the caller's list); make a conversation `accepted` when its owner records a pointer, sends a DM through this provider, or becomes the other's contact; and answer each refusal identically whatever rule caused it
+    - Note: Forumall does not support DM consent (§6.9 is OPTIONAL): discovery advertises no `capabilities.dmConsent`, and there are no `/api/me/dm-settings` or `/api/me/dms/{dmId}/accept` / `…/decline` routes, so they answer `404` as §6.9 asks of a provider without it. Every DM that passes the §7.4 checks is delivered, `DmConversation` carries no `consent`, and `dm_refused` and `dm_request_pending` (in the error-code registry, §7.3) are never sent.
 
 ### Client MUST (21 items)
 
@@ -400,7 +404,7 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 21. **missing**: When supporting calls: re-read a call's snapshot after connecting, reconnecting, or a `subscribe` answered with `truncated`; support both `mesh` and `sfu`; in `mesh`, make initial offers only to participants who joined earlier and resolve renegotiation collisions by perfect negotiation, the earlier joiner polite; label the tracks it sends in every `offer` and `answer`; set `camera` or `screen` and receive the acknowledgement before sending that track; send no audio while muted, server-muted or server-deafened, and in `mesh` play no audio from a server-muted or server-deafened participant, close its peer connection with a session that has left, and answer no offer from a session that is not a current participant; offer Opus and support VP8 (§9.2–§9.5)
     - Note: The web client does not support calls (§9 is deferred, as on the provider), so the item's condition does not arise; nothing of it is built or tested.
 
-### Client SHOULD (11 items)
+### Client SHOULD (12 items)
 
 1. **covered**: Render metadata extensions when schemas known
     - Tests: `e2e/tests/unknown-content.spec.ts`
@@ -429,7 +433,10 @@ Notes marked "spec question" point at wording in the spec that needs clarifying 
 10. **covered**: Re-subscribe to Web Push at start, and with the new key before revoking the old one when rotating keys (§10.3)
     - Tests: `packages/web/test/push-controller.test.ts`, `packages/web/test/push-controller-tabs.test.ts`, `packages/web/test/push-controller-late.test.ts`, `e2e/tests/push.spec.ts`
     - Context: Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The rotation clause holds vacuously: the client never rotates a device key. A key is made only at register, login and guest redemption (`lib/auth.ts`), each a new sign-in, which re-subscribes; one is revoked only at logout (its own, after unsubscribing) or from Settings › Devices (another key of the account, never the signing one), and neither replaces the key a session signs with.
-11. **missing**: Resolve crossing direct calls by the §9.7 glare rule, and keep speaking indicators and push-to-talk client-side, without toggling `muted` on each key press (§9.5, §9.7)
+11. **covered**: Treat `dm_refused`, `dm_request_pending` and `contact_refused` as definitive answers, not retried automatically, and, when the user blocks an actor, hide that actor's content that other providers still serve (§6.8)
+    - Tests: `packages/web/test/ofscp-client-retry.test.ts`
+    - Context: `OfscpClient` retries only a `503` with `Retry-After` (§4.5), so a `403` `dm_refused`, `dm_request_pending` or `contact_refused` is surfaced to the caller at once and never resent, idempotent or not (`ofscp-client-retry.test.ts`); a DM send that fails is offered to the user as a manual retry only. Over WebSocket a refusal would come as an `error` to `typing.start` or `call.join`: DM typing goes over the home provider's socket (`sessionWs()` in `DmComposer.tsx`), which never refuses it, the client has no calls, and `OfscpWsClient` re-sends a frame only when the socket drops before its answer, never after an `error` (any correlated frame, an `error` included, clears it from the re-send set). The hiding clause holds vacuously: Forumall's provider supports no blocking (§6.8) and the client offers none, so a user never blocks an actor.
+12. **missing**: Resolve crossing direct calls by the §9.7 glare rule, and keep speaking indicators and push-to-talk client-side, without toggling `muted` on each key press (§9.5, §9.7)
     - Note: The web client does not support calls (§9 is deferred), so it has no direct calls to resolve, no speaking indicators and no push-to-talk; nothing of it is built or tested.
 
 ## Beyond §12: WebSocket limits

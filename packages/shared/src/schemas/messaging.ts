@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import {
   AttachmentSchema,
+  DmConsentSchema,
   DmIdSchema,
   HttpsUriSchema,
   LocalIdSchema,
@@ -281,6 +282,11 @@ export const DmConversationSchema = z
     participants: z.array(UserRefSchema).min(2).max(2),
     lastMessage: MessageSchema.optional(),
     updatedAt: Rfc3339DateTimeSchema,
+    /**
+     * The conversation's consent state for its owner (§6.9), served only by a
+     * provider that supports DM consent. Missing means `accepted`.
+     */
+    consent: DmConsentSchema.optional(),
     metadata: MetadataListSchema,
   })
   .passthrough();

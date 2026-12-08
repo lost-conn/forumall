@@ -1,10 +1,12 @@
 /**
  * OFSCP v0.1 privacy / social schemas — privacy-settings, presence, contacts,
- * follows, and the cross-provider discover feed.
+ * blocks, DM settings, follows, and the cross-provider discover feed.
  */
 import { z } from "zod";
 
 import {
+  DmAllowSchema,
+  DmOthersSchema,
   MetadataListSchema,
   Rfc3339DateTimeSchema,
   UserRefSchema,
@@ -125,6 +127,63 @@ export const ContactsResponseSchema = z
   })
   .passthrough();
 export type ContactsResponse = z.infer<typeof ContactsResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Blocks (block, blocks-response)
+// ---------------------------------------------------------------------------
+
+/**
+ * An actor the authenticated user blocks (`block`, §6.8). Blocks are private
+ * to the blocking user and never federated.
+ */
+export const BlockSchema = z
+  .object({
+    /** The blocked actor, in canonical form (§2.2). */
+    user: UserRefSchema,
+    createdAt: Rfc3339DateTimeSchema,
+    metadata: MetadataListSchema,
+  })
+  .passthrough();
+export type Block = z.infer<typeof BlockSchema>;
+
+/** GET /api/me/blocks response (`blocks-response`), newest first (§6.8). */
+export const BlocksResponseSchema = z
+  .object({
+    blocks: z.array(BlockSchema),
+    metadata: MetadataListSchema,
+  })
+  .passthrough();
+export type BlocksResponse = z.infer<typeof BlocksResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// DM settings (dm-settings + update request)
+// ---------------------------------------------------------------------------
+
+/**
+ * Response of GET and PUT /api/me/dm-settings (`dm-settings`, §6.9): who may
+ * DM the user directly, and what happens to a DM from anyone else.
+ */
+export const DmSettingsSchema = z
+  .object({
+    allow: DmAllowSchema,
+    others: DmOthersSchema,
+    metadata: MetadataListSchema,
+  })
+  .passthrough();
+export type DmSettings = z.infer<typeof DmSettingsSchema>;
+
+/**
+ * PUT /api/me/dm-settings body (`dm-settings-update-request`, §6.9). A full
+ * replace: both `allow` and `others` are required.
+ */
+export const DmSettingsUpdateRequestSchema = z
+  .object({
+    allow: DmAllowSchema,
+    others: DmOthersSchema,
+    metadata: MetadataListSchema.optional(),
+  })
+  .passthrough();
+export type DmSettingsUpdateRequest = z.infer<typeof DmSettingsUpdateRequestSchema>;
 
 // ---------------------------------------------------------------------------
 // Follows (follow, follow-create-request, follows-response)

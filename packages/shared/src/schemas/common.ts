@@ -94,6 +94,27 @@ export const VisibilityPolicySchema = z.enum([
 ]);
 export type VisibilityPolicy = z.infer<typeof VisibilityPolicySchema>;
 
+/**
+ * Who may DM the user directly (`privacy.json#/$defs/DmAllow`, §6.9). An actor
+ * the user holds as an `accepted` contact is inside every value but `nobody`.
+ */
+export const DmAllowSchema = z.enum(["authenticated", "sharedGroups", "contacts", "nobody"]);
+export type DmAllow = z.infer<typeof DmAllowSchema>;
+
+/**
+ * What happens to a DM from a sender outside `allow` (`DmOthers`, §6.9):
+ * delivered as a message request, or refused `dm_refused`.
+ */
+export const DmOthersSchema = z.enum(["requests", "refuse"]);
+export type DmOthers = z.infer<typeof DmOthersSchema>;
+
+/**
+ * A conversation's consent state for its owner (`DmConsent`, §6.9). A client
+ * treats a missing state as `accepted`.
+ */
+export const DmConsentSchema = z.enum(["accepted", "request", "declined"]);
+export type DmConsent = z.infer<typeof DmConsentSchema>;
+
 // ---------------------------------------------------------------------------
 // UserRef (identity.json#/$defs/UserRef)
 // ---------------------------------------------------------------------------
