@@ -578,6 +578,21 @@ describe("negative cases: missing required fields are rejected", () => {
     expect(result.success).toBe(false);
   });
 
+  test("account-recovery requests pass unknown keys through (§4.1.3)", () => {
+    const recover = AuthRecoverRequestSchema.safeParse({ handle: "alice", extra: 1 });
+    expect(recover.success && recover.data).toEqual({ handle: "alice", extra: 1 });
+    const confirm = AuthRecoverConfirmRequestSchema.safeParse({
+      token: "rt_x",
+      newPassword: "correct horse",
+      extra: 1,
+    });
+    expect(confirm.success && confirm.data).toEqual({
+      token: "rt_x",
+      newPassword: "correct horse",
+      extra: 1,
+    });
+  });
+
   test("a WS authenticate frame with a wrong `type` is rejected", () => {
     const result = WsAuthenticateSchema.safeParse({
       id: "cli_1",
