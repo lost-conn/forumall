@@ -578,6 +578,36 @@ describe("negative cases: missing required fields are rejected", () => {
     expect(result.success).toBe(false);
   });
 
+  test("account-recovery confirm enforces token and newPassword lengths (§4.1.3)", () => {
+    const ok = { token: "rt_x", newPassword: "12345678" };
+    expect(AuthRecoverConfirmRequestSchema.safeParse(ok).success).toBe(true);
+    expect(AuthRecoverConfirmRequestSchema.safeParse({ ...ok, token: "" }).success).toBe(false);
+    expect(
+      AuthRecoverConfirmRequestSchema.safeParse({ ...ok, newPassword: "1234567" }).success,
+    ).toBe(false);
+  });
+
+  test("discovery `recovery_endpoint` must be an https URI (§3.1, §4.1.3)", () => {
+    const sample = JSON.parse(
+      readFileSync(join(SAMPLES_DIR, "provider-discovery.sample.json"), "utf8"),
+    );
+    const withEndpoint = (recovery_endpoint: string) => ({
+      ...sample,
+      provider: {
+        ...sample.provider,
+        authentication: { ...sample.provider.authentication, recovery_endpoint },
+      },
+    });
+    expect(
+      ProviderDiscoverySchema.safeParse(withEndpoint("https://social.example/api/auth/recover"))
+        .success,
+    ).toBe(true);
+    expect(
+      ProviderDiscoverySchema.safeParse(withEndpoint("http://social.example/api/auth/recover"))
+        .success,
+    ).toBe(false);
+  });
+
   test("account-recovery requests pass unknown keys through (§4.1.3)", () => {
     const recover = AuthRecoverRequestSchema.safeParse({ handle: "alice", extra: 1 });
     expect(recover.success && recover.data).toEqual({ handle: "alice", extra: 1 });
