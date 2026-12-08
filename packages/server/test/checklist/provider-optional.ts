@@ -250,4 +250,18 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
     status: "missing",
     note: "Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). Nothing of it is built: no `directCalls` or `ringSeconds` in discovery, no rings, no ring pushes and no `missedCall` entries.",
   },
+  {
+    item: "Support blocking (§6.8): advertise `capabilities.blocking`; keep blocks at `GET /api/me/blocks` and `PUT`/`DELETE /api/me/blocks/{userRef}` (`201` new, `200` existing, `204` on every `DELETE`, `400` for the caller, `409` past the limit) and never federate them; while a user blocks an actor, keep no contact entry for the pair (also after a guest claim or merge), refusing the actor's new contact requests `403` `contact_refused` and the user's own `409` at the *Blocks* step (an accept finding no entry, `404`) of the §6.7 orders of checks; refuse the actor's new DMs, edits, reaction adds and rings to the user `dm_refused`, and answer its `typing.start` with an `error` `dm_refused`, while letting it delete, remove its reactions and read; treat it as in the user's `denyList` (§6.1); create no feed entry or push for what it writes; and answer each refusal exactly as the same refusal for any other reason (§6.8)",
+    level: "provider-may",
+    covers: [],
+    status: "missing",
+    note: "Forumall does not support blocking (§6.8 is OPTIONAL): discovery advertises no `capabilities.blocking`, and there are no `/api/me/blocks` routes, so they answer `404`. Contact requests (§6.7) therefore skip the *Blocks* step, which applies only on a provider that supports blocking, and `contact_refused` (in the error-code registry, §7.3) is never sent.",
+  },
+  {
+    item: "Support DM consent (§6.9): advertise `capabilities.dmConsent`; keep `GET`/`PUT /api/me/dm-settings` (full replace, `400` for a missing or unknown value); decide each new DM in the §6.9 order (block, `declined`, `accepted` or inside `allow`, `others: refuse`, request), after the `400` checks, the duplicate lookup and the federation policy, refusing `dm_refused` or, past a request limit of at least 1, `dm_request_pending`; apply the same decision to edits, reaction adds, typing and rings; serve `consent` in `DmConversation` and emit `dm.conversation` before the `dm.message` when a delivery creates the entry or changes its state; send no Web Push for a request; support `POST /api/me/dms/{dmId}/accept` and `…/decline` (`200` with the `DmConversation`, `404` outside the caller's list); make a conversation `accepted` when its owner records a pointer, sends a DM through this provider, or becomes the other's contact; and answer each refusal identically whatever rule caused it",
+    level: "provider-may",
+    covers: [],
+    status: "missing",
+    note: "Forumall does not support DM consent (§6.9 is OPTIONAL): discovery advertises no `capabilities.dmConsent`, and there are no `/api/me/dm-settings` or `/api/me/dms/{dmId}/accept` / `…/decline` routes, so they answer `404` as §6.9 asks of a provider without it. Every DM that passes the §7.4 checks is delivered, `DmConversation` carries no `consent`, and `dm_refused` and `dm_request_pending` (in the error-code registry, §7.3) are never sent.",
+  },
 ];

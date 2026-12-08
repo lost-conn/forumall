@@ -58,6 +58,23 @@ export const ERROR_CODE_REGISTRY = {
     meaning:
       "Registration needs a valid account invite, and none was supplied or the one supplied is not usable (OFSCP §4.1.1).",
   },
+  // The next three come from optional features Forumall does not support
+  // (blocking §6.8, DM consent §6.9), so it never sends them; they are listed
+  // because the registry is the spec's whole §7.3 table (as `video_limit`).
+  dm_refused: {
+    status: 403,
+    meaning:
+      "The recipient does not accept this DM, edit, reaction, typing or ring from the sender (OFSCP §6.8, §6.9). Never says why.",
+  },
+  dm_request_pending: {
+    status: 403,
+    meaning:
+      "The sender's conversation with the recipient is a message request past the recipient provider's limit, or the sender tried to react or ring before the request was accepted (OFSCP §6.9).",
+  },
+  contact_refused: {
+    status: 403,
+    meaning: "The recipient does not accept this new contact request (OFSCP §6.8). Never says why.",
+  },
   not_found: { status: 404, meaning: "No such resource, or not visible to the caller." },
   conflict: { status: 409, meaning: "The request conflicts with current state." },
   call_full: {

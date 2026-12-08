@@ -382,6 +382,14 @@ export const CLIENT: readonly ChecklistEntry[] = [
       "Re-subscribes at start, login and reconnect, for an account that turned push on in this browser (`packages/web/src/stores/push-controller.ts`). The rotation clause holds vacuously: the client never rotates a device key. A key is made only at register, login and guest redemption (`lib/auth.ts`), each a new sign-in, which re-subscribes; one is revoked only at logout (its own, after unsubscribing) or from Settings › Devices (another key of the account, never the signing one), and neither replaces the key a session signs with.",
   },
   {
+    item: "Treat `dm_refused`, `dm_request_pending` and `contact_refused` as definitive answers, not retried automatically, and, when the user blocks an actor, hide that actor's content that other providers still serve (§6.8)",
+    level: "client-should",
+    covers: ["packages/web/test/ofscp-client-retry.test.ts"],
+    status: "covered",
+    context:
+      "`OfscpClient` retries only a `503` with `Retry-After` (§4.5), so a `403` `dm_refused`, `dm_request_pending` or `contact_refused` is surfaced to the caller at once and never resent, idempotent or not (`ofscp-client-retry.test.ts`); a DM send that fails is offered to the user as a manual retry only. The hiding clause holds vacuously: Forumall's provider supports no blocking (§6.8) and the client offers none, so a user never blocks an actor.",
+  },
+  {
     item: "Resolve crossing direct calls by the §9.7 glare rule, and keep speaking indicators and push-to-talk client-side, without toggling `muted` on each key press (§9.5, §9.7)",
     level: "client-should",
     covers: [],
