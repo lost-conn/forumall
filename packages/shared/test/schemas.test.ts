@@ -142,6 +142,12 @@ import {
   NotificationsResponseSchema,
   WsNotificationCreatedSchema,
 } from "../src/schemas/index.ts";
+import {
+  BlockSchema,
+  BlocksResponseSchema,
+  DmSettingsSchema,
+  DmSettingsUpdateRequestSchema,
+} from "../src/schemas/index.ts";
 import { UserRefSchema } from "../src/schemas/index.ts";
 import { generateKeyPair } from "../src/signing.ts";
 
@@ -248,6 +254,7 @@ const SAMPLE_SCHEMAS: Record<string, z.ZodTypeAny> = {
   "reaction-put-request": ReactionPutRequestSchema,
   "reaction-put-request.empty": ReactionPutRequestSchema,
   "dm-conversation": DmConversationSchema,
+  "dm-conversation-request": DmConversationSchema,
   "dm-conversations-response": DmConversationsResponseSchema,
   "dm-message-create-request": DmMessageCreateRequestSchema,
 
@@ -259,7 +266,13 @@ const SAMPLE_SCHEMAS: Record<string, z.ZodTypeAny> = {
   contact: ContactSchema,
   "contact-create-request": ContactCreateRequestSchema,
   "contact-event": ContactEventSchema,
+  "contact-event-accept": ContactEventSchema,
+  "contact-event-remove": ContactEventSchema,
   "contacts-response": ContactsResponseSchema,
+  block: BlockSchema,
+  "blocks-response": BlocksResponseSchema,
+  "dm-settings": DmSettingsSchema,
+  "dm-settings-update-request": DmSettingsUpdateRequestSchema,
   follow: FollowSchema,
   "follow-create-request": FollowCreateRequestSchema,
   "follows-response": FollowsResponseSchema,

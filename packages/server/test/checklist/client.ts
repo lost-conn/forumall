@@ -387,7 +387,7 @@ export const CLIENT: readonly ChecklistEntry[] = [
     covers: ["packages/web/test/ofscp-client-retry.test.ts"],
     status: "covered",
     context:
-      "`OfscpClient` retries only a `503` with `Retry-After` (§4.5), so a `403` `dm_refused`, `dm_request_pending` or `contact_refused` is surfaced to the caller at once and never resent, idempotent or not (`ofscp-client-retry.test.ts`); a DM send that fails is offered to the user as a manual retry only. The hiding clause holds vacuously: Forumall's provider supports no blocking (§6.8) and the client offers none, so a user never blocks an actor.",
+      "`OfscpClient` retries only a `503` with `Retry-After` (§4.5), so a `403` `dm_refused`, `dm_request_pending` or `contact_refused` is surfaced to the caller at once and never resent, idempotent or not (`ofscp-client-retry.test.ts`); a DM send that fails is offered to the user as a manual retry only. Over WebSocket a refusal would come as an `error` to `typing.start` or `call.join`: DM typing goes over the home provider's socket (`sessionWs()` in `DmComposer.tsx`), which never refuses it, the client has no calls, and `OfscpWsClient` re-sends a frame only when the socket drops before its answer, never after an `error` (any correlated frame, an `error` included, clears it from the re-send set). The hiding clause holds vacuously: Forumall's provider supports no blocking (§6.8) and the client offers none, so a user never blocks an actor.",
   },
   {
     item: "Resolve crossing direct calls by the §9.7 glare rule, and keep speaking indicators and push-to-talk client-side, without toggling `muted` on each key press (§9.5, §9.7)",
