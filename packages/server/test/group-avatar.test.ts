@@ -4,8 +4,11 @@
  * exactly, is no change; otherwise a value that is not `https`, an upload here
  * by another actor, one that is not an image, a remote upload, or (from a local
  * caller) a URL this provider does not host is refused with `400`, changing
- * nothing. A remote manager may set a URL this provider does not host. A stored
- * value that is not `https` is never returned (and migration 0057 clears it).
+ * nothing. A remote manager may set a URL this provider does not host, but not
+ * one on this provider's media path that is not an upload's `url` (another
+ * spelling of one, or a removed one), nor one that is not an `https` URL. A
+ * stored value that is not `https` is never returned (and migration 0057 clears
+ * it).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -55,6 +58,8 @@ describe("on one provider", () => {
   let alice: Signer;
   let bob: Signer;
   let groupPath: string;
+  /** A group created with an `https` avatar, which 0057 must keep. */
+  let kept: { id: string; avatar: string } | undefined;
 
   beforeAll(async () => {
     b = boot(tmp, "one", { MEDIA_DIR: join(tmp, "one-media") });
@@ -86,7 +91,9 @@ describe("on one provider", () => {
     const url = await upload(b.app, alice);
     const res = await signedReq(b, alice, "POST", "/api/groups", { name: "h", avatar: url });
     expect(res.status).toBe(201);
-    expect(GroupSchema.parse(await res.json()).avatar).toBe(url);
+    const group = GroupSchema.parse(await res.json());
+    expect(group.avatar).toBe(url);
+    kept = { id: group.id, avatar: url };
   });
 
   test("create with another user's upload, or a non-https url, is refused", async () => {
@@ -138,18 +145,28 @@ describe("on one provider", () => {
     await refused(bob, { avatar: `${own}?v=2` });
   });
 
-  test("a stored non-https avatar is never returned, and 0057 clears it", async () => {
-    const id = groupPath.slice(groupPath.lastIndexOf("/") + 1);
-    b.db.drizzle
-      .update(groups)
-      .set({ avatar: "http://old.example/a.png" })
-      .where(eq(groups.id, id))
-      .run();
-    expect((await read()).avatar).toBeUndefined();
-    m0057GroupsHttpsAvatars.up(b.db.sqlite, {});
-    const row = b.db.drizzle.select().from(groups).where(eq(groups.id, id)).all()[0];
-    expect(row?.avatar).toBeNull();
-  });
+  // Each passes either the URL parser or the `Group` schema's `^https://`, not
+  // both: returned, it would be a non-https avatar or a `Group` that fails to
+  // parse (a 500 on every read).
+  for (const stored of [
+    "http://old.example/a.png",
+    "HTTPS://old.example/a.png",
+    "https:old.example/a.png",
+    "https://exa mple/a.png",
+  ]) {
+    test(`a stored ${JSON.stringify(stored)} is never returned, and 0057 clears it`, async () => {
+      const id = groupPath.slice(groupPath.lastIndexOf("/") + 1);
+      const avatarOf = (group: string) =>
+        b.db.drizzle.select().from(groups).where(eq(groups.id, group)).all()[0]?.avatar;
+      b.db.drizzle.update(groups).set({ avatar: stored }).where(eq(groups.id, id)).run();
+      expect((await read()).avatar).toBeUndefined();
+      m0057GroupsHttpsAvatars.up(b.db.sqlite, {});
+      expect(avatarOf(id)).toBeNull();
+      // An `https` avatar is kept.
+      if (kept === undefined) throw new Error("the group with an https avatar was not created");
+      expect(avatarOf(kept.id)).toBe(kept.avatar);
+    });
+  }
 });
 
 describe("from a remote manager", () => {
@@ -176,6 +193,23 @@ describe("from a remote manager", () => {
   });
   afterAll(() => f.stop());
 
+  const read = async () => {
+    const res = await signedTo(f.a, alice, "GET", groupPath);
+    expect(res.status).toBe(200);
+    return GroupSchema.parse(await res.json());
+  };
+  /**
+   * A PATCH by bob that must be refused with 400, for `reason` (part of the
+   * problem's `detail`), and leave the group as it was.
+   */
+  const refused = async (avatar: string, reason: string) => {
+    const before = await read();
+    const res = await signedTo(f.a, bob, "PATCH", groupPath, { avatar, name: "changed?" });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { detail?: string }).detail).toContain(reason);
+    expect(await read()).toEqual(before);
+  };
+
   test("may set a url this provider does not host: its remote upload at home", async () => {
     const url = await upload(f.b.app, bob, "image/png", [["target", f.a.domain]]);
     const res = await signedTo(f.a, bob, "PATCH", groupPath, { avatar: url });
@@ -185,7 +219,30 @@ describe("from a remote manager", () => {
 
   test("may not set an upload here by another actor", async () => {
     const url = await upload(f.a.app, alice);
-    const res = await signedTo(f.a, bob, "PATCH", groupPath, { avatar: url });
-    expect(res.status).toBe(400);
+    await refused(url, "uploaded by another user");
+  });
+
+  // Each refusal below is the only one that stops its URL from a remote caller:
+  // this provider hosts no upload under it, and the caller is not local.
+
+  test("may not set another spelling of an upload here: with a query or a fragment", async () => {
+    const url = await upload(f.a.app, alice);
+    await refused(`${url}?x`, "without a query or fragment");
+    await refused(`${url}#x`, "without a query or fragment");
+    // Under a former authority of this provider, which it no longer serves
+    // uploads from but still recognises as its own.
+    f.a.db.sqlite.run("INSERT INTO media_authorities (authority) VALUES ('old-a.test')");
+    const former = `https://old-a.test${new URL(url).pathname}`;
+    await refused(`${former}?x`, "without a query or fragment");
+  });
+
+  test("may not set a url on this provider's media path that names no upload", async () => {
+    const url = await upload(f.a.app, alice);
+    await refused(`${url.slice(0, url.lastIndexOf("/"))}/att_nonesuch`, "not an upload");
+  });
+
+  test("may not set a url that the URL parser does not read as https", async () => {
+    // It passes the request schema's `^https://`, so only the parser refuses it.
+    await refused("https://exa mple/a.png", "must be an https URL");
   });
 });

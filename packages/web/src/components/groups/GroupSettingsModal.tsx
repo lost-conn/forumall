@@ -106,6 +106,10 @@ export const GroupSettingsModal: Component<{
   // binary-safe `uploadMedia`). The returned attachment `url` is an https:// URL
   // this provider hosts, satisfying the avatar field's https-only constraint;
   // it's staged in the `avatar` signal and persisted by the normal Save flow.
+  // No `target`: `updateGroup` only edits groups on the home provider, where
+  // the upload is local. A remote group's avatar would need `target` set to
+  // that group's provider (§5.5), or the home provider would count the upload
+  // as unused and sweep it.
   const onPickAvatar = async (file: File): Promise<void> => {
     const client = sessionClient();
     if (!client) return;

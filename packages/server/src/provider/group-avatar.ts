@@ -24,6 +24,8 @@
  * (no `await` between them), which is what keeps the media sweeper from
  * removing the upload in between (`provider/media-sweeper.ts`).
  */
+import { HttpsUriSchema } from "@forumall/shared";
+
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import { AppError } from "../http/errors.ts";
@@ -38,9 +40,17 @@ export interface AvatarCaller {
   readonly local: boolean;
 }
 
-/** Whether `value` is an absolute `https` URL. */
+/**
+ * Whether `value` is an absolute `https` URL: written as the `Group` schema
+ * requires (`HttpsUriSchema`, a leading `https://`), so that every value
+ * returned also parses as a `Group`, and one the URL parser reads as `https`.
+ */
 function isHttpsUrl(value: string): boolean {
-  return URL.canParse(value) && new URL(value).protocol === "https:";
+  return (
+    HttpsUriSchema.safeParse(value).success &&
+    URL.canParse(value) &&
+    new URL(value).protocol === "https:"
+  );
 }
 
 /**
