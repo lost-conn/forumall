@@ -22,6 +22,8 @@
  *    or `{ state: "inactive" }` (§9.2); `404` for a channel the caller cannot
  *    read or one that is not a `call` channel, and for every channel when the
  *    provider hosts no calls (§9.1).
+ *  - `…/:channelId/call/{participants/{userRef}[/move],end}`: the call's
+ *    moderation routes (§9.6), in `call-moderation.ts`.
  *
  * Every route naming a channel resolves it through
  * {@link requireReadableChannel} (`channel-access.ts`), the gate messaging, WS
@@ -36,7 +38,7 @@
  * names only an unreadable group answers (open spec question).
  */
 import { ChannelCreateRequestSchema, ChannelUpdateRequestSchema } from "@forumall/shared";
-import { type Context, Hono, type MiddlewareHandler } from "hono";
+import { type Context, Hono } from "hono";
 
 import { revalidateChannelSubscriptions } from "../provider/access-revocation.ts";
 import {
@@ -50,6 +52,7 @@ import {
 import { getGroupRow } from "../provider/groups.ts";
 import { canActor } from "../provider/permissions.ts";
 import { tierReadableBy } from "../provider/tiers.ts";
+import { callsOnly, createCallModerationRouter } from "./call-moderation.ts";
 import { requireReadableChannel } from "./channel-access.ts";
 import { AppError } from "./errors.ts";
 import { joinGroup } from "./group-join.ts";
@@ -68,12 +71,6 @@ import type { AppBindings } from "./types.ts";
 function requireParam(c: Context<AppBindings>, name: string): string {
   return c.req.param(name) ?? "";
 }
-
-/** §9.1: a provider that hosts no calls answers every call route `404`. */
-const callsOnly: MiddlewareHandler<AppBindings> = async (c, next) => {
-  if (!c.var.config.callsEnabled) throw AppError.notFound();
-  await next();
-};
 
 export function createChannelsRouter() {
   // `mergeRouter`-style mount: parent supplies `/api/groups/:groupId/channels`.
@@ -163,6 +160,9 @@ export function createChannelsRouter() {
     const call = calls.callForChannel(channelId);
     return c.json(call ? calls.snapshot(call) : { state: "inactive" });
   });
+
+  // The call's moderation routes (§9.6), under `/:channelId/call/...`.
+  router.route("/:channelId/call", createCallModerationRouter());
 
   // -- PATCH /api/groups/{groupId}/channels/{channelId} (§5.5, signed) -----
   router.patch("/:channelId", signed, async (c) => {

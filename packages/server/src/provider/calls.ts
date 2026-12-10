@@ -55,7 +55,22 @@ function mintId(prefix: string): string {
 }
 
 /** Why a participation ended (§9.8 `call.participant.reason`). */
-export type LeftReason = "left" | "disconnected" | "switched" | "access" | "ended";
+export type LeftReason =
+  | "left"
+  | "disconnected"
+  | "switched"
+  | "access"
+  | "ended"
+  | "removed"
+  | "moved";
+
+/** What a moderator's action adds to the events it emits (§9.8 `by`, `movedTo`). */
+export interface ModeratorExtra {
+  /** The moderator (`by`). */
+  readonly by?: string;
+  /** The channel a participant was moved to (`movedTo`). */
+  readonly movedTo?: string;
+}
 
 /** Why a call ended (§9.8 `call.ended.reason`), for the channel calls hosted here. */
 export type EndReason = "empty" | "ended";
@@ -106,6 +121,12 @@ export interface StatePatch {
   readonly deafened?: boolean;
   readonly camera?: boolean;
   readonly screen?: boolean;
+}
+
+/** The server flags a moderator sets (§9.5, §9.6); omitted ones stay. */
+export interface ServerFlagsPatch {
+  readonly serverMuted?: boolean;
+  readonly serverDeafened?: boolean;
 }
 
 /** Why {@link CallRegistry.update} refused, changing nothing. */
@@ -390,6 +411,95 @@ export class CallRegistry {
     return { ok: true, changed };
   }
 
+  /**
+   * §9.6 `PATCH …/call/participants/{userRef}`: set `participant`'s server
+   * flags. They are stored as sent: `serverDeafened` does not write
+   * `serverMuted` (§9.5 only *treats* a server-deafened participant as
+   * server-muted: clients and an `sfu` read `serverMuted || serverDeafened`),
+   * so lifting the deafen leaves a separate mute standing. Emits `call.participant` `updated`
+   * with `by`, when a flag changed.
+   */
+  moderate(
+    call: ChannelCall,
+    participant: Participation,
+    patch: ServerFlagsPatch,
+    by: string,
+  ): void {
+    const serverMuted = patch.serverMuted ?? participant.serverMuted;
+    const serverDeafened = patch.serverDeafened ?? participant.serverDeafened;
+    if (serverMuted === participant.serverMuted && serverDeafened === participant.serverDeafened) {
+      return;
+    }
+    participant.serverMuted = serverMuted;
+    participant.serverDeafened = serverDeafened;
+    this.emit(call, participantEvent(call, "updated", participant, { by }));
+  }
+
+  /**
+   * §9.6 *move*: end `participant`'s participation in `from` with `moved`
+   * (`movedTo`, `by`), which may end that call `empty`, and add it to the call
+   * in `target.channelId` (started if there is none: `call.started`), bound to
+   * the SAME connection with a new session. `muted`, `deafened` and `role` carry
+   * over; the server flags do not: they last for a participation (§9.6), and a
+   * move starts a new one (so a moved participant is unmuted by the move).
+   * `camera` and `screen` are kept only while the target call has the video room
+   * (§9.5), camera first. The caller has checked the participant is bound
+   * ({@link Participation.conn}) and the target has room (`isFull`).
+   *
+   * `beforeMoved` runs once the new participation is in place and before the
+   * `joined` (or `call.started`) is emitted: the handler sends `call.moved`.
+   */
+  move(
+    from: ChannelCall,
+    participant: Participation,
+    target: { groupId: string; channelId: string; callLimit: number | null },
+    by: string,
+    beforeMoved: (outcome: JoinOutcome) => void,
+  ): JoinOutcome {
+    const conn = participant.conn;
+    if (!conn) throw new Error("move: the participation has no connection");
+    this.leave(from, participant, "moved", { by, movedTo: target.channelId });
+
+    const existing = this.byChannel.get(target.channelId);
+    const call = existing ?? this.startCall(target, participant.user);
+    call.callLimit = target.callLimit;
+
+    const max = this.limitsOf(call).maxVideoTracks;
+    let videoInUse = call.participants.reduce(
+      (n, p) => n + (p.camera ? 1 : 0) + (p.screen ? 1 : 0),
+      0,
+    );
+    const camera = participant.camera && videoInUse < max;
+    if (camera) videoInUse++;
+    const screen = participant.screen && videoInUse < max;
+
+    const moved: Participation = {
+      session: mintId("cps_"),
+      user: participant.user,
+      role: participant.role,
+      joinedAt: Date.now(),
+      muted: participant.muted,
+      deafened: participant.deafened,
+      camera,
+      screen,
+      serverMuted: false,
+      serverDeafened: false,
+      conn,
+      graceTimer: null,
+    };
+    call.participants.push(moved);
+    this.byActor.set(moved.user, { call, participant: moved });
+
+    const outcome = { call, participant: moved };
+    beforeMoved(outcome);
+    if (existing) {
+      this.emit(call, participantEvent(call, "joined", moved));
+    } else {
+      this.emit(call, { type: "call.started", data: { call: this.snapshot(call) } });
+    }
+    return outcome;
+  }
+
   // -------------------------------------------------------------------------
   // Leaving and ending
   // -------------------------------------------------------------------------
@@ -399,26 +509,33 @@ export class CallRegistry {
    * then, when that took the call's last participant, `call.ended` `empty`.
    * A participation that has already ended is a no-op.
    */
-  leave(call: ChannelCall, participant: Participation, reason: LeftReason): void {
+  leave(
+    call: ChannelCall,
+    participant: Participation,
+    reason: LeftReason,
+    extra: ModeratorExtra = {},
+  ): void {
     if (!call.participants.includes(participant)) return;
     this.detach(call, participant);
-    this.emit(call, participantEvent(call, "left", participant, { reason }), [participant]);
+    this.emit(call, participantEvent(call, "left", participant, { reason, ...extra }), [
+      participant,
+    ]);
     if (call.participants.length === 0) this.finish(call, "empty", []);
   }
 
   /**
    * End `call` around its remaining participants (§9.8): each gets `left` with
    * `reason: "ended"`, then the call `call.ended` with `reason`. `ended` with no
-   * `endedBy` is a deleted channel's (§9.8).
+   * `endedBy` is a deleted channel's (§9.8); a moderator's names itself.
    */
-  endCall(call: ChannelCall, reason: EndReason): void {
+  endCall(call: ChannelCall, reason: EndReason, endedBy?: string): void {
     if (this.byId.get(call.id) !== call) return;
     const audience = [...call.participants];
     for (const participant of audience) {
       this.detach(call, participant);
       this.emit(call, participantEvent(call, "left", participant, { reason: "ended" }), audience);
     }
-    this.finish(call, reason, audience);
+    this.finish(call, reason, audience, endedBy);
   }
 
   /** End the call in `channelId`, if any, `ended` (a deleted channel, §9.8). */
@@ -488,7 +605,12 @@ export class CallRegistry {
   }
 
   /** Drop `call` and emit its `call.ended` (§9.8). */
-  private finish(call: ChannelCall, reason: EndReason, audience: readonly Participation[]): void {
+  private finish(
+    call: ChannelCall,
+    reason: EndReason,
+    audience: readonly Participation[],
+    endedBy?: string,
+  ): void {
     this.byChannel.delete(call.channelId);
     this.byId.delete(call.id);
     const endedAt = Date.now();
@@ -502,6 +624,7 @@ export class CallRegistry {
           channelId: call.channelId,
           endedAt: rfc3339Timestamp(new Date(endedAt)),
           reason,
+          ...(endedBy !== undefined ? { endedBy } : {}),
           duration: Math.max(0, Math.floor((endedAt - call.startedAt) / 1000)),
         },
       },
@@ -546,7 +669,7 @@ function participantEvent(
   call: ChannelCall,
   state: "joined" | "updated" | "left",
   participant: Participation,
-  extra: { readonly reason?: LeftReason; readonly resumed?: true } = {},
+  extra: ModeratorExtra & { readonly reason?: LeftReason; readonly resumed?: true } = {},
 ): OutboundEvent {
   return {
     type: "call.participant",
