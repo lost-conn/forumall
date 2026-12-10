@@ -57,6 +57,19 @@ let leases: { host: string; signal: AbortSignal }[];
 let reads: number;
 let answer: () => Promise<Call | null>;
 let eventId = 0;
+/** The controller's clock and timers: tests move time by hand. */
+let clock = 0;
+let timers: { at: number; fn: () => void; live: boolean }[];
+
+function advance(ms: number): void {
+  clock += ms;
+  for (const t of timers) {
+    if (t.live && t.at <= clock) {
+      t.live = false;
+      t.fn();
+    }
+  }
+}
 
 function makeWs(): OfscpWsClient {
   return new OfscpWsClient({
@@ -80,12 +93,22 @@ beforeEach(() => {
   leases = [];
   reads = 0;
   answer = async () => null;
+  clock = 1_000_000;
+  timers = [];
   controller = new CallController({
     resolvePlace: async (host, signal) => {
       leases.push({ host, signal });
       return { host, client: {} as OfscpClient, ws };
     },
     mediaDevices: () => devices,
+    now: () => clock,
+    setTimer: (fn, ms) => {
+      const t = { at: clock + ms, fn, live: true };
+      timers.push(t);
+      return () => {
+        t.live = false;
+      };
+    },
     createEngine: FakeCallEngine.factory,
     fetchSnapshot: () => {
       reads += 1;
@@ -372,6 +395,71 @@ describe("reconnecting (§9.3)", () => {
     expect(controller.view.error?.code).toBe("not_found");
   });
 
+  test("a resume told to wait (too_many_requests) is retried after retryAfter as a resume", async () => {
+    const engine = await joinWith();
+    await reconnect();
+    const first = lastSent("call.join");
+    serve(
+      "error",
+      { code: "too_many_requests", message: "slow down", status: 429, details: { retryAfter: 3 } },
+      first.id,
+    );
+    expect(controller.view.phase).toBe("resuming");
+    expect(sent("call.join")).toHaveLength(1);
+    advance(2_999);
+    expect(sent("call.join")).toHaveLength(1);
+    advance(1);
+    const retry = lastSent("call.join");
+    expect(sent("call.join")).toHaveLength(2);
+    expect(retry.id).not.toBe(first.id);
+    expect(retry.data).toMatchObject({ resume: ME });
+    serve("call.joined", callSession(ME, callSnapshot([B, me()])), retry.id);
+    expect(controller.view.phase).toBe("active");
+    expect(engine.ops()).toContain("resume");
+    expect(FakeCallEngine.created).toHaveLength(1);
+  });
+
+  test("repeated 429s past the grace window fall back to a fresh join", async () => {
+    const first = await joinWith();
+    await reconnect();
+    const tooMany = (retryAfter: number): void =>
+      serve(
+        "error",
+        { code: "too_many_requests", message: "slow", status: 429, details: { retryAfter } },
+        lastSent("call.join").id,
+      );
+    tooMany(20);
+    advance(20_000);
+    expect(lastSent("call.join").data).toMatchObject({ resume: ME });
+    // 20 s in; another 20 s would pass the 30 s window: join afresh, at once.
+    tooMany(20);
+    expect(timers.filter((t) => t.live)).toHaveLength(0);
+    expect(sent("call.join")).toHaveLength(3);
+    expect(lastSent("call.join").data).not.toHaveProperty("resume");
+    serve(
+      "call.joined",
+      callSession("cps_new", callSnapshot([B, callParticipant("cps_new", 9)])),
+      lastSent("call.join").id,
+    );
+    expect(first.ops()).not.toContain("resume");
+    expect(FakeCallEngine.latest()).not.toBe(first);
+    expect(controller.view.session).toBe("cps_new");
+  });
+
+  test("leaving during the retry wait sends nothing further", async () => {
+    await joinWith();
+    await reconnect();
+    serve(
+      "error",
+      { code: "too_many_requests", message: "slow", status: 429, details: { retryAfter: 2 } },
+      lastSent("call.join").id,
+    );
+    controller.leave();
+    advance(60_000);
+    expect(sent("call.join")).toHaveLength(1);
+    expect(controller.view.phase).toBe("idle");
+  });
+
   test("a mute while disconnected is told to the host after the resume", async () => {
     await joinWith();
     sock().drop(1006);
@@ -407,6 +495,44 @@ describe("moves (§9.6)", () => {
     expect(controller.view.phase).toBe("active");
     expect(controller.view.target?.channelId).toBe("chn_2");
     expect(controller.view.call?.id).toBe("call_2");
+  });
+
+  test("call.moved just before a disconnect: the reconnect resumes the moved-to session there", async () => {
+    await joinWith();
+    participantEvent("left", me(), { reason: "moved", movedTo: "chn_2", by: "mod@x.test" });
+    serve(
+      "call.moved",
+      callSession(
+        "cps_m",
+        callSnapshot([callParticipant("cps_z", 0), callParticipant("cps_m", 7)], {
+          id: "call_2",
+          channelId: "chn_2",
+        }),
+      ),
+    );
+    const second = FakeCallEngine.latest();
+    await reconnect();
+    const join = lastSent("call.join");
+    expect(join.data).toMatchObject({ groupId: "grp_1", channelId: "chn_2", resume: "cps_m" });
+    serve(
+      "call.joined",
+      callSession(
+        "cps_m",
+        callSnapshot([callParticipant("cps_m", 7)], { id: "call_2", channelId: "chn_2" }),
+      ),
+      join.id,
+    );
+    expect(second.ops()).toContain("resume");
+    expect(controller.view.phase).toBe("active");
+  });
+
+  test("call.moved lost with the connection: the reconnect joins the target afresh", async () => {
+    await joinWith();
+    participantEvent("left", me(), { reason: "moved", movedTo: "chn_2", by: "mod@x.test" });
+    await reconnect();
+    const join = lastSent("call.join");
+    expect(join.data).toMatchObject({ channelId: "chn_2" });
+    expect(join.data).not.toHaveProperty("resume");
   });
 
   test("a camera the target call has no room for is stopped", async () => {

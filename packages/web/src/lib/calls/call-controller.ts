@@ -180,7 +180,14 @@ export interface CallControllerDeps {
     channelId: string,
     signal: AbortSignal,
   ) => Promise<Call | null>;
+  /** The clock, in ms (defaults to `Date.now`); judges the resume grace window. */
+  now?: () => number;
+  /** Run `fn` after `ms`; returns what cancels it (defaults to `setTimeout`). */
+  setTimer?: (fn: () => void, ms: number) => () => void;
 }
+
+/** §9.3 *Reconnecting*: the longest grace period a host keeps a session for. */
+export const RESUME_GRACE_MAX_MS = 30_000;
 
 /** A `call.update` the host refused, or that was never delivered. */
 export class CallCommandError extends Error {
@@ -219,6 +226,10 @@ interface Held {
   readonly pendingUpdates: Map<string, PendingUpdate>;
   /** Moving: the channel we were moved to (a fresh join goes there if `call.moved` was lost). */
   movedTo: string | null;
+  /** When the socket dropped under an active call (start of the §9.3 grace period). */
+  disconnectedAt: number | null;
+  /** A resume `call.join` waiting out a `too_many_requests`; cancels the wait. */
+  retry: (() => void) | null;
   local: LocalTracks;
   /** `ended` listeners of the camera and screen tracks. */
   readonly trackOffs: Partial<Record<TrackSource, () => void>>;
@@ -349,6 +360,8 @@ export class CallController {
       pendingJoin: null,
       pendingUpdates: new Map(),
       movedTo: null,
+      disconnectedAt: null,
+      retry: null,
       local: noLocalTracks(),
       trackOffs: {},
       remote: new Map(),
@@ -445,6 +458,39 @@ export class CallController {
     this.teardown(held, { reason });
   }
 
+  private cancelRetry(held: Held): void {
+    const cancel = held.retry;
+    held.retry = null;
+    cancel?.();
+  }
+
+  /**
+   * A resume refused with `too_many_requests` (§9.3): wait `retryAfter` and
+   * resume again while that is still within the host's longest grace period,
+   * else join afresh (a newcomer start).
+   */
+  private retryResume(held: Held, session: string, event: WsEnvelope): void {
+    const details = (event.data as { details?: { retryAfter?: unknown } } | undefined)?.details;
+    const seconds = typeof details?.retryAfter === "number" ? details.retryAfter : 1;
+    const delay = Math.max(1, Number.isFinite(seconds) ? seconds : 1) * 1000;
+    const now = (this.deps.now ?? Date.now)();
+    const deadline = (held.disconnectedAt ?? now) + RESUME_GRACE_MAX_MS;
+    if (now + delay > deadline) {
+      this.sendJoin(held, null);
+      return;
+    }
+    const setTimer =
+      this.deps.setTimer ??
+      ((fn, ms) => {
+        const timer = setTimeout(fn, ms);
+        return () => clearTimeout(timer);
+      });
+    held.retry = setTimer(() => {
+      held.retry = null;
+      if (this.held === held && held.phase === "resuming") this.sendJoin(held, session);
+    }, delay);
+  }
+
   private sendLeave(held: Held): void {
     const ws = held.place?.ws;
     if (ws && held.call && held.session && held.phase !== "moving") {
@@ -453,6 +499,7 @@ export class CallController {
   }
 
   private sendJoin(held: Held, resume: string | null): void {
+    this.cancelRetry(held);
     const ws = held.place?.ws;
     if (!ws) return;
     const data = {
@@ -524,6 +571,7 @@ export class CallController {
     if (state === "connected") {
       if (held.pendingJoin) return; // re-sent by the socket itself (idempotent)
       if (held.phase === "resuming" && held.session) {
+        // A reconnect during a retry wait resumes at once.
         this.sendJoin(held, held.session);
       } else if (held.phase === "moving" && held.movedTo) {
         // `call.moved` was lost with the connection: join the target afresh.
@@ -538,6 +586,7 @@ export class CallController {
       // §9.3: from here until the resume is answered, the engine is fed
       // nothing, and what it sends is dropped.
       held.phase = "resuming";
+      held.disconnectedAt = (this.deps.now ?? Date.now)();
       this.emit();
     }
   }
@@ -648,6 +697,14 @@ export class CallController {
     if (held.pendingJoin?.id === id) {
       const resume = held.pendingJoin.resume;
       held.pendingJoin = null;
+      if (
+        resume !== null &&
+        held.phase === "resuming" &&
+        (event.data as { code?: unknown } | undefined)?.code === "too_many_requests"
+      ) {
+        this.retryResume(held, resume, event);
+        return;
+      }
       // A refused resume loses the call; a refused join never had one.
       this.teardown(held, resume !== null ? { reason: "lost" } : null, errorOf(event));
       return;
@@ -1189,6 +1246,7 @@ export class CallController {
   ): void {
     if (this.held !== held) return;
     this.held = null;
+    this.cancelRetry(held);
     for (const off of held.offs.splice(0)) off();
     this.closeEngine(held);
     for (const off of Object.values(held.trackOffs)) off?.();
