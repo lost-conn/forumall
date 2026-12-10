@@ -65,7 +65,7 @@ import { type PresenceRegistry, fanOutPresence, markLastSeen } from "../provider
 import type { WindowLimiter } from "../provider/ratelimit.ts";
 import type { Hub, OutboundEvent } from "../provider/ws-hub.ts";
 import { handleAuthenticate } from "./ws/authenticate.ts";
-import { handleCallJoin, handleCallLeave } from "./ws/calls.ts";
+import { handleCallJoin, handleCallLeave, handleCallSignal } from "./ws/calls.ts";
 import {
   type CommandHandler,
   type ConnState,
@@ -145,6 +145,8 @@ export interface WsHandlerDeps {
   readonly calls: CallRegistry;
   /** `call.join` per actor (§9.9); `RateLimits.callJoin`. */
   readonly callJoinLimiter: WindowLimiter;
+  /** `call.signal` per participation (§9.9); `RateLimits.callSignal`. */
+  readonly callSignalLimiter: WindowLimiter;
   /** Heartbeat/handshake timings; defaults to {@link DEFAULT_WS_TIMINGS}. */
   readonly timings?: Partial<WsTimings>;
   /** The timers those run on; the runtime's own unless a test injects its clock. */
@@ -170,7 +172,6 @@ type CallCommandType = Extract<WsCommandType, `call.${string}`>;
  */
 const UNBUILT_CALL_COMMANDS = [
   "call.update",
-  "call.signal",
   "call.decline",
 ] as const satisfies readonly CallCommandType[];
 
@@ -186,6 +187,7 @@ const CALL_COMMANDS: Readonly<
 > = {
   "call.join": handleCallJoin,
   "call.leave": handleCallLeave,
+  "call.signal": handleCallSignal,
 };
 
 /**
@@ -254,6 +256,7 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
     dmTyping: new TypingRegistry(timers),
     calls: deps.calls,
     callJoinLimiter: deps.callJoinLimiter,
+    callSignalLimiter: deps.callSignalLimiter,
   };
   const { config, db, hub, presenceRegistry, nonceStore, timings } = ctx;
   const commands = commandTable(config.callsEnabled);

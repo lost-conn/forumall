@@ -437,12 +437,11 @@ describe("the CALLS_ENABLED flag (§9.1)", () => {
     expect(get.status).toBe(404);
   });
 
-  test("on: call.update, call.signal and call.decline stay unsupported (later cards)", async () => {
+  test("on: call.update and call.decline stay unsupported (later cards)", async () => {
     const w = await callWorld(boot, "unbuilt");
     const alice = await connect(w, w.alice);
     for (const [type, data] of [
       ["call.update", { call: "call_1", muted: true }],
-      ["call.signal", { call: "call_1", to: "cps_1", kind: "ice", candidate: { candidate: "" } }],
       ["call.decline", { call: "call_1" }],
     ] as const) {
       expect(await refusal(alice, type, data)).toBe("bad_request");

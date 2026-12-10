@@ -281,6 +281,7 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
     nonceStore,
     calls,
     callJoinLimiter: rateLimits.callJoin,
+    callSignalLimiter: rateLimits.callSignal,
     ...(deps.wsTimings !== undefined ? { timings: deps.wsTimings } : {}),
     ...(deps.wsTimers !== undefined ? { timers: deps.wsTimers } : {}),
     ...(deps.mintChallengeNonce !== undefined

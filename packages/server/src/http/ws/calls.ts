@@ -9,7 +9,7 @@
  * command is applied whole before the next one is read: two concurrent first
  * joins of a channel end up in one call (§9.3).
  */
-import { WsCallJoinSchema, WsCallLeaveSchema } from "@forumall/shared";
+import { WsCallJoinSchema, WsCallLeaveSchema, WsCallSignalSchema } from "@forumall/shared";
 
 import { callLimitOf, holdsCallAction } from "../../provider/call-access.ts";
 import type { ChannelCall, Participation } from "../../provider/calls.ts";
@@ -168,4 +168,76 @@ export function handleCallLeave(
   }
   hub.send(ws, { type: "call.left", correlationId: frameId, data: { call: callId } });
   calls.leave(call, entry.participant, "left");
+}
+
+/**
+ * `call.signal` (§9.4): relay one WebRTC description or ICE candidate to one
+ * other participant of the call. Mesh SDP is never read or changed. Checks, in
+ * order, each answered with a correlated `error` and nothing relayed:
+ *
+ *  1. `bad_request` — `data` does not match `WsCallSignal`;
+ *  2. `payload_too_large` — `data` is over `CALLS_SIGNAL_MAX_BYTES` (§9.9);
+ *  3. `not_found` — the sender is not a participant of `call` bound to THIS
+ *     connection (an ended call, another actor's, or one bound to the actor's
+ *     other socket all look the same);
+ *  4. `too_many_requests` — the sender's signal rate (§9.9); the signal is dropped;
+ *  5. `not_found` — `to` is not another participant session of the same call;
+ *     `sfu` too, as Forumall hosts `mesh` only.
+ *
+ * Success sends no ack. The event goes to the target's bound connection only
+ * (no cursor); a suspended target drops it without telling the sender. The
+ * relay is synchronous with the command, so it cannot overtake the
+ * `call.participant` `joined`/`updated` the host emitted for the sender before
+ * it could have sent anything (§9.3).
+ */
+export function handleCallSignal(
+  ctx: WsCtx,
+  ws: WsContext,
+  state: ConnState,
+  rawFrame: unknown,
+  frameId: string,
+): void {
+  const { hub, calls } = ctx;
+  const parsed = WsCallSignalSchema.safeParse(rawFrame);
+  if (!parsed.success) {
+    hub.send(ws, errorEvent("bad_request", "malformed call.signal command", frameId));
+    return;
+  }
+  const actor = state.actor;
+  if (!actor) return; // unreachable: only authenticated connections reach here
+  const signal = parsed.data.data;
+  if (JSON.stringify(signal).length > ctx.config.callSignalMaxBytes) {
+    hub.send(ws, errorEvent("payload_too_large", "this signal is too large", frameId));
+    return;
+  }
+
+  const call = calls.callById(signal.call);
+  const entry = calls.participationOf(actor);
+  if (!call || !entry || entry.call !== call || entry.participant.conn !== state.hubConn) {
+    hub.send(ws, errorEvent("not_found", "you are not in this call", frameId));
+    return;
+  }
+  const sender = entry.participant;
+  const limited = ctx.callSignalLimiter.check(sender.session);
+  if (!limited.ok) {
+    hub.send(
+      ws,
+      errorEvent("too_many_requests", "too many call signals; slow down", frameId, {
+        retryAfter: limited.retryAfterSeconds,
+      }),
+    );
+    return;
+  }
+  const target = call.participants.find((p) => p.session === signal.to && p !== sender);
+  if (!target) {
+    hub.send(ws, errorEvent("not_found", "no such participant in this call", frameId));
+    return;
+  }
+  if (!target.conn) return; // suspended (§9.3): dropped, the sender is not told
+
+  const { to: _to, ...fields } = signal;
+  hub.send(target.conn.socket, {
+    type: "call.signal",
+    data: { ...fields, from: sender.session, fromUser: sender.user },
+  });
 }

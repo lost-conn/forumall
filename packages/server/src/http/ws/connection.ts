@@ -228,6 +228,8 @@ export interface WsCtx {
   readonly calls: CallRegistry;
   /** `call.join` per actor (§9.9). */
   readonly callJoinLimiter: WindowLimiter;
+  /** `call.signal` per participation (§9.9), keyed by session id. */
+  readonly callSignalLimiter: WindowLimiter;
 }
 
 /**

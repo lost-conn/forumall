@@ -7,7 +7,7 @@
  * and exposed as a typed, immutable {@link Config}.
  */
 import { join } from "node:path";
-import { canonicalAuthority } from "@forumall/shared";
+import { type IceServer, IceServerSchema, canonicalAuthority } from "@forumall/shared";
 import { z } from "zod";
 
 import { parseDomain, resolveDomain } from "./domain.ts";
@@ -161,6 +161,17 @@ const RawEnvFields = z.object({
   RATE_LIMIT_CALL_JOIN_MAX: z.coerce.number().int().min(1).default(30),
   /** `call.join` window length in seconds. Default 60. */
   RATE_LIMIT_CALL_JOIN_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
+  /**
+   * Max `call.signal` commands per call participant per window (§9.9 MAY). §9.9
+   * requires at least 50 in any one second (trickle ICE sends bursts) and
+   * recommends at least 20 per second sustained, so the default is 60 per
+   * 1-second window: two adjacent fixed windows can then absorb any 50 signals
+   * that straddle a boundary, and 60/s clears the sustained floor. Lowering it
+   * below 50 per second makes the host non-conformant.
+   */
+  RATE_LIMIT_CALL_SIGNAL_MAX: z.coerce.number().int().min(1).default(60),
+  /** `call.signal` window length in seconds. Default 1. */
+  RATE_LIMIT_CALL_SIGNAL_WINDOW_SECONDS: z.coerce.number().int().min(1).default(1),
 
   // --- Argon2id password-hashing cost (§4.1.4) ----------------------------
   // Secure-by-default: the defaults equal the spec MINIMUMS, and the schema
@@ -334,6 +345,33 @@ const RawEnvFields = z.object({
   CALLS_RESUME_GRACE_MS: z.coerce.number().int().min(1).default(15_000),
 
   /**
+   * Largest `call.signal` `data` (an SDP description or ICE candidate), in
+   * bytes of its JSON (§9.9 MAY cap, "no less than 64 KiB"); a larger signal is
+   * answered `payload_too_large`. The floor is 64 KiB. When calls are on, the
+   * WebSocket frame limit (`WS_MAX_FRAME_BYTES`) is raised to fit this cap.
+   */
+  CALLS_SIGNAL_MAX_BYTES: z.coerce.number().int().min(65_536).default(262_144),
+
+  /**
+   * The ICE servers every `call.joined` carries (§9.4): a JSON array of
+   * `{ urls, username?, credential? }`. Default: Google's public STUN server.
+   * `[]` carries none (host candidates only). Static servers; TURN credentials
+   * for a shared secret come from `TURN_URLS` + `TURN_SECRET` below.
+   */
+  ICE_SERVERS: z.string().default('[{"urls":"stun:stun.l.google.com:19302"}]'),
+  /**
+   * TURN server URLs (`turn:` / `turns:`), comma-separated or a JSON array of
+   * strings. With `TURN_SECRET` set, every `call.joined` gets one more ICE
+   * server with these URLs and short-lived credentials (coturn
+   * `use-auth-secret` / TURN REST API).
+   */
+  TURN_URLS: z.string().optional(),
+  /** The coturn `static-auth-secret` the TURN credentials are derived from. */
+  TURN_SECRET: z.string().min(1).optional(),
+  /** How long a TURN credential stays valid, in seconds. Default 3600. */
+  TURN_TTL_SECONDS: z.coerce.number().int().min(1).default(3600),
+
+  /**
    * Serve the built web client (`webDir`) as static for non-API routes. `true`
    * (default) is the combined single-process mode. Set `false` for a
    * provider-only deployment (API + WS only) — non-API routes then 404 and the
@@ -388,6 +426,22 @@ const RawEnvFields = z.object({
 
 /** {@link RawEnvFields} plus the checks that span more than one variable. */
 const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
+  const ice = parseIceServers(raw.ICE_SERVERS);
+  if (ice.error !== undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ICE_SERVERS"], message: ice.error });
+  }
+  if (raw.TURN_URLS !== undefined) {
+    const turn = parseTurnUrls(raw.TURN_URLS);
+    if (turn.error !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["TURN_URLS"], message: turn.error });
+    } else if (turn.urls.length > 0 && raw.TURN_SECRET === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["TURN_SECRET"],
+        message: "is required when TURN_URLS is set",
+      });
+    }
+  }
   const { domain } = resolveDomain(raw.DOMAIN, raw.PORT);
   const former = parseFormerMediaOrigins(raw.FORMER_MEDIA_ORIGINS, raw.MEDIA_ORIGIN, domain);
   if (former.error !== undefined) {
@@ -417,6 +471,52 @@ const RawEnvSchema = RawEnvFields.superRefine((raw, ctx) => {
     });
   }
 });
+
+/** The outcome of parsing `ICE_SERVERS`: the servers, or what is wrong with it. */
+function parseIceServers(
+  text: string,
+):
+  | { readonly servers: readonly IceServer[]; readonly error?: undefined }
+  | { readonly error: string; readonly servers?: undefined } {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch (e) {
+    return { error: `not valid JSON (${(e as Error).message})` };
+  }
+  const parsed = z.array(IceServerSchema).safeParse(json);
+  if (!parsed.success) {
+    return {
+      error: `must be a JSON array of { urls, username?, credential? }: ${parsed.error.issues[0]?.message ?? "invalid"}`,
+    };
+  }
+  return { servers: parsed.data };
+}
+
+/** Parse `TURN_URLS` (a JSON array of strings, or comma-separated) into `turn:`/`turns:` URLs. */
+function parseTurnUrls(
+  text: string,
+):
+  | { readonly urls: readonly string[]; readonly error?: undefined }
+  | { readonly error: string; readonly urls?: undefined } {
+  let urls: string[];
+  if (text.trim().startsWith("[")) {
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch (e) {
+      return { error: `not valid JSON (${(e as Error).message})` };
+    }
+    const parsed = z.array(z.string()).safeParse(json);
+    if (!parsed.success) return { error: "a JSON value must be an array of strings" };
+    urls = parsed.data.map((u) => u.trim()).filter((u) => u.length > 0);
+  } else {
+    urls = [...parseCsv(text)];
+  }
+  const bad = urls.find((u) => !/^turns?:\S+$/i.test(u));
+  if (bad !== undefined) return { error: `"${bad}" is not a turn: or turns: URL` };
+  return { urls };
+}
 
 /** Parse a comma-separated list into trimmed, non-empty, de-duplicated entries. */
 function parseCsv(raw: string): readonly string[] {
@@ -477,8 +577,12 @@ export interface RateLimitConfig {
   readonly recover: RateLimitWindow;
   /** `call.join` per actor (§9.9). */
   readonly callJoin: RateLimitWindow;
+  /** `call.signal` per call participant (§9.9). */
+  readonly callSignal: RateLimitWindow;
 }
 
+/** Room for a `call.signal` frame's envelope and fields around its payload, bytes. */
+const SIGNAL_FRAME_OVERHEAD_BYTES = 4096;
 /** §9.1: the most a provider SHOULD advertise for `mesh`. */
 export const MESH_MAX_PARTICIPANTS = 8;
 export const MESH_MAX_VIDEO_TRACKS = 4;
@@ -594,6 +698,19 @@ export interface Config {
   readonly callMesh: { readonly maxParticipants: number; readonly maxVideoTracks: number };
   /** How long a suspended call participation waits for a resume, ms (§9.3, ≤ 30 s). */
   readonly callResumeGraceMs: number;
+  /** Largest `call.signal` `data`, bytes of JSON (§9.9; at least 64 KiB). */
+  readonly callSignalMaxBytes: number;
+  /** The static ICE servers every `call.joined` carries (`ICE_SERVERS`, §9.4). */
+  readonly iceServers: readonly IceServer[];
+  /**
+   * The TURN server whose credentials are minted per participant (coturn
+   * `use-auth-secret`), when `TURN_URLS` and `TURN_SECRET` are both set.
+   */
+  readonly turn?: {
+    readonly urls: readonly string[];
+    readonly secret: string;
+    readonly ttlSeconds: number;
+  };
   /**
    * Insecure-localhost federation transport (dev/self-host/testing). When true,
    * the default federation transport rewrites `https://localhost:<port>` (and
@@ -631,6 +748,9 @@ export function loadConfig(env: Env = process.env): Config {
   const dataDir = raw.DATA_DIR;
   const mediaDir = raw.MEDIA_DIR ?? join(dataDir, "media");
   const dbPath = raw.DB_PATH ?? join(dataDir, "forumall.sqlite");
+  const turnUrls = Object.freeze(
+    raw.TURN_URLS !== undefined ? (parseTurnUrls(raw.TURN_URLS).urls ?? []) : [],
+  );
   const operatorSocketDir = raw.OPERATOR_SOCKET_DIR ?? join(dataDir, "operator");
   const { domain, domainIsDefault } = resolveDomain(raw.DOMAIN, raw.PORT);
   const mediaOrigin =
@@ -669,7 +789,11 @@ export function loadConfig(env: Env = process.env): Config {
     mediaSweepIntervalSeconds: raw.MEDIA_SWEEP_INTERVAL_SECONDS,
     maxResumeReplay: raw.MAX_RESUME_REPLAY,
     typingTimeoutMs: raw.TYPING_TIMEOUT_MS,
-    wsMaxFrameBytes: raw.WS_MAX_FRAME_BYTES,
+    // Calls need a signal of `CALLS_SIGNAL_MAX_BYTES` to fit one frame (§9.9),
+    // plus the envelope.
+    wsMaxFrameBytes: raw.CALLS_ENABLED
+      ? Math.max(raw.WS_MAX_FRAME_BYTES, raw.CALLS_SIGNAL_MAX_BYTES + SIGNAL_FRAME_OVERHEAD_BYTES)
+      : raw.WS_MAX_FRAME_BYTES,
     wsMaxSubscriptions: raw.WS_MAX_SUBSCRIPTIONS,
     wsMaxConnectionsPerActor: raw.WS_MAX_CONNECTIONS_PER_ACTOR,
     adminHandles: parseHandleList(raw.ADMIN_HANDLES),
@@ -696,6 +820,10 @@ export function loadConfig(env: Env = process.env): Config {
         max: raw.RATE_LIMIT_CALL_JOIN_MAX,
         windowSeconds: raw.RATE_LIMIT_CALL_JOIN_WINDOW_SECONDS,
       }),
+      callSignal: Object.freeze({
+        max: raw.RATE_LIMIT_CALL_SIGNAL_MAX,
+        windowSeconds: raw.RATE_LIMIT_CALL_SIGNAL_WINDOW_SECONDS,
+      }),
     }),
     federationAllow: parseDomainList(raw.FEDERATION_ALLOW),
     federationDeny: parseDomainList(raw.FEDERATION_DENY),
@@ -708,6 +836,17 @@ export function loadConfig(env: Env = process.env): Config {
       maxVideoTracks: Math.min(raw.CALLS_MESH_MAX_VIDEO_TRACKS, MESH_MAX_VIDEO_TRACKS),
     }),
     callResumeGraceMs: Math.min(raw.CALLS_RESUME_GRACE_MS, MAX_CALL_RESUME_GRACE_MS),
+    callSignalMaxBytes: raw.CALLS_SIGNAL_MAX_BYTES,
+    iceServers: Object.freeze(parseIceServers(raw.ICE_SERVERS).servers ?? []),
+    ...(turnUrls.length > 0 && raw.TURN_SECRET !== undefined
+      ? {
+          turn: Object.freeze({
+            urls: turnUrls,
+            secret: raw.TURN_SECRET,
+            ttlSeconds: raw.TURN_TTL_SECONDS,
+          }),
+        }
+      : {}),
     federationInsecureLocalhost: raw.FEDERATION_INSECURE_LOCALHOST,
     dnsResultOrder: raw.DNS_RESULT_ORDER,
     dnsServers: parseCsv(raw.DNS_SERVERS),
