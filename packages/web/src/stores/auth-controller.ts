@@ -33,6 +33,7 @@ import { baseUrlForHost } from "../lib/provider.ts";
 import { isSignedOut } from "../lib/sign-outs.ts";
 import { clearAttachmentConsent } from "./attachment-consent.ts";
 import { clearAttachmentRefreshes } from "./attachment-refresh.ts";
+import { clearCall } from "./call.ts";
 import { closeRemotePlaces } from "./channel-places.ts";
 import { clearChat } from "./chat.ts";
 import { installDmConversationSync } from "./dm-conversation-sync.ts";
@@ -265,6 +266,8 @@ onSignInEndedElsewhere(() => void endedElsewhere());
  * own history.
  */
 function clearAccount(): void {
+  // Left while its socket may still be open (the sign-in's end has usually done it).
+  clearCall();
   // The sockets to other providers authenticate as this account (§8.5).
   closeRemotePlaces();
   clearDms();
