@@ -175,7 +175,7 @@ export interface ChannelAuthzContext {
 }
 
 /** Read a channel-action role list from the (loosely-typed) overrides object. */
-function channelActionRoles(
+export function channelActionRoles(
   perms: ChannelPermissions | null,
   action: string,
 ): readonly string[] | undefined {

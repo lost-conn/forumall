@@ -15,6 +15,7 @@
  * It delegates the tier-only half of that question to {@link channelVisibleTo}.
  */
 import {
+  type CallSummary,
   type Channel,
   type ChannelCreateRequest,
   type ChannelPermissions,
@@ -71,8 +72,16 @@ export function parseChannelPermissions(raw: string | null): ChannelPermissions 
   }
 }
 
+/**
+ * Where a `call` channel's derived `call` summary comes from (§9.6): the call
+ * registry (`provider/calls.ts`). Without one every call channel is inactive.
+ */
+export interface CallSummarySource {
+  summary(channelId: string): CallSummary;
+}
+
 /** Map a stored row to the canonical, schema-valid `Channel` (§5.2). */
-export function rowToChannel(row: ChannelRow): Channel {
+export function rowToChannel(row: ChannelRow, calls?: CallSummarySource): Channel {
   const tags = JSON.parse(row.tags) as string[];
   const metadata = JSON.parse(row.metadata) as MetadataList;
   const permissions = parseChannelPermissions(row.permissions);
@@ -85,10 +94,10 @@ export function rowToChannel(row: ChannelRow): Channel {
     ...(row.topic != null ? { topic: row.topic } : {}),
     ...(tags.length > 0 ? { tags } : {}),
     ...(permissions ? { permissions } : {}),
-    // A call channel carries its derived, read-time call summary (§5.2, §9.6).
-    // This provider hosts no calls (§9.1; §9 is deferred), so none is ever
-    // active. New call channels are refused; this serves ones stored before.
-    ...(row.type === "call" ? { call: INACTIVE_CALL_SUMMARY } : {}),
+    // A call channel carries its derived, read-time call summary (§5.2, §9.6),
+    // projected from the call registry. With calls off the registry is empty,
+    // so every call channel (one stored while they were on) reads inactive.
+    ...(row.type === "call" ? { call: calls ? calls.summary(row.id) : INACTIVE_CALL_SUMMARY } : {}),
     createdAt: rfc3339Timestamp(new Date(row.createdAt)),
     updatedAt: rfc3339Timestamp(new Date(row.updatedAt)),
     metadata,
@@ -221,13 +230,18 @@ export function canViewChannelWith(
  * field. `type` is REQUIRED in the request and fixed here. Returns the canonical
  * `Channel`. Authorization (group `manage`) is the caller's responsibility.
  *
- * Refusing a `call` channel is the route's (§9.1: this provider hosts no
- * calls); this function still stores one, as databases from before that rule
- * hold. A `call` channel's `callLimit` (a MAY, §9.6) is not kept: with no calls
- * there is nothing for a limit to apply to. The request schema refuses one on
+ * Refusing a `call` channel when the provider hosts no calls is the route's
+ * (§9.1); this function stores one either way. A `call` channel's `callLimit`
+ * (a MAY, §9.6) is not kept: the table has no column for it yet (see
+ * `callLimitOf`, `provider/call-access.ts`). The request schema refuses one on
  * a `text` channel, or one that is not a positive integer (§5.5).
  */
-export function createChannel(db: Db, groupId: string, req: ChannelCreateRequest): Channel {
+export function createChannel(
+  db: Db,
+  groupId: string,
+  req: ChannelCreateRequest,
+  calls?: CallSummarySource,
+): Channel {
   const now = Date.now();
   const row: ChannelRow = {
     id: mintChannelId(),
@@ -243,7 +257,7 @@ export function createChannel(db: Db, groupId: string, req: ChannelCreateRequest
     updatedAt: now,
   };
   db.drizzle.insert(channels).values(row).run();
-  return rowToChannel(row);
+  return rowToChannel(row, calls);
 }
 
 /**
@@ -252,13 +266,13 @@ export function createChannel(db: Db, groupId: string, req: ChannelCreateRequest
  * updated canonical `Channel`, or `null` if the channel does not exist.
  * Authorization is the caller's responsibility (`canActor("manage", …)`), and so
  * is refusing a `callLimit` for a `text` channel (§5.5); a `call` channel's
- * (one stored before §9.1's rule) `callLimit` is not kept, as in
- * {@link createChannel}.
+ * `callLimit` is not kept, as in {@link createChannel}.
  */
 export function updateChannel(
   db: Db,
   channelId: string,
   req: ChannelUpdateRequest,
+  calls?: CallSummarySource,
 ): Channel | null {
   const existing = getChannelRow(db, channelId);
   if (!existing) return null;
@@ -277,7 +291,7 @@ export function updateChannel(
   if (req.metadata !== undefined) patch.metadata = JSON.stringify(req.metadata);
 
   db.drizzle.update(channels).set(patch).where(eq(channels.id, channelId)).run();
-  return rowToChannel(getChannelRow(db, channelId) as ChannelRow);
+  return rowToChannel(getChannelRow(db, channelId) as ChannelRow, calls);
 }
 
 /**

@@ -153,6 +153,14 @@ const RawEnvFields = z.object({
   RATE_LIMIT_RECOVER_MAX: z.coerce.number().int().min(1).default(5),
   /** `/api/auth/recover` window length in seconds. Default 60. */
   RATE_LIMIT_RECOVER_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
+  /**
+   * Max `call.join` commands per actor per window (§9.9 MAY), so a client cannot
+   * flood a channel's subscribers with `call.participant` events. Generous by
+   * default: 30 per minute.
+   */
+  RATE_LIMIT_CALL_JOIN_MAX: z.coerce.number().int().min(1).default(30),
+  /** `call.join` window length in seconds. Default 60. */
+  RATE_LIMIT_CALL_JOIN_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
 
   // --- Argon2id password-hashing cost (§4.1.4) ----------------------------
   // Secure-by-default: the defaults equal the spec MINIMUMS, and the schema
@@ -300,6 +308,32 @@ const RawEnvFields = z.object({
   ENABLE_WEB_PUSH: BoolEnvSchema.default(true),
 
   /**
+   * Whether this provider hosts calls (§9). §9.1 is all or nothing: when `true`
+   * discovery advertises `capabilities.calls`, `call` channels may be created,
+   * the call commands are handled and the call REST routes answer. When `false`
+   * (default, until every call card has landed) none of that happens: a `call`
+   * channel create is `400`, every `call.*` command an unsupported
+   * `bad_request` and every call route `404` (§9.1).
+   */
+  CALLS_ENABLED: BoolEnvSchema.default(false),
+
+  /**
+   * The `mesh` topology's caps advertised in `capabilities.calls.mesh` and
+   * enforced on every call (§9.1, §9.5). §9.1: a provider SHOULD NOT advertise
+   * more than 8 participants or 4 video tracks in `mesh`, so a larger value is
+   * clamped to those.
+   */
+  CALLS_MESH_MAX_PARTICIPANTS: z.coerce.number().int().min(2).default(8),
+  CALLS_MESH_MAX_VIDEO_TRACKS: z.coerce.number().int().min(0).default(4),
+
+  /**
+   * How long a dropped call participation stays suspended, waiting for a
+   * `resume`, before it ends `disconnected` (§9.3), in ms. RECOMMENDED 15 s;
+   * §9.3 caps it at 30 s, so a larger value is clamped to that.
+   */
+  CALLS_RESUME_GRACE_MS: z.coerce.number().int().min(1).default(15_000),
+
+  /**
    * Serve the built web client (`webDir`) as static for non-API routes. `true`
    * (default) is the combined single-process mode. Set `false` for a
    * provider-only deployment (API + WS only) — non-API routes then 404 and the
@@ -441,7 +475,15 @@ export interface RateLimitConfig {
   readonly deviceKeys: RateLimitWindow;
   /** Not wired to a route yet (reconciliation #27), configured ready for it. */
   readonly recover: RateLimitWindow;
+  /** `call.join` per actor (§9.9). */
+  readonly callJoin: RateLimitWindow;
 }
+
+/** §9.1: the most a provider SHOULD advertise for `mesh`. */
+export const MESH_MAX_PARTICIPANTS = 8;
+export const MESH_MAX_VIDEO_TRACKS = 4;
+/** §9.3: the longest a suspended participation may wait for a resume, ms. */
+export const MAX_CALL_RESUME_GRACE_MS = 30_000;
 
 /** Fully-resolved, validated server configuration. */
 export interface Config {
@@ -543,6 +585,16 @@ export interface Config {
   /** Whether this provider offers Web Push (§10.3); off, `/api/push/*` is a 404. */
   readonly enableWebPush: boolean;
   /**
+   * Whether this provider hosts calls (§9; `CALLS_ENABLED`). Off, it advertises
+   * no `capabilities.calls`, refuses `call` channels and answers every call
+   * command and route as unsupported (§9.1).
+   */
+  readonly callsEnabled: boolean;
+  /** The `mesh` caps (§9.1), each clamped to the §9.1 maximum. */
+  readonly callMesh: { readonly maxParticipants: number; readonly maxVideoTracks: number };
+  /** How long a suspended call participation waits for a resume, ms (§9.3, ≤ 30 s). */
+  readonly callResumeGraceMs: number;
+  /**
    * Insecure-localhost federation transport (dev/self-host/testing). When true,
    * the default federation transport rewrites `https://localhost:<port>` (and
    * `127.0.0.1`/`[::1]`) targets to `http://…` so two providers can federate over
@@ -640,12 +692,22 @@ export function loadConfig(env: Env = process.env): Config {
         max: raw.RATE_LIMIT_RECOVER_MAX,
         windowSeconds: raw.RATE_LIMIT_RECOVER_WINDOW_SECONDS,
       }),
+      callJoin: Object.freeze({
+        max: raw.RATE_LIMIT_CALL_JOIN_MAX,
+        windowSeconds: raw.RATE_LIMIT_CALL_JOIN_WINDOW_SECONDS,
+      }),
     }),
     federationAllow: parseDomainList(raw.FEDERATION_ALLOW),
     federationDeny: parseDomainList(raw.FEDERATION_DENY),
     enableKnownProviders: raw.ENABLE_KNOWN_PROVIDERS,
     enableDiscoverFeed: raw.ENABLE_DISCOVER_FEED,
     enableWebPush: raw.ENABLE_WEB_PUSH,
+    callsEnabled: raw.CALLS_ENABLED,
+    callMesh: Object.freeze({
+      maxParticipants: Math.min(raw.CALLS_MESH_MAX_PARTICIPANTS, MESH_MAX_PARTICIPANTS),
+      maxVideoTracks: Math.min(raw.CALLS_MESH_MAX_VIDEO_TRACKS, MESH_MAX_VIDEO_TRACKS),
+    }),
+    callResumeGraceMs: Math.min(raw.CALLS_RESUME_GRACE_MS, MAX_CALL_RESUME_GRACE_MS),
     federationInsecureLocalhost: raw.FEDERATION_INSECURE_LOCALHOST,
     dnsResultOrder: raw.DNS_RESULT_ORDER,
     dnsServers: parseCsv(raw.DNS_SERVERS),

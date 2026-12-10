@@ -43,6 +43,7 @@ let alice: FedUser;
 let remote: FedUser;
 let groupId: string;
 let channelId: string;
+let voiceId: string;
 let messageId: string;
 let dmId: string;
 let dmMessageId: string;
@@ -55,6 +56,7 @@ beforeAll(async () => {
   fed = startFederation(tmp, {
     envB: {
       ADMIN_HANDLES: "alice",
+      CALLS_ENABLED: "true",
       ENABLE_DISCOVER_FEED: "true",
       ENABLE_KNOWN_PROVIDERS: "true",
       FORMER_MEDIA_ORIGINS: `https://${MEDIA_HOSTS[1]}`,
@@ -79,6 +81,7 @@ beforeAll(async () => {
   groupId = await created("/api/groups", { name: "G", tier: "public", joinPolicy: "open" });
   const channels = `/api/groups/${groupId}/channels`;
   channelId = await created(channels, { name: "c", type: "text", tier: "public" });
+  voiceId = await created(channels, { name: "v", type: "call", tier: "public" });
   messageId = await created(`${channels}/${channelId}/messages`, { type: "message", content });
   dmId = deriveDmId(alice.actor, bob.actor);
   dmMessageId = await created(`/api/federation/dms/${dmId}/messages`, {
@@ -122,6 +125,9 @@ const READS: Record<string, () => Read> = {
   "/api/groups/:id": () => ({ path: group() }),
   "/api/groups/:groupId/channels": () => ({ path: group("/channels") }),
   "/api/groups/:groupId/channels/:channelId": () => ({ path: channel() }),
+  "/api/groups/:groupId/channels/:channelId/call": () => ({
+    path: group(`/channels/${voiceId}/call`),
+  }),
   "/api/groups/:groupId/channels/:channelId/messages": () => ({ path: channel("/messages") }),
   "/api/groups/:groupId/channels/:channelId/messages/:messageId": () => ({
     path: channel(`/messages/${messageId}`),

@@ -37,6 +37,8 @@
  */
 import type { Db } from "../db/index.ts";
 import type { ChannelRow } from "../db/schema.ts";
+import { holdsCallAction } from "./call-access.ts";
+import type { CallRegistry } from "./calls.ts";
 import {
   canViewChannel,
   canViewChannelWith,
@@ -83,8 +85,9 @@ export function revalidateChannelSubscriptions(
   hub: Hub,
   channelIds: Iterable<string>,
 ): void {
+  const ids = [...new Set(channelIds)];
   const revoked = new Map<HubConnection, string[]>();
-  for (const channelId of new Set(channelIds)) {
+  for (const channelId of ids) {
     const subscribers = hub.subscribersOf(channelId);
     if (subscribers.length === 0) continue;
     const row = getChannelRow(db, channelId);
@@ -103,6 +106,44 @@ export function revalidateChannelSubscriptions(
     }
   }
   for (const [conn, channels] of revoked) hub.revoke(conn, channels);
+  // What else access gates live: call participations (§9.3 *Losing access*,
+  // `revalidateCallParticipations`, wired by `app.ts`).
+  hub.accessRevalidated(ids);
+}
+
+/**
+ * §9.3 *Losing access*: end, with `reason: "access"`, every participation in a
+ * call of `channelIds` whose actor can no longer read the channel (§11.3) or no
+ * longer holds `call:join` there (§9.6). The call ends `empty` when that takes
+ * its last participant (§9.8). A channel that no longer exists (its group was
+ * deleted) ends its call `ended`, as a deleted channel does. Runs from
+ * {@link revalidateChannelSubscriptions}, after the subscriptions were revoked.
+ */
+export function revalidateCallParticipations(
+  db: Db,
+  calls: CallRegistry,
+  channelIds: readonly string[],
+): void {
+  for (const channelId of channelIds) {
+    const call = calls.callForChannel(channelId);
+    if (!call) continue;
+    const row = getChannelRow(db, channelId);
+    if (!row) {
+      calls.endCall(call, "ended");
+      continue;
+    }
+    const verdicts = new Map<string, boolean>();
+    for (const participant of [...call.participants]) {
+      let ok = verdicts.get(participant.user);
+      if (ok === undefined) {
+        ok =
+          canViewChannel(db, row, participant.user) &&
+          holdsCallAction(db, row, participant.user, "call:join");
+        verdicts.set(participant.user, ok);
+      }
+      if (!ok) calls.leave(call, participant, "access");
+    }
+  }
 }
 
 /**

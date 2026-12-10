@@ -159,6 +159,8 @@ export class Hub {
   private readonly byActor = new Map<string, Set<HubConnection>>();
   /** Optional delivery-time readability check (see {@link setDeliveryGate}). */
   private gate: ChannelDeliveryGate | null = null;
+  /** Run after channel access was re-checked (see {@link onAccessRevalidated}). */
+  private readonly accessListeners = new Set<(channelIds: readonly string[]) => void>();
 
   /**
    * Install the delivery-time readability check applied by
@@ -289,6 +291,43 @@ export class Hub {
     if (targets.size === 0) return;
     const frame = this.frame(event);
     for (const conn of targets) this.write(conn.socket, frame);
+  }
+
+  /**
+   * Fan out `event` ONCE to every connection subscribed to `channelId` (through
+   * the delivery gate, as in {@link publishToChannel}) plus each connection in
+   * `connections`, whether or not it is subscribed. A connection in both gets
+   * one frame. Channel-call events use it (§9.8: "every connection subscribed to
+   * the channel, and every participant's connection").
+   */
+  publishToChannelAndConnections(
+    channelId: string,
+    connections: Iterable<HubConnection>,
+    event: OutboundEvent,
+  ): void {
+    const targets = new Set<HubConnection>(this.deliverableSubscribers(channelId));
+    for (const conn of connections) targets.add(conn);
+    if (targets.size === 0) return;
+    const frame = this.frame(event);
+    for (const conn of targets) this.write(conn.socket, frame);
+  }
+
+  /**
+   * Register `listener` to run whenever live access to channels was re-checked
+   * after a mutation that can reduce it (`provider/access-revocation.ts`), with
+   * the ids of the channels concerned, missing ones included. What else is tied
+   * to access hooks in here without every mutation knowing of it: call
+   * participations (§9.3 *Losing access*). Returns the unregister function.
+   */
+  onAccessRevalidated(listener: (channelIds: readonly string[]) => void): () => void {
+    this.accessListeners.add(listener);
+    return () => this.accessListeners.delete(listener);
+  }
+
+  /** Run the {@link onAccessRevalidated} listeners for `channelIds`. */
+  accessRevalidated(channelIds: readonly string[]): void {
+    if (channelIds.length === 0) return;
+    for (const listener of this.accessListeners) listener(channelIds);
   }
 
   /**

@@ -6,10 +6,12 @@
  */
 import type { Config } from "../../config.ts";
 import type { Db } from "../../db/index.ts";
+import type { CallRegistry } from "../../provider/calls.ts";
 import type { FederationFetch } from "../../provider/federation/http.ts";
 import type { RemoteUserKeysCache } from "../../provider/federation/user-keys-cache.ts";
 import type { NonceStore } from "../../provider/nonce-store.ts";
 import type { PresenceRegistry } from "../../provider/presence.ts";
+import type { WindowLimiter } from "../../provider/ratelimit.ts";
 import type { Hub, HubConnection, HubSocket, OutboundEvent } from "../../provider/ws-hub.ts";
 import { type RegistryErrorCode, errorCodeStatus } from "../errors.ts";
 import type { RemoteKeyWatch } from "./remote-key-watch.ts";
@@ -222,6 +224,10 @@ export interface WsCtx {
   readonly channelTyping: TypingRegistry;
   /** Every actor's active DM `typing.start`s by `dmId` (§7.4), across connections. */
   readonly dmTyping: TypingRegistry;
+  /** The calls this provider hosts (§9); empty unless `config.callsEnabled`. */
+  readonly calls: CallRegistry;
+  /** `call.join` per actor (§9.9). */
+  readonly callJoinLimiter: WindowLimiter;
 }
 
 /**
@@ -258,6 +264,8 @@ export function terminate(
   state.terminated = true;
   const hubConn = state.hubConn;
   if (hubConn) {
+    // §9.3: its call participation gets no further signalling from here on.
+    ctx.calls.suspendConnection(hubConn);
     presenceRegistry.removeConnection(hubConn);
     hub.remove(hubConn);
   }
