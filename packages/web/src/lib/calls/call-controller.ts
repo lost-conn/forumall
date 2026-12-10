@@ -47,6 +47,13 @@
  *   disabled, and reported not `audible`, while its sender is `serverMuted` or
  *   `serverDeafened`, and every one while this client is deafened (by its own
  *   wish, at once both ways, or `serverDeafened`).
+ * - **Push-to-talk** (a client setting, `setPushToTalk` / `setTalking`): on
+ *   top of the above, the microphone is enabled only while the key is held.
+ *   It is `track.enabled` alone: the host's `muted` is untouched and no
+ *   `call.update` is sent per press.
+ * - **Relay only** (`CallJoinOptions.relayOnly`): the engine's peer
+ *   connections use `iceTransportPolicy: "relay"`, so no host or reflexive
+ *   address reaches the peers; a session offering no TURN server says so.
  * - **Ends.** `call.ended`, or our own `left` for any reason but `moved`, stops
  *   every local track, closes the engine and records why (`ended`).
  */
@@ -104,6 +111,12 @@ export interface CallJoinOptions {
   camera?: boolean;
   microphoneId?: string;
   cameraId?: string;
+  /**
+   * Hide this client's IP address from the other participants: connect only
+   * through the provider's relay (TURN) servers (`iceTransportPolicy:
+   * "relay"`, §9.4 *Addresses*). With no relay offered, nothing connects.
+   */
+  relayOnly?: boolean;
 }
 
 export type CallPhase = "idle" | "joining" | "active" | "resuming" | "moving";
@@ -151,6 +164,13 @@ export interface CallView {
   readonly deafened: boolean;
   /** Whether microphone audio leaves this client now. */
   readonly sendingMicrophone: boolean;
+  /**
+   * Push-to-talk (a client setting): the microphone sends only while the key
+   * is held, by `track.enabled` alone; the host is told nothing per press.
+   */
+  readonly pushToTalk: boolean;
+  /** Push-to-talk: whether the key is held now. */
+  readonly talking: boolean;
   /** This client's own tracks (what it sends, or holds ready to send). */
   readonly local: Readonly<LocalTracks>;
   readonly remote: readonly CallRemoteTrack[];
@@ -243,6 +263,8 @@ interface Held {
   readonly refresh: { inFlight: boolean; again: boolean; buffer: ParticipantEventData[] | null };
   /** Media operations (camera, screen, device switches), one at a time. */
   mediaChain: Promise<void>;
+  /** Connect through relays only (hide this client's address). */
+  readonly relayOnly: boolean;
 }
 
 const AUDIO_SOURCES: ReadonlySet<TrackSource> = new Set(["microphone", "screenAudio"]);
@@ -280,6 +302,21 @@ function errorOf(event: WsEnvelope): CallError {
   };
 }
 
+const NO_RELAY: CallError = {
+  code: "no_relay",
+  message:
+    "This provider offers no relay server, so with “Hide my IP address” on the call cannot connect.",
+};
+
+/** Whether `servers` name a TURN relay (what `iceTransportPolicy: "relay"` needs). */
+function offersRelay(servers: CallSession["iceServers"]): boolean {
+  return servers.some((server) => {
+    const urls = (server as { urls?: unknown }).urls;
+    const list = Array.isArray(urls) ? urls : [urls];
+    return list.some((url) => typeof url === "string" && /^turns?:/i.test(url));
+  });
+}
+
 const VIDEO_LIMIT: CallError = {
   code: "video_limit",
   message: "The call is at its video limit, so your camera or screen share is off.",
@@ -289,6 +326,8 @@ export class CallController {
   private held: Held | null = null;
   private error: CallError | null = null;
   private ended: CallEnd | null = null;
+  /** Push-to-talk: on, and whether the key is held. Outlives a call (a setting). */
+  private ptt = { on: false, talking: false };
   private readonly listeners = new Set<(view: CallView) => void>();
   private readonly createEngine: NonNullable<CallControllerDeps["createEngine"]>;
   private readonly fetchSnapshot: NonNullable<CallControllerDeps["fetchSnapshot"]>;
@@ -371,6 +410,7 @@ export class CallController {
       cameraId: options.cameraId,
       refresh: { inFlight: false, again: false, buffer: null },
       mediaChain: Promise.resolve(),
+      relayOnly: options.relayOnly ?? false,
     };
     this.held = held;
     if (signIn) {
@@ -654,8 +694,12 @@ export class CallController {
     }
     if (held.local.camera) this.watchEnded(held, "camera", held.local.camera);
     this.enforce(held);
+    if (held.relayOnly && !offersRelay(session.iceServers)) this.error = NO_RELAY;
     const engine = this.createEngine(session.call.topology, {
       ...this.deps.engine,
+      ...(held.relayOnly
+        ? { rtcConfig: { ...this.deps.engine?.rtcConfig, iceTransportPolicy: "relay" as const } }
+        : {}),
       sendSignal: (data) => this.sendSignal(held, engine, data),
     });
     held.engine = engine;
@@ -922,6 +966,26 @@ export class CallController {
       held.intent = { muted: held.mutedBeforeDeafen, deafened: false };
     }
     this.applyIntent(held);
+  }
+
+  /**
+   * Turn push-to-talk on or off. While on, the microphone sends only while
+   * {@link setTalking} says the key is held. Only `track.enabled` changes: the
+   * host's state (`muted`) is not touched, so no `call.update` is sent.
+   */
+  setPushToTalk(on: boolean): void {
+    if (this.ptt.on === on) return;
+    this.ptt = { on, talking: false };
+    if (this.held) this.enforce(this.held);
+    this.emit();
+  }
+
+  /** Push-to-talk: the key went down (`true`) or up. Sends nothing to the host. */
+  setTalking(talking: boolean): void {
+    if (!this.ptt.on || this.ptt.talking === talking) return;
+    this.ptt = { ...this.ptt, talking };
+    if (this.held) this.enforce(this.held);
+    this.emit();
   }
 
   private applyIntent(held: Held): void {
@@ -1222,10 +1286,15 @@ export class CallController {
     return !sender?.serverMuted && !sender?.serverDeafened;
   }
 
+  /** Whether the microphone sends now: allowed, and (push-to-talk) the key held. */
+  private micOpen(held: Held): boolean {
+    return this.micAllowed(held) && (!this.ptt.on || this.ptt.talking);
+  }
+
   /** Make the tracks' `enabled` say what the state allows. */
   private enforce(held: Held): void {
     const { microphone, screenAudio } = held.local;
-    if (microphone) microphone.enabled = this.micAllowed(held);
+    if (microphone) microphone.enabled = this.micOpen(held);
     if (screenAudio) {
       const self = this.self(held);
       screenAudio.enabled = !!self?.screen && !self.serverMuted && !self.serverDeafened;
@@ -1332,6 +1401,8 @@ export class CallController {
         muted: false,
         deafened: false,
         sendingMicrophone: false,
+        pushToTalk: this.ptt.on,
+        talking: this.ptt.talking,
         local: noLocalTracks(),
         remote: [],
         connections: {},
@@ -1347,7 +1418,9 @@ export class CallController {
       self: this.self(held),
       muted: held.intent.muted,
       deafened: held.intent.deafened,
-      sendingMicrophone: held.local.microphone !== null && this.micAllowed(held),
+      sendingMicrophone: held.local.microphone !== null && this.micOpen(held),
+      pushToTalk: this.ptt.on,
+      talking: this.ptt.talking,
       local: { ...held.local },
       remote: [...held.remote.values()].map((entry) => ({
         ...entry,

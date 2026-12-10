@@ -659,3 +659,202 @@ body.fa {
 .fa-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ----------------------------------------------------------- voice (card 7; handoff proto.css `pr-voicedock` / `pr-tile` / `pr-callbar`) */
+.fa-livedot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--phosphor);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--phosphor) 30%, transparent);
+  flex: none;
+}
+.fa-livedot--pending {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 30%, transparent);
+}
+.fa-livedot--trouble {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 30%, transparent);
+}
+/* A square control button (mic / camera / screen / leave). */
+.fa-vctrl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  border: var(--bw) solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 120ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 120ms
+    cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.fa-vctrl:hover {
+  background: var(--surface-2);
+}
+.fa-vctrl:active {
+  transform: translate(1px, 1px);
+}
+.fa-vctrl:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* Off (camera off, screen not shared): the inset surface, as the handoff's `on={false}`. */
+.fa-vctrl--off {
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+/* A state the person should notice (muted, deafened): ember. */
+.fa-vctrl--alert {
+  background: var(--ember-soft);
+  border-color: var(--ember);
+  color: var(--ember);
+}
+.fa-vctrl--on {
+  background: var(--phosphor-soft);
+  border-color: var(--phosphor);
+  color: var(--phosphor);
+}
+.fa-vctrl--danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+.fa-vctrl--danger:hover {
+  background: var(--danger);
+  filter: brightness(1.08);
+}
+.fa-vctrl--sm {
+  width: 30px;
+  height: 30px;
+}
+.fa-vctrl--lg {
+  width: 46px;
+  height: 46px;
+}
+
+.fa-voicedock {
+  margin: 9px;
+  padding: 11px 12px;
+  border: var(--bw) solid var(--phosphor);
+  border-radius: var(--r-md);
+  background: var(--phosphor-soft);
+  flex: none;
+}
+
+.fa-callgrid {
+  --fa-cols: 4;
+  flex: 1;
+  min-height: 0;
+  padding: 16px 18px;
+  display: grid;
+  grid-template-columns: repeat(var(--fa-cols), minmax(0, 1fr));
+  grid-auto-rows: minmax(110px, 1fr);
+  gap: 12px;
+  overflow: auto;
+}
+.fa-tile {
+  position: relative;
+  min-width: 0;
+  min-height: 90px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: var(--bw) solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.fa-tile--focus {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+.fa-tile--speaking {
+  border: var(--bw-strong) solid var(--phosphor);
+  box-shadow: inset 0 0 0 1px var(--phosphor);
+}
+.fa-tile__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+.fa-tile__video--contain {
+  object-fit: contain;
+}
+.fa-tile__video--mirror {
+  transform: scaleX(-1);
+}
+.fa-tile__label {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: var(--bg);
+  border: var(--bw) solid var(--line-strong);
+  border-radius: var(--r-sm);
+  font: var(--t-mono-sm);
+  color: var(--ink);
+}
+.fa-tile__menu {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+/* The moderation trigger appears on hover / focus where there is a pointer
+   that hovers; on touch screens it stays visible. */
+@media (hover: hover) {
+  .fa-tile__menu {
+    opacity: 0;
+    transition: opacity 120ms;
+  }
+  .fa-tile:hover .fa-tile__menu,
+  .fa-tile:focus-within .fa-tile__menu {
+    opacity: 1;
+  }
+}
+.fa-callbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 11px;
+  padding: 14px;
+  border-top: var(--bw) solid var(--line);
+  flex: none;
+}
+
+/* Phone: tiles stack two across, the focused one full width; the bar wraps. */
+@media (max-width: 767px) {
+  .fa-callgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(130px, auto);
+    padding: 12px;
+    gap: 10px;
+  }
+  .fa-callgrid--single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fa-tile--focus {
+    grid-column: 1 / -1;
+    grid-row: span 1;
+    aspect-ratio: 16 / 10;
+  }
+  .fa-callbar {
+    gap: 8px;
+    padding: 10px;
+  }
+  .fa-vctrl--lg {
+    width: 42px;
+    height: 42px;
+  }
+}

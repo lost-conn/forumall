@@ -11,7 +11,7 @@
  * logout closes the sockets, and {@link clearCall} ends it as the account's
  * stores are emptied.
  *
- * Card 7's UI reads {@link callView} (phase, target, snapshot and own
+ * The UI (`components/calls/*`) reads {@link callView} (phase, target, snapshot and own
  * participant, local tracks, remote tracks by (session, source) with
  * `audible`, peer connection states, `error`, `ended`) and calls the actions
  * below.
@@ -25,8 +25,10 @@ import {
   type CallView,
 } from "../lib/calls/call-controller.ts";
 import { browserMediaDevices } from "../lib/calls/local-media.ts";
+import { clearOccupancy } from "./call-occupancy.ts";
 import { placeFor } from "./channel-places.ts";
 import { holdSignIn } from "./sign-in-hold.ts";
+import { voiceSettings } from "./voice-settings.ts";
 
 export type { CallJoinOptions, CallTarget, CallView } from "../lib/calls/call-controller.ts";
 
@@ -35,20 +37,28 @@ const controller = new CallController({
   mediaDevices: browserMediaDevices,
 });
 
+// Push-to-talk is a setting of this browser; it outlives any one call.
+controller.setPushToTalk(voiceSettings.pushToTalk);
+
 const [view, setView] = createSignal<CallView>(controller.view, { equals: false });
 controller.subscribe(setView);
 
 /** The call this tab holds, as the UI shows it. Reactive. */
 export const callView = view;
 
-/** Join `target`'s call, leaving any call held first. Errors land in `callView().error`. */
+/**
+ * Join `target`'s call, leaving any call held first. Errors land in
+ * `callView().error`. "Hide my IP address" (`voiceSettings.relayOnly`) applies
+ * unless `options` says otherwise.
+ */
 export function joinCall(target: CallTarget, options: CallJoinOptions = {}): Promise<void> {
+  const withSettings: CallJoinOptions = { relayOnly: voiceSettings.relayOnly, ...options };
   // Taken at the click: the call belongs to the sign-in it was asked under.
   const hold = holdSignIn();
   if (!hold.signal) {
-    return controller.join(target, options, AbortSignal.abort());
+    return controller.join(target, withSettings, AbortSignal.abort());
   }
-  return controller.join(target, options, hold.signal);
+  return controller.join(target, withSettings, hold.signal);
 }
 
 export function leaveCall(): void {
@@ -79,6 +89,16 @@ export function switchCallCamera(deviceId: string): Promise<void> {
   return controller.switchCamera(deviceId);
 }
 
+/** Push-to-talk on or off (a setting; `track.enabled` only, no `call.update`). */
+export function setCallPushToTalk(on: boolean): void {
+  controller.setPushToTalk(on);
+}
+
+/** Push-to-talk: the key is held (`true`) or released. Sends nothing to the host. */
+export function setCallTalking(talking: boolean): void {
+  controller.setTalking(talking);
+}
+
 export function dismissCallError(): void {
   controller.dismissError();
 }
@@ -97,4 +117,5 @@ export function clearCall(): void {
   // Nothing of it is shown to whoever signs in next.
   controller.dismissEnded();
   controller.dismissError();
+  clearOccupancy();
 }

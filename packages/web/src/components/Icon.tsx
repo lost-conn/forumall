@@ -44,7 +44,13 @@ export type IconName =
   | "shield"
   | "inbox"
   | "hashLock"
-  | "sun";
+  | "sun"
+  | "headphones"
+  | "headphonesOff"
+  | "videoOff"
+  | "screen"
+  | "expand"
+  | "move";
 
 /**
  * The path geometry for each icon (drawn with `stroke="currentColor"`).
@@ -224,6 +230,35 @@ const PATHS: Record<IconName, () => JSX.Element> = {
       <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4 4l1.5 1.5M18.5 18.5 20 20M20 4l-1.5 1.5M5.5 18.5 4 20" />
     </>
   ),
+  // Voice (card 7): same line style as the handoff's mic/video/speaker.
+  headphones: () => (
+    <>
+      <path d="M4 15v-3a8 8 0 0 1 16 0v3" />
+      <rect x="3" y="14" width="5" height="6" rx="1.5" />
+      <rect x="16" y="14" width="5" height="6" rx="1.5" />
+    </>
+  ),
+  headphonesOff: () => (
+    <>
+      <path d="M4 15v-3a8 8 0 0 1 12.5-6.6M19.4 9A8 8 0 0 1 20 12v3" />
+      <rect x="3" y="14" width="5" height="6" rx="1.5" />
+      <path d="M16 20v-4.5M4 4l16 16" />
+    </>
+  ),
+  videoOff: () => (
+    <>
+      <path d="M8 6h6.5A1.5 1.5 0 0 1 16 7.5V12m0 4.5A1.5 1.5 0 0 1 14.5 18h-10A1.5 1.5 0 0 1 3 16.5v-9A1.5 1.5 0 0 1 4.5 6" />
+      <path d="m16 10 5-3v10l-3-1.8M4 4l16 16" />
+    </>
+  ),
+  screen: () => (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+      <path d="M8 20h8M12 16v4M12 13V7M9 10l3-3 3 3" />
+    </>
+  ),
+  expand: () => <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  move: () => <path d="M4 12h14M14 7l5 5-5 5M4 5v14" />,
 };
 
 export const Icon: Component<{

@@ -813,6 +813,93 @@ describe("mute enforcement (§9.5)", () => {
   });
 });
 
+describe("push-to-talk (card 7)", () => {
+  afterEach(() => controller.setPushToTalk(false));
+
+  test("the microphone sends only while the key is held; no call.update per press", async () => {
+    await joinWith();
+    const updatesBefore = sent("call.update").length;
+    controller.setPushToTalk(true);
+    expect(microphone().enabled).toBe(false);
+    expect(controller.view.sendingMicrophone).toBe(false);
+    expect(controller.view.pushToTalk).toBe(true);
+    for (let i = 0; i < 5; i++) {
+      controller.setTalking(true);
+      expect(microphone().enabled).toBe(true);
+      expect(controller.view.sendingMicrophone).toBe(true);
+      expect(controller.view.talking).toBe(true);
+      controller.setTalking(false);
+      expect(microphone().enabled).toBe(false);
+    }
+    // The host's state is untouched: still unmuted, and told nothing.
+    expect(sent("call.update").length).toBe(updatesBefore);
+    expect(controller.view.self?.muted).toBe(false);
+    expect(controller.view.muted).toBe(false);
+  });
+
+  test("holding the key never unmutes a muted or server-muted participant", async () => {
+    await joinWith();
+    controller.setPushToTalk(true);
+    controller.setMuted(true);
+    ackUpdate(me({ muted: true }));
+    controller.setTalking(true);
+    expect(microphone().enabled).toBe(false);
+    controller.setTalking(false);
+    controller.setMuted(false);
+    ackUpdate(me());
+    participantEvent("updated", me({ serverMuted: true }), { by: "mod@x.test" });
+    controller.setTalking(true);
+    expect(microphone().enabled).toBe(false);
+  });
+
+  test("turning push-to-talk off opens the microphone again, still without call.update", async () => {
+    await joinWith();
+    const updatesBefore = sent("call.update").length;
+    controller.setPushToTalk(true);
+    expect(microphone().enabled).toBe(false);
+    controller.setPushToTalk(false);
+    expect(microphone().enabled).toBe(true);
+    expect(sent("call.update").length).toBe(updatesBefore);
+  });
+
+  test("a call joined with push-to-talk on starts silent", async () => {
+    controller.setPushToTalk(true);
+    await joinWith();
+    expect(microphone().enabled).toBe(false);
+    controller.setTalking(true);
+    expect(microphone().enabled).toBe(true);
+  });
+});
+
+describe("relay only (hide my IP)", () => {
+  test("the engine's peer connections use iceTransportPolicy relay", async () => {
+    await controller.join(TARGET, { relayOnly: true });
+    serve(
+      "call.joined",
+      {
+        call: callSnapshot([B, me()]),
+        session: ME,
+        iceServers: [{ urls: "turn:turn.x.test", username: "u", credential: "c" }],
+      },
+      lastSent("call.join").id,
+    );
+    expect(FakeCallEngine.latest().deps.rtcConfig?.iceTransportPolicy).toBe("relay");
+    expect(controller.view.error).toBeNull();
+  });
+
+  test("a session offering no relay says the call cannot connect", async () => {
+    await controller.join(TARGET, { relayOnly: true });
+    serve("call.joined", callSession(ME, callSnapshot([B, me()])), lastSent("call.join").id);
+    expect(FakeCallEngine.latest().deps.rtcConfig?.iceTransportPolicy).toBe("relay");
+    expect(controller.view.error?.code).toBe("no_relay");
+  });
+
+  test("without it the engine gets no relay policy", async () => {
+    await joinWith();
+    expect(FakeCallEngine.latest().deps.rtcConfig?.iceTransportPolicy).toBeUndefined();
+  });
+});
+
 describe("ends", () => {
   test("call.ended stops every local track and says why", async () => {
     const engine = await joinWith();
