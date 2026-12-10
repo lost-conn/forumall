@@ -232,3 +232,37 @@ export function callSnapshot(participants: CallParticipant[], extra: Partial<Cal
 export function callSession(session: string, call: Call): CallSession {
   return { call, session, iceServers: [{ urls: "stun:stun.x.test" }] } as CallSession;
 }
+
+/** A direct call's participant (§9.2: role `caller` or `callee`). */
+export function directParticipant(
+  session: string,
+  user: string,
+  role: "caller" | "callee",
+  second: number,
+  extra: Partial<CallParticipant> = {},
+): CallParticipant {
+  return callParticipant(session, second, { user, role, ...extra } as Partial<CallParticipant>);
+}
+
+/** A direct call's snapshot (§9.2, §9.7): `ringing` lists only the caller. */
+export function directSnapshot(
+  participants: CallParticipant[],
+  dmId: string,
+  extra: Partial<Call> = {},
+): Call {
+  const caller = participants.find((p) => p.role === "caller") ?? participants[0];
+  return {
+    id: "call_d1",
+    kind: "direct",
+    dmId,
+    state: participants.length > 1 ? "active" : "ringing",
+    topology: "mesh",
+    video: false,
+    startedBy: caller?.user ?? "a@x.test",
+    startedAt: "2026-12-10T12:00:00Z",
+    limits: { maxParticipants: 2, maxVideoTracks: 2 },
+    participants,
+    metadata: [],
+    ...extra,
+  } as Call;
+}

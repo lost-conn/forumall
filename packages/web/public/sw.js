@@ -30,7 +30,15 @@ self.addEventListener("activate", (event) => {
 
 // --- Web Push --------------------------------------------------------------
 // A push arrives as an encrypted JSON payload (RFC 8291); show it as an OS/
-// browser notification. The payload shape is `{title, body, tag, data:{targetUrl}}`.
+// browser notification. The payload shape is `{title, body, tag, data:{type,
+// targetUrl, …}}` (OFSCP §10.3). Direct calls (§9.7) have three:
+//  - `call` (the ring push, tag `call:<id>`): stays up and rings until acted on;
+//    opening it loads the conversation, whose socket hears the ring again
+//    (`call.ring` is re-sent to a connection that authenticates mid-ring);
+//  - `callEnded` (the ring-ended push, same tag): the ring stops — its
+//    notification is replaced by a silent one that is closed at once (a push
+//    must show something);
+//  - `missedCall` (tag `dm:<dmId>`): shown like a message.
 self.addEventListener("push", (event) => {
   let payload = {};
   try {
@@ -38,16 +46,34 @@ self.addEventListener("push", (event) => {
   } catch {
     payload = {};
   }
+  const data = payload.data || {};
   const title = payload.title || "Forumall";
   const options = {
     body: payload.body || "",
     icon: "/icon-192.png",
     badge: "/icon-192.png",
     tag: payload.tag || undefined,
-    data: payload.data || {},
+    data,
   };
+  if (data.type === "call") {
+    options.requireInteraction = true;
+    options.renotify = true;
+    options.vibrate = [400, 200, 400, 200, 400];
+  }
+  if (data.type === "callEnded") {
+    event.waitUntil(endRing(title, options));
+    return;
+  }
   event.waitUntil(self.registration.showNotification(title, options));
 });
+
+/** Stop a ring: replace its notification (same tag) silently, then close it. */
+async function endRing(title, options) {
+  const tag = options.tag;
+  await self.registration.showNotification(title, { ...options, silent: true, renotify: false });
+  const shown = await self.registration.getNotifications(tag ? { tag } : undefined);
+  for (const n of shown) n.close();
+}
 
 // Clicking a notification focuses an open Forumall tab (routing it to the
 // target) or opens a new window at the target URL.

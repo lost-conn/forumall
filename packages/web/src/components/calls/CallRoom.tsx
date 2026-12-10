@@ -25,6 +25,7 @@ import { callModerationRights } from "../../lib/calls/call-permissions.ts";
 import {
   buildRoom,
   callStatus,
+  formatElapsed,
   gridColumns,
   holdsCallOf,
   isFederated,
@@ -96,15 +97,27 @@ const Notice: Component<{
   </div>
 );
 
-/** Why a call ended for us, in words. */
+/** Why a call ended for us, in words (`duration`: whole seconds it was active). */
 export function endedText(
   reason: string,
   by: string | undefined,
   nameOf: (a: string) => string,
+  duration?: number,
 ): string {
   // A composed string: the name is isolated (§5.1.1, `lib/names.ts`).
   const who = by ? ` by ${isolatedName(nameOf(by))}` : "";
   switch (reason) {
+    // A direct call's ends (§9.7, §9.8).
+    case "declined":
+      return by ? `${isolatedName(nameOf(by))} declined the call.` : "The call was declined.";
+    case "missed":
+      return "No answer.";
+    case "cancelled":
+      return "The call was cancelled.";
+    case "left":
+      return duration !== undefined
+        ? `The call ended · ${formatElapsed(duration * 1000)}.`
+        : "The call ended.";
     case "removed":
       return `You were removed from the call${who}.`;
     case "ended":
@@ -164,7 +177,10 @@ export const CallRoom: Component<CallRoomProps> = (props) => {
   const holdsOther = () => callView().phase !== "idle" && !inCall();
   const endedHere = () => {
     const ended = callView().ended;
-    return ended && ended.channelId === props.channel.id ? ended : null;
+    const target = ended?.target;
+    return ended && target?.kind !== "direct" && target?.channelId === props.channel.id
+      ? ended
+      : null;
   };
 
   const menuFor = (
@@ -244,7 +260,7 @@ export const CallRoom: Component<CallRoomProps> = (props) => {
         <Show when={!inCall() && endedHere()}>
           {(ended) => (
             <Notice tone="muted" testid="call-ended" onDismiss={dismissCallEnded}>
-              {endedText(ended().reason, ended().by, nameOf)}
+              {endedText(ended().reason, ended().by, nameOf, ended().duration)}
             </Notice>
           )}
         </Show>

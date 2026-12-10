@@ -59,6 +59,9 @@ function view(participants: CallParticipant[], extra: Partial<CallView> = {}): C
     connections: {},
     error: null,
     ended: null,
+    answeredAt: null,
+    rings: [],
+    directNotes: {},
     ...extra,
   };
 }

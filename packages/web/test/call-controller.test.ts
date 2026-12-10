@@ -25,7 +25,7 @@ import { type Call, type CallParticipant, generateKeyPair } from "@forumall/shar
 import {
   CallController,
   type CallJoinOptions,
-  type CallTarget,
+  type ChannelCallTarget,
 } from "../src/lib/calls/call-controller.ts";
 import type { OfscpClient } from "../src/lib/ofscp-client.ts";
 import { OfscpWsClient } from "../src/lib/ofscp-ws.ts";
@@ -44,7 +44,7 @@ import { FakeWebSocket, until } from "./helpers/fake-ws.ts";
 
 const { privateKey } = generateKeyPair();
 const HOST = "providera.test";
-const TARGET: CallTarget = { host: HOST, groupId: "grp_1", channelId: "chn_voice" };
+const TARGET: ChannelCallTarget = { host: HOST, groupId: "grp_1", channelId: "chn_voice" };
 const ME = "cps_me";
 const B = callParticipant("cps_b", 1);
 
@@ -154,7 +154,7 @@ function me(extra: Partial<CallParticipant> = {}): CallParticipant {
 async function joinWith(
   options: CallJoinOptions = {},
   participants: CallParticipant[] = [B, me()],
-  target: CallTarget = TARGET,
+  target: ChannelCallTarget = TARGET,
 ): Promise<FakeCallEngine> {
   await controller.join(target, options);
   const join = lastSent("call.join");
@@ -294,7 +294,7 @@ describe("one call at a time", () => {
     expect(first.closed).toBe(true);
     expect(mic.stopped).toBe(true);
     expect(controller.view.phase).toBe("joining");
-    expect(controller.view.target?.channelId).toBe("chn_other");
+    expect((controller.view.target as ChannelCallTarget | null)?.channelId).toBe("chn_other");
   });
 
   test("a call on another provider releases the first provider's socket lease", async () => {
@@ -493,7 +493,7 @@ describe("moves (§9.6)", () => {
     expect(start.options.localTracks?.microphone).toBe(asTrack(mic));
     expect(mic.stopped).toBe(false);
     expect(controller.view.phase).toBe("active");
-    expect(controller.view.target?.channelId).toBe("chn_2");
+    expect((controller.view.target as ChannelCallTarget | null)?.channelId).toBe("chn_2");
     expect(controller.view.call?.id).toBe("call_2");
   });
 

@@ -11,7 +11,7 @@
 import { useNavigate } from "@solidjs/router";
 import { type Component, For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 
-import { groupPath, remoteChannelPath } from "../../lib/app-paths.ts";
+import { dmPath, groupPath, remoteChannelPath } from "../../lib/app-paths.ts";
 import { avatarAccent, callStatus, formatElapsed } from "../../lib/calls/room-model.ts";
 import { isolatedName, nameInitials } from "../../lib/names.ts";
 import { channelNameOf } from "../../stores/call-occupancy.ts";
@@ -22,6 +22,7 @@ import { chat } from "../../stores/chat.ts";
 import { displayNameFor, warmProfiles } from "../../stores/profiles.ts";
 import { requestChannel } from "../../stores/voice-ui.ts";
 import { Icon } from "../Icon.tsx";
+import { Name } from "../shared/Name.tsx";
 import { Avatar } from "../social/Avatar.tsx";
 import {
   CameraButton,
@@ -50,9 +51,15 @@ export const VoiceDock: Component<{ floating?: boolean }> = (props) => {
   const view = callView;
   const held = () => view().phase !== "idle" && view().target !== null;
   const target = () => view().target;
+  /** A direct call's dock names the other person (§9.7). */
+  const peer = () => {
+    const t = target();
+    return t?.kind === "direct" ? t.peer : null;
+  };
   const channelName = () => {
     const t = target();
     if (!t) return "";
+    if (t.kind === "direct") return ""; // the person's name, shown with <Name>
     const home = isHomeHost(t.host);
     return (
       (home ? chat.channels[t.channelId]?.name : undefined) ??
@@ -61,16 +68,25 @@ export const VoiceDock: Component<{ floating?: boolean }> = (props) => {
     );
   };
   const participants = () => view().call?.participants ?? [];
-  createEffect(() => warmProfiles(participants().map((p) => p.user)));
+  createEffect(() => {
+    const other = peer();
+    warmProfiles([...participants().map((p) => p.user), ...(other ? [other] : [])]);
+  });
   const status = () => callStatus(view());
   const elapsed = () => {
-    const startedAt = view().call?.startedAt;
-    return startedAt ? formatElapsed(now() - Date.parse(startedAt)) : "";
+    // A direct call counts from its answer, a channel call from its start.
+    const since = peer() ? view().answeredAt : Date.parse(view().call?.startedAt ?? "");
+    return since !== null && Number.isFinite(since) ? formatElapsed(now() - since) : "";
   };
   const canExpand = () => target() !== null;
   const expand = () => {
     const t = target();
     if (!t) return;
+    // A direct call is shown in its conversation.
+    if (t.kind === "direct") {
+      navigate(dmPath(t.dmId));
+      return;
+    }
     // A call of a group on another provider has its own screen (§8.5).
     if (!isHomeHost(t.host)) {
       navigate(remoteChannelPath(t.host, t.groupId, t.channelId));
@@ -92,7 +108,12 @@ export const VoiceDock: Component<{ floating?: boolean }> = (props) => {
           >
             <span class="flex-1">
               {view().ended
-                ? endedText(view().ended?.reason ?? "", view().ended?.by, displayNameFor)
+                ? endedText(
+                    view().ended?.reason ?? "",
+                    view().ended?.by,
+                    displayNameFor,
+                    view().ended?.duration,
+                  )
                 : view().error?.message}
             </span>
             <button
@@ -128,12 +149,14 @@ export const VoiceDock: Component<{ floating?: boolean }> = (props) => {
             data-testid="voice-dock-state"
             data-tone={status().tone}
           />
-          <Icon name="speaker" size={14} />
+          <Icon name={peer() ? "phone" : "speaker"} size={14} />
           <span
             class="min-w-0 truncate font-display text-[13px] font-semibold"
             data-testid="voice-dock-channel"
           >
-            {channelName()}
+            <Show when={peer()} fallback={channelName()}>
+              {(who) => <Name name={displayNameFor(who())} />}
+            </Show>
           </span>
           <span class="fa-meta ml-auto" data-testid="voice-dock-elapsed">
             {status().tone === "live" ? elapsed() : status().label}

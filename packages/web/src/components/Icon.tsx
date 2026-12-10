@@ -50,7 +50,9 @@ export type IconName =
   | "videoOff"
   | "screen"
   | "expand"
-  | "move";
+  | "move"
+  | "phone"
+  | "phoneOff";
 
 /**
  * The path geometry for each icon (drawn with `stroke="currentColor"`).
@@ -258,6 +260,15 @@ const PATHS: Record<IconName, () => JSX.Element> = {
     </>
   ),
   expand: () => <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  // Direct calls (§9.7): a handset, and a handset hung up.
+  phone: () => (
+    <path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1Z" />
+  ),
+  phoneOff: () => (
+    <>
+      <path d="M3 13.5c4.9-4.7 13.1-4.7 18 0l-2.2 2.7-3.8-1.5v-2.5a10 10 0 0 0-6 0v2.5l-3.8 1.5L3 13.5Z" />
+    </>
+  ),
   move: () => <path d="M4 12h14M14 7l5 5-5 5M4 5v14" />,
 };
 

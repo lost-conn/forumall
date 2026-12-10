@@ -1,17 +1,18 @@
 /**
- * The inbox notification tabs (Mentions, Threads): the list of provider-local
- * inbound notifications of one type, its rows, and the empty-state card.
+ * The inbox notification tabs (Mentions, Threads, Calls): the list of
+ * provider-local inbound notifications of one type, its rows, and the
+ * empty-state card. A `missedCall` entry (§10.1) links to its conversation.
  */
-import type { Notification } from "@forumall/shared";
+import type { FeedNotification } from "@forumall/shared";
 import { useNavigate } from "@solidjs/router";
 import { type Component, For, Show, createEffect, createMemo } from "solid-js";
-import { groupPath } from "../../lib/app-paths.ts";
 import { formatTime } from "../../lib/time.ts";
 import { markReadLocal, markSeenLocal, notificationsFor } from "../../stores/notifications.ts";
 import { displayNameFor } from "../../stores/profiles.ts";
 import { Icon } from "../Icon.tsx";
 import { Name } from "../shared/Name.tsx";
 import { Avatar } from "../social/Avatar.tsx";
+import { notificationLabel, notificationTarget } from "./notification-entry.ts";
 import { isRemoteActor } from "./remote-actor.ts";
 
 /** Empty-state card for an inbox tab whose backing feed has no items yet. */
@@ -23,20 +24,16 @@ const InboxPlaceholder: Component<{ testid: string; title: string; detail: strin
 );
 
 /** One notification row: author avatar/name, a label, time, link to the source. */
-const NotificationRow: Component<{ n: Notification }> = (props) => {
+const NotificationRow: Component<{ n: FeedNotification }> = (props) => {
   const navigate = useNavigate();
-  const label = () =>
-    props.n.type === "mention"
-      ? "mentioned you"
-      : props.n.type === "message"
-        ? "posted a message"
-        : "replied to you";
+  const label = () => notificationLabel(props.n);
   const goToSource = () => {
     // Best-effort: deep-link to the channel's group (channel selection is
-    // internal store state, so we land the user on the space). Mark the
-    // notification READ on click-through (read implies seen).
+    // internal store state, so we land the user on the space), or a missed
+    // call's conversation. Mark the notification READ on click-through (read
+    // implies seen).
     markReadLocal([props.n.id]);
-    navigate(groupPath(props.n.groupId));
+    navigate(notificationTarget(props.n));
   };
   return (
     <button
@@ -58,7 +55,16 @@ const NotificationRow: Component<{ n: Notification }> = (props) => {
             name={displayNameFor(props.n.author)}
           />
           <span class="inline-flex items-center gap-1 font-mono text-[10px] text-faint">
-            <Icon name={props.n.type === "reply" ? "reply" : "bell"} size={10} />
+            <Icon
+              name={
+                props.n.type === "reply"
+                  ? "reply"
+                  : props.n.type === "missedCall"
+                    ? "phone"
+                    : "bell"
+              }
+              size={10}
+            />
             {formatTime(props.n.createdAt)}
           </span>
         </span>
@@ -75,7 +81,7 @@ const NotificationRow: Component<{ n: Notification }> = (props) => {
  * click-through).
  */
 export const NotificationList: Component<{
-  type: "mention" | "reply";
+  type: "mention" | "reply" | "missedCall";
   testid: string;
   title: string;
   detail: string;
@@ -97,7 +103,9 @@ export const NotificationList: Component<{
     >
       <ul
         class="flex flex-col gap-0.5"
-        data-testid={`inbox-${props.type === "mention" ? "mentions" : "replies"}-list`}
+        data-testid={`inbox-${
+          props.type === "mention" ? "mentions" : props.type === "reply" ? "replies" : "calls"
+        }-list`}
       >
         <For each={items()}>{(n) => <NotificationRow n={n} />}</For>
       </ul>

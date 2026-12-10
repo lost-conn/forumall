@@ -22,6 +22,7 @@ import { session } from "../stores/session";
 import { dockHosted, roomShown } from "../stores/voice-ui";
 import { Icon, type IconName } from "./Icon";
 import { CallMedia } from "./calls/CallMedia";
+import { IncomingRings } from "./calls/IncomingRing";
 import { VoiceDock } from "./calls/VoiceDock";
 import { myGroupsQuery, refetchGroupLists } from "./groups/queries";
 import { UnreadBadge } from "./shared/UnreadBadge";
@@ -203,6 +204,9 @@ export const AppShell: ParentComponent = (props) => {
       {/* The held call's audio, speaking monitor and push-to-talk key: they
           outlive every route. */}
       <CallMedia />
+
+      {/* Direct calls ringing this account (§9.7), over every route. */}
+      <IncomingRings />
 
       {/* The voice dock, floating where no view hosts it (Home, DMs, Settings…)
           and on phones; never over the held call's own room. */}

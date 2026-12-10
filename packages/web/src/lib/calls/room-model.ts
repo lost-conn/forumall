@@ -183,12 +183,15 @@ export function callStatus(view: CallView): CallStatus {
     case "idle":
       return { label: "Not connected", tone: "trouble" };
     case "joining":
-      return { label: "Connecting…", tone: "pending" };
+      return directCallState(view) === "outgoing"
+        ? { label: "Calling…", tone: "pending" }
+        : { label: "Connecting…", tone: "pending" };
     case "resuming":
       return { label: "Reconnecting…", tone: "pending" };
     case "moving":
       return { label: "Moving…", tone: "pending" };
   }
+  if (directCallState(view) === "outgoing") return { label: "Ringing…", tone: "pending" };
   const states = Object.values(view.connections);
   if (states.some((s) => s === "failed" || s === "disconnected")) {
     return { label: "Connection trouble", tone: "trouble" };
@@ -211,12 +214,30 @@ export function formatElapsed(ms: number): string {
 
 /** Whether `view` holds the call of (`host`, `channelId`). */
 export function holdsCallOf(view: CallView, host: string, channelId: string): boolean {
+  const target = view.target;
   return (
     view.phase !== "idle" &&
-    view.target !== null &&
-    view.target.channelId === channelId &&
-    canonicalAuthority(view.target.host) === canonicalAuthority(host)
+    target !== null &&
+    target.kind !== "direct" &&
+    target.channelId === channelId &&
+    canonicalAuthority(target.host) === canonicalAuthority(host)
   );
+}
+
+/**
+ * Where a held direct call stands (§9.7): `outgoing` while it rings the other
+ * side (joining included), `active` once answered; `null` for no direct call.
+ */
+export function directCallState(view: CallView): "outgoing" | "active" | null {
+  const target = view.target;
+  if (view.phase === "idle" || target?.kind !== "direct") return null;
+  if (view.phase === "joining") return target.role === "caller" ? "outgoing" : "active";
+  return view.call?.state === "ringing" ? "outgoing" : "active";
+}
+
+/** Whether `view` holds the direct call of the conversation `dmId`. */
+export function holdsDirectCallOf(view: CallView, dmId: string): boolean {
+  return view.phase !== "idle" && view.target?.kind === "direct" && view.target.dmId === dmId;
 }
 
 /** A stable accent for `user`'s avatar tile (the handoff mixes phosphor, ember and plain). */

@@ -34,11 +34,15 @@ import {
   onCleanup,
 } from "solid-js";
 import { dmPath, routeParam } from "../../lib/app-paths.ts";
+import { type DirectCallSupport, providerDirectCalls } from "../../lib/calls/call-api.ts";
+import { directCallButtons, directNoteText } from "../../lib/calls/direct-call.ts";
+import { holdsDirectCallOf } from "../../lib/calls/room-model.ts";
 import { fetchDmConversations } from "../../lib/dm-api.ts";
 import { dmMessageKey } from "../../lib/dm-reference.ts";
 import { DmSentStore } from "../../lib/dm-store.ts";
 import { domainOf } from "../../lib/federation.ts";
 import { clearActiveThread, setActiveThread } from "../../stores/active-thread.ts";
+import { callView, startDirectCall } from "../../stores/call.ts";
 import {
   type DmConversationSummary,
   type DmMessage,
@@ -54,6 +58,7 @@ import { displayNameFor, warmProfile, warmProfiles } from "../../stores/profiles
 import { unreadCountFor } from "../../stores/read-markers.ts";
 import { session, sessionClient, sessionWs, tabAccount } from "../../stores/session.ts";
 import { Icon, type IconName } from "../Icon.tsx";
+import { DirectCallStage } from "../calls/DirectCallStage.tsx";
 import { EmptyState } from "../shared/EmptyState.tsx";
 import { Name } from "../shared/Name.tsx";
 import { UnreadBadge } from "../shared/UnreadBadge.tsx";
@@ -76,13 +81,29 @@ import { isRemoteActor } from "./remote-actor.ts";
  * (`/api/me/notifications` + the `notification.created` WS event), surfaced via
  * the notifications store.
  */
-type InboxTab = "all" | "dms" | "mentions" | "threads";
+type InboxTab = "all" | "dms" | "mentions" | "threads" | "calls";
 const INBOX_TABS: [InboxTab, string, IconName][] = [
   ["all", "All", "inbox"],
   ["dms", "DMs", "at"],
   ["mentions", "Mentions", "bell"],
   ["threads", "Threads", "reply"],
+  ["calls", "Calls", "phone"],
 ];
+
+/**
+ * Whether each provider hosts direct calls (§9.7), read once per page load: the
+ * other person is rung at their home provider, so its discovery decides
+ * whether a conversation offers calls.
+ */
+const directCallSupport = new Map<string, Promise<DirectCallSupport>>();
+function directCallSupportFor(host: string): Promise<DirectCallSupport> {
+  let support = directCallSupport.get(host);
+  if (!support) {
+    support = providerDirectCalls(host);
+    directCallSupport.set(host, support);
+  }
+  return support;
+}
 
 /** The current user's local sent-store, recreated when the actor changes. */
 function useSentStore(): () => DmSentStore | null {
@@ -202,6 +223,9 @@ export const DmsPage: Component = () => {
                 <Show when={id === "threads" && unseenCountFor("reply") > 0}>
                   <UnreadBadge count={unseenCountFor("reply")} variant="inline" />
                 </Show>
+                <Show when={id === "calls" && unseenCountFor("missedCall") > 0}>
+                  <UnreadBadge count={unseenCountFor("missedCall")} variant="inline" />
+                </Show>
               </button>
             )}
           </For>
@@ -241,6 +265,14 @@ export const DmsPage: Component = () => {
                 testid="inbox-replies-empty"
                 title="Thread-replies"
                 detail="Replies to your messages and threads you follow will collect here."
+              />
+            </Match>
+            <Match when={tab() === "calls"}>
+              <NotificationList
+                type="missedCall"
+                testid="inbox-calls-empty"
+                title="Missed calls"
+                detail="Calls you didn't answer will collect here."
               />
             </Match>
           </Switch>
@@ -356,6 +388,11 @@ const ThreadView: Component<{
     if (fromStore) return fromStore;
     const conv = dmConversations().find((c) => c.dmId === props.dmId);
     if (conv) return conv.counterparty;
+    // A conversation known only from a call (held, or ended here).
+    const target = callView().target;
+    if (target?.kind === "direct" && target.dmId === props.dmId) return target.peer;
+    const note = callView().directNotes[props.dmId];
+    if (note) return note.peer;
     void me;
     return "";
   });
@@ -417,6 +454,22 @@ const ThreadView: Component<{
     warmProfile(counterparty());
     warmProfiles(dmThread(props.dmId).map((m) => m.author));
   });
+
+  // Direct calls (§9.7): offered when the other person's provider hosts them.
+  const [callSupport] = createResource(
+    () => (counterparty() ? domainOf(counterparty()) : null),
+    (host) => directCallSupportFor(host),
+  );
+  const callButtons = () => directCallButtons(callSupport(), callView(), props.dmId);
+  const call = (video: boolean): void => {
+    const other = counterparty();
+    if (other) void startDirectCall(props.dmId, other, { video });
+  };
+  const inThisCall = () => holdsDirectCallOf(callView(), props.dmId);
+  const callNote = () => {
+    const note = callView().directNotes[props.dmId];
+    return note && !inThisCall() ? note : null;
+  };
 
   const messages = createMemo(() => dmThread(props.dmId));
   const typingActors = createMemo(() => dmTypingFor(props.dmId).filter((u) => u !== session.actor));
@@ -545,23 +598,27 @@ const ThreadView: Component<{
           <Show when={counterparty()}>
             <PresenceDot actor={counterparty()} showStatus />
           </Show>
-          <Show when={counterparty()}>
-            <div class="ml-auto flex items-center gap-1.5">
+          <Show when={counterparty() && callButtons() !== "hidden"}>
+            <div class="ml-auto flex items-center gap-1.5" data-testid="dm-call-buttons">
               <button
                 type="button"
-                class="grid h-[30px] w-[30px] place-items-center rounded-sm text-muted hover:(bg-surface-2 text-ink)"
+                class="grid h-[30px] w-[30px] place-items-center rounded-sm text-muted hover:(bg-surface-2 text-ink) disabled:opacity-40"
                 title="Voice call"
                 aria-label="Voice call"
-                tabindex={-1}
+                data-testid="dm-call-voice"
+                disabled={callButtons() !== "enabled"}
+                onClick={() => call(false)}
               >
-                <Icon name="speaker" size={16} />
+                <Icon name="phone" size={16} />
               </button>
               <button
                 type="button"
-                class="grid h-[30px] w-[30px] place-items-center rounded-sm text-muted hover:(bg-surface-2 text-ink)"
+                class="grid h-[30px] w-[30px] place-items-center rounded-sm text-muted hover:(bg-surface-2 text-ink) disabled:opacity-40"
                 title="Video call"
                 aria-label="Video call"
-                tabindex={-1}
+                data-testid="dm-call-video"
+                disabled={callButtons() !== "enabled"}
+                onClick={() => call(true)}
               >
                 <Icon name="video" size={16} />
               </button>
@@ -578,6 +635,10 @@ const ThreadView: Component<{
           </div>
         </Show>
       </header>
+
+      <Show when={inThisCall()}>
+        <DirectCallStage />
+      </Show>
 
       <div
         ref={scrollEl}
@@ -625,6 +686,19 @@ const ThreadView: Component<{
           </ul>
         </Show>
       </div>
+
+      <Show when={callNote()}>
+        {(note) => (
+          <div
+            class="flex items-center justify-center gap-1.5 px-6 py-1.5 font-mono text-[11px] text-muted"
+            data-testid="dm-call-note"
+            data-reason={note().reason}
+          >
+            <Icon name={note().video ? "video" : "phone"} size={12} />
+            {directNoteText(note())}
+          </div>
+        )}
+      </Show>
 
       <DmTypingLine actors={typingActors()} />
 

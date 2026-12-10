@@ -13,9 +13,16 @@
  *
  * The UI (`components/calls/*`) reads {@link callView} (phase, target, snapshot and own
  * participant, local tracks, remote tracks by (session, source) with
- * `audible`, peer connection states, `error`, `ended`) and calls the actions
+ * `audible`, peer connection states, `error`, `ended`, incoming `rings` and
+ * each conversation's last direct call, `directNotes`) and calls the actions
  * below.
+ *
+ * Direct calls (§9.7): {@link startDirectCall} rings a DM's other participant
+ * at THEIR home provider (the home place for a local one, else a leased socket
+ * to theirs, §8.5); rings for this account arrive on the home socket, which
+ * {@link watchCallRings} hands to the controller at sign-in.
  */
+import { canonicalAuthority } from "@forumall/shared";
 import { createSignal } from "solid-js";
 
 import {
@@ -25,8 +32,11 @@ import {
   type CallView,
 } from "../lib/calls/call-controller.ts";
 import { browserMediaDevices } from "../lib/calls/local-media.ts";
+import type { ChannelPlace } from "../lib/channel-place.ts";
+import { domainOf } from "../lib/federation.ts";
 import { clearOccupancy } from "./call-occupancy.ts";
 import { placeFor } from "./channel-places.ts";
+import { upsertConversation } from "./dms.ts";
 import { holdSignIn } from "./sign-in-hold.ts";
 import { voiceSettings } from "./voice-settings.ts";
 
@@ -59,6 +69,70 @@ export function joinCall(target: CallTarget, options: CallJoinOptions = {}): Pro
     return controller.join(target, withSettings, AbortSignal.abort());
   }
   return controller.join(target, withSettings, hold.signal);
+}
+
+/** The sign-in a call action is asked under: aborted at once when signed out. */
+function signInOfClick(): AbortSignal {
+  return holdSignIn().signal ?? AbortSignal.abort();
+}
+
+/**
+ * Ring `peer`, the other participant of the DM `dmId` (§9.7), at their home
+ * provider; a video call turns the camera on once they answer. Leaves any call
+ * held first.
+ */
+export function startDirectCall(
+  dmId: string,
+  peer: string,
+  options: { video?: boolean } = {},
+): Promise<void> {
+  const signIn = signInOfClick();
+  // The conversation is listed (and its thread knows who it is with) even
+  // before anyone has written in it.
+  upsertConversation({ dmId, counterparty: peer });
+  return controller.join(
+    {
+      kind: "direct",
+      host: domainOf(peer),
+      dmId,
+      peer,
+      role: "caller",
+      video: options.video ?? false,
+    },
+    { relayOnly: voiceSettings.relayOnly },
+    signIn,
+  );
+}
+
+/** Answer a ring (leaving any call held), the camera on for Accept video. */
+export function acceptCallRing(callId: string, options: { video?: boolean } = {}): Promise<void> {
+  const signIn = signInOfClick();
+  const ring = controller.view.rings.find((r) => r.callId === callId);
+  if (ring) upsertConversation({ dmId: ring.dmId, counterparty: ring.from });
+  return controller.acceptRing(
+    callId,
+    { relayOnly: voiceSettings.relayOnly, camera: options.video ?? false },
+    signIn,
+  );
+}
+
+/** Decline a ring: it ends `declined` on every device of this account. */
+export function declineCallRing(callId: string): void {
+  controller.declineRing(callId);
+}
+
+let unwatchRings: (() => void) | null = null;
+
+/**
+ * Hear this account's rings on its home socket (called once per sign-in,
+ * before the socket connects, so a ring sent at authentication is not missed).
+ */
+export function watchCallRings(place: ChannelPlace, actor: string): void {
+  unwatchRings?.();
+  unwatchRings = controller.watchRings(
+    { host: canonicalAuthority(place.host), client: place.client, ws: place.ws },
+    actor,
+  );
 }
 
 export function leaveCall(): void {
@@ -114,8 +188,11 @@ export function dismissCallEnded(): void {
  */
 export function clearCall(): void {
   controller.endCall("signedOut");
+  unwatchRings?.();
+  unwatchRings = null;
   // Nothing of it is shown to whoever signs in next.
   controller.dismissEnded();
   controller.dismissError();
+  controller.clearNotes();
   clearOccupancy();
 }
