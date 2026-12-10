@@ -25,6 +25,7 @@ import { createChannel } from "../src/provider/channels.ts";
 import { createGroup } from "../src/provider/groups.ts";
 import { addMember as addMemberRow } from "../src/provider/membership.ts";
 import {
+  CALLS_OFF,
   CALLS_ON,
   type RemoteSigner,
   callWorld,
@@ -422,8 +423,8 @@ describe("the CALLS_ENABLED flag (§9.1)", () => {
     expect(doc.capabilities.calls?.ringSeconds).toBe(30);
   });
 
-  test("off (the default): no capability, call channels 400, call commands unsupported, GET …/call 404", async () => {
-    const b = boot("flag-off");
+  test("off: no capability, call channels 400, call commands unsupported, GET …/call 404", async () => {
+    const b = boot("flag-off", undefined, CALLS_OFF);
     expect(b.config.callsEnabled).toBe(false);
     const doc = ProviderDiscoverySchema.parse(
       await (await http(b, "/.well-known/ofscp-provider", { method: "GET" })).json(),

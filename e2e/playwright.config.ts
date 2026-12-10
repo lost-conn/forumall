@@ -1,5 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
+/** The specs that place calls (§9), run in the `calls` project. */
+const CALL_SPECS = /calls[^/]*\.spec\.ts$/;
+
 /**
  * Playwright config (P8). The base URL is supplied per-test by the harness
  * fixture (it boots an ephemeral provider and overrides `baseURL`), so no global
@@ -29,9 +32,27 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
+      testIgnore: CALL_SPECS,
       use: {
         ...devices["Desktop Chrome"],
         channel: process.env.PW_CHANNEL ?? "chrome",
+      },
+    },
+    {
+      // The calls specs (§9) need a camera and microphone: Chrome's fake
+      // devices, granted without a prompt. Only these specs get them.
+      name: "calls",
+      testMatch: CALL_SPECS,
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: process.env.PW_CHANNEL ?? "chrome",
+        launchOptions: {
+          args: [
+            "--use-fake-ui-for-media-stream",
+            "--use-fake-device-for-media-stream",
+            "--autoplay-policy=no-user-gesture-required",
+          ],
+        },
       },
     },
   ],

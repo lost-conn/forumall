@@ -39,11 +39,29 @@ describe("config", () => {
     expect(() => loadConfig({ TURN_URLS: "[bad", TURN_SECRET: "s" })).toThrow(/TURN_URLS/);
   });
 
+  test("blank values (compose's `${NAME:-}`) read as unset", () => {
+    const blank = loadConfig({
+      ICE_SERVERS: "",
+      TURN_URLS: "",
+      TURN_SECRET: "",
+      TURN_TTL_SECONDS: "",
+    });
+    expect(blank.turn).toBeUndefined();
+    expect(blank.iceServers).toEqual(loadConfig({}).iceServers);
+  });
+
+  test("calls are on by default; CALLS_ENABLED=false turns them off", () => {
+    expect(loadConfig({}).callsEnabled).toBe(true);
+    expect(loadConfig({ CALLS_ENABLED: "false" }).callsEnabled).toBe(false);
+  });
+
   test("with calls on the WS frame limit fits a 64 KiB signal", () => {
     expect(
       loadConfig({ CALLS_ENABLED: "true", WS_MAX_FRAME_BYTES: "2048" }).wsMaxFrameBytes,
     ).toBeGreaterThan(65_536);
-    expect(loadConfig({ WS_MAX_FRAME_BYTES: "2048" }).wsMaxFrameBytes).toBe(2048);
+    expect(loadConfig({ CALLS_ENABLED: "false", WS_MAX_FRAME_BYTES: "2048" }).wsMaxFrameBytes).toBe(
+      2048,
+    );
     expect(() => loadConfig({ CALLS_SIGNAL_MAX_BYTES: "1000" })).toThrow();
   });
 });

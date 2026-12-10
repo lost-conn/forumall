@@ -186,10 +186,13 @@ export interface TwoProviders {
  * over loopback (`https://localhost:<portPeer>` → `http://…`). Each serves the
  * same built web bundle and pins its `DOMAIN` to `localhost:<port>` (so the
  * browser's `location.host` equals the signing authority). The two-provider
- * federation e2e loads A's app for `alice` and B's app for `bob`.
+ * federation e2e loads A's app for `alice` and B's app for `bob`. `extraEnv`
+ * is given to both (as `bootServer`'s).
  */
-export async function startTwoProviders(): Promise<TwoProviders> {
-  const fedEnv = { FEDERATION_INSECURE_LOCALHOST: "true" };
+export async function startTwoProviders(
+  extraEnv: Record<string, string> = {},
+): Promise<TwoProviders> {
+  const fedEnv = { ...extraEnv, FEDERATION_INSECURE_LOCALHOST: "true" };
   // Boot sequentially (simple and deterministic; the web build already happened
   // once in global setup, so there is no build race either way).
   const a = await bootServer(fedEnv);

@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { WsCallSignalEventSchema, type WsEnvelope } from "@forumall/shared";
 
 import {
+  CALLS_OFF,
   callWorld,
   command,
   connect,
@@ -276,7 +277,7 @@ describe("limits (§9.9)", () => {
 
 describe("flag off", () => {
   test("call.signal is an unsupported bad_request without CALLS_ENABLED", async () => {
-    const b = boot("off", undefined, {}, undefined);
+    const b = boot("off", undefined, CALLS_OFF, undefined);
     const alice = await connectAuthenticated(b, await registerUserWithKey(b, "alice"));
     const frame = await command(alice, "call.signal", offer("call_x", "cps_y"));
     expect(frame.type).toBe("error");

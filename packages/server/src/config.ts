@@ -344,12 +344,12 @@ const RawEnvFields = z.object({
   /**
    * Whether this provider hosts calls (§9). §9.1 is all or nothing: when `true`
    * discovery advertises `capabilities.calls`, `call` channels may be created,
-   * the call commands are handled and the call REST routes answer. When `false`
-   * (default, until every call card has landed) none of that happens: a `call`
-   * channel create is `400`, every `call.*` command an unsupported
-   * `bad_request` and every call route `404` (§9.1).
+   * the call commands are handled and the call REST routes answer (default).
+   * When `false` none of that happens: a `call` channel create is `400`, every
+   * `call.*` command an unsupported `bad_request` and every call route `404`
+   * (§9.1).
    */
-  CALLS_ENABLED: BoolEnvSchema.default(false),
+  CALLS_ENABLED: BoolEnvSchema.default(true),
 
   /**
    * The `mesh` topology's caps advertised in `capabilities.calls.mesh` and
@@ -388,18 +388,18 @@ const RawEnvFields = z.object({
    * `[]` carries none (host candidates only). Static servers; TURN credentials
    * for a shared secret come from `TURN_URLS` + `TURN_SECRET` below.
    */
-  ICE_SERVERS: z.string().default('[{"urls":"stun:stun.l.google.com:19302"}]'),
+  ICE_SERVERS: blankAsUnset(z.string().default('[{"urls":"stun:stun.l.google.com:19302"}]')),
   /**
    * TURN server URLs (`turn:` / `turns:`), comma-separated or a JSON array of
    * strings. With `TURN_SECRET` set, every `call.joined` gets one more ICE
    * server with these URLs and short-lived credentials (coturn
    * `use-auth-secret` / TURN REST API).
    */
-  TURN_URLS: z.string().optional(),
+  TURN_URLS: blankAsUnset(z.string().optional()),
   /** The coturn `static-auth-secret` the TURN credentials are derived from. */
-  TURN_SECRET: z.string().min(1).optional(),
+  TURN_SECRET: blankAsUnset(z.string().min(1).optional()),
   /** How long a TURN credential stays valid, in seconds. Default 3600. */
-  TURN_TTL_SECONDS: z.coerce.number().int().min(1).default(3600),
+  TURN_TTL_SECONDS: blankAsUnset(z.coerce.number().int().min(1).default(3600)),
 
   /**
    * Serve the built web client (`webDir`) as static for non-API routes. `true`

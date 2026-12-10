@@ -22,6 +22,7 @@ import { createChannel } from "../src/provider/channels.ts";
 import { createGroup } from "../src/provider/groups.ts";
 import { addMember as addMemberRow } from "../src/provider/membership.ts";
 import {
+  CALLS_OFF,
   CALLS_ON,
   type CallWorld,
   callWorld,
@@ -605,7 +606,7 @@ describe("shared rules: the owner, the subset rule and the 404s", () => {
   });
 
   test("404 for every route when the provider hosts no calls", async () => {
-    const b = boot("calls-off");
+    const b = boot("calls-off", undefined, CALLS_OFF);
     const alice = await registerUserWithKey(b, "alice");
     const { groupId, channelId } = await makeGroupChannel(b, alice);
     const path = `/api/groups/${groupId}/channels/${channelId}/call`;

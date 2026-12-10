@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { WsCallUpdatedSchema, type WsEnvelope } from "@forumall/shared";
 
 import {
+  CALLS_OFF,
   type CallWorld,
   callWorld,
   command,
@@ -200,7 +201,7 @@ describe("rate limit (§9.9)", () => {
 
 describe("calls off", () => {
   test("call.update is an unsupported command (bad_request)", async () => {
-    const b = boot("off");
+    const b = boot("off", undefined, CALLS_OFF);
     const user = await registerUserWithKey(b, "dave");
     const client = await connectAuthenticated(b, user);
     expect(await refusal(client, "call.update", { call: "call_1", muted: true })).toBe(

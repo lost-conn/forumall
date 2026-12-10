@@ -395,15 +395,18 @@ describe("live schema validation: groups, channels, messaging (§5, §7)", () =>
     expect(cpRes.status).toBe(201);
     await expectValid("channel.json", await cpRes.json());
 
-    // A `call` channel carries its `call` summary (§5.2, §9.6). Forumall hosts
-    // no calls, so §9.1 refuses to create one (`400`); one stored before that
-    // rule is served with the `inactive` summary.
+    // A `call` channel carries its `call` summary (§5.2, §9.6): `inactive`
+    // while no call runs (the live call is validated in the calls section).
     const callRes = await signedReq(alice, "POST", `/api/groups/${group.id}/channels`, {
       type: "call",
       name: "voice",
       tier: "public",
     });
-    expect(callRes.status).toBe(400);
+    expect(callRes.status).toBe(201);
+    const callChannel = await callRes.json();
+    expect(callChannel.call).toEqual({ state: "inactive" });
+    await expectValid("channel.json", callChannel);
+    // One stored before calls were hosted is served the same way.
     const legacyCall = storeChannel(b.db, group.id, {
       type: "call",
       name: "voice",
@@ -421,7 +424,8 @@ describe("live schema validation: groups, channels, messaging (§5, §7)", () =>
     const listRes = await signedReq(alice, "GET", `/api/groups/${group.id}/channels`);
     expect(listRes.status).toBe(200);
     const channelList = (await listRes.json()) as { items: unknown[]; page?: unknown };
-    expect(channelList.items.length).toBe(3);
+    // text, announcements, the call channel and the stored one.
+    expect(channelList.items.length).toBe(4);
     expect(channelList.page).toBeUndefined();
     for (const ch of channelList.items) await expectValid("channel.json", ch);
     if (HAS_CHANNEL_LIST_SCHEMA) await expectValid("channel-list.json", channelList);
@@ -629,7 +633,200 @@ describe("live schema validation: direct messages (§7.4)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 6. Coverage assertion — how many endpoints/schemas did we validate?
+// 6. Calls (§9): a channel call with two participants, its events and
+// moderation, and a direct call from ring to hang-up. Calls are on by default.
+// ---------------------------------------------------------------------------
+
+let callFrameSeq = 0;
+
+/** Send a command and await the frame correlated to it. */
+function callCommand(
+  client: WsClient,
+  type: string,
+  data: Record<string, unknown>,
+): Promise<WsEnvelope> {
+  const id = `cli_call_${++callFrameSeq}`;
+  client.send({ id, type, data });
+  return client.next((f) => f.correlationId === id);
+}
+
+const isParticipant = (state: string, user: string) => (f: WsEnvelope) =>
+  f.type === "call.participant" &&
+  (f.data as { state?: string }).state === state &&
+  (f.data as { participant?: { user?: string } }).participant?.user === user;
+
+describe("live schema validation: calls (§9)", () => {
+  test("a channel call: Call, CallSession and every call event validate", async () => {
+    const owner = await registerUserWithKey("callowner");
+    const frank = await registerUserWithKey("frank");
+    const watcher = await registerUserWithKey("watcher");
+    const gRes = await signedReq(owner, "POST", "/api/groups", { name: "Calls", tier: "public" });
+    const groupId = ((await gRes.json()) as { id: string }).id;
+    const channel = async (name: string) => {
+      const res = await signedReq(owner, "POST", `/api/groups/${groupId}/channels`, {
+        type: "call",
+        name,
+        tier: "public",
+      });
+      expect(res.status).toBe(201);
+      return ((await res.json()) as { id: string }).id;
+    };
+    const voice = await channel("voice");
+    const stage = await channel("stage");
+    const callPath = `/api/groups/${groupId}/channels/${voice}/call`;
+
+    // Nothing runs yet: `{ "state": "inactive" }` (§9.2).
+    const idle = await signedReq(owner, "GET", callPath);
+    expect(idle.status).toBe(200);
+    const idleBody = await idle.json();
+    expect(idleBody).toEqual({ state: "inactive" });
+    await expectValid("call-snapshot-response.json", idleBody);
+
+    const ownerConn = await connectAuthenticated(owner);
+    const frankConn = await connectAuthenticated(frank);
+    const watcherConn = await connectAuthenticated(watcher);
+    const sub = await callCommand(watcherConn, "subscribe", { channels: [voice] });
+    expect(sub.type).toBe("subscribed");
+
+    // The first join starts the call: the joiner's session, the subscriber's call.started.
+    const joined = await callCommand(ownerConn, "call.join", { groupId, channelId: voice });
+    expect(joined.type).toBe("call.joined");
+    await expectValid("ws/call-joined.json", joined);
+    await expectValid("call-session.json", joined.data);
+    const callId = (joined.data as { call: { id: string } }).call.id;
+    await expectValid("ws/call-started.json", await watcherConn.ofType("call.started"));
+
+    // A second participant: call.participant `joined` to the others.
+    const frankJoined = await callCommand(frankConn, "call.join", { groupId, channelId: voice });
+    expect(frankJoined.type).toBe("call.joined");
+    await expectValid("ws/call-joined.json", frankJoined);
+    await expectValid("call-session.json", frankJoined.data);
+    const frankSession = (frankJoined.data as { session: string }).session;
+    await expectValid(
+      "ws/call-participant.json",
+      await ownerConn.next(isParticipant("joined", frank.actor)),
+    );
+
+    // GET …/call with two participants, and the channel's active summary.
+    const snap = await signedReq(owner, "GET", callPath);
+    expect(snap.status).toBe(200);
+    const snapBody = (await snap.json()) as { participants: unknown[] };
+    expect(snapBody.participants.length).toBe(2);
+    await expectValid("call.json", snapBody);
+    await expectValid("call-snapshot-response.json", snapBody);
+    const chRes = await signedReq(owner, "GET", `/api/groups/${groupId}/channels/${voice}`);
+    const chBody = (await chRes.json()) as { call: { state: string } };
+    expect(chBody.call.state).toBe("active");
+    await expectValid("channel.json", chBody);
+
+    // call.update → call.updated (the updater), call.participant `updated` (the others).
+    const updated = await callCommand(ownerConn, "call.update", { call: callId, muted: true });
+    expect(updated.type).toBe("call.updated");
+    await expectValid("ws/call-updated.json", updated);
+    await expectValid(
+      "ws/call-participant.json",
+      await frankConn.next(isParticipant("updated", owner.actor)),
+    );
+
+    // call.signal: delivered to the participant it names, with `from` set.
+    ownerConn.send({
+      id: "cli_call_signal",
+      type: "call.signal",
+      data: {
+        call: callId,
+        to: frankSession,
+        kind: "offer",
+        description: { type: "offer", sdp: "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n" },
+        tracks: [{ mid: "0", source: "microphone" }],
+      },
+    });
+    await expectValid("ws/call-signal-event.json", await frankConn.ofType("call.signal"));
+
+    // A moderator moves frank: call.moved (his new session), `left` + `moved` to the others.
+    const move = await signedReq(
+      owner,
+      "POST",
+      `${callPath}/participants/${encodeURIComponent(frank.actor)}/move`,
+      { channelId: stage },
+    );
+    expect(move.status).toBeLessThan(300);
+    const moved = await frankConn.ofType("call.moved");
+    await expectValid("ws/call-moved.json", moved);
+    await expectValid("call-session.json", moved.data);
+    await expectValid(
+      "ws/call-participant.json",
+      await ownerConn.next(isParticipant("left", frank.actor)),
+    );
+
+    // frank leaves the stage call: call.left, and that call ends.
+    const left = await callCommand(frankConn, "call.leave", {
+      call: (moved.data as { call: { id: string } }).call.id,
+    });
+    expect(left.type).toBe("call.left");
+    await expectValid("ws/call-left.json", left);
+
+    // The owner ends the voice call: call.ended to its participants and subscribers.
+    const end = await signedReq(owner, "POST", `${callPath}/end`);
+    expect(end.status).toBeLessThan(300);
+    await expectValid("ws/call-ended.json", await ownerConn.ofType("call.ended"));
+    await expectValid("ws/call-ended.json", await watcherConn.ofType("call.ended"));
+    for (const c of [ownerConn, frankConn, watcherConn]) c.close();
+  });
+
+  test("a direct call: call.ring, GET /api/dms/{dmId}/call, call.declined validate", async () => {
+    const { deriveDmId } = await import("@forumall/shared");
+    const hank = await registerUserWithKey("hank");
+    const ivy = await registerUserWithKey("ivy");
+    const dmId = deriveDmId(hank.actor, ivy.actor);
+    const hankConn = await connectAuthenticated(hank);
+    const ivyConn = await connectAuthenticated(ivy);
+
+    // hank rings ivy: his session (a ringing call), her call.ring.
+    const ringing = await callCommand(hankConn, "call.join", { dmId, to: ivy.actor });
+    expect(ringing.type).toBe("call.joined");
+    await expectValid("ws/call-joined.json", ringing);
+    await expectValid("call-session.json", ringing.data);
+    const ring = await ivyConn.ofType("call.ring");
+    await expectValid("ws/call-ring.json", ring);
+    const ringingSnap = await signedReq(hank, "GET", `/api/dms/${dmId}/call`);
+    expect(ringingSnap.status).toBe(200);
+    await expectValid("call.json", await ringingSnap.json());
+
+    // ivy answers: the call is active with both of them.
+    const answered = await callCommand(ivyConn, "call.join", { dmId });
+    expect(answered.type).toBe("call.joined");
+    await expectValid("ws/call-joined.json", answered);
+    const snap = await signedReq(ivy, "GET", `/api/dms/${dmId}/call`);
+    expect(snap.status).toBe(200);
+    const snapBody = (await snap.json()) as { state: string; participants: unknown[] };
+    expect(snapBody.state).toBe("active");
+    expect(snapBody.participants.length).toBe(2);
+    await expectValid("call.json", snapBody);
+    await expectValid("call-snapshot-response.json", snapBody);
+
+    // hank hangs up: the call ends for ivy.
+    const callId = (ringing.data as { call: { id: string } }).call.id;
+    const left = await callCommand(hankConn, "call.leave", { call: callId });
+    expect(left.type).toBe("call.left");
+    await expectValid("ws/call-ended.json", await ivyConn.ofType("call.ended"));
+
+    // hank rings again; ivy declines: call.declined, and hank's call.ended.
+    const again = await callCommand(hankConn, "call.join", { dmId, to: ivy.actor });
+    const againId = (again.data as { call: { id: string } }).call.id;
+    await ivyConn.next(
+      (f) => f.type === "call.ring" && (f.data as { call?: { id?: string } }).call?.id === againId,
+    );
+    const declined = await callCommand(ivyConn, "call.decline", { call: againId });
+    expect(declined.type).toBe("call.declined");
+    await expectValid("ws/call-declined.json", declined);
+    await expectValid("ws/call-ended.json", await hankConn.ofType("call.ended"));
+    hankConn.close();
+    ivyConn.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. Coverage assertion — how many endpoints/schemas did we validate?
 // ---------------------------------------------------------------------------
 
 describe("conformance coverage summary", () => {
@@ -660,6 +857,19 @@ describe("conformance coverage summary", () => {
     "dm-conversations-response.json",
     "ws/message-created.json",
     "ws/dm-message.json",
+    "call.json",
+    "call-session.json",
+    "call-snapshot-response.json",
+    "ws/call-joined.json",
+    "ws/call-started.json",
+    "ws/call-participant.json",
+    "ws/call-updated.json",
+    "ws/call-signal-event.json",
+    "ws/call-moved.json",
+    "ws/call-left.json",
+    "ws/call-ended.json",
+    "ws/call-ring.json",
+    "ws/call-declined.json",
   ];
 
   test("every required schema was validated against a real response", () => {

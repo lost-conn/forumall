@@ -36,6 +36,9 @@ import {
 /** The env that turns calls on. */
 export const CALLS_ON = { CALLS_ENABLED: "true" } as const;
 
+/** The env that turns calls off (they are on by default). */
+export const CALLS_OFF = { CALLS_ENABLED: "false" } as const;
+
 let frameSeq = 0;
 
 /** Send a command and await the frame correlated to it (its ack or `error`). */

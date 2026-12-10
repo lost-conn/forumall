@@ -113,8 +113,10 @@ describe("WS envelope rules (§7.1)", () => {
     });
   }
 
-  test("a call command → bad_request correlated to it: no calls are hosted (§9.1)", async () => {
-    const { b, alice, client } = await authed("call-unsupported");
+  test("a call command → bad_request correlated to it when no calls are hosted (§9.1)", async () => {
+    const { b, alice, client } = await authed("call-unsupported", undefined, {
+      CALLS_ENABLED: "false",
+    });
     const { groupId, channelId } = await makeGroupChannel(b, alice);
     const commands = [
       ["call.join", { groupId, channelId }],
@@ -191,7 +193,11 @@ describe("WS close codes (§7.1)", () => {
   });
 
   test("a frame over the provider's size limit closes the connection with 1009", async () => {
-    const { client } = await authed("oversized", undefined, { WS_MAX_FRAME_BYTES: "1024" });
+    // Calls off: with calls on the limit is raised to fit a call.signal (§9.9).
+    const { client } = await authed("oversized", undefined, {
+      WS_MAX_FRAME_BYTES: "1024",
+      CALLS_ENABLED: "false",
+    });
     client.send({ id: "big", type: "ping", data: { pad: "x".repeat(4096) } });
     await client.waitClosed();
     expect(client.closeCode).toBe(1009);

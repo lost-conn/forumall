@@ -41,12 +41,16 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-function freshApp(name: string) {
+/** Calls off (they are on by default): the provider hosts none (§9.1). */
+const CALLS_OFF = { CALLS_ENABLED: "false" } as const;
+
+function freshApp(name: string, env: Record<string, string> = {}) {
   const base = loadConfig({
     DATA_DIR: tmp,
     DB_PATH: join(tmp, `${name}.sqlite`),
     WEB_DIR: join(tmp, `${name}-web`),
     DOMAIN,
+    ...env,
   });
   const config: Config = Object.freeze({ ...base, argon2: FAST_ARGON2 });
   const db = openDb(config.dbPath);
@@ -132,8 +136,8 @@ async function createChannel(
 }
 
 /**
- * Store a `call` channel directly, as a database from before §9.1's refusal
- * holds one: the API no longer creates them (this provider hosts no calls).
+ * Store a `call` channel directly, as a database from before calls were
+ * hosted holds one (with calls off, the API refuses to create one, §9.1).
  */
 function storeLegacyCallChannel(db: Db, groupId: string): Channel {
   return storeChannel(db, groupId, { type: "call", name: "voice" });
@@ -163,8 +167,8 @@ describe("POST /api/groups/{groupId}/channels (§5.5)", () => {
     expect(channel.tier).toBe("private"); // RECOMMENDED default
   });
 
-  test("a call channel is refused (400): this provider hosts no calls (§9.1)", async () => {
-    const { app } = freshApp("chan-call-refused");
+  test("a call channel is refused (400) when this provider hosts no calls (§9.1)", async () => {
+    const { app } = freshApp("chan-call-refused", CALLS_OFF);
     const alice = await registerUserWithKey(app, "alice");
     const group = await createGroup(app, alice, { name: "G", tier: "public" });
     const path = `/api/groups/${group.id}/channels`;
@@ -175,7 +179,7 @@ describe("POST /api/groups/{groupId}/channels (§5.5)", () => {
   });
 
   test("the call refusal is a body check: before the unknown group's 404 (§9.1)", async () => {
-    const { app } = freshApp("chan-call-refused-order");
+    const { app } = freshApp("chan-call-refused-order", CALLS_OFF);
     const alice = await registerUserWithKey(app, "alice");
     const res = await signedRequest(app, alice, "POST", "/api/groups/grp_nope/channels", {
       type: "call",
@@ -644,12 +648,12 @@ describe("channel `callLimit` (§5.5, §9.6)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Call REST routes (§9.1): this provider hosts no calls
+// Call REST routes (§9.1) when this provider hosts no calls
 // ---------------------------------------------------------------------------
 
-describe("call REST routes answer 404: this provider hosts no calls (§9.1)", () => {
+describe("call REST routes answer 404 when this provider hosts no calls (§9.1)", () => {
   test("every channel and DM call route, on a text or a stored call channel → 404", async () => {
-    const { app, db } = freshApp("call-routes-404");
+    const { app, db } = freshApp("call-routes-404", CALLS_OFF);
     const alice = await registerUserWithKey(app, "alice");
     const bob = await registerUserWithKey(app, "bob");
     const group = await createGroup(app, alice, { name: "G", tier: "public" });
