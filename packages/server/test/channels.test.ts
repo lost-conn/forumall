@@ -621,7 +621,7 @@ describe("channel `callLimit` (§5.5, §9.6)", () => {
     expect(((await res.json()) as { errorCode?: string }).errorCode).toBe("forbidden");
   });
 
-  test("update: a stored call channel's callLimit, or null, is accepted and not kept", async () => {
+  test("update: a call channel's callLimit is stored; null clears it", async () => {
     const { app, db } = freshApp("chan-calllimit-patch-ok");
     const alice = await registerUserWithKey(app, "alice");
     const group = await createGroup(app, alice, { name: "G", tier: "public" });
@@ -637,8 +637,8 @@ describe("channel `callLimit` (§5.5, §9.6)", () => {
       expect(res.status).toBe(200);
       const channel = (await res.json()) as Channel;
       expect(channel.call).toEqual({ state: "inactive" });
-      // No calls are hosted (§9.1), so the MAY limit (§9.6) is not kept.
-      expect("callLimit" in channel).toBe(false);
+      // Kept (§9.6) whether or not this provider hosts calls; null clears it.
+      expect(channel.callLimit).toBe(callLimit ?? undefined);
     }
   });
 });

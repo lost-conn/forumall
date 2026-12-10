@@ -74,7 +74,10 @@ export type CallParticipant = z.infer<typeof CallParticipantSchema>;
 /** A call's participant and video-track limits (`CallLimits`). */
 export const CallLimitsSchema = z
   .object({
-    maxParticipants: z.number().int().min(2),
+    // min 1: a channel's `callLimit` may be 1, which lowers `maxParticipants` to 1
+    // (ofscp PR #80, https://github.com/lost-conn/ofscp/pull/80, not merged yet:
+    // it makes `call.json` allow 1 then; today's schema says 2).
+    maxParticipants: z.number().int().min(1),
     maxVideoTracks: z.number().int().min(0),
   })
   .passthrough();

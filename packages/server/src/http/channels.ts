@@ -201,6 +201,10 @@ export function createChannelsRouter() {
 
     const updated = updateChannel(db, channelId, parsed.data, c.var.calls);
     if (!updated) throw AppError.notFound({ detail: "no such channel" }); // raced delete
+    // A running call's `limits` follow the new `callLimit` at once; nobody is removed (§9.6).
+    if (parsed.data.callLimit !== undefined) {
+      c.var.calls.setCallLimit(channelId, parsed.data.callLimit);
+    }
     // A tier or `permissions.view` change can revoke read access for live subscribers.
     revalidateChannelSubscriptions(db, hub, [channelId]);
     return c.json(updated);

@@ -52,12 +52,7 @@ export function holdsCallAction(
   return membership !== null && can("moderate", membership.role, group);
 }
 
-/**
- * A `call` channel's `callLimit` (§9.6), or `null` for none. The `channels`
- * table keeps no `callLimit` yet (creating and updating one is accepted and not
- * kept, as before calls), so every channel reads as having none: enforcing a
- * stored limit needs a `call_limit` column (a migration), not decided here.
- */
-export function callLimitOf(_channel: ChannelRow): number | null {
-  return null;
+/** A `call` channel's stored `callLimit` (§9.6), or `null` for none. */
+export function callLimitOf(channel: ChannelRow): number | null {
+  return channel.type === "call" ? channel.callLimit : null;
 }

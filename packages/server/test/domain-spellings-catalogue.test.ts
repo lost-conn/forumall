@@ -91,9 +91,17 @@ const CATALOGUE: Record<string, Decision> = {
   ),
   ...none(
     KEYS,
-    ...["id", "group_id", "name", "type", "tier", "created_at", "updated_at", "tags"].map(
-      (c) => `channels.${c}`,
-    ),
+    ...[
+      "id",
+      "group_id",
+      "name",
+      "type",
+      "tier",
+      "created_at",
+      "updated_at",
+      "tags",
+      "call_limit",
+    ].map((c) => `channels.${c}`),
   ),
   "channels.topic": left(TEXT),
   "channels.permissions": left(ROLES),

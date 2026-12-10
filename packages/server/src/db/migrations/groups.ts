@@ -315,3 +315,19 @@ export const m0057GroupsHttpsAvatars: Migration = {
     }
   },
 };
+
+export const m0058ChannelsCallLimit: Migration = {
+  // A `call` channel's `callLimit` (§9.6). Nullable INTEGER, no default: null
+  // means no limit, which is every channel stored before this. ADD COLUMN is
+  // safe on a STRICT table because the column is nullable with no default.
+  id: "0058_channels_call_limit",
+  up: (sqlite) => {
+    const cols = sqlite
+      .query<{ name: string }, []>("PRAGMA table_info(channels)")
+      .all()
+      .map((c) => c.name);
+    if (!cols.includes("call_limit")) {
+      sqlite.exec("ALTER TABLE channels ADD COLUMN call_limit INTEGER;");
+    }
+  },
+};

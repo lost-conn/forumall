@@ -94,6 +94,7 @@ export function rowToChannel(row: ChannelRow, calls?: CallSummarySource): Channe
     ...(row.topic != null ? { topic: row.topic } : {}),
     ...(tags.length > 0 ? { tags } : {}),
     ...(permissions ? { permissions } : {}),
+    ...(row.type === "call" && row.callLimit != null ? { callLimit: row.callLimit } : {}),
     // A call channel carries its derived, read-time call summary (§5.2, §9.6),
     // projected from the call registry. With calls off the registry is empty,
     // so every call channel (one stored while they were on) reads inactive.
@@ -232,9 +233,8 @@ export function canViewChannelWith(
  *
  * Refusing a `call` channel when the provider hosts no calls is the route's
  * (§9.1); this function stores one either way. A `call` channel's `callLimit`
- * (a MAY, §9.6) is not kept: the table has no column for it yet (see
- * `callLimitOf`, `provider/call-access.ts`). The request schema refuses one on
- * a `text` channel, or one that is not a positive integer (§5.5).
+ * (a MAY, §9.6) is kept in `call_limit`. The request schema refuses one on a
+ * `text` channel, or one that is not a positive integer (§5.5).
  */
 export function createChannel(
   db: Db,
@@ -252,6 +252,7 @@ export function createChannel(
     topic: req.topic ?? null,
     tags: JSON.stringify(req.tags ?? []),
     permissions: req.permissions ? JSON.stringify(req.permissions) : null,
+    callLimit: req.type === "call" ? (req.callLimit ?? null) : null,
     metadata: JSON.stringify(req.metadata ?? []),
     createdAt: now,
     updatedAt: now,
@@ -266,7 +267,7 @@ export function createChannel(
  * updated canonical `Channel`, or `null` if the channel does not exist.
  * Authorization is the caller's responsibility (`canActor("manage", …)`), and so
  * is refusing a `callLimit` for a `text` channel (§5.5); a `call` channel's
- * `callLimit` is not kept, as in {@link createChannel}.
+ * `callLimit` is replaced, and `null` clears it.
  */
 export function updateChannel(
   db: Db,
@@ -289,6 +290,7 @@ export function updateChannel(
       Object.keys(req.permissions).length === 0 ? null : JSON.stringify(req.permissions);
   }
   if (req.metadata !== undefined) patch.metadata = JSON.stringify(req.metadata);
+  if (req.callLimit !== undefined && existing.type === "call") patch.callLimit = req.callLimit;
 
   db.drizzle.update(channels).set(patch).where(eq(channels.id, channelId)).run();
   return rowToChannel(getChannelRow(db, channelId) as ChannelRow, calls);
