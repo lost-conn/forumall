@@ -168,12 +168,12 @@ describe("migration 0058 on an existing database", () => {
         "INSERT INTO channels (id, group_id, type, tier, tags, metadata, created_at, updated_at) VALUES ('chn_old','g1','call','public','[]','[]',1,1)",
       )
       .run();
-    expect(runMigrations(db, migrations)).toEqual(["0058_channels_call_limit"]);
+    expect(runMigrations(db, migrations.slice(0, at + 1))).toEqual(["0058_channels_call_limit"]);
     const row = db.sqlite
       .query<{ call_limit: number | null }, []>("SELECT call_limit FROM channels")
       .get();
     expect(row).toEqual({ call_limit: null });
-    expect(runMigrations(db, migrations)).toEqual([]); // idempotent
+    expect(runMigrations(db, migrations.slice(0, at + 1))).toEqual([]); // idempotent
     db.sqlite.close();
   });
 });

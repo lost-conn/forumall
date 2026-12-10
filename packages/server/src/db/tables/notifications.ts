@@ -57,7 +57,9 @@ export type NewNotificationEndpointRow = typeof notificationEndpoints.$inferInse
 /**
  * Inbound notifications feed (a provider-LOCAL extension — distinct from the §10
  * outbound notification webhooks). One row per (local recipient, triggering
- * message) for an @mention in, or a reply to, a group CHANNEL. State is two
+ * message) for an @mention in, or a reply to, a group CHANNEL, or per missed
+ * direct call (`missedCall`, §10.1: `source_message_id` holds the call id,
+ * `channel_id` the `dmId`, `group_id` is empty and `video` is set). State is two
  * independent nullable timestamps: `seenAt` (appeared in the inbox list) and
  * `readAt` (acted on). Keyed on the LOCAL `recipient` handle and never federated.
  */
@@ -84,6 +86,11 @@ export const notifications = sqliteTable(
     seenAt: integer("seen_at", { mode: "number" }),
     /** When the user acted on it (epoch millis); null until read. */
     readAt: integer("read_at", { mode: "number" }),
+    /**
+     * A `missedCall` entry's `video` (1/0, §10.1); null on a channel entry.
+     * Added in migration 0059.
+     */
+    video: integer("video", { mode: "number" }),
   },
   (t) => ({
     // Newest-first feed paging per recipient (createdAt DESC, id tiebreak).

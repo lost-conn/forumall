@@ -33,6 +33,7 @@ function registry(maxParticipants = 8): { hub: Hub; calls: CallRegistry } {
     timers: REAL_WS_TIMERS,
     resumeGraceMs: 15_000,
     mesh: { maxParticipants, maxVideoTracks: 4 },
+    ringMs: 45_000,
   });
   return { hub, calls };
 }

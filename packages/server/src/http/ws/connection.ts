@@ -232,6 +232,10 @@ export interface WsCtx {
   readonly callSignalLimiter: WindowLimiter;
   /** `call.update` per actor (§9.9). */
   readonly callUpdateLimiter: WindowLimiter;
+  /** Direct calls started per caller (§9.9). */
+  readonly callRingLimiter: WindowLimiter;
+  /** Direct calls started per caller–callee pair (§9.9). */
+  readonly callRingPairLimiter: WindowLimiter;
 }
 
 /**

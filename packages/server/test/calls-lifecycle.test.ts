@@ -214,7 +214,9 @@ describe("one call per actor (§9.3)", () => {
       reason: "switched",
       participant: { session: bobFirst.session },
     });
-    expect(w.b.app.__calls.participationOf(w.bob.actor)?.call.channelId).toBe(otherVoice);
+    expect(w.b.app.__calls.participationOf(w.bob.actor)?.call).toMatchObject({
+      channelId: otherVoice,
+    });
 
     // alice follows him: her call loses its last participant and ends `empty`.
     await joinCall(alice, { groupId: w.groupId, channelId: otherVoice });

@@ -313,6 +313,7 @@ const CATALOGUE: Record<string, Decision> = {
     ),
     "notifications.seen_at",
     "notifications.read_at",
+    "notifications.video",
   ),
   ...none(LOCAL_HANDLE, "presence.handle"),
   "presence.status": left(TEXT),

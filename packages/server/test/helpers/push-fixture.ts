@@ -14,7 +14,11 @@ export function offlineDeps(db: Db, config: Config): PushDeps {
 }
 
 /** Store a DM in the local user `owner`'s inbox: something to push to them. */
-export function storeDmSource(db: Db, config: Config, owner: string): PushSource {
+export function storeDmSource(
+  db: Db,
+  config: Config,
+  owner: string,
+): Extract<PushSource, { kind: "dm" }> {
   const author = "carol@sender.test";
   const dmId = deriveDmId(author, `${owner}@${config.domain}`);
   const content = { mime: "text/plain", text: "hello" };

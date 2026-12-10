@@ -164,3 +164,17 @@ export const m0052PushSubscriptionsDeviceKey: Migration = {
     `);
   },
 };
+
+export const m0059NotificationsVideo: Migration = {
+  // A `missedCall` feed entry's `video` (§10.1). Nullable INTEGER, no default:
+  // null on every channel entry, which is every row stored before this. ADD
+  // COLUMN is safe on a STRICT table because the column is nullable.
+  id: "0059_notifications_video",
+  up: (sqlite) => {
+    const cols = sqlite
+      .query<{ name: string }, []>("PRAGMA table_info(notifications)")
+      .all()
+      .map((c) => c.name);
+    if (!cols.includes("video")) sqlite.exec("ALTER TABLE notifications ADD COLUMN video INTEGER;");
+  },
+};

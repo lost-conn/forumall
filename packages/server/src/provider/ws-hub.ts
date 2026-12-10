@@ -408,6 +408,22 @@ export class Hub {
   }
 
   /**
+   * Fan out `event` ONCE to every connection of each actor in `actors`, with no
+   * subscription needed (a connection is counted once however often its actor
+   * is named). Direct-call events use it (§9.8: "every authenticated connection
+   * of either participant").
+   */
+  publishToActors(actors: readonly string[], event: OutboundEvent): void {
+    const targets = new Set<HubConnection>();
+    for (const actor of actors) {
+      for (const conn of this.byActor.get(actor) ?? []) targets.add(conn);
+    }
+    if (targets.size === 0) return;
+    const frame = this.frame(event);
+    for (const conn of targets) this.write(conn.socket, frame);
+  }
+
+  /**
    * Fan out `event` to an audience made of two parts: every connection of each
    * actor in `audience.actors` (implicit, subscription-free delivery), and
    * every connection subscribed to `audience.channelId` whose actor is in
@@ -459,6 +475,16 @@ export class Hub {
    */
   liveConnectionCount(actor: string): number {
     return this.byActor.get(actor)?.size ?? 0;
+  }
+
+  /**
+   * Whether `actor` has a live, authenticated connection made with the device
+   * key `keyId` (§10.3: a ring push goes to each subscription whose device key
+   * has none).
+   */
+  hasLiveKeyConnection(actor: string, keyId: string): boolean {
+    for (const conn of this.byActor.get(actor) ?? []) if (conn.keyId === keyId) return true;
+    return false;
   }
 
   /** Connections currently subscribed to `channelId` (diagnostics / tests). */

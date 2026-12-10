@@ -380,7 +380,9 @@ describe("POST …/call/participants/{userRef}/move (§9.6)", () => {
     const erinWs = await connect(w, w.erin);
     await joinCall(erinWs, target(w, guarded));
     expect((await movePart(w, w.bob, w.erin, { channelId: w.voice2 }, guarded)).status).toBe(403);
-    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call.channelId).toBe(w.voiceId);
+    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call).toMatchObject({
+      channelId: w.voiceId,
+    });
 
     // 409 call_full: the topology's maxParticipants (2) binds a move. `callLimit`
     // does not: the same target with callLimit 1 and one in it takes carol.
@@ -394,7 +396,9 @@ describe("POST …/call/participants/{userRef}/move (§9.6)", () => {
     const fullRes = await move({ channelId: full });
     expect(fullRes.status).toBe(409);
     expect(await problemCode(fullRes)).toBe("call_full");
-    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call.channelId).toBe(w.voiceId);
+    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call).toMatchObject({
+      channelId: w.voiceId,
+    });
 
     const gina = await registerUserWithKey(w.b, "gina");
     const ginaWs = await connect(w, gina);
@@ -412,7 +416,9 @@ describe("POST …/call/participants/{userRef}/move (§9.6)", () => {
     const res = await movePart(w, w.bob, w.carol, { channelId: w.voice2 });
     expect(res.status).toBe(409);
     expect(await problemCode(res)).toBe("conflict");
-    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call.channelId).toBe(w.voiceId);
+    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call).toMatchObject({
+      channelId: w.voiceId,
+    });
   });
 
   test("needs call:move", async () => {
@@ -420,7 +426,9 @@ describe("POST …/call/participants/{userRef}/move (§9.6)", () => {
     const carol = await connect(w, w.carol);
     await joinCall(carol, target(w));
     expect((await movePart(w, w.dave, w.carol, { channelId: w.voice2 })).status).toBe(403);
-    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call.channelId).toBe(w.voiceId);
+    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call).toMatchObject({
+      channelId: w.voiceId,
+    });
   });
 });
 

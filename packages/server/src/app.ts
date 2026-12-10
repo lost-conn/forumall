@@ -45,6 +45,7 @@ import { type WsTimings, createWsHandlers } from "./http/ws.ts";
 import { WS_CLOSE_GOING_AWAY } from "./http/ws/connection.ts";
 import { REAL_WS_TIMERS, type WsTimers } from "./http/ws/timers.ts";
 import { channelDeliveryGate, revalidateCallParticipations } from "./provider/access-revocation.ts";
+import { createRingNotifier } from "./provider/call-rings.ts";
 import { CallRegistry } from "./provider/calls.ts";
 import { RemoteDiscoveryCache } from "./provider/federation/discovery-cache.ts";
 import {
@@ -56,6 +57,7 @@ import {
 import { RemoteUserKeysCache } from "./provider/federation/user-keys-cache.ts";
 import { InMemoryNonceStore, type NonceStore } from "./provider/nonce-store.ts";
 import { PresenceRegistry } from "./provider/presence.ts";
+import type { PushFetch } from "./provider/push-send.ts";
 import { type RateLimits, createRateLimits } from "./provider/ratelimit.ts";
 import { Hub } from "./provider/ws-hub.ts";
 
@@ -72,6 +74,12 @@ export interface AppDeps {
    * `app.__calls`.
    */
   readonly calls?: CallRegistry;
+  /**
+   * How the ring, ring-ended and missed-call pushes of direct calls (§10.3) are
+   * sent; the guarded production transport unless a test injects one that
+   * records them. (Channel and DM pushes always use the production one.)
+   */
+  readonly callPushFetch?: PushFetch;
   /** Heartbeat / handshake timings (§7.1); tests pass short values. */
   readonly wsTimings?: Partial<WsTimings>;
   /** The timers the WebSocket layer runs on; tests inject a clock they move. */
@@ -172,7 +180,18 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
       timers: deps.wsTimers ?? REAL_WS_TIMERS,
       resumeGraceMs: config.callResumeGraceMs,
       mesh: config.callMesh,
+      ringMs: config.callRingSeconds * 1000,
     });
+  // §9.7, §10.1, §10.3: ring pushes, ring-ended pushes and missed calls.
+  calls.setRingHooks(
+    createRingNotifier({
+      db: deps.db,
+      config,
+      hub,
+      calls,
+      ...(deps.callPushFetch !== undefined ? { pushFetch: deps.callPushFetch } : {}),
+    }),
+  );
   // §9.3 *Losing access*: every access re-check after a mutation also re-checks
   // the call participations in the channels concerned.
   hub.onAccessRevalidated((channelIds) => revalidateCallParticipations(deps.db, calls, channelIds));
@@ -283,6 +302,8 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
     callJoinLimiter: rateLimits.callJoin,
     callSignalLimiter: rateLimits.callSignal,
     callUpdateLimiter: rateLimits.callUpdate,
+    callRingLimiter: rateLimits.callRing,
+    callRingPairLimiter: rateLimits.callRingPair,
     ...(deps.wsTimings !== undefined ? { timings: deps.wsTimings } : {}),
     ...(deps.wsTimers !== undefined ? { timers: deps.wsTimers } : {}),
     ...(deps.mintChallengeNonce !== undefined

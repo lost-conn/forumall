@@ -6,21 +6,27 @@
  */
 import { expect } from "bun:test";
 import {
+  type AuthBootstrapResponse,
   type CallSchema,
   CallSnapshotResponseSchema,
   WsCallEndedSchema,
   WsCallJoinedSchema,
   WsCallParticipantSchema,
+  WsCallRingSchema,
   WsCallStartedSchema,
   type WsEnvelope,
+  generateKeyPair,
+  rfc3339Timestamp,
+  signWsAuthenticate,
 } from "@forumall/shared";
 
+import type { AppDeps, AppWithWebSocket } from "../../src/app.ts";
 import type { ManualTimers } from "./manual-timers.ts";
 import {
   type BootFn,
   type Booted,
   type Signer,
-  type WsClient,
+  WsClient,
   connectAuthenticated,
   makeGroupChannel,
   registerUserWithKey,
@@ -93,6 +99,13 @@ export async function startedEvent(client: WsClient) {
   return WsCallStartedSchema.parse(frame).data;
 }
 
+/** The next `call.ring` on `client` (validated: a ringing direct call, §9.7). */
+export async function ringEvent(client: WsClient) {
+  const frame = await client.ofType("call.ring");
+  expect("cursor" in frame).toBe(false);
+  return WsCallRingSchema.parse(frame).data;
+}
+
 /** The next `call.ended` on `client` (validated). */
 export async function endedEvent(client: WsClient) {
   const frame = await client.ofType("call.ended");
@@ -140,12 +153,16 @@ export async function callWorld(
   name: string,
   env: Record<string, string> = {},
   timers?: ManualTimers,
+  deps: Pick<AppDeps, "callPushFetch"> = {},
 ): Promise<CallWorld> {
   const b = boot(
     name,
     undefined,
     { ...CALLS_ON, ...env },
-    timers !== undefined ? { wsTimers: timers } : undefined,
+    {
+      ...(timers !== undefined ? { wsTimers: timers } : {}),
+      ...deps,
+    },
   );
   const alice = await registerUserWithKey(b, "alice");
   const bob = await registerUserWithKey(b, "bob");
@@ -172,4 +189,65 @@ export async function until(pred: () => boolean, timeoutMs = 2000): Promise<void
     if (Date.now() > deadline) throw new Error("timed out waiting for a condition");
     await new Promise((r) => setTimeout(r, 5));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Two providers (§9.1, §8.5): a member of one connects straight to the other.
+// ---------------------------------------------------------------------------
+
+/** A user of a provider with a device key: who signs requests and handshakes. */
+export interface RemoteSigner {
+  readonly keyId: string;
+  readonly privateKey: string;
+  readonly actor: string;
+}
+
+/** Register `handle` on the provider `app` (whose authority is `domain`) with a device key. */
+export async function registerOn(
+  app: AppWithWebSocket,
+  handle: string,
+  domain: string,
+): Promise<RemoteSigner> {
+  const reg = await app.request("/api/auth/register", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ handle, password: "correct-horse" }),
+  });
+  expect(reg.status).toBe(201);
+  const { bootstrap_token } = (await reg.json()) as AuthBootstrapResponse;
+  const keypair = generateKeyPair();
+  const dk = await app.request("/api/auth/device-keys", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${bootstrap_token}` },
+    body: JSON.stringify({ public_key: keypair.publicKey, algorithm: "Ed25519", device_name: "d" }),
+  });
+  expect(dk.status).toBe(201);
+  const { key_id } = (await dk.json()) as { key_id: string };
+  return { keyId: key_id, privateKey: keypair.privateKey, actor: `${handle}@${domain}` };
+}
+
+/**
+ * Connect to the provider listening on `port`, whose authority is `domain`, and
+ * authenticate as `who` (local or not), binding that authority (§8.5).
+ */
+export async function connectTo(
+  provider: { readonly server: { readonly port?: number | undefined }; readonly domain: string },
+  who: RemoteSigner,
+): Promise<WsClient> {
+  const client = await WsClient.open(`ws://localhost:${provider.server.port}/api/ws`);
+  const challenge = await client.ofType("auth.challenge");
+  const timestamp = rfc3339Timestamp();
+  const { signature } = signWsAuthenticate({
+    privateKey: who.privateKey,
+    authority: provider.domain,
+    challengeNonce: (challenge.data as { nonce: string }).nonce,
+    timestamp,
+  });
+  client.send({
+    id: "cli_auth",
+    type: "authenticate",
+    data: { actor: who.actor, keyId: who.keyId, timestamp, signature },
+  });
+  await client.ofType("authenticated", 5000);
+  return client;
 }

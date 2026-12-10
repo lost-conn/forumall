@@ -1,6 +1,7 @@
 /**
- * §9.3 call commands on the host: `call.join` and `call.leave`, for channel
- * calls (§9.6). Registered only when the provider hosts calls
+ * §9.3 call commands on the host: `call.join`, `call.leave`, `call.signal`,
+ * `call.update` and `call.decline`, for channel calls (§9.6) and direct calls
+ * (§9.7). Registered only when the provider hosts calls
  * (`CALLS_ENABLED`, §9.1); otherwise they are unsupported standard commands
  * (`http/ws.ts`). The state lives in the {@link CallRegistry}
  * (`provider/calls.ts`); these handlers run the checks around it.
@@ -10,28 +11,41 @@
  * joins of a channel end up in one call (§9.3).
  */
 import {
+  WsCallDeclineSchema,
+  type WsCallJoin,
   WsCallJoinSchema,
   WsCallLeaveSchema,
   WsCallSignalSchema,
   WsCallUpdateSchema,
+  canonicalActor,
+  deriveDmId,
 } from "@forumall/shared";
 
+import { users } from "../../db/schema.ts";
 import { callLimitOf, holdsCallAction } from "../../provider/call-access.ts";
-import { type ChannelCall, type Participation, participantView } from "../../provider/calls.ts";
+import {
+  type HostedCall,
+  type JoinState,
+  type Participation,
+  participantView,
+} from "../../provider/calls.ts";
 import { getReadableChannel } from "../../provider/channels.ts";
+import { getUserRow } from "../../provider/guests.ts";
 import { iceServersFor } from "../../provider/ice-servers.ts";
+import type { HubConnection } from "../../provider/ws-hub.ts";
 import { CHANNEL_NOT_FOUND } from "../channel-access.ts";
 import { type ConnState, type WsContext, type WsCtx, errorEvent } from "./connection.ts";
 
 /**
  * `call.join` (§9.3) for a channel call: `{ groupId, channelId, muted?,
- * deafened?, camera?, resume? }`. Refused, changing nothing, in the §9.3 order:
+ * deafened?, camera?, resume? }`, or for a direct call `{ dmId, to?, video?, … }`
+ * ({@link joinDirectCall}). A channel join is refused, changing nothing, in the
+ * §9.3 order:
  *
  *  1. `bad_request` — `data` does not match `WsCallJoin` (which also refuses a
  *     channel and a `dmId` together, and `deafened` without `muted`);
  *  2. `not_found` — a channel that does not exist or that the actor cannot
- *     read (§11.3), and a `dmId`: this host has no `directCalls` (§9.1);
- *     `bad_request` — a channel that is not of type `call`;
+ *     read (§11.3); `bad_request` — a channel that is not of type `call`;
  *  3. `forbidden` — no `call:join` (§9.6, `holdsCallAction`);
  *  4. `call_full` — the call is at `maxParticipants`, or at the channel's
  *     `callLimit` for an actor without `call:move`, not counting the actor's
@@ -61,14 +75,18 @@ export function handleCallJoin(
   const conn = state.hubConn;
   if (!actor || !conn) return; // unreachable: only authenticated connections reach here
   const join = parsed.data.data;
+  const joinState: JoinState = {
+    muted: join.muted ?? false,
+    deafened: join.deafened ?? false,
+    camera: join.camera ?? false,
+  };
 
   const { groupId, channelId } = join;
-  if (join.dmId !== undefined || groupId === undefined || channelId === undefined) {
-    // §9.1: a host without `directCalls` answers a direct-call join as for a
-    // DM it does not hold. (A channel join always names both ids: step 1.)
-    hub.send(ws, errorEvent("not_found", "no such conversation", frameId));
+  if (join.dmId !== undefined) {
+    joinDirectCall(ctx, ws, actor, conn, { ...join, dmId: join.dmId }, joinState, frameId);
     return;
   }
+  if (groupId === undefined || channelId === undefined) return; // unreachable: step 1
   const channel = getReadableChannel(db, channelId, actor, groupId);
   if (!channel) {
     hub.send(ws, errorEvent(CHANNEL_NOT_FOUND.code, CHANNEL_NOT_FOUND.message, frameId));
@@ -88,23 +106,133 @@ export function handleCallJoin(
     hub.send(ws, errorEvent("call_full", "this call is full", frameId));
     return;
   }
-  const limited = ctx.callJoinLimiter.check(actor);
-  if (!limited.ok) {
-    hub.send(
-      ws,
-      errorEvent("too_many_requests", "too many call joins; slow down", frameId, {
-        retryAfter: limited.retryAfterSeconds,
-      }),
+  if (!withinLimit(ctx, ws, ctx.callJoinLimiter, actor, "too many call joins", frameId)) return;
+
+  const acknowledge = joinAcknowledgement(ctx, ws, frameId);
+  const resumed =
+    join.resume !== undefined ? calls.resumable(channelId, actor, join.resume) : undefined;
+  const ongoing = calls.callForChannel(channelId);
+  if (resumed && ongoing) {
+    calls.resume(ongoing, resumed, conn, () => acknowledge(ongoing, resumed));
+    return;
+  }
+  calls.join({ groupId, channelId, callLimit }, actor, conn, joinState, ({ call, participant }) =>
+    acknowledge(call, participant),
+  );
+}
+
+/**
+ * `call.join { dmId, to?, video? }` (§9.7): the direct call under `dmId` on
+ * this host, the callee's home provider. Refused, changing nothing, in the
+ * §9.3 order (step 1, the schema, is the caller's):
+ *
+ *  2. `not_found` — with a call under `dmId` here, an actor who is neither its
+ *     caller nor its callee (§9.7 *Who is a participant*); with none, a ring
+ *     that fails the DM-delivery check ({@link ringTarget}). The same answer
+ *     for every case, so nothing tells a stranger which conversation exists.
+ *     (Step 3, blocking and DM consent, does not apply: Forumall has neither;
+ *     step 4 cannot refuse a two-party call under the `mesh` caps.)
+ *  5. `too_many_requests` — the per-actor join rate, and for a new ring the
+ *     per-caller and per-caller–callee ring rates (§9.9).
+ *
+ * With no call, the join rings: {@link CallRegistry.ring}. With one, the
+ * callee answers or a party rejoins ({@link CallRegistry.joinDirect}), and a
+ * `resume` naming the actor's own participation rebinds it; `to` is then
+ * ignored. `video` is read only when the join starts the call (§9.3).
+ */
+function joinDirectCall(
+  ctx: WsCtx,
+  ws: WsContext,
+  actor: string,
+  conn: HubConnection,
+  join: WsCallJoin["data"] & { readonly dmId: string },
+  joinState: JoinState,
+  frameId: string,
+): void {
+  const { hub, calls } = ctx;
+  const notFound = () => hub.send(ws, errorEvent("not_found", "no such conversation", frameId));
+  const { dmId } = join;
+  const existing = calls.callForDm(dmId);
+  if (existing) {
+    if (actor !== existing.caller && actor !== existing.callee) {
+      notFound();
+      return;
+    }
+  }
+  const callee = existing ? null : ringTarget(ctx, actor, dmId, join.to);
+  if (!existing && callee === null) {
+    notFound();
+    return;
+  }
+  if (!withinLimit(ctx, ws, ctx.callJoinLimiter, actor, "too many call joins", frameId)) return;
+  if (callee !== null) {
+    if (!withinLimit(ctx, ws, ctx.callRingLimiter, actor, "too many calls", frameId)) return;
+    const pair = `${actor}\n${callee}`;
+    if (!withinLimit(ctx, ws, ctx.callRingPairLimiter, pair, "too many calls", frameId)) return;
+  }
+
+  const acknowledge = joinAcknowledgement(ctx, ws, frameId);
+  if (existing) {
+    const resumed =
+      join.resume !== undefined
+        ? existing.participants.find((p) => p.session === join.resume && p.user === actor)
+        : undefined;
+    if (resumed) {
+      calls.resume(existing, resumed, conn, () => acknowledge(existing, resumed));
+      return;
+    }
+    calls.joinDirect(existing, actor, conn, joinState, ({ call, participant }) =>
+      acknowledge(call, participant),
     );
     return;
   }
+  if (callee === null) return; // unreachable: refused above
+  calls.ring({ dmId, callee, video: join.video ?? false }, actor, conn, joinState, (outcome) =>
+    acknowledge(outcome.call, outcome.participant),
+  );
+}
 
-  const acknowledge = (call: ChannelCall, participant: Participation): void => {
-    hub.send(ws, {
+/**
+ * Whom a ring under `dmId` by `caller` rings, checked as a DM delivery is
+ * (§7.4 *Sending*, §9.7 *Ringing*): `to`, when given, must name a local user
+ * other than the caller with `dmId` = deriveDmId(caller, to); without it, the
+ * local user that derivation finds (O(n) over local users, as for a DM without
+ * `to`). `null` for a mismatch (an unknown or remote `to`, a `dmId` of another
+ * conversation): the inbox-poisoning guard of §8.3.
+ */
+function ringTarget(
+  ctx: WsCtx,
+  caller: string,
+  dmId: string,
+  to: string | undefined,
+): string | null {
+  const { db, authority } = ctx;
+  if (to !== undefined) {
+    const callee = canonicalActor(to);
+    if (callee === null || callee === caller) return null;
+    const at = callee.lastIndexOf("@");
+    if (callee.slice(at + 1) !== authority || !getUserRow(db, callee.slice(0, at))) return null;
+    return deriveDmId(caller, callee) === dmId ? callee : null;
+  }
+  for (const { handle } of db.drizzle.select({ handle: users.handle }).from(users).all()) {
+    const candidate = `${handle}@${authority}`;
+    if (candidate !== caller && deriveDmId(caller, candidate) === dmId) return candidate;
+  }
+  return null;
+}
+
+/** The `call.joined` (§9.3) a join answers with, for `call` and the new `participant`. */
+function joinAcknowledgement(
+  ctx: WsCtx,
+  ws: WsContext,
+  frameId: string,
+): (call: HostedCall, participant: Participation) => void {
+  return (call, participant) => {
+    ctx.hub.send(ws, {
       type: "call.joined",
       correlationId: frameId,
       data: {
-        call: calls.snapshot(call),
+        call: ctx.calls.snapshot(call),
         session: participant.session,
         iceServers: iceServersFor(ctx.config, {
           callId: call.id,
@@ -114,25 +242,59 @@ export function handleCallJoin(
       },
     });
   };
+}
 
-  const resumed =
-    join.resume !== undefined ? calls.resumable(channelId, actor, join.resume) : undefined;
-  const ongoing = calls.callForChannel(channelId);
-  if (resumed && ongoing) {
-    calls.resume(ongoing, resumed, conn, () => acknowledge(ongoing, resumed));
+/** Count a hit of `key` on `limiter`; over the limit, answer `too_many_requests` (§9.9). */
+function withinLimit(
+  ctx: WsCtx,
+  ws: WsContext,
+  limiter: WsCtx["callJoinLimiter"],
+  key: string,
+  message: string,
+  frameId: string,
+): boolean {
+  const limited = limiter.check(key);
+  if (limited.ok) return true;
+  ctx.hub.send(
+    ws,
+    errorEvent("too_many_requests", `${message}; slow down`, frameId, {
+      retryAfter: limited.retryAfterSeconds,
+    }),
+  );
+  return false;
+}
+
+/**
+ * `call.decline { call }` (§9.7): the callee, from any of its connections,
+ * ends a direct call that is ringing it, `declined`. Anything else — an
+ * unknown or ended call, a channel call, an answered one, or a decline by
+ * anyone but the callee — answers `not_found`. Success answers `call.declined`
+ * (`correlationId` = the command's `id`), then the caller's `left` (`ended`)
+ * and `call.ended` (`declined`, `endedBy` the callee) go to both parties.
+ */
+export function handleCallDecline(
+  ctx: WsCtx,
+  ws: WsContext,
+  state: ConnState,
+  rawFrame: unknown,
+  frameId: string,
+): void {
+  const { hub, calls } = ctx;
+  const parsed = WsCallDeclineSchema.safeParse(rawFrame);
+  if (!parsed.success) {
+    hub.send(ws, errorEvent("bad_request", "malformed call.decline command", frameId));
     return;
   }
-  calls.join(
-    { groupId, channelId, callLimit },
-    actor,
-    conn,
-    {
-      muted: join.muted ?? false,
-      deafened: join.deafened ?? false,
-      camera: join.camera ?? false,
-    },
-    ({ call, participant }) => acknowledge(call, participant),
-  );
+  const actor = state.actor;
+  if (!actor) return; // unreachable: only authenticated connections reach here
+  const callId = parsed.data.data.call;
+  const call = calls.callById(callId);
+  if (!call || call.kind !== "direct" || call.state !== "ringing" || call.callee !== actor) {
+    hub.send(ws, errorEvent("not_found", "no call is ringing you", frameId));
+    return;
+  }
+  hub.send(ws, { type: "call.declined", correlationId: frameId, data: { call: callId } });
+  calls.decline(call, actor);
 }
 
 /**

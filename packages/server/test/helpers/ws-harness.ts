@@ -62,7 +62,10 @@ export type BootFn = (
   name: string,
   timings?: Partial<WsTimings>,
   env?: Record<string, string>,
-  deps?: Pick<AppDeps, "mintChallengeNonce" | "wsTimers" | "nonceStore" | "federationFetch">,
+  deps?: Pick<
+    AppDeps,
+    "mintChallengeNonce" | "wsTimers" | "nonceStore" | "federationFetch" | "callPushFetch"
+  >,
 ) => Booted;
 
 /**

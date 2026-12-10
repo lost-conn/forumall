@@ -246,9 +246,12 @@ export const PROVIDER_OPTIONAL: readonly ChecklistEntry[] = [
   {
     item: "For direct calls (advertising `directCalls` and `ringSeconds`): host a call at the callee's home provider, checking the conversation as for a DM delivery when the join creates the call, and treating the call's caller and callee as the conversation's participants on every direct-call surface; ring with `call.ring` to every connection of the callee, including those that authenticate while it rings, and a ring push to each subscription whose device key has no live connection; end the ring `declined`, `cancelled` or `missed`; send the ring-ended push to the subscriptions that got the ring push; and (SHOULD) create a `missedCall` feed entry and send the missed-call push (§9.7, §10.1, §10.3)",
     level: "provider-may",
-    covers: [],
-    status: "missing",
-    note: "Forumall hosts no calls: §9 is deliberately deferred (the WebRTC Calls cards in the Forumall board BACKLOG). Nothing of it is built: no `directCalls` or `ringSeconds` in discovery, no rings, no ring pushes and no `missedCall` entries.",
+    covers: [
+      "packages/server/test/calls-direct.test.ts",
+      "packages/server/test/calls-access.test.ts",
+      "packages/server/test/push-recheck.test.ts",
+    ],
+    status: "covered",
   },
   {
     item: "Support blocking (§6.8): advertise `capabilities.blocking`; keep blocks at `GET /api/me/blocks` and `PUT`/`DELETE /api/me/blocks/{userRef}` (`201` new, `200` existing, `204` on every `DELETE`, `400` for the caller, `409` past the limit) and never federate them; while a user blocks an actor, keep no contact entry for the pair (also after a guest claim or merge), refusing the actor's new contact requests `403` `contact_refused` and the user's own `409` at the *Blocks* step (an accept finding no entry, `404`) of the §6.7 orders of checks; refuse the actor's new DMs, edits, reaction adds and rings to the user `dm_refused`, and answer its `typing.start` with an `error` `dm_refused`, while letting it delete, remove its reactions and read; treat it as in the user's `denyList` (§6.1); create no feed entry or push for what it writes; and answer each refusal exactly as the same refusal for any other reason (§6.8)",

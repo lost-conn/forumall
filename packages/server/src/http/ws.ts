@@ -65,7 +65,13 @@ import { type PresenceRegistry, fanOutPresence, markLastSeen } from "../provider
 import type { WindowLimiter } from "../provider/ratelimit.ts";
 import type { Hub, OutboundEvent } from "../provider/ws-hub.ts";
 import { handleAuthenticate } from "./ws/authenticate.ts";
-import { handleCallJoin, handleCallLeave, handleCallSignal, handleCallUpdate } from "./ws/calls.ts";
+import {
+  handleCallDecline,
+  handleCallJoin,
+  handleCallLeave,
+  handleCallSignal,
+  handleCallUpdate,
+} from "./ws/calls.ts";
 import {
   type CommandHandler,
   type ConnState,
@@ -149,6 +155,10 @@ export interface WsHandlerDeps {
   readonly callSignalLimiter: WindowLimiter;
   /** `call.update` per actor (§9.9); `RateLimits.callUpdate`. */
   readonly callUpdateLimiter: WindowLimiter;
+  /** Direct calls started per caller (§9.9); `RateLimits.callRing`. */
+  readonly callRingLimiter: WindowLimiter;
+  /** Direct calls started per caller–callee pair (§9.9); `RateLimits.callRingPair`. */
+  readonly callRingPairLimiter: WindowLimiter;
   /** Heartbeat/handshake timings; defaults to {@link DEFAULT_WS_TIMINGS}. */
   readonly timings?: Partial<WsTimings>;
   /** The timers those run on; the runtime's own unless a test injects its clock. */
@@ -167,27 +177,17 @@ export interface WsHandlerDeps {
 type CallCommandType = Extract<WsCommandType, `call.${string}`>;
 
 /**
- * The call commands not built yet (their Calls cards are still to land): each
- * is answered as an unsupported standard command whether or not the provider
- * hosts calls — `routeCommand` finds no handler and sends a correlated
- * `bad_request` (§7.1).
- */
-const UNBUILT_CALL_COMMANDS = ["call.decline"] as const satisfies readonly CallCommandType[];
-
-/**
  * The call commands handled when the provider hosts calls (`CALLS_ENABLED`).
  * Without it §9.1 has every call command answered as an unsupported standard
  * command, so they are routed only then (see {@link commandTable}). Typed over
- * every call command but the {@link UNBUILT_CALL_COMMANDS}, so each one has a
- * handler or a decision not to have one yet.
+ * every call command, so each one has a handler.
  */
-const CALL_COMMANDS: Readonly<
-  Record<Exclude<CallCommandType, (typeof UNBUILT_CALL_COMMANDS)[number]>, CommandHandler>
-> = {
+const CALL_COMMANDS: Readonly<Record<CallCommandType, CommandHandler>> = {
   "call.join": handleCallJoin,
   "call.leave": handleCallLeave,
   "call.signal": handleCallSignal,
   "call.update": handleCallUpdate,
+  "call.decline": handleCallDecline,
 };
 
 /**
@@ -258,6 +258,8 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
     callJoinLimiter: deps.callJoinLimiter,
     callSignalLimiter: deps.callSignalLimiter,
     callUpdateLimiter: deps.callUpdateLimiter,
+    callRingLimiter: deps.callRingLimiter,
+    callRingPairLimiter: deps.callRingPairLimiter,
   };
   const { config, db, hub, presenceRegistry, nonceStore, timings } = ctx;
   const commands = commandTable(config.callsEnabled);

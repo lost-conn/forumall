@@ -4,7 +4,9 @@
  * the request is sent. Every case runs at both points, against the real guard
  * ({@link guardedPushFetch}) with an injected resolver and fetch, and the control
  * (nothing changed) is delivered. Plus: the payload is built from the message,
- * and encrypted to the keys, as they are at the attempt.
+ * and encrypted to the keys, as they are at the attempt. The call pushes (ring,
+ * ring-ended, missed call: §9.7) are re-checked like the rest, each with its
+ * own conditions.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -14,9 +16,11 @@ import { deriveDmId } from "@forumall/shared";
 
 import type { Config } from "../src/config.ts";
 import * as webPush from "../src/lib/web-push.ts";
+import type { DirectCall } from "../src/provider/calls.ts";
 import { storeDmMessage } from "../src/provider/dms.ts";
 import { createMessage } from "../src/provider/messages.ts";
 import { setPref } from "../src/provider/notification-prefs.ts";
+import { createMissedCallNotification } from "../src/provider/notifications-feed.ts";
 import { type PushDeps, guardedPushFetch, sendPushToRecipient } from "../src/provider/push-send.ts";
 import type { PreviewMemo, PushSource } from "../src/provider/push-source.ts";
 import { listSubscriptions } from "../src/provider/push.ts";
@@ -58,8 +62,21 @@ interface Fixture {
   messageId: string;
   dmId: string;
   dmMessageId: string;
+  /** alice ringing bob (a stand-in for the registry's call); a case may change it. */
+  call: DirectCall;
+  /** Whether the registry still holds {@link call}. */
+  callHeld: boolean;
+  /** The subscriptions the ring push was sent to (the ring-ended push's audience). */
+  ringPushed: Set<string>;
+  /** bob's `missedCall` entry for {@link call}. */
+  missedCallId: string;
   /** The sender's view of the provider; a case may change it. */
-  deps: { db: PushDeps["db"]; config: Config; hub: PushDeps["hub"] };
+  deps: {
+    db: PushDeps["db"];
+    config: Config;
+    hub: PushDeps["hub"];
+    calls: NonNullable<PushDeps["calls"]>;
+  };
 }
 
 /** alice wrote in a members-only channel bob reads, and sent him a DM; he has one browser. */
@@ -90,7 +107,29 @@ async function fixture(): Promise<Fixture> {
     attachments: [],
     clientMessageId: "dm-1",
   });
-  return {
+  const call: DirectCall = {
+    kind: "direct",
+    id: "call_ring",
+    dmId,
+    caller: alice.actor,
+    callee: bob.actor,
+    video: false,
+    startedBy: alice.actor,
+    startedAt: Date.now(),
+    state: "ringing",
+    activeAt: null,
+    ringTimer: null,
+    participants: [],
+  };
+  const missed = createMissedCallNotification(b.db, {
+    recipient: "bob",
+    callId: call.id,
+    dmId,
+    caller: alice.actor,
+    video: false,
+  });
+  if (missed === null) throw new Error("no missedCall entry");
+  const f: Fixture = {
     b,
     alice,
     bob,
@@ -100,8 +139,18 @@ async function fixture(): Promise<Fixture> {
     messageId: message.id,
     dmId,
     dmMessageId: dm.message.id,
-    deps: { db: b.db, config: b.config, hub: { liveConnectionCount: () => 0 } },
+    call,
+    callHeld: true,
+    ringPushed: new Set(listSubscriptions(b.db, "bob").map((sub) => sub.id)),
+    missedCallId: missed.id,
+    deps: {
+      db: b.db,
+      config: b.config,
+      hub: { liveConnectionCount: () => 0, hasLiveKeyConnection: () => false },
+      calls: { callById: (id) => (f.callHeld && id === call.id ? call : undefined) },
+    },
   };
+  return f;
 }
 
 async function subscribe(b: Booted, who: Signer, receiver: PushReceiver): Promise<void> {
@@ -112,12 +161,35 @@ async function subscribe(b: Booted, who: Signer, receiver: PushReceiver): Promis
   expect(res.status).toBe(201);
 }
 
-type Entry = "mention" | "reply" | "message" | "dm";
+type Entry = "mention" | "reply" | "message" | "dm" | "ring" | "callEnded" | "missedCall";
 
 function sourceOf(f: Fixture, entry: Entry): PushSource {
-  return entry === "dm"
-    ? { kind: "dm", dmId: f.dmId, messageId: f.dmMessageId }
-    : { kind: "channel", type: entry, channelId: f.channelId, messageId: f.messageId };
+  const { dmId, call } = f;
+  switch (entry) {
+    case "dm":
+      return { kind: "dm", dmId, messageId: f.dmMessageId };
+    case "ring":
+      return { kind: "ring", callId: call.id, dmId };
+    case "callEnded":
+      return {
+        kind: "callEnded",
+        callId: call.id,
+        dmId,
+        reason: "missed",
+        subscriptionIds: f.ringPushed,
+      };
+    case "missedCall":
+      return {
+        kind: "missedCall",
+        callId: call.id,
+        dmId,
+        caller: call.caller,
+        video: false,
+        notificationId: f.missedCallId,
+      };
+    default:
+      return { kind: "channel", type: entry, channelId: f.channelId, messageId: f.messageId };
+  }
 }
 
 /** What the push service got, unchecked: the sender swallows whatever `fetch` throws. */
@@ -176,7 +248,10 @@ interface Case {
 }
 
 const CHANNEL: Entry[] = ["mention", "reply", "message"];
-const ALL: Entry[] = [...CHANNEL, "dm"];
+const CALL: Entry[] = ["ring", "callEnded", "missedCall"];
+const ALL: Entry[] = [...CHANNEL, "dm", ...CALL];
+/** One entry of each kind, for what every push needs. */
+const EACH: Entry[] = ["mention", "dm", ...CALL];
 
 const CASES: Case[] = [
   {
@@ -236,58 +311,93 @@ const CASES: Case[] = [
   },
   {
     name: "the account is a guest past its `expiresAt`",
-    entries: ["mention", "dm"],
+    entries: EACH,
     change: (f) =>
       run(f, "UPDATE users SET guest = 1, expires_at = ? WHERE handle = 'bob'", Date.now() - 1),
   },
   {
     name: "the account is gone",
-    entries: ["mention", "dm"],
+    entries: EACH,
     change: (f) => run(f, "DELETE FROM users WHERE handle = 'bob'"),
   },
   {
     name: "the user has a live connection",
-    entries: ["mention", "dm"],
+    // Not the ring-ended push: it goes to every device rung, connected or not.
+    entries: ["mention", "dm", "ring", "missedCall"],
     change: (f) => {
       f.deps.hub = { liveConnectionCount: (actor) => (actor === f.bob.actor ? 1 : 0) };
     },
   },
   {
     name: "the federation policy denies the push host",
-    entries: ["mention", "dm"],
+    entries: EACH,
     change: (f) => {
       f.deps.config = { ...f.b.config, federationDeny: [HOST] };
     },
   },
   {
     name: "the user unsubscribed",
-    entries: ["mention", "dm"],
+    entries: EACH,
     change: (f) =>
       ok(signedReq(f.b, f.bob, "POST", "/api/push/unsubscribe", { endpoint: ENDPOINT })),
   },
   {
     name: "the subscription moved to another user",
-    entries: ["mention", "dm"],
+    entries: EACH,
     change: (f) => subscribe(f.b, f.alice, f.receiver),
   },
   {
     name: "the subscription is another user's though its key is still the user's",
-    entries: ["mention", "dm"],
+    entries: EACH,
     change: (f) => run(f, "UPDATE push_subscriptions SET recipient = 'alice'"),
   },
   {
     name: "the device key is revoked",
-    entries: ["mention", "dm"],
+    entries: EACH,
     change: (f) => ok(signedReq(f.b, f.bob, "DELETE", `/api/auth/device-keys/${f.bob.keyId}`)),
   },
   {
     name: "the device key is marked revoked and the subscription still stored",
-    entries: ["mention", "dm"],
+    entries: EACH,
     change: (f) => run(f, "UPDATE device_keys SET revoked = 1 WHERE key_id = ?", f.bob.keyId),
   },
   {
+    name: "the call is answered (no longer ringing)",
+    entries: ["ring"],
+    change: (f) => {
+      f.call.state = "active";
+    },
+  },
+  {
+    name: "the call is gone",
+    entries: ["ring"],
+    change: (f) => {
+      f.callHeld = false;
+    },
+  },
+  {
+    name: "the subscription's device key has a live connection",
+    entries: ["ring"],
+    change: (f) => {
+      f.deps.hub = {
+        liveConnectionCount: () => 1,
+        hasLiveKeyConnection: (actor, keyId) => actor === f.bob.actor && keyId === f.bob.keyId,
+      };
+    },
+  },
+  {
+    name: "the subscription was not sent the ring push",
+    entries: ["callEnded"],
+    change: (f) => f.ringPushed.clear(),
+  },
+  {
+    name: "the missedCall entry is gone",
+    entries: ["missedCall"],
+    change: (f) => run(f, "DELETE FROM notifications WHERE id = ?", f.missedCallId),
+  },
+  {
     name: "the device key is another user's",
-    entries: ["mention", "dm"],
+    entries: EACH,
     change: (f) =>
       run(f, "UPDATE device_keys SET user_handle = 'alice' WHERE key_id = ?", f.bob.keyId),
   },
@@ -324,6 +434,20 @@ describe("a push is sent only while everything it needs still holds (§10.3)", (
       });
     }
   }
+
+  test("call pushes: a live connection of another device leaves the ring push; none stops the ring-ended push", async () => {
+    const f = await pushable();
+    f.deps.hub = { liveConnectionCount: () => 1, hasLiveKeyConnection: () => false };
+    expect(await attempt(f, "ring")).toMatchObject({ accepted: 1 });
+    f.deps.hub = { liveConnectionCount: () => 1, hasLiveKeyConnection: () => true };
+    expect(await attempt(f, "callEnded")).toMatchObject({ accepted: 1 });
+  });
+
+  test("a group or channel set to `none` does not affect a call push", async () => {
+    const f = await pushable();
+    setPref(f.b.db, "bob", "group", f.groupId, "none");
+    for (const entry of CALL) expect(await attempt(f, entry)).toMatchObject({ accepted: 1 });
+  });
 
   test("a setting of a group or channel does not affect a DM", async () => {
     const f = await pushable();

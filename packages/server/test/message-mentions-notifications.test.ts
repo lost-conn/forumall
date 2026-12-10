@@ -73,9 +73,9 @@ async function create(b: Booted, who: Signer, ids: Ids, body: unknown) {
 
 /** The `mention` entries in `handle`'s feed, as their source message ids. */
 function mentionsOf(b: Booted, handle: string): string[] {
-  return listNotifications(b.db, handle)
-    .items.filter((n) => n.type === "mention")
-    .map((n) => n.sourceMessageId);
+  return listNotifications(b.db, handle).items.flatMap((n) =>
+    n.type === "mention" ? [n.sourceMessageId] : [],
+  );
 }
 
 describe("mentions replace text parsing (§5.3, §10.1)", () => {

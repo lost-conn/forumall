@@ -14,6 +14,7 @@ import {
   CallSchema,
   ChannelSchema,
   ProviderDiscoverySchema,
+  deriveDmId,
   generateKeyPair,
   rfc3339Timestamp,
   sign,
@@ -25,22 +26,25 @@ import { createGroup } from "../src/provider/groups.ts";
 import { addMember as addMemberRow } from "../src/provider/membership.ts";
 import {
   CALLS_ON,
+  type RemoteSigner,
   callWorld,
   command,
   connect,
+  connectTo,
   endedEvent,
   isCallEvent,
   joinCall,
   makeCallChannel,
   participantEvent,
   refusal,
+  registerOn,
   snapshotOf,
   startedEvent,
 } from "./helpers/calls.ts";
 import { type Federation, startFederation } from "./helpers/two-provider.ts";
 import {
   http,
-  WsClient,
+  type WsClient,
   addMember,
   connectAuthenticated,
   makeGroupChannel,
@@ -77,7 +81,7 @@ describe("call.join refusals, in the §9.3 order, changing nothing", () => {
     expect(await observer.noneSent(isCallEvent)).toBe(true);
   });
 
-  test("2. not_found: a missing or unreadable channel, a dmId (no directCalls); bad_request: a text channel", async () => {
+  test("2. not_found: a missing or unreadable channel, a dmId not of the joiner's; bad_request: a text channel", async () => {
     const w = await callWorld(boot, "refuse-2");
     const bob = await connect(w, w.bob);
     // A call channel bob cannot read: inside a private group he is not in.
@@ -208,7 +212,9 @@ describe("call.join refusals, in the §9.3 order, changing nothing", () => {
     expect(await refusal(carol, "call.join", { groupId: w.groupId, channelId: otherVoice })).toBe(
       "too_many_requests",
     );
-    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call.channelId).toBe(otherVoice);
+    expect(w.b.app.__calls.participationOf(w.carol.actor)?.call).toMatchObject({
+      channelId: otherVoice,
+    });
   });
 });
 
@@ -384,7 +390,7 @@ describe("the read side (§9.2, §9.6)", () => {
 });
 
 describe("the CALLS_ENABLED flag (§9.1)", () => {
-  test("on: discovery advertises capabilities.calls.mesh, clamped to 8 and 4; no sfu, no directCalls", async () => {
+  test("on: discovery advertises capabilities.calls.mesh, clamped to 8 and 4, no sfu, and direct calls with ringSeconds", async () => {
     for (const [env, mesh] of [
       [{}, { maxParticipants: 8, maxVideoTracks: 4 }],
       [
@@ -407,8 +413,13 @@ describe("the CALLS_ENABLED flag (§9.1)", () => {
       const doc = ProviderDiscoverySchema.parse(
         await (await http(b, "/.well-known/ofscp-provider", { method: "GET" })).json(),
       );
-      expect(doc.capabilities.calls).toEqual({ mesh });
+      expect(doc.capabilities.calls).toEqual({ mesh, directCalls: true, ringSeconds: 45 });
     }
+    const custom = boot("disco-ring", undefined, { ...CALLS_ON, CALLS_RING_SECONDS: "30" });
+    const doc = ProviderDiscoverySchema.parse(
+      await (await http(custom, "/.well-known/ofscp-provider", { method: "GET" })).json(),
+    );
+    expect(doc.capabilities.calls?.ringSeconds).toBe(30);
   });
 
   test("off (the default): no capability, call channels 400, call commands unsupported, GET …/call 404", async () => {
@@ -425,9 +436,12 @@ describe("the CALLS_ENABLED flag (§9.1)", () => {
     });
     expect(create.status).toBe(400);
     const client = await connectAuthenticated(b, alice);
+    const bob = await registerUserWithKey(b, "bob");
     for (const [type, data] of [
       ["call.join", { groupId, channelId }],
+      ["call.join", { dmId: deriveDmId(alice.actor, bob.actor), to: bob.actor }],
       ["call.leave", { call: "call_1" }],
+      ["call.decline", { call: "call_1" }],
     ] as const) {
       expect(await refusal(client, type, data)).toBe("bad_request");
     }
@@ -435,12 +449,13 @@ describe("the CALLS_ENABLED flag (§9.1)", () => {
       method: "GET",
     });
     expect(get.status).toBe(404);
-  });
-
-  test("on: call.decline stays unsupported (a later card)", async () => {
-    const w = await callWorld(boot, "unbuilt");
-    const alice = await connect(w, w.alice);
-    expect(await refusal(alice, "call.decline", { call: "call_1" })).toBe("bad_request");
+    const dmCall = await signedReq(
+      b,
+      alice,
+      "GET",
+      `/api/dms/${deriveDmId(alice.actor, bob.actor)}/call`,
+    );
+    expect(dmCall.status).toBe(404);
   });
 });
 
@@ -459,51 +474,10 @@ describe("a remote member joins over a direct WebSocket (§9.1, §8.5)", () => {
     if (tmp) rmSync(tmp, { recursive: true, force: true });
   });
 
-  /** Register `handle` on `provider` with a device key, through its app. */
-  async function register(app: Federation["a"]["app"], handle: string, domain: string) {
-    const reg = await app.request("/api/auth/register", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ handle, password: "correct-horse" }),
-    });
-    expect(reg.status).toBe(201);
-    const { bootstrap_token } = (await reg.json()) as AuthBootstrapResponse;
-    const keypair = generateKeyPair();
-    const dk = await app.request("/api/auth/device-keys", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${bootstrap_token}` },
-      body: JSON.stringify({
-        public_key: keypair.publicKey,
-        algorithm: "Ed25519",
-        device_name: "d",
-      }),
-    });
-    expect(dk.status).toBe(201);
-    const { key_id } = (await dk.json()) as { key_id: string };
-    return { keyId: key_id, privateKey: keypair.privateKey, actor: `${handle}@${domain}` };
-  }
-
-  /** Connect to B and authenticate, binding B's authority (§8.5). */
-  async function connectToB(
-    f: Federation,
-    who: { keyId: string; privateKey: string; actor: string },
-  ): Promise<WsClient> {
-    const client = await WsClient.open(`ws://localhost:${f.b.server.port}/api/ws`);
+  const register = registerOn;
+  async function connectToB(f: Federation, who: RemoteSigner): Promise<WsClient> {
+    const client = await connectTo(f.b, who);
     clients.push(client);
-    const challenge = await client.ofType("auth.challenge");
-    const timestamp = rfc3339Timestamp();
-    const { signature } = signWsAuthenticate({
-      privateKey: who.privateKey,
-      authority: f.b.domain,
-      challengeNonce: (challenge.data as { nonce: string }).nonce,
-      timestamp,
-    });
-    client.send({
-      id: "cli_auth",
-      type: "authenticate",
-      data: { actor: who.actor, keyId: who.keyId, timestamp, signature },
-    });
-    await client.ofType("authenticated", 5000);
     return client;
   }
 

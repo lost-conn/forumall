@@ -181,6 +181,20 @@ const RawEnvFields = z.object({
   RATE_LIMIT_CALL_UPDATE_MAX: z.coerce.number().int().min(1).default(30),
   /** `call.update` window length in seconds. Default 10. */
   RATE_LIMIT_CALL_UPDATE_WINDOW_SECONDS: z.coerce.number().int().min(1).default(10),
+  /**
+   * Max direct calls (rings) one caller may start per window (§9.9 SHOULD), on
+   * top of the `call.join` limit. Default 10 per minute.
+   */
+  RATE_LIMIT_CALL_RING_MAX: z.coerce.number().int().min(1).default(10),
+  /** Ring window length in seconds. Default 60. */
+  RATE_LIMIT_CALL_RING_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
+  /**
+   * Max rings from one caller to one callee per window (§9.9 SHOULD), so nobody
+   * is rung over and over. Default 3 per minute.
+   */
+  RATE_LIMIT_CALL_RING_PAIR_MAX: z.coerce.number().int().min(1).default(3),
+  /** Caller–callee ring window length in seconds. Default 60. */
+  RATE_LIMIT_CALL_RING_PAIR_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
 
   // --- Argon2id password-hashing cost (§4.1.4) ----------------------------
   // Secure-by-default: the defaults equal the spec MINIMUMS, and the schema
@@ -360,6 +374,13 @@ const RawEnvFields = z.object({
    * WebSocket frame limit (`WS_MAX_FRAME_BYTES`) is raised to fit this cap.
    */
   CALLS_SIGNAL_MAX_BYTES: z.coerce.number().int().min(65_536).default(262_144),
+
+  /**
+   * How long a direct call rings before it ends `missed` (§9.7), in whole
+   * seconds; advertised as `capabilities.calls.ringSeconds` (§9.1, RECOMMENDED
+   * 45). It is also the `TTL` of the ring push (§10.3). 5 to 300.
+   */
+  CALLS_RING_SECONDS: z.coerce.number().int().min(5).max(300).default(45),
 
   /**
    * The ICE servers every `call.joined` carries (§9.4): a JSON array of
@@ -590,6 +611,10 @@ export interface RateLimitConfig {
   readonly callSignal: RateLimitWindow;
   /** `call.update` per actor (§9.9). */
   readonly callUpdate: RateLimitWindow;
+  /** Direct calls started per caller (§9.9). */
+  readonly callRing: RateLimitWindow;
+  /** Direct calls started per caller–callee pair (§9.9). */
+  readonly callRingPair: RateLimitWindow;
 }
 
 /** Room for a `call.signal` frame's envelope and fields around its payload, bytes. */
@@ -711,6 +736,8 @@ export interface Config {
   readonly callResumeGraceMs: number;
   /** Largest `call.signal` `data`, bytes of JSON (§9.9; at least 64 KiB). */
   readonly callSignalMaxBytes: number;
+  /** How long a direct call rings before it is missed, seconds (§9.1 `ringSeconds`). */
+  readonly callRingSeconds: number;
   /** The static ICE servers every `call.joined` carries (`ICE_SERVERS`, §9.4). */
   readonly iceServers: readonly IceServer[];
   /**
@@ -839,6 +866,14 @@ export function loadConfig(env: Env = process.env): Config {
         max: raw.RATE_LIMIT_CALL_UPDATE_MAX,
         windowSeconds: raw.RATE_LIMIT_CALL_UPDATE_WINDOW_SECONDS,
       }),
+      callRing: Object.freeze({
+        max: raw.RATE_LIMIT_CALL_RING_MAX,
+        windowSeconds: raw.RATE_LIMIT_CALL_RING_WINDOW_SECONDS,
+      }),
+      callRingPair: Object.freeze({
+        max: raw.RATE_LIMIT_CALL_RING_PAIR_MAX,
+        windowSeconds: raw.RATE_LIMIT_CALL_RING_PAIR_WINDOW_SECONDS,
+      }),
     }),
     federationAllow: parseDomainList(raw.FEDERATION_ALLOW),
     federationDeny: parseDomainList(raw.FEDERATION_DENY),
@@ -852,6 +887,7 @@ export function loadConfig(env: Env = process.env): Config {
     }),
     callResumeGraceMs: Math.min(raw.CALLS_RESUME_GRACE_MS, MAX_CALL_RESUME_GRACE_MS),
     callSignalMaxBytes: raw.CALLS_SIGNAL_MAX_BYTES,
+    callRingSeconds: raw.CALLS_RING_SECONDS,
     iceServers: Object.freeze(parseIceServers(raw.ICE_SERVERS).servers ?? []),
     ...(turnUrls.length > 0 && raw.TURN_SECRET !== undefined
       ? {

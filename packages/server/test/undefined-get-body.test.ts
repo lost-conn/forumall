@@ -155,6 +155,8 @@ const READS: Record<string, () => Read> = {
   "/api/users/:userRef/profile": () => ({ path: "/api/users/alice/profile" }),
   "/api/users/:userRef/groups": () => ({ path: "/api/users/alice/groups" }),
   "/api/users/:userRef/presence": () => ({ path: "/api/users/alice/presence" }),
+  // No call rings in this conversation: the participant's read is the `404`.
+  "/api/dms/:dmId/call": () => ({ path: `/api/dms/${dmId}/call`, status: 404 }),
   "/api/dms/:dmId/messages": () => ({ path: `/api/dms/${dmId}/messages` }),
   "/api/dms/:dmId/messages/:messageId": () => ({
     path: `/api/dms/${dmId}/messages/${dmMessageId}`,
