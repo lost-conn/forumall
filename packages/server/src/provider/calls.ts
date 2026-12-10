@@ -100,6 +100,17 @@ export interface JoinState {
   readonly camera: boolean;
 }
 
+/** The self-set flags a `call.update` may change (§9.5); omitted ones stay. */
+export interface StatePatch {
+  readonly muted?: boolean;
+  readonly deafened?: boolean;
+  readonly camera?: boolean;
+  readonly screen?: boolean;
+}
+
+/** Why {@link CallRegistry.update} refused, changing nothing. */
+export type UpdateRefusal = "deafened_not_muted" | "video_limit";
+
 /** What a join did, for the handler's acknowledgement. */
 export interface JoinOutcome {
   readonly call: ChannelCall;
@@ -326,6 +337,57 @@ export class CallRegistry {
     participant.conn = conn;
     beforeUpdated();
     this.emit(call, participantEvent(call, "updated", participant, { resumed: true }));
+  }
+
+  // -------------------------------------------------------------------------
+  // Participant state
+  // -------------------------------------------------------------------------
+
+  /**
+   * §9.5 `call.update`: apply `patch` to `participant`'s own flags. Refused,
+   * changing nothing, when the result would leave it `deafened` but not `muted`
+   * (`deafened_not_muted`), or when it turns `camera` or `screen` on and the
+   * call's set `camera` + `screen` flags would pass `limits.maxVideoTracks`
+   * (`video_limit`); turning a flag off is never refused.
+   *
+   * On success `acknowledge` runs (the handler's `call.updated`), then, only if
+   * a flag actually changed, `call.participant` `updated` is emitted. Returns
+   * whether anything changed, or the refusal.
+   */
+  update(
+    call: ChannelCall,
+    participant: Participation,
+    patch: StatePatch,
+    acknowledge: () => void,
+  ): { ok: true; changed: boolean } | { ok: false; refusal: UpdateRefusal } {
+    const next = {
+      muted: patch.muted ?? participant.muted,
+      deafened: patch.deafened ?? participant.deafened,
+      camera: patch.camera ?? participant.camera,
+      screen: patch.screen ?? participant.screen,
+    };
+    if (next.deafened && !next.muted) return { ok: false, refusal: "deafened_not_muted" };
+
+    const turnsVideoOn =
+      (next.camera && !participant.camera) || (next.screen && !participant.screen);
+    if (turnsVideoOn) {
+      let inUse = 0;
+      for (const p of call.participants) {
+        const other = p === participant ? next : p;
+        inUse += (other.camera ? 1 : 0) + (other.screen ? 1 : 0);
+      }
+      if (inUse > this.limitsOf(call).maxVideoTracks) return { ok: false, refusal: "video_limit" };
+    }
+
+    const changed =
+      next.muted !== participant.muted ||
+      next.deafened !== participant.deafened ||
+      next.camera !== participant.camera ||
+      next.screen !== participant.screen;
+    Object.assign(participant, next);
+    acknowledge();
+    if (changed) this.emit(call, participantEvent(call, "updated", participant));
+    return { ok: true, changed };
   }
 
   // -------------------------------------------------------------------------

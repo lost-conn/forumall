@@ -172,6 +172,15 @@ const RawEnvFields = z.object({
   RATE_LIMIT_CALL_SIGNAL_MAX: z.coerce.number().int().min(1).default(60),
   /** `call.signal` window length in seconds. Default 1. */
   RATE_LIMIT_CALL_SIGNAL_WINDOW_SECONDS: z.coerce.number().int().min(1).default(1),
+  /**
+   * Max `call.update` commands per actor per window (§9.9 MAY). Each accepted
+   * one can fan a `call.participant` event out to the channel's subscribers, so
+   * this bounds that; generous for a client toggling mute and camera. Default
+   * 30 per 10 seconds.
+   */
+  RATE_LIMIT_CALL_UPDATE_MAX: z.coerce.number().int().min(1).default(30),
+  /** `call.update` window length in seconds. Default 10. */
+  RATE_LIMIT_CALL_UPDATE_WINDOW_SECONDS: z.coerce.number().int().min(1).default(10),
 
   // --- Argon2id password-hashing cost (§4.1.4) ----------------------------
   // Secure-by-default: the defaults equal the spec MINIMUMS, and the schema
@@ -579,6 +588,8 @@ export interface RateLimitConfig {
   readonly callJoin: RateLimitWindow;
   /** `call.signal` per call participant (§9.9). */
   readonly callSignal: RateLimitWindow;
+  /** `call.update` per actor (§9.9). */
+  readonly callUpdate: RateLimitWindow;
 }
 
 /** Room for a `call.signal` frame's envelope and fields around its payload, bytes. */
@@ -823,6 +834,10 @@ export function loadConfig(env: Env = process.env): Config {
       callSignal: Object.freeze({
         max: raw.RATE_LIMIT_CALL_SIGNAL_MAX,
         windowSeconds: raw.RATE_LIMIT_CALL_SIGNAL_WINDOW_SECONDS,
+      }),
+      callUpdate: Object.freeze({
+        max: raw.RATE_LIMIT_CALL_UPDATE_MAX,
+        windowSeconds: raw.RATE_LIMIT_CALL_UPDATE_WINDOW_SECONDS,
       }),
     }),
     federationAllow: parseDomainList(raw.FEDERATION_ALLOW),

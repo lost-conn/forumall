@@ -230,6 +230,8 @@ export interface WsCtx {
   readonly callJoinLimiter: WindowLimiter;
   /** `call.signal` per participation (§9.9), keyed by session id. */
   readonly callSignalLimiter: WindowLimiter;
+  /** `call.update` per actor (§9.9). */
+  readonly callUpdateLimiter: WindowLimiter;
 }
 
 /**

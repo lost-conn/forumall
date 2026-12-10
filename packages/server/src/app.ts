@@ -282,6 +282,7 @@ export function createApp(config: Config, deps: AppDeps): AppWithWebSocket {
     calls,
     callJoinLimiter: rateLimits.callJoin,
     callSignalLimiter: rateLimits.callSignal,
+    callUpdateLimiter: rateLimits.callUpdate,
     ...(deps.wsTimings !== undefined ? { timings: deps.wsTimings } : {}),
     ...(deps.wsTimers !== undefined ? { timers: deps.wsTimers } : {}),
     ...(deps.mintChallengeNonce !== undefined

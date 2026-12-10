@@ -183,6 +183,8 @@ export interface RateLimits {
   readonly callJoin: WindowLimiter;
   /** `call.signal` per call participation (§9.9), keyed by session id. */
   readonly callSignal: WindowLimiter;
+  /** `call.update` per actor (§9.9), checked by the WS handler (`http/ws/calls.ts`). */
+  readonly callUpdate: WindowLimiter;
   readonly loginBackoff: LoginBackoff;
 }
 
@@ -214,6 +216,10 @@ export function createRateLimits(config: Config): RateLimits {
       config.rateLimit.callSignal.max,
       config.rateLimit.callSignal.windowSeconds * 1000,
     ),
+    callUpdate: new WindowLimiter(
+      config.rateLimit.callUpdate.max,
+      config.rateLimit.callUpdate.windowSeconds * 1000,
+    ),
     loginBackoff: LoginBackoff.create(),
   };
 }
@@ -227,6 +233,7 @@ export function disabledRateLimits(): RateLimits {
     deviceKeys: WindowLimiter.unlimited(),
     callJoin: WindowLimiter.unlimited(),
     callSignal: WindowLimiter.unlimited(),
+    callUpdate: WindowLimiter.unlimited(),
     loginBackoff: LoginBackoff.disabled(),
   };
 }

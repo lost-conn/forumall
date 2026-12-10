@@ -65,7 +65,7 @@ import { type PresenceRegistry, fanOutPresence, markLastSeen } from "../provider
 import type { WindowLimiter } from "../provider/ratelimit.ts";
 import type { Hub, OutboundEvent } from "../provider/ws-hub.ts";
 import { handleAuthenticate } from "./ws/authenticate.ts";
-import { handleCallJoin, handleCallLeave, handleCallSignal } from "./ws/calls.ts";
+import { handleCallJoin, handleCallLeave, handleCallSignal, handleCallUpdate } from "./ws/calls.ts";
 import {
   type CommandHandler,
   type ConnState,
@@ -147,6 +147,8 @@ export interface WsHandlerDeps {
   readonly callJoinLimiter: WindowLimiter;
   /** `call.signal` per participation (§9.9); `RateLimits.callSignal`. */
   readonly callSignalLimiter: WindowLimiter;
+  /** `call.update` per actor (§9.9); `RateLimits.callUpdate`. */
+  readonly callUpdateLimiter: WindowLimiter;
   /** Heartbeat/handshake timings; defaults to {@link DEFAULT_WS_TIMINGS}. */
   readonly timings?: Partial<WsTimings>;
   /** The timers those run on; the runtime's own unless a test injects its clock. */
@@ -170,10 +172,7 @@ type CallCommandType = Extract<WsCommandType, `call.${string}`>;
  * hosts calls — `routeCommand` finds no handler and sends a correlated
  * `bad_request` (§7.1).
  */
-const UNBUILT_CALL_COMMANDS = [
-  "call.update",
-  "call.decline",
-] as const satisfies readonly CallCommandType[];
+const UNBUILT_CALL_COMMANDS = ["call.decline"] as const satisfies readonly CallCommandType[];
 
 /**
  * The call commands handled when the provider hosts calls (`CALLS_ENABLED`).
@@ -188,6 +187,7 @@ const CALL_COMMANDS: Readonly<
   "call.join": handleCallJoin,
   "call.leave": handleCallLeave,
   "call.signal": handleCallSignal,
+  "call.update": handleCallUpdate,
 };
 
 /**
@@ -257,6 +257,7 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
     calls: deps.calls,
     callJoinLimiter: deps.callJoinLimiter,
     callSignalLimiter: deps.callSignalLimiter,
+    callUpdateLimiter: deps.callUpdateLimiter,
   };
   const { config, db, hub, presenceRegistry, nonceStore, timings } = ctx;
   const commands = commandTable(config.callsEnabled);

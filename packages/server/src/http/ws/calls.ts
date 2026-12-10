@@ -9,10 +9,15 @@
  * command is applied whole before the next one is read: two concurrent first
  * joins of a channel end up in one call (§9.3).
  */
-import { WsCallJoinSchema, WsCallLeaveSchema, WsCallSignalSchema } from "@forumall/shared";
+import {
+  WsCallJoinSchema,
+  WsCallLeaveSchema,
+  WsCallSignalSchema,
+  WsCallUpdateSchema,
+} from "@forumall/shared";
 
 import { callLimitOf, holdsCallAction } from "../../provider/call-access.ts";
-import type { ChannelCall, Participation } from "../../provider/calls.ts";
+import { type ChannelCall, type Participation, participantView } from "../../provider/calls.ts";
 import { getReadableChannel } from "../../provider/channels.ts";
 import { iceServersFor } from "../../provider/ice-servers.ts";
 import { CHANNEL_NOT_FOUND } from "../channel-access.ts";
@@ -240,4 +245,86 @@ export function handleCallSignal(
     type: "call.signal",
     data: { ...fields, from: sender.session, fromUser: sender.user },
   });
+}
+
+/**
+ * `call.update` (§9.5): change the sender's own `muted`, `deafened`, `camera`
+ * and `screen`; omitted ones are unchanged. `serverMuted` and `serverDeafened`
+ * are not fields of it (a participant cannot clear its own): the schema keeps
+ * unknown fields (§2.3), and they are never read. Checks, in order, each
+ * answered with a correlated `error` and nothing changed:
+ *
+ *  1. `bad_request` — `data` does not match `WsCallUpdate` (which also refuses
+ *     `deafened: true` without `muted: true`);
+ *  2. `not_found` — the sender is not a participant of `call` bound to THIS
+ *     connection;
+ *  3. `too_many_requests` — the per-actor update rate (§9.9);
+ *  4. `bad_request` — the result would be `deafened` but not `muted`;
+ *  5. `video_limit` — turning on `camera`/`screen` would pass `maxVideoTracks`.
+ *
+ * Success answers `call.updated` (`correlationId` = the command's `id`, the
+ * participant as it now stands) and, when a flag changed, emits
+ * `call.participant` `updated` to the call's audience.
+ */
+export function handleCallUpdate(
+  ctx: WsCtx,
+  ws: WsContext,
+  state: ConnState,
+  rawFrame: unknown,
+  frameId: string,
+): void {
+  const { hub, calls } = ctx;
+  const parsed = WsCallUpdateSchema.safeParse(rawFrame);
+  if (!parsed.success) {
+    hub.send(ws, errorEvent("bad_request", "malformed call.update command", frameId));
+    return;
+  }
+  const actor = state.actor;
+  if (!actor) return; // unreachable: only authenticated connections reach here
+  const { call: callId, muted, deafened, camera, screen } = parsed.data.data;
+  const call = calls.callById(callId);
+  const entry = calls.participationOf(actor);
+  if (
+    !call ||
+    !entry ||
+    entry.call !== call ||
+    state.hubConn === undefined ||
+    entry.participant.conn !== state.hubConn
+  ) {
+    hub.send(ws, errorEvent("not_found", "you are not in this call", frameId));
+    return;
+  }
+  const limited = ctx.callUpdateLimiter.check(actor);
+  if (!limited.ok) {
+    hub.send(
+      ws,
+      errorEvent("too_many_requests", "too many call updates; slow down", frameId, {
+        retryAfter: limited.retryAfterSeconds,
+      }),
+    );
+    return;
+  }
+  const participant = entry.participant;
+  const result = calls.update(
+    call,
+    participant,
+    {
+      ...(muted !== undefined ? { muted } : {}),
+      ...(deafened !== undefined ? { deafened } : {}),
+      ...(camera !== undefined ? { camera } : {}),
+      ...(screen !== undefined ? { screen } : {}),
+    },
+    () =>
+      hub.send(ws, {
+        type: "call.updated",
+        correlationId: frameId,
+        data: { call: callId, participant: participantView(participant) },
+      }),
+  );
+  if (result.ok) return;
+  if (result.refusal === "video_limit") {
+    hub.send(ws, errorEvent("video_limit", "this call is at its video limit", frameId));
+  } else {
+    hub.send(ws, errorEvent("bad_request", "a deafened participant must be muted", frameId));
+  }
 }
