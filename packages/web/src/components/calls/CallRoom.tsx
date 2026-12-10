@@ -32,7 +32,7 @@ import {
 } from "../../lib/calls/room-model.ts";
 import { type ChannelPlace, placeKey } from "../../lib/channel-place.ts";
 import { isolatedName } from "../../lib/names.ts";
-import { occupancyOf } from "../../stores/call-occupancy.ts";
+import { occupancyOf, rememberChannelName } from "../../stores/call-occupancy.ts";
 import { isSpeaking } from "../../stores/call-speaking.ts";
 import { callView, dismissCallEnded, dismissCallError, joinCall } from "../../stores/call.ts";
 import { displayNameForInGroup, warmProfiles } from "../../stores/profiles.ts";
@@ -134,6 +134,10 @@ export const CallRoom: Component<CallRoomProps> = (props) => {
       : (occupancy()?.occupants.map((o) => o.user) ?? []),
   );
   createEffect(() => warmProfiles(people()));
+  createEffect(() => {
+    const name = props.channel.name;
+    if (name) rememberChannelName(placeKey(props.place, props.channel.id), name);
+  });
   const federatedCount = () => people().filter((u) => isFederated(u, host())).length;
 
   const rightsFor = (target: string) =>

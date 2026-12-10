@@ -7,12 +7,26 @@
  * own screen (`RemoteChannelPage`), live over a socket to that provider (§8.5).
  */
 import { type Channel, type Group, isCanonicalAuthority } from "@forumall/shared";
-import { A, Navigate, useParams } from "@solidjs/router";
-import { type Component, For, Match, Show, Switch, createMemo, createResource } from "solid-js";
+import { A, Navigate, useNavigate, useParams } from "@solidjs/router";
+import {
+  type Component,
+  For,
+  Match,
+  Show,
+  Switch,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+} from "solid-js";
 import { groupPath, remoteChannelPath, routeParam } from "../../lib/app-paths.ts";
-import { fetchGroup, listChannels } from "../../lib/groups-api.ts";
-import { isHomeHost } from "../../stores/channel-places.ts";
+import type { ChannelPlace } from "../../lib/channel-place.ts";
+import { callerRole, roleLookup } from "../../lib/channel-rights.ts";
+import { fetchGroup, listChannels, listMembers } from "../../lib/groups-api.ts";
+import { isHomeHost, placeFor } from "../../stores/channel-places.ts";
 import { groupListSession } from "../../stores/provider-client.ts";
+import { session } from "../../stores/session.ts";
+import { VoiceChannelList } from "../calls/VoiceChannelList.tsx";
 import { Name } from "../shared/Name.tsx";
 import { errorMessage } from "./ui.tsx";
 
@@ -58,6 +72,11 @@ interface Loaded {
 
 const RemoteGroup: Component<{ target: RemoteGroupRef }> = (props) => {
   const { host, groupId } = props.target;
+  const navigate = useNavigate();
+  // The page's lifetime: the socket to the provider, leased for the VOICE
+  // list's live occupancy (§9.8), ends with it.
+  const lifetime = new AbortController();
+  onCleanup(() => lifetime.abort());
   const [loaded] = createResource(async (): Promise<Loaded> => {
     const client = await groupListSession().clientFor(host);
     const [group, channels] = await Promise.all([
@@ -69,6 +88,48 @@ const RemoteGroup: Component<{ target: RemoteGroupRef }> = (props) => {
   // Read only once ready: reading a resource still loading would suspend the
   // app's boundary, and one that failed throws.
   const ready = (): Loaded | undefined => (loaded.state === "ready" ? loaded() : undefined);
+
+  // The group's channels, re-read after the socket reconnects (call events may
+  // have been missed meanwhile).
+  const [fresh, setFresh] = createSignal<Channel[] | null>(null);
+  const channels = (): Channel[] => fresh() ?? ready()?.channels ?? [];
+  const listedChannels = () => channels().filter((c) => c.type !== "call");
+  const hasCalls = () => channels().some((c) => c.type === "call");
+
+  // The call channels need the provider's place (its socket) and who the
+  // caller and the participants are there (moderation rights, §9.6).
+  interface Voice {
+    readonly place: ChannelPlace;
+    readonly myRole: string | undefined;
+    readonly roleOf: (actor: string) => string | undefined;
+  }
+  const [voice] = createResource(
+    () => (hasCalls() ? ready() : undefined),
+    async (view): Promise<Voice | null> => {
+      try {
+        const place = await placeFor(host, lifetime.signal);
+        // The list also gives the participants' roles (the subset rule, §5.7).
+        const members = await listMembers(place.client, groupId).catch(() => []);
+        return {
+          place,
+          myRole: callerRole(view.group, members, session.actor),
+          roleOf: roleLookup(members),
+        };
+      } catch {
+        return null;
+      }
+    },
+  );
+  const voiceReady = (): Voice | null | undefined =>
+    voice.state === "ready" ? voice() : undefined;
+  const reread = (place: ChannelPlace): void => {
+    void listChannels(place.client, groupId).then(
+      (list) => {
+        if (!lifetime.signal.aborted) setFresh(list);
+      },
+      () => {},
+    );
+  };
 
   return (
     <div class="flex-1 overflow-auto" data-testid="remote-group">
@@ -93,11 +154,11 @@ const RemoteGroup: Component<{ target: RemoteGroupRef }> = (props) => {
           <Match when={ready()}>
             {(view) => (
               <Show
-                when={view().channels.length > 0}
+                when={channels().length > 0}
                 fallback={<p class="text-sm text-muted">No channels you can read here.</p>}
               >
                 <ul class="flex flex-col gap-2" data-testid="remote-group-channels">
-                  <For each={view().channels}>
+                  <For each={listedChannels()}>
                     {(channel) => (
                       <li>
                         <A
@@ -112,6 +173,22 @@ const RemoteGroup: Component<{ target: RemoteGroupRef }> = (props) => {
                     )}
                   </For>
                 </ul>
+                <Show when={voiceReady()}>
+                  {(v) => (
+                    <div class="mt-4 max-w-sm" data-testid="remote-group-voice">
+                      <VoiceChannelList
+                        place={v().place}
+                        group={view().group}
+                        channels={channels()}
+                        myRole={v().myRole}
+                        roleOf={v().roleOf}
+                        openId={null}
+                        onOpen={(ch) => navigate(remoteChannelPath(host, groupId, ch.id))}
+                        onReconnect={() => reread(v().place)}
+                      />
+                    </div>
+                  )}
+                </Show>
               </Show>
             )}
           </Match>

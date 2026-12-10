@@ -29,9 +29,27 @@ export function seedOccupancy(key: string, summary: CallSummary | undefined): vo
   if (occupancy.seed(key, summary)) bump();
 }
 
+const [channelNames, setChannelNames] = createSignal<Readonly<Record<string, string>>>({});
+
+/**
+ * Remember the name of the call channel kept under `key` (a `placeKey`), so
+ * the voice dock can name a call whose channel is not in the home chat store
+ * (a remote group's). Views that list or show call channels record them.
+ */
+export function rememberChannelName(key: string, name: string): void {
+  if (channelNames()[key] === name) return;
+  setChannelNames((names) => ({ ...names, [key]: name }));
+}
+
+/** The remembered name of the channel kept under `key`, if any. Reactive. */
+export function channelNameOf(key: string): string | undefined {
+  return channelNames()[key];
+}
+
 /** Forget every channel's occupancy (the account's stores are emptied). */
 export function clearOccupancy(): void {
   occupancy.clear();
+  setChannelNames({});
   bump();
 }
 

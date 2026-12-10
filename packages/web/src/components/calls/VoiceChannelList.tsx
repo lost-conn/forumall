@@ -30,7 +30,12 @@ import {
 } from "../../lib/calls/room-model.ts";
 import { type ChannelPlace, placeKey } from "../../lib/channel-place.ts";
 import { nameInitials } from "../../lib/names.ts";
-import { occupancyOf, seedOccupancy, watchCallChannels } from "../../stores/call-occupancy.ts";
+import {
+  occupancyOf,
+  rememberChannelName,
+  seedOccupancy,
+  watchCallChannels,
+} from "../../stores/call-occupancy.ts";
 import { isSpeaking } from "../../stores/call-speaking.ts";
 import { callView, joinCall } from "../../stores/call.ts";
 import { displayNameForInGroup, warmProfiles } from "../../stores/profiles.ts";
@@ -64,13 +69,22 @@ export const VoiceChannelList: Component<{
   onOpen: (channel: Channel) => void;
   /** The manage control for a channel (manager only), from the group view. */
   manage?: (channel: Channel) => JSX.Element;
+  /**
+   * Re-read the channels' summaries after the socket reconnected, when events
+   * may have been missed. Default: refetch the home group's channel query.
+   */
+  onReconnect?: () => void;
 }> = (props) => {
-  const queryClient = useQueryClient();
+  const queryClient = props.onReconnect ? null : useQueryClient();
   const callChannels = () => props.channels.filter((c) => c.type === "call");
 
   // The summaries seed the occupancy each time the channel list is read.
   createEffect(() => {
-    for (const ch of callChannels()) seedOccupancy(placeKey(props.place, ch.id), ch.call);
+    for (const ch of callChannels()) {
+      const key = placeKey(props.place, ch.id);
+      seedOccupancy(key, ch.call);
+      if (ch.name) rememberChannelName(key, ch.name);
+    }
   });
   // The live events, on a subscription held while the list is shown.
   const watchedIds = createMemo(() =>
@@ -83,7 +97,8 @@ export const VoiceChannelList: Component<{
       const ids = joined ? joined.split("\n") : [];
       const watching = new AbortController();
       watchCallChannels(props.place, ids, watching.signal, () => {
-        void queryClient.invalidateQueries({ queryKey: groupsKeys.channels(props.group.id) });
+        if (props.onReconnect) props.onReconnect();
+        else void queryClient?.invalidateQueries({ queryKey: groupsKeys.channels(props.group.id) });
       });
       onCleanup(() => watching.abort());
     }),

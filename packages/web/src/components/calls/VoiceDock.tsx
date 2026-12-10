@@ -11,9 +11,10 @@
 import { useNavigate } from "@solidjs/router";
 import { type Component, For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 
-import { groupPath } from "../../lib/app-paths.ts";
+import { groupPath, remoteChannelPath } from "../../lib/app-paths.ts";
 import { avatarAccent, callStatus, formatElapsed } from "../../lib/calls/room-model.ts";
 import { isolatedName, nameInitials } from "../../lib/names.ts";
+import { channelNameOf } from "../../stores/call-occupancy.ts";
 import { isSpeaking } from "../../stores/call-speaking.ts";
 import { callView, dismissCallEnded, dismissCallError } from "../../stores/call.ts";
 import { isHomeHost } from "../../stores/channel-places.ts";
@@ -52,7 +53,12 @@ export const VoiceDock: Component<{ floating?: boolean }> = (props) => {
   const channelName = () => {
     const t = target();
     if (!t) return "";
-    return (isHomeHost(t.host) ? chat.channels[t.channelId]?.name : undefined) ?? t.channelId;
+    const home = isHomeHost(t.host);
+    return (
+      (home ? chat.channels[t.channelId]?.name : undefined) ??
+      channelNameOf(home ? t.channelId : `${t.host}/${t.channelId}`) ??
+      t.channelId
+    );
   };
   const participants = () => view().call?.participants ?? [];
   createEffect(() => warmProfiles(participants().map((p) => p.user)));
@@ -61,13 +67,15 @@ export const VoiceDock: Component<{ floating?: boolean }> = (props) => {
     const startedAt = view().call?.startedAt;
     return startedAt ? formatElapsed(now() - Date.parse(startedAt)) : "";
   };
-  const canExpand = () => {
-    const t = target();
-    return t !== null && isHomeHost(t.host);
-  };
+  const canExpand = () => target() !== null;
   const expand = () => {
     const t = target();
     if (!t) return;
+    // A call of a group on another provider has its own screen (§8.5).
+    if (!isHomeHost(t.host)) {
+      navigate(remoteChannelPath(t.host, t.groupId, t.channelId));
+      return;
+    }
     requestChannel(t.groupId, t.channelId);
     navigate(groupPath(t.groupId));
   };
