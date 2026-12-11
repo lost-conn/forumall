@@ -6,6 +6,7 @@
  * from the session store at call time (so it always uses the current identity).
  */
 import { type QueryClient, useQueryClient } from "@tanstack/solid-query";
+import { providerHostsCalls } from "../../lib/calls/call-api.ts";
 import { DepartureChecks } from "../../lib/departures.ts";
 import {
   fetchGroup,
@@ -36,6 +37,7 @@ export const groupsKeys = {
   requests: (id: string) => ["groups", id, "requests"] as const,
   invites: (id: string) => ["groups", id, "invites"] as const,
   tiers: () => ["tiers"] as const,
+  hostsCalls: (host: string) => ["provider", host, "calls"] as const,
 };
 
 export const myGroupsQuery = () => ({
@@ -119,6 +121,16 @@ export const invitesQuery = (id: () => string, enabled: () => boolean) => ({
 export const tiersQuery = () => ({
   queryKey: groupsKeys.tiers(),
   queryFn: () => fetchTiers(client()),
+  staleTime: 5 * 60_000,
+});
+
+/** Whether the provider at `host` hosts calls (`capabilities.calls`, §9.1). */
+export const hostsCallsQuery = (host: () => string | null) => ({
+  queryKey: groupsKeys.hostsCalls(host() ?? ""),
+  queryFn: () => providerHostsCalls(host() ?? ""),
+  get enabled() {
+    return !!host();
+  },
   staleTime: 5 * 60_000,
 });
 

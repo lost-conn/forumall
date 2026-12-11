@@ -46,6 +46,48 @@ describe("notifications-feed schemas (provider-local extension)", () => {
     if (r.success) expect((r.data as Record<string, unknown>).extra).toBe(9);
   });
 
+  const missed = {
+    id: "ntf_m1",
+    type: "missedCall",
+    callId: "call_9",
+    dmId: `dm_${"a".repeat(64)}`,
+    author: "bob@b.test",
+    video: true,
+    createdAt: "2026-01-01T12:00:00Z",
+  };
+
+  test("the GET response admits missedCall entries beside channel entries (§10.1)", () => {
+    const r = NotificationsResponseSchema.safeParse({
+      items: [missed, sample],
+      counts: { mention: 1, reply: 0, missedCall: 1 },
+    });
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.items[0]).toMatchObject({ type: "missedCall", dmId: missed.dmId, video: true });
+      expect(r.data.counts.missedCall).toBe(1);
+    }
+  });
+
+  test("a missedCall entry missing its dmId is refused", () => {
+    const { dmId: _, ...noDm } = missed;
+    expect(
+      NotificationsResponseSchema.safeParse({ items: [noDm], counts: { mention: 0, reply: 0 } })
+        .success,
+    ).toBe(false);
+  });
+
+  test("notification.created carries a missedCall entry", () => {
+    expect(NotificationCreatedEventSchema.safeParse({ notification: missed }).success).toBe(true);
+    expect(
+      WsNotificationCreatedSchema.safeParse({
+        id: "evt_1",
+        type: "notification.created",
+        ts: "2026-01-01T12:00:00Z",
+        data: { notification: missed },
+      }).success,
+    ).toBe(true);
+  });
+
   test("the mark request accepts omitted/empty/explicit ids", () => {
     expect(NotificationsMarkRequestSchema.safeParse({}).success).toBe(true);
     expect(NotificationsMarkRequestSchema.safeParse({ ids: [] }).success).toBe(true);

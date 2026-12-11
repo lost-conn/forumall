@@ -13,6 +13,7 @@ import { Icon, type IconName } from "./Icon.tsx";
 import { BrandingSettings } from "./admin/BrandingSettings.tsx";
 import { DiscoverSettings } from "./admin/DiscoverSettings.tsx";
 import { GroupCreationPolicy } from "./admin/GroupCreationPolicy.tsx";
+import { VoiceSettings } from "./calls/VoiceSettings.tsx";
 import { AccountUpgrade } from "./social/AccountUpgrade.tsx";
 import { AppearanceSettings } from "./social/AppearanceSettings.tsx";
 import { NotificationSettings } from "./social/NotificationSettings.tsx";
@@ -24,6 +25,7 @@ type Section =
   | "profile"
   | "appearance"
   | "notifications"
+  | "voice"
   | "privacy"
   | "devices"
   | "federation"
@@ -39,6 +41,7 @@ const NAV: { group: string; items: [Section, string, IconName][] }[] = [
       ["profile", "Profile", "users"],
       ["appearance", "Appearance", "gear"],
       ["notifications", "Notifications", "bell"],
+      ["voice", "Voice", "speaker"],
       ["privacy", "Privacy & Safety", "lock"],
       ["devices", "Device keys", "lock"],
       ["federation", "Federation", "globe"],
@@ -219,6 +222,11 @@ export const SettingsShell: Component = () => {
             <Match when={section() === "notifications"}>
               <h1 class="fa-h1 mb-5">Notifications</h1>
               <NotificationSettings />
+            </Match>
+
+            <Match when={section() === "voice"}>
+              <h1 class="fa-h1 mb-5">Voice</h1>
+              <VoiceSettings />
             </Match>
 
             <Match when={section() === "privacy"}>

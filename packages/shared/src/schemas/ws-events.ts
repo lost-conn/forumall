@@ -14,7 +14,7 @@ import {
 } from "./common.ts";
 import { GroupPointerSchema, MemberSchema } from "./groups.ts";
 import { DmConversationSchema, MessageSchema, ReactionSchema } from "./messaging.ts";
-import { NotificationSchema } from "./notifications.ts";
+import { FeedNotificationSchema } from "./notifications.ts";
 import { PresenceSchema } from "./privacy.ts";
 import { ReadUpdatedEventSchema } from "./read-markers.ts";
 import { wsEvent } from "./ws-frame.ts";
@@ -327,8 +327,8 @@ export const WsReadUpdatedSchema = wsEvent("read.updated", ReadUpdatedEventSchem
 export type WsReadUpdated = z.infer<typeof WsReadUpdatedSchema>;
 
 /**
- * `notification.created` event — a new inbound notification (an @mention or a
- * reply to one of the caller's messages, a provider-local feed). Fanned by
+ * `notification.created` event — a new feed entry (an @mention or a reply to
+ * one of the caller's messages, or a `missedCall`, §10.1). Fanned by
  * `hub.publishToActor` to all of the recipient actor's connections for a live
  * inbox. Passthrough, like every other event.
  */
@@ -336,7 +336,7 @@ export const WsNotificationCreatedSchema = wsEvent(
   "notification.created",
   z
     .object({
-      notification: NotificationSchema,
+      notification: FeedNotificationSchema,
     })
     .passthrough(),
 );

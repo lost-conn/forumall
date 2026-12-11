@@ -179,6 +179,16 @@ export interface RateLimits {
   readonly login: WindowLimiter;
   readonly recover: WindowLimiter;
   readonly deviceKeys: WindowLimiter;
+  /** `call.join` per actor (§9.9), checked by the WS handler (`http/ws/calls.ts`). */
+  readonly callJoin: WindowLimiter;
+  /** `call.signal` per call participation (§9.9), keyed by session id. */
+  readonly callSignal: WindowLimiter;
+  /** `call.update` per actor (§9.9), checked by the WS handler (`http/ws/calls.ts`). */
+  readonly callUpdate: WindowLimiter;
+  /** Direct calls started per caller (§9.9), keyed by the caller. */
+  readonly callRing: WindowLimiter;
+  /** Direct calls started per caller–callee pair (§9.9), keyed by the two. */
+  readonly callRingPair: WindowLimiter;
   readonly loginBackoff: LoginBackoff;
 }
 
@@ -202,6 +212,26 @@ export function createRateLimits(config: Config): RateLimits {
       config.rateLimit.deviceKeys.max,
       config.rateLimit.deviceKeys.windowSeconds * 1000,
     ),
+    callJoin: new WindowLimiter(
+      config.rateLimit.callJoin.max,
+      config.rateLimit.callJoin.windowSeconds * 1000,
+    ),
+    callSignal: new WindowLimiter(
+      config.rateLimit.callSignal.max,
+      config.rateLimit.callSignal.windowSeconds * 1000,
+    ),
+    callUpdate: new WindowLimiter(
+      config.rateLimit.callUpdate.max,
+      config.rateLimit.callUpdate.windowSeconds * 1000,
+    ),
+    callRing: new WindowLimiter(
+      config.rateLimit.callRing.max,
+      config.rateLimit.callRing.windowSeconds * 1000,
+    ),
+    callRingPair: new WindowLimiter(
+      config.rateLimit.callRingPair.max,
+      config.rateLimit.callRingPair.windowSeconds * 1000,
+    ),
     loginBackoff: LoginBackoff.create(),
   };
 }
@@ -213,6 +243,11 @@ export function disabledRateLimits(): RateLimits {
     login: WindowLimiter.unlimited(),
     recover: WindowLimiter.unlimited(),
     deviceKeys: WindowLimiter.unlimited(),
+    callJoin: WindowLimiter.unlimited(),
+    callSignal: WindowLimiter.unlimited(),
+    callUpdate: WindowLimiter.unlimited(),
+    callRing: WindowLimiter.unlimited(),
+    callRingPair: WindowLimiter.unlimited(),
     loginBackoff: LoginBackoff.disabled(),
   };
 }

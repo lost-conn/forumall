@@ -10,6 +10,7 @@ import { apiPath } from "@forumall/shared";
 import { render } from "solid-js/web";
 import { App } from "./App.tsx";
 import { applyAppearance } from "./stores/appearance.ts";
+import { callView } from "./stores/call.ts";
 import { type ChatMessage, upsertMessage } from "./stores/chat.ts";
 import { presence } from "./stores/presence.ts";
 import { sessionClient, sessionWs } from "./stores/session.ts";
@@ -169,6 +170,38 @@ if (!root) throw new Error("#root not found");
   self: { ...presence.self },
   byActor: JSON.parse(JSON.stringify(presence.byActor)),
 });
+
+// Test/debug hook: snapshot the call this tab holds (§9) — its phase, session,
+// participants, each peer connection's `connectionState` and the received
+// tracks. The calls e2e suite reads it to assert media really connects; it
+// exposes nothing the call UI does not already show, and no key material.
+(
+  globalThis as unknown as {
+    __forumall_call?: () => {
+      phase: string;
+      callId: string | null;
+      session: string | null;
+      participants: string[];
+      connections: Record<string, string>;
+      remote: { session: string; source: string; kind: string; readyState: string }[];
+    };
+  }
+).__forumall_call = () => {
+  const view = callView();
+  return {
+    phase: view.phase,
+    callId: view.call?.id ?? null,
+    session: view.session,
+    participants: view.call?.participants.map((p) => p.session) ?? [],
+    connections: { ...view.connections },
+    remote: view.remote.map((r) => ({
+      session: r.session,
+      source: r.source,
+      kind: r.track.kind,
+      readyState: r.track.readyState,
+    })),
+  };
+};
 
 // Reflect the persisted theme/density/accent onto <html> before first paint.
 applyAppearance();

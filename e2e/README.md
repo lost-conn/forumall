@@ -25,6 +25,16 @@ temp dir. Nothing is shared between tests except the one-per-worker web build.
 - `tests/social.spec.ts` — profiles / follows / social graph.
 - `tests/feed.spec.ts` — home + discover feed (the discover feed is gated, see
   `ENABLE_DISCOVER_FEED` below).
+- `tests/calls.spec.ts`, `tests/calls-two-providers.spec.ts` — calls (§9) in
+  real Chrome: a voice channel's mesh call, a resume after the socket drops
+  (cut through `page.routeWebSocket`), a direct call from ring to hang-up, and a
+  member of another provider joining over a direct WebSocket. Each asserts every
+  peer connection reaches `connected` and the other side's microphone track
+  arrives (`harness/calls.ts`, read through the `__forumall_call` hook). They
+  run in the `calls` Playwright project, the only one launched with Chrome's
+  fake camera and microphone (`--use-fake-device-for-media-stream`,
+  `--use-fake-ui-for-media-stream`), against providers booted with
+  `CALLS_ENABLED=true` and `ICE_SERVERS=[]` (loopback host candidates only).
 - `tests/journey.spec.ts` — **consolidated single-provider smoke**: one test that
   walks register → create group → create channel → post → second user joins and
   sees it live → react → edit/delete → DM, proving the whole stack is wired
@@ -44,7 +54,12 @@ or from this directory:
 ```sh
 bunx playwright test                 # whole suite
 bunx playwright test tests/journey.spec.ts   # just the smoke journey
+bunx playwright test tests/calls             # just the calls specs
 ```
+
+Run Playwright from this directory (or through `bun run test:e2e`): invoked from
+the repo root with `-c e2e`, `bunx` picks up a second copy of `@playwright/test`
+and no test loads.
 
 The harness builds `packages/web/dist` once per worker process before the first
 test boots a server, so a clean checkout needs no manual build step.
@@ -75,6 +90,7 @@ set `PW_CHANNEL=chromium`.
 | `ENABLE_DISCOVER_FEED` | unset (OFF → 404) | Server feature toggle for the discover feed. The feed spec boots a server with this set; off by default. |
 | `WS_PING_INTERVAL_MS` | `1000` | WS heartbeat interval the harness pins so presence/idle e2e observes disconnect→offline quickly. |
 | `WS_IDLE_TIMEOUT_MS` | `3000` | WS idle-sweep timeout (fallback for ungraceful drops). |
+| `CALLS_ENABLED` / `ICE_SERVERS` / `CALLS_RESUME_GRACE_MS` | server defaults | Call settings passed to a booted provider; the calls specs set them through `bootServer` / `startTwoProviders` (`CALLS_ENV` in `harness/calls.ts`). |
 
 ## Setup / teardown
 

@@ -45,6 +45,7 @@ import { listDmMessages, readDmMessage } from "../provider/dm-history.ts";
 import { listDmReplies, withDmReactions } from "../provider/dm-reactions.ts";
 import type { DmViewer } from "../provider/dms.ts";
 import { resolveHoldingProvider } from "../provider/reference-provider.ts";
+import { callsOnly } from "./call-moderation.ts";
 import { registerDmEditRoutes } from "./dm-edit-routes.ts";
 import { registerDmReactionRoutes } from "./dm-reaction-routes.ts";
 import { dmViewerOf, isDmCallerParticipant, requireParam } from "./dm-request.ts";
@@ -61,6 +62,22 @@ import type { AppBindings } from "./types.ts";
 export function createDmsRouter() {
   const router = new Hono<AppBindings>();
   const signed = requireSignature();
+
+  // -- GET /{dmId}/call (§9.2, §9.7 — signed, participants only) -----------
+  // The conversation's direct call on this provider. Its participants are
+  // exactly its caller and callee, whether or not anything is stored for the
+  // conversation here (§9.7 *Who is a participant*); anyone else, and a
+  // conversation with no call here, gets the unknown-dmId `404` (§7.4). With
+  // calls off the route answers `404` before anything else (§9.1).
+  router.get("/:dmId/call", callsOnly, signed, (c) => {
+    const actor = c.var.actor;
+    if (!actor) throw AppError.unauthorized();
+    const call = c.var.calls.callForDm(requireParam(c, "dmId"));
+    if (!call || (actor.actor !== call.caller && actor.actor !== call.callee)) {
+      throw AppError.notFound({ detail: "no such conversation" });
+    }
+    return c.json(c.var.calls.snapshot(call));
+  });
 
   // -- GET /{dmId}/messages (§7.4 — signed, participant-only) -------------
   // Returns the caller's FULL conversation view the provider can serve: the

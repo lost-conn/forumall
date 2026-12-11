@@ -56,8 +56,8 @@ export type Notification = z.infer<typeof NotificationSchema>;
 /**
  * A `missedCall` entry (§10.1): a direct-call ring the provider hosted ended
  * `missed` or `cancelled`. `author` is the caller; `callId`, `dmId` and `video`
- * stand in for the source message, channel and group. Forumall hosts no direct
- * calls (§9 is deferred), so its own feed holds none.
+ * stand in for the source message, channel and group. A provider that hosts
+ * direct calls (`capabilities.calls.directCalls`, §9.7) makes them.
  */
 export const MissedCallNotificationSchema = z
   .object({
@@ -102,15 +102,13 @@ export type NotificationCounts = z.infer<typeof NotificationCountsSchema>;
  * notifications plus the per-type unseen counts (badges). `nextCursor` is the
  * opaque cursor for the following page, absent at the end.
  *
- * This is the page Forumall serves, and its client reads only its own
- * provider's feed: its `items` are channel entries ({@link NotificationSchema}),
- * since a provider that hosts no calls (§9.1) makes no `missedCall` entry. The
- * spec's `notifications-response.json` also admits `missedCall` entries
- * ({@link FeedNotificationSchema}); widen `items` to that when calls are built.
+ * Its `items` are any §10.1 entry ({@link FeedNotificationSchema}): channel
+ * entries, and `missedCall` entries from a provider that hosts direct calls
+ * (`notifications-response.json`).
  */
 export const NotificationsResponseSchema = z
   .object({
-    items: z.array(NotificationSchema),
+    items: z.array(FeedNotificationSchema),
     counts: NotificationCountsSchema,
     nextCursor: z.string().min(1).optional(),
   })
@@ -146,12 +144,13 @@ export const NotificationsMarkResponseSchema = z
 export type NotificationsMarkResponse = z.infer<typeof NotificationsMarkResponseSchema>;
 
 /**
- * The `notification.created` WS event `data` (live inbox): the new notification,
- * fanned to the recipient actor's connections via `hub.publishToActor`.
+ * The `notification.created` WS event `data` (live inbox): the new feed entry (a
+ * channel entry or a `missedCall`), fanned to the recipient actor's connections
+ * via `hub.publishToActor`.
  */
 export const NotificationCreatedEventSchema = z
   .object({
-    notification: NotificationSchema,
+    notification: FeedNotificationSchema,
   })
   .passthrough();
 export type NotificationCreatedEvent = z.infer<typeof NotificationCreatedEventSchema>;

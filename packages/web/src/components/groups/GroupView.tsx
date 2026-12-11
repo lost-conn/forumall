@@ -16,17 +16,24 @@ import {
 import { channelRights } from "../../lib/channel-rights.ts";
 import { can, joinGroup, leaveGroup } from "../../lib/groups-api.ts";
 import { isolatedName } from "../../lib/names.ts";
+import { callView, setCallMuted } from "../../stores/call.ts";
 import { homePlace } from "../../stores/channel-places.ts";
 import { upsertChannel } from "../../stores/chat.ts";
 import { unreadCountFor } from "../../stores/read-markers.ts";
 import { session, sessionClient } from "../../stores/session.ts";
+import { clearChannelRequest, pendingChannelRequest, useDockHost } from "../../stores/voice-ui.ts";
 import { Icon, type IconName } from "../Icon.tsx";
+import { CallRoom } from "../calls/CallRoom.tsx";
+import { VoiceChannelList } from "../calls/VoiceChannelList.tsx";
+import { VoiceDock } from "../calls/VoiceDock.tsx";
 import { ChatView } from "../chat/ChatView.tsx";
 /**
  * Group view (P8) — the "space" layout: a `pr-side` channel-list column (space
- * header w/ a dropdown for group management, grouped channels, a voice group,
+ * header w/ a dropdown for group management, grouped channels, the VOICE group
+ * of `call` channels with who is in each, the voice dock while a call is held,
  * and an identity footer) beside the main pane, which holds the open channel's
- * {@link ChatView} (or a join card / empty state). Members, requests, invites,
+ * {@link ChatView}, a `call` channel's {@link CallRoom} (or a join card / empty
+ * state). Members, requests, invites,
  * and settings open as overlays from the space-header dropdown — each gated by
  * the caller's role. Non-members get a join card honoring the group's joinPolicy.
  */
@@ -117,6 +124,25 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
   const place = createMemo(() => (session.host ? homePlace() : null));
 
   const textChannels = () => (channels.data ?? []).filter((c) => c.type === "text");
+  /** The channels the CHANNELS group lists (`call` channels are under VOICE). */
+  const listedChannels = () => (channels.data ?? []).filter((c) => c.type !== "call");
+  const roleOf = (actor: string): string | undefined =>
+    (members.data ?? []).find((m: Member) => m.user === actor)?.role;
+
+  // The voice dock lives in this column (the handoff's place for it).
+  useDockHost();
+
+  // The last text channel open, where MINIMIZE returns from a call's room.
+  const [lastText, setLastText] = createSignal<Channel | null>(null);
+  createEffect(() => {
+    const ch = openChat();
+    if (ch && ch.type !== "call") setLastText(ch);
+  });
+  const minimize = () => {
+    const back = lastText() ?? textChannels()[0] ?? null;
+    setOpenChat(back);
+    if (!back) setMobileChannels(true);
+  };
 
   // Reset the open channel when the group changes; auto-open the first text
   // channel so the space lands on a usable stream (matches the design default).
@@ -129,6 +155,17 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
   );
   createEffect(() => {
     if (!openChat() && textChannels().length > 0) setOpenChat(textChannels()[0] ?? null);
+  });
+
+  // The dock's expand button asks for a call channel of this group. After the
+  // resets above: effects run in order, so this one has the last word.
+  createEffect(() => {
+    const request = pendingChannelRequest();
+    if (!request || request.groupId !== groupId()) return;
+    const ch = (channels.data ?? []).find((c) => c.id === request.channelId);
+    if (!ch) return;
+    clearChannelRequest();
+    openChannel(ch);
   });
 
   const closeMenu = () => setMenuOpen(false);
@@ -312,7 +349,7 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
                   fallback={<p class="px-2 text-sm text-muted">Loading channels…</p>}
                 >
                   <Show
-                    when={(channels.data ?? []).length > 0}
+                    when={listedChannels().length > 0}
                     fallback={
                       <p class="px-2 text-xs text-faint" data-testid="channels-empty">
                         No channels you can see yet.
@@ -320,7 +357,7 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
                     }
                   >
                     <ul class="m-0 flex list-none flex-col gap-0.5 p-0" data-testid="channels-list">
-                      <For each={channels.data ?? []}>
+                      <For each={listedChannels()}>
                         {(ch) => (
                           <li
                             class="group flex items-center gap-[9px] rounded-md border-[1.5px] border-transparent px-[9px] py-1.5 font-mono text-[13px] transition-colors"
@@ -375,18 +412,39 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
                   </Show>
                 </Show>
 
-                {/* Voice group — modeled but deferred (§9). */}
-                <div class="flex items-center gap-1.5 px-2 pt-4 pb-1">
-                  <span class="eyebrow flex-1">Voice</span>
-                </div>
-                <div
-                  class="flex items-center gap-2 rounded-md px-2 py-1.5 font-mono text-[13px] text-faint"
-                  title="Voice channels are coming soon"
-                >
-                  <Icon name="speaker" size={15} />
-                  <span class="flex-1">Lounge</span>
-                  <span class="fa-meta">soon</span>
-                </div>
+                {/* Voice group: `call` channels and who is in each (§9.6). */}
+                <Show when={place()}>
+                  {(home) => (
+                    <VoiceChannelList
+                      place={home()}
+                      group={grp()}
+                      channels={channels.data ?? []}
+                      myRole={myRole()}
+                      roleOf={roleOf}
+                      openId={openChat()?.id ?? null}
+                      onOpen={openChannel}
+                      manage={(ch) => (
+                        <Show when={canManage()}>
+                          <button
+                            type="button"
+                            class="p-1 text-faint opacity-100 transition-opacity hover:text-ink md:p-0 md:opacity-0 md:group-hover:opacity-100"
+                            onClick={() => setManageChannel(ch)}
+                            data-testid="manage-channel"
+                            aria-label="Manage channel"
+                          >
+                            <Icon name="gear" size={13} />
+                          </button>
+                        </Show>
+                      )}
+                    />
+                  )}
+                </Show>
+              </div>
+
+              {/* Voice dock: the held call, while browsing (handoff VoiceDock).
+                  Phones show the shell's floating dock instead. */}
+              <div class="hidden md:block">
+                <VoiceDock />
               </div>
 
               {/* Identity footer */}
@@ -400,12 +458,23 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
                 </div>
                 <button
                   type="button"
-                  class="grid h-[30px] w-[30px] place-items-center rounded-sm text-muted hover:(bg-surface text-ink)"
-                  title="Microphone"
+                  class="grid h-[30px] w-[30px] place-items-center rounded-sm text-muted hover:(bg-surface text-ink) disabled:opacity-50"
+                  classList={{ "text-ember": callView().phase !== "idle" && callView().muted }}
+                  title={
+                    callView().phase === "idle"
+                      ? "Microphone (in a call)"
+                      : callView().muted
+                        ? "Unmute"
+                        : "Mute"
+                  }
                   aria-label="Microphone"
-                  tabindex={-1}
+                  disabled={callView().phase === "idle"}
+                  onClick={() => setCallMuted(!callView().muted)}
                 >
-                  <Icon name="mic" size={15} />
+                  <Icon
+                    name={callView().phase !== "idle" && callView().muted ? "micOff" : "mic"}
+                    size={15}
+                  />
                 </button>
                 <A
                   href="/settings"
@@ -443,6 +512,23 @@ export const GroupView: Component<{ groupId: string }> = (props) => {
               </Show>
 
               <Switch>
+                <Match when={openChat()?.type === "call" && openChat()}>
+                  {(ch) => (
+                    <Show when={place()} keyed>
+                      {(home) => (
+                        <CallRoom
+                          place={home}
+                          group={grp()}
+                          channel={ch()}
+                          channels={channels.data ?? []}
+                          myRole={myRole()}
+                          roleOf={roleOf}
+                          onMinimize={minimize}
+                        />
+                      )}
+                    </Show>
+                  )}
+                </Match>
                 <Match when={openChat()}>
                   {(ch) => (
                     <Show when={place()} keyed>

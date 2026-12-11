@@ -5,7 +5,8 @@
 Forumall is a reference implementation of the
 [Open Federated Social Communications Protocol (OFSCP) v0.1](https://github.com/lost-conn/ofscp/blob/main/docs/ofscp_spec.md):
 a single program that is **both** the server (an OFSCP provider — groups,
-channels, messaging, DMs, presence, follows, and cross-provider federation)
+channels, messaging, DMs, presence, follows, voice and video calls, and
+cross-provider federation)
 **and** the client (a SolidJS web app served by that same server). It is built to
 be **trivially self-hostable by a hobbyist**: one process, one SQLite file, one
 container, automatic HTTPS.
@@ -150,6 +151,8 @@ Highlights:
 | `FEDERATION_ALLOW` / `FEDERATION_DENY` | empty (open) | Federation allow/deny lists. |
 | `ENABLE_KNOWN_PROVIDERS` / `ENABLE_DISCOVER_FEED` | `false` | Optional discovery features. |
 | `ENABLE_WEB_PUSH` | `true` | Web Push; `false` = `404` on `/api/push/*` and nothing pushed. |
+| `CALLS_ENABLED` | `true` | Voice and video calls; `false` turns them off. See [Voice & video calls](#voice--video-calls). |
+| `ICE_SERVERS` / `TURN_URLS` / `TURN_SECRET` | public STUN / _(unset)_ | What call participants connect through. |
 
 > **How to write `DOMAIN`.** A host name (or IP address) with an optional port, and
 > nothing else: no `https://`, path or `_`. It has one canonical spelling (OFSCP
@@ -231,6 +234,73 @@ MEDIA_ORIGIN=https://media.forum.example.com
   `DOMAIN`, a `www.` name) as a media host, and never make a name that has been a
   media host the `DOMAIN`. Browsers that used the client under a name still hold
   its keys and its service worker there, and files served there would share them.
+
+---
+
+## Voice & video calls
+
+Forumall hosts voice channels and one-to-one calls (OFSCP §9), **on by default**.
+Calls are peer-to-peer (a *mesh*, up to 8 people per call): the server only
+relays the connection setup over the WebSocket, and audio and video go directly
+between the browsers, never through your server. Users on other providers can
+join your voice channels too.
+
+**What works out of the box.** Every call is offered a public STUN server
+(`ICE_SERVERS`, default `stun:stun.l.google.com:19302`), which lets browsers
+behind ordinary home routers find each other. Most calls connect with nothing
+else configured.
+
+**When you need TURN.** Some networks block direct connections: symmetric NATs,
+many mobile carriers, corporate and campus firewalls. A call between two such
+people fails to connect unless a TURN server relays their media. TURN is also
+what makes the client's **Hide my IP address** setting work (Settings › Voice):
+with it on, a client connects only through the relay, so the other participants
+never see its address; with no TURN server offered, it connects nothing.
+
+**Enabling the bundled TURN server.** `docker-compose.yml` has an optional
+[coturn](https://github.com/coturn/coturn) service behind the `turn` profile. It
+shares a secret with Forumall, which mints each participant a short-lived TURN
+credential (coturn's `use-auth-secret`), so there are no TURN accounts to manage.
+
+1. In `.env`, set a long random secret and point the call sessions at the relay
+   (your `DOMAIN` in place of `forum.example.com`):
+
+   ```sh
+   TURN_SECRET=$(openssl rand -hex 32)   # write the value itself into .env
+   TURN_URLS=turn:forum.example.com:3478?transport=udp,turn:forum.example.com:3478?transport=tcp,turns:forum.example.com:5349?transport=tcp
+   # On a cloud VM or anywhere behind NAT: this host's public IP.
+   TURN_EXTERNAL_IP=203.0.113.7
+   ```
+
+2. Start the stack with the profile: `docker compose --profile turn up -d`.
+
+3. Open these ports in your firewall / security group:
+
+   | Port | Protocol | For |
+   | --- | --- | --- |
+   | 3478 | UDP and TCP | TURN |
+   | 5349 | TCP | TURN over TLS (`turns:`) |
+   | 49160–49200 | UDP | relayed media (`TURN_MIN_PORT`–`TURN_MAX_PORT`; widen it for many simultaneous relayed calls) |
+
+`turns:` on 5349 uses the certificate Caddy obtained for `DOMAIN`, read from
+Caddy's data volume (`TURN_TLS_CERT` / `TURN_TLS_KEY` to use another). If
+coturn cannot read it, it logs so and serves plain `turn:` on 3478 only, which
+covers almost every network; drop the `turns:` URL from `TURN_URLS` then. The
+relay refuses to reach private and loopback addresses, so it cannot be used to
+reach your server's internal network. `TURN_TTL_SECONDS` (default 3600) bounds
+each credential. To run your own TURN server instead, give it the same
+`use-auth-secret` / `static-auth-secret` and set `TURN_URLS` and `TURN_SECRET`
+alike.
+
+**Turning calls off.** `CALLS_ENABLED=false` removes all of it: discovery stops
+advertising calls, voice channels can no longer be created, and every call
+command and route answers as unsupported. Voice channels created before stay
+listed, with no call.
+
+**Hosts without UDP.** On a platform that only routes HTTP(S) to your app (no
+UDP ingress, as on jkbase, see `jkbase.toml`) there can be no TURN server.
+Calls still work peer-to-peer over STUN, but people behind the networks above
+will fail to connect, and Hide my IP address connects nothing.
 
 ---
 

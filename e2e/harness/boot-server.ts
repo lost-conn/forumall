@@ -64,6 +64,13 @@ const config = loadConfig({
   ...(process.env.ENABLE_KNOWN_PROVIDERS !== undefined
     ? { ENABLE_KNOWN_PROVIDERS: process.env.ENABLE_KNOWN_PROVIDERS }
     : {}),
+  // Calls (§9, on by default): the calls specs pin them explicitly, with no ICE
+  // servers (host candidates over loopback, no STUN lookup) and the resume grace.
+  ...Object.fromEntries(
+    (["CALLS_ENABLED", "ICE_SERVERS", "CALLS_RESUME_GRACE_MS"] as const).flatMap((key) =>
+      process.env[key] !== undefined ? [[key, process.env[key] as string]] : [],
+    ),
+  ),
   // Two-provider federation e2e: the insecure-localhost transport lets a provider
   // reach its loopback peer (`https://localhost:<port>` → `http://…`) for §4.6
   // user-keys + §3.1 discovery. Default OFF; the federation harness sets it.

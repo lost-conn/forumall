@@ -1,6 +1,7 @@
 /**
- * Web Push delivery (§10.3), fire-and-forget: push a notification-feed entry or
- * a DM to each of a LOCAL user's registered browser subscriptions.
+ * Web Push delivery (§10.3), fire-and-forget: push a notification-feed entry, a
+ * DM or a direct call's ring, ring end or missed call to each of a LOCAL
+ * user's registered browser subscriptions.
  *
  * Contract:
  *  - **Fire-and-forget**: never blocks or fails the triggering message/DM send —
@@ -13,6 +14,10 @@
  *    keys as they are then, and made anew if either changed while it was.
  *  - **410/404 → cleanup**: a push service reporting the endpoint gone deletes
  *    the dead subscription; `ok` stamps `lastDeliveredAt`.
+ *  - **Who is connected** decides per kind (§10.3): a feed entry, a DM and a
+ *    missed call go to no subscription while the user has any live connection;
+ *    a ring push to each subscription whose device key has none; a ring-ended
+ *    push only to the subscriptions it names, connected or not.
  *
  * Each subscription gets one attempt: there is no queue and no retry.
  */
@@ -21,11 +26,12 @@ import { canonicalAuthority } from "@forumall/shared";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
 import type { PushSubscriptionRow } from "../db/schema.ts";
-import { buildPushRequest } from "../lib/web-push.ts";
+import { type PushDeliveryOptions, buildPushRequest } from "../lib/web-push.ts";
 import { type Resolver, guardedFetch } from "./federation/egress-guard.ts";
 import { isProviderAllowed } from "./federation/policy.ts";
 import { getUserRow, isExpiredGuest } from "./guests.ts";
 import {
+  type CallLookup,
   type PreviewMemo,
   type PushPayload,
   type PushSource,
@@ -111,13 +117,38 @@ function splitActor(actor: string): { handle: string; domain: string } | null {
 export interface PushDeps {
   readonly db: Db;
   readonly config: Config;
-  readonly hub: { liveConnectionCount(actor: string): number };
+  readonly hub: {
+    liveConnectionCount(actor: string): number;
+    /**
+     * Whether `actor` has a live connection made with device key `keyId`, for
+     * the ring push (§10.3). Without it, any live connection of the actor counts.
+     */
+    hasLiveKeyConnection?(actor: string, keyId: string): boolean;
+  };
+  /** The calls a ring push re-checks (§10.3); without them no ring push is sent. */
+  readonly calls?: CallLookup;
+}
+
+/** Hooks into one {@link sendPushToRecipient}. */
+export interface PushHooks {
+  /**
+   * Called with a subscription's id once its push has passed its last check and
+   * its request is about to be sent (no event can come in between). The ring
+   * notifier records the subscriptions sent a ring push with it (§10.3).
+   */
+  readonly onSending?: (subscriptionId: string) => void;
 }
 
 /** What a passing check says to send: how to build the payload, and whom to encrypt it to. */
 interface AllowedPush {
   readonly sub: PushSubscriptionRow;
   readonly build: (memo: PreviewMemo) => PushPayload;
+  readonly delivery: PushDeliveryOptions;
+}
+
+/** Whether `source` waits for the user to have no live connection at all (§10.3). */
+function needsUserOffline(source: PushSource): boolean {
+  return source.kind !== "ring" && source.kind !== "callEnded";
 }
 
 /**
@@ -126,22 +157,32 @@ interface AllowedPush {
  * payload, or `null` if nothing may be sent.
  */
 function checkAttempt(
-  { db, config, hub }: PushDeps,
+  { db, config, hub, calls }: PushDeps,
   actor: string,
   handle: string,
   id: string,
   source: PushSource,
 ): AllowedPush | null {
-  if (hub.liveConnectionCount(actor) > 0) return null;
+  if (needsUserOffline(source) && hub.liveConnectionCount(actor) > 0) return null;
+  if (source.kind === "callEnded" && !source.subscriptionIds.has(id)) return null;
   const sub = getUsableSubscription(db, handle, id);
   if (sub === null) return null;
+  // §10.3: a ring push goes to each device whose key has no live connection.
+  if (source.kind === "ring") {
+    const live = hub.hasLiveKeyConnection
+      ? hub.hasLiveKeyConnection(actor, sub.deviceKeyId)
+      : hub.liveConnectionCount(actor) > 0;
+    if (live) return null;
+  }
   // §8: never send to a push host the federation policy denies, whatever
   // stored subscription names it (canonicalized by `isProviderAllowed`).
   if (!isProviderAllowed(config, new URL(sub.endpoint).host)) return null;
   const account = getUserRow(db, handle);
   if (account === null || isExpiredGuest(account)) return null;
-  const build = readPushSource(db, config, handle, source);
-  return build === null ? null : { sub, build };
+  const prepared = readPushSource(db, config, handle, source, calls);
+  return prepared === null
+    ? null
+    : { sub, build: prepared.build, delivery: prepared.delivery ?? {} };
 }
 
 /**
@@ -161,12 +202,22 @@ async function preparePush(
     const allowed = check();
     if (allowed === null) return null;
     const { endpoint, p256dh, auth } = allowed.sub;
-    return { to: { endpoint, p256dh, auth }, payload: JSON.stringify(allowed.build(memo)) };
+    return {
+      to: { endpoint, p256dh, auth },
+      payload: JSON.stringify(allowed.build(memo)),
+      delivery: allowed.delivery,
+    };
   };
   let push = current();
   for (let n = 0; push !== null && n < MAX_ENCRYPTIONS; n += 1) {
     const payload = new TextEncoder().encode(push.payload);
-    const { headers, body } = await buildPushRequest(push.to, payload, vapid, subject);
+    const { headers, body } = await buildPushRequest(
+      push.to,
+      payload,
+      vapid,
+      subject,
+      push.delivery,
+    );
     const now = current();
     if (Bun.deepEquals(now, push)) return { headers, body };
     push = now;
@@ -191,6 +242,7 @@ export async function sendPushToRecipient(
   source: PushSource,
   memo: PreviewMemo = {},
   fetchImpl?: PushFetch,
+  hooks: PushHooks = {},
 ): Promise<number> {
   const { db, config } = deps;
   try {
@@ -203,7 +255,7 @@ export async function sendPushToRecipient(
     const { handle } = parts;
     // Checked by `checkAttempt` too, and here first so that a connected recipient
     // (many are, of a large channel's `all` members) costs no query.
-    if (deps.hub.liveConnectionCount(recipientActor) > 0) return 0;
+    if (needsUserOffline(source) && deps.hub.liveConnectionCount(recipientActor) > 0) return 0;
     const subs = listSubscriptions(db, handle);
     if (subs.length === 0) return 0;
 
@@ -219,9 +271,11 @@ export async function sendPushToRecipient(
           const check = () => checkAttempt(deps, recipientActor, handle, id, source);
           // Before the host is looked up: a denied one is not even that.
           if (check() === null) return;
-          const { status } = await doFetch(endpoint, () =>
-            preparePush(check, memo, vapid, subject),
-          );
+          const { status } = await doFetch(endpoint, async () => {
+            const push = await preparePush(check, memo, vapid, subject);
+            if (push !== null) hooks.onSending?.(id);
+            return push;
+          });
           if (status === 404 || status === 410) {
             deleteSubscriptionByEndpoint(db, endpoint);
           } else if (status >= 200 && status < 300) {

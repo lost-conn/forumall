@@ -27,7 +27,14 @@
  *
  * State is private + per-account and is NEVER federated.
  */
-import { type Notification, NotificationSchema, rfc3339Timestamp } from "@forumall/shared";
+import {
+  type FeedNotification,
+  type MissedCallNotification,
+  MissedCallNotificationSchema,
+  type Notification,
+  NotificationSchema,
+  rfc3339Timestamp,
+} from "@forumall/shared";
 import { type SQL, and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
@@ -122,7 +129,30 @@ function isLocalUser(db: Db, handle: string): boolean {
 // Row mapping + creation
 // ---------------------------------------------------------------------------
 
-/** Map a stored row to the canonical, schema-valid `Notification`. */
+/**
+ * Map a stored row to its feed entry: a channel entry, or a `missedCall`
+ * (§10.1), whose `callId`, `dmId` and `video` are stored in place of the
+ * source message, the channel and the group (which is empty).
+ */
+export function rowToFeedNotification(row: NotificationRow): FeedNotification {
+  return row.type === "missedCall" ? rowToMissedCall(row) : rowToNotification(row);
+}
+
+function rowToMissedCall(row: NotificationRow): MissedCallNotification {
+  return MissedCallNotificationSchema.parse({
+    id: row.id,
+    type: "missedCall",
+    callId: row.sourceMessageId,
+    dmId: row.channelId,
+    author: row.author,
+    ...(row.video !== null ? { video: row.video === 1 } : {}),
+    createdAt: rfc3339Timestamp(new Date(row.createdAt)),
+    ...(row.seenAt != null ? { seenAt: rfc3339Timestamp(new Date(row.seenAt)) } : {}),
+    ...(row.readAt != null ? { readAt: rfc3339Timestamp(new Date(row.readAt)) } : {}),
+  });
+}
+
+/** Map a stored channel-entry row to the canonical, schema-valid `Notification`. */
 export function rowToNotification(row: NotificationRow): Notification {
   return NotificationSchema.parse({
     id: row.id,
@@ -194,6 +224,7 @@ export function createNotifications(
         createdAt: now,
         seenAt: null,
         readAt: null,
+        video: null,
       };
       const res = db.drizzle.insert(notifications).values(row).onConflictDoNothing().run();
       // bun:sqlite exposes `changes`; a conflict (already-existing row) is 0.
@@ -210,6 +241,56 @@ export function createNotifications(
     }
   })();
   return created;
+}
+
+/** A ring that ended `missed` or `cancelled` (§9.7), for its callee's feed. */
+export interface MissedCallInput {
+  /** The callee: a LOCAL handle. */
+  readonly recipient: string;
+  readonly callId: string;
+  readonly dmId: string;
+  /** The caller (`author`). */
+  readonly caller: string;
+  readonly video: boolean;
+}
+
+/**
+ * Create the callee's `missedCall` entry for a ring that ended `missed` or
+ * `cancelled` (§10.1 *Missed calls*). Notification settings (§10.2) do not
+ * govern it. One per call (the dedupe index, on `callId`); `null` if it exists.
+ */
+export function createMissedCallNotification(
+  db: Db,
+  input: MissedCallInput,
+): MissedCallNotification | null {
+  const row: NotificationRow = {
+    id: mintNotificationId(),
+    recipient: input.recipient,
+    type: "missedCall",
+    sourceMessageId: input.callId,
+    channelId: input.dmId,
+    groupId: "",
+    author: input.caller,
+    createdAt: Date.now(),
+    seenAt: null,
+    readAt: null,
+    video: input.video ? 1 : 0,
+  };
+  const res = db.drizzle.insert(notifications).values(row).onConflictDoNothing().run();
+  const changes = (res as unknown as { changes?: number }).changes ?? 0;
+  return changes > 0 ? rowToMissedCall(row) : null;
+}
+
+/** Whether `recipient` still has the entry `id` (§10.3: a missed-call push needs it). */
+export function hasNotification(db: Db, recipient: string, id: string): boolean {
+  return (
+    db.drizzle
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(and(eq(notifications.recipient, recipient), eq(notifications.id, id)))
+      .limit(1)
+      .all().length > 0
+  );
 }
 
 /**
@@ -382,7 +463,7 @@ const NotificationCursorSchema = z.object({ createdAt: z.number().int(), id: z.s
 /** Options for {@link listNotifications}. */
 export interface ListNotificationsOptions {
   /** Filter to a single type, or all when omitted. */
-  readonly type?: "mention" | "reply" | "message";
+  readonly type?: "mention" | "reply" | "message" | "missedCall";
   /** Page size; clamped to {@link MAX_NOTIFICATION_PAGE_SIZE}. */
   readonly limit?: number;
   /** Opaque cursor to page from (exclusive); omit for the first page. */
@@ -391,7 +472,7 @@ export interface ListNotificationsOptions {
 
 /** A page of notifications plus the opaque cursor for the next page. */
 export interface NotificationPage {
-  readonly items: Notification[];
+  readonly items: FeedNotification[];
   readonly nextCursor?: string;
 }
 
@@ -442,7 +523,7 @@ export function listNotifications(
     hasMore && last ? encodeCursor({ createdAt: last.createdAt, id: last.id }) : undefined;
 
   return {
-    items: pageRows.map(rowToNotification),
+    items: pageRows.map(rowToFeedNotification),
     ...(nextCursor !== undefined ? { nextCursor } : {}),
   };
 }
@@ -510,11 +591,13 @@ export interface NotificationCounts {
   readonly mention: number;
   readonly reply: number;
   readonly message: number;
+  /** Unseen `missedCall` entries (§10.1); present only when there are some. */
+  readonly missedCall?: number;
 }
 
 /**
  * Count UNSEEN notifications per type for `recipient` (the badge basis). An
- * absent type is reported as 0.
+ * absent channel type is reported as 0; `missedCall` only when there are some.
  */
 export function unreadCounts(db: Db, recipient: string): NotificationCounts {
   const rows = db.drizzle
@@ -524,10 +607,12 @@ export function unreadCounts(db: Db, recipient: string): NotificationCounts {
     .groupBy(notifications.type)
     .all();
   const counts = { mention: 0, reply: 0, message: 0 };
+  let missedCall = 0;
   for (const r of rows) {
     if (r.type === "mention") counts.mention = Number(r.n);
     else if (r.type === "reply") counts.reply = Number(r.n);
     else if (r.type === "message") counts.message = Number(r.n);
+    else if (r.type === "missedCall") missedCall = Number(r.n);
   }
-  return counts;
+  return missedCall > 0 ? { ...counts, missedCall } : counts;
 }

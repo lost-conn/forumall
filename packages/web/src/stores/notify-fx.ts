@@ -13,7 +13,7 @@
  * Everything here is defensive: a missing AudioContext, a rejected `setAppBadge`,
  * a private-mode storage error, or an SSR-ish absent `document` must never throw.
  */
-import type { Notification, WsDmMessage, WsEnvelope, WsMessageCreated } from "@forumall/shared";
+import type { FeedNotification, WsDmMessage, WsEnvelope, WsMessageCreated } from "@forumall/shared";
 import { createEffect, createRoot } from "solid-js";
 import type { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { activeThread, installFocusTracker, isAppFocused } from "./active-thread.ts";
@@ -366,9 +366,10 @@ export function installNotifyFx(ws: OfscpWsClient): void {
   });
 
   ws.on("notification.created", (e: WsEnvelope) => {
-    const data = (e as { data?: { notification?: Notification } }).data;
+    const data = (e as { data?: { notification?: FeedNotification } }).data;
     const n = data?.notification;
-    if (!n) return;
+    // A missed call was rung live (the ring UI), or is in the Inbox: no chime.
+    if (!n || n.type === "missedCall") return;
     const c: SoundCandidate = {
       source: "notification.created",
       scopeId: n.channelId,

@@ -74,6 +74,18 @@ export function buildDiscoveryDocument(config: Config, db: Db): ProviderDiscover
         sharesKnownProviders: config.enableKnownProviders,
         discoverFeed: config.enableDiscoverFeed,
       },
+      // §9.1: a provider that hosts calls MUST advertise them, and one that
+      // advertises them commits to every call MUST, hence the flag. Only the
+      // `mesh` topology; direct calls (§9.7) with their `ringSeconds`.
+      ...(config.callsEnabled
+        ? {
+            calls: {
+              mesh: { ...config.callMesh },
+              directCalls: true,
+              ringSeconds: config.callRingSeconds,
+            },
+          }
+        : {}),
     },
   };
 

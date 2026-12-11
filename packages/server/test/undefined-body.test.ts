@@ -31,7 +31,7 @@ beforeAll(async () => {
   tmp = mkdtempSync(join(tmpdir(), "forumall-undefined-body-"));
   fed = startFederation(tmp, {
     envA: { MEDIA_ORIGIN: "https://media.test", ENABLE_WEB_PUSH: "false" },
-    envB: { ADMIN_HANDLES: "alice", RATE_LIMIT_ENABLED: "false" },
+    envB: { ADMIN_HANDLES: "alice", RATE_LIMIT_ENABLED: "false", CALLS_ENABLED: "true" },
   });
   alice = await registerOn(fed.b, "alice");
   bob = await registerOn(fed.b, "bob");
@@ -64,6 +64,8 @@ async function group(opts: { joinPolicy?: string; joined?: boolean } = {}): Prom
 }
 const channelIn = async (g: string) =>
   `${g}/channels/${await createdId(`${g}/channels`, { name: "c", type: "text", tier: "public" })}`;
+const callChannelIn = async (g: string) =>
+  `${g}/channels/${await createdId(`${g}/channels`, { name: "v", type: "call", tier: "public" })}`;
 async function channelMessage(): Promise<string> {
   const channel = await channelIn(await group());
   return `${channel}/messages/${await createdId(`${channel}/messages`, { type: "message", content })}`;
@@ -189,6 +191,16 @@ const NO_BODY: Record<string, () => Promise<Target>> = {
     const path = "/api/notifications/endpoints";
     return { path: `${path}/${await createdId(path, body)}`, status: 204 };
   },
+  // A `call` channel with no call: both answer 404 (§9.6), whatever the body,
+  // once the signature and the body's digest and size have passed.
+  "DELETE /api/groups/:groupId/channels/:channelId/call/participants/:userRef": async () => ({
+    path: `${await callChannelIn(await group())}/call/participants/${encodeURIComponent(bob.actor)}`,
+    status: 404,
+  }),
+  "POST /api/groups/:groupId/channels/:channelId/call/end": async () => ({
+    path: `${await callChannelIn(await group())}/call/end`,
+    status: 404,
+  }),
   "PUT /api/admin/discover/:groupId": async () => ({
     path: `/api/admin/discover/${(await group()).split("/").at(-1)}`,
     status: 200,
@@ -205,6 +217,7 @@ const TAKES_BODY = [
   "PATCH /api/dms/:dmId/messages/:messageId",
   "PATCH /api/federation/dms/:dmId/messages/:messageId",
   "PATCH /api/groups/:groupId/channels/:channelId",
+  "PATCH /api/groups/:groupId/channels/:channelId/call/participants/:userRef",
   "PATCH /api/groups/:groupId/channels/:channelId/messages/:messageId",
   "PATCH /api/groups/:groupId/members/:userRef",
   "PATCH /api/groups/:groupId/members/:userRef/display-name",
@@ -218,6 +231,7 @@ const TAKES_BODY = [
   "POST /api/federation/dms/:dmId/messages",
   "POST /api/groups",
   "POST /api/groups/:groupId/channels",
+  "POST /api/groups/:groupId/channels/:channelId/call/participants/:userRef/move",
   "POST /api/groups/:groupId/channels/:channelId/join",
   "POST /api/groups/:groupId/channels/:channelId/messages",
   "POST /api/groups/:groupId/invites",

@@ -11,7 +11,9 @@
  *                            longer be confirmed or the peer is now denied);
  *  - `dispatch.ts`         — frame decoding and command routing;
  *  - `heartbeat.ts`, `subscriptions.ts`, `messages.ts`, `reactions.ts`,
- *    `typing.ts`, `presence.ts` — the post-auth commands.
+ *    `typing.ts`, `presence.ts` — the post-auth commands;
+ *  - `calls.ts` — the call commands, routed only when the provider hosts
+ *    calls (`CALLS_ENABLED`, §9.1).
  *
  * The endpoint is mounted at `GET /api/ws` and upgraded via Bun's WebSocket
  * support (`createBunWebSocket` from `hono/bun`). Per-connection state lives in
@@ -55,12 +57,21 @@
 import { type WsCommandType, canonicalAuthority } from "@forumall/shared";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
+import type { CallRegistry } from "../provider/calls.ts";
 import type { FederationFetch } from "../provider/federation/http.ts";
 import type { RemoteUserKeysCache } from "../provider/federation/user-keys-cache.ts";
 import type { NonceStore } from "../provider/nonce-store.ts";
 import { type PresenceRegistry, fanOutPresence, markLastSeen } from "../provider/presence.ts";
+import type { WindowLimiter } from "../provider/ratelimit.ts";
 import type { Hub, OutboundEvent } from "../provider/ws-hub.ts";
 import { handleAuthenticate } from "./ws/authenticate.ts";
+import {
+  handleCallDecline,
+  handleCallJoin,
+  handleCallLeave,
+  handleCallSignal,
+  handleCallUpdate,
+} from "./ws/calls.ts";
 import {
   type CommandHandler,
   type ConnState,
@@ -132,6 +143,22 @@ export interface WsHandlerDeps {
    * module doc on `provider/nonce-store.ts`.
    */
   readonly nonceStore: NonceStore;
+  /**
+   * The call registry (§9), shared with the REST routes (the channel `call`
+   * summary, `GET …/call`, channel deletion) and the access hooks. Its resume
+   * grace runs on the same {@link timers}.
+   */
+  readonly calls: CallRegistry;
+  /** `call.join` per actor (§9.9); `RateLimits.callJoin`. */
+  readonly callJoinLimiter: WindowLimiter;
+  /** `call.signal` per participation (§9.9); `RateLimits.callSignal`. */
+  readonly callSignalLimiter: WindowLimiter;
+  /** `call.update` per actor (§9.9); `RateLimits.callUpdate`. */
+  readonly callUpdateLimiter: WindowLimiter;
+  /** Direct calls started per caller (§9.9); `RateLimits.callRing`. */
+  readonly callRingLimiter: WindowLimiter;
+  /** Direct calls started per caller–callee pair (§9.9); `RateLimits.callRingPair`. */
+  readonly callRingPairLimiter: WindowLimiter;
   /** Heartbeat/handshake timings; defaults to {@link DEFAULT_WS_TIMINGS}. */
   readonly timings?: Partial<WsTimings>;
   /** The timers those run on; the runtime's own unless a test injects its clock. */
@@ -146,31 +173,31 @@ export interface WsHandlerDeps {
   readonly mintChallengeNonce?: () => string;
 }
 
+/** The call commands (§9). */
+type CallCommandType = Extract<WsCommandType, `call.${string}`>;
+
 /**
- * The call commands (§9). Forumall hosts no calls (it advertises no
- * `capabilities.calls`), so §9.1 has each answered as an unsupported standard
- * command: `routeCommand` finds no handler and sends a correlated
- * `bad_request` (§7.1).
+ * The call commands handled when the provider hosts calls (`CALLS_ENABLED`).
+ * Without it §9.1 has every call command answered as an unsupported standard
+ * command, so they are routed only then (see {@link commandTable}). Typed over
+ * every call command, so each one has a handler.
  */
-const UNSUPPORTED_COMMANDS = [
-  "call.join",
-  "call.leave",
-  "call.update",
-  "call.signal",
-  "call.decline",
-] as const satisfies readonly WsCommandType[];
+const CALL_COMMANDS: Readonly<Record<CallCommandType, CommandHandler>> = {
+  "call.join": handleCallJoin,
+  "call.leave": handleCallLeave,
+  "call.signal": handleCallSignal,
+  "call.update": handleCallUpdate,
+  "call.decline": handleCallDecline,
+};
 
 /**
  * The post-auth commands (§7.1, §7.5), by envelope `type`. Typed over every
- * standard command but `authenticate` (handled by `onMessage`) and the
- * {@link UNSUPPORTED_COMMANDS}, so a standard command added to the shared
+ * standard command but `authenticate` (handled by `onMessage`) and the call
+ * commands ({@link CALL_COMMANDS}), so a standard command added to the shared
  * schema cannot be left without a handler, or a decision not to have one.
  */
 const COMMANDS: Readonly<
-  Record<
-    Exclude<WsCommandType, "authenticate" | (typeof UNSUPPORTED_COMMANDS)[number]>,
-    CommandHandler
-  >
+  Record<Exclude<WsCommandType, "authenticate" | CallCommandType>, CommandHandler>
 > = {
   ping: handlePing,
   pong: handlePong,
@@ -187,6 +214,11 @@ const COMMANDS: Readonly<
   "presence.unsubscribe": handlePresenceUnsubscribe,
   "presence.set": handlePresenceSet,
 };
+
+/** The command table: with the call commands only when the provider hosts calls (§9.1). */
+function commandTable(callsEnabled: boolean): Readonly<Partial<Record<string, CommandHandler>>> {
+  return callsEnabled ? { ...COMMANDS, ...CALL_COMMANDS } : COMMANDS;
+}
 
 /** The Hono WS route handlers, plus the provider-side shutdown close. */
 export interface WsHandlers {
@@ -222,8 +254,15 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
     issueChallengeNonce: deps.mintChallengeNonce ?? mintChallengeNonce,
     channelTyping: new TypingRegistry(timers),
     dmTyping: new TypingRegistry(timers),
+    calls: deps.calls,
+    callJoinLimiter: deps.callJoinLimiter,
+    callSignalLimiter: deps.callSignalLimiter,
+    callUpdateLimiter: deps.callUpdateLimiter,
+    callRingLimiter: deps.callRingLimiter,
+    callRingPairLimiter: deps.callRingPairLimiter,
   };
   const { config, db, hub, presenceRegistry, nonceStore, timings } = ctx;
+  const commands = commandTable(config.callsEnabled);
 
   // Per-socket state, keyed on the stable `ws.raw` so a fresh per-event
   // WSContext still resolves to one connection. Weak so a GC'd socket drops it.
@@ -258,6 +297,9 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
 
     const hubConn = state.hubConn;
     if (hubConn) {
+      // §9.3 *Disconnects*: a call participation bound to this connection is
+      // suspended (ended `disconnected` after the grace unless resumed).
+      ctx.calls.suspendConnection(hubConn);
       // Purge THIS connection's presence subscriptions so it no longer receives
       // fan-out (and the subject sets shrink), then drop it from the hub.
       presenceRegistry.removeConnection(hubConn);
@@ -364,7 +406,7 @@ export function createWsHandlers(deps: WsHandlerDeps): WsHandlers {
       }
       // Already authenticated; a second authenticate is ignored.
       if (frame.type === "authenticate") return;
-      const route = routeCommand(frame.type, COMMANDS);
+      const route = routeCommand(frame.type, commands);
       switch (route.kind) {
         case "handler":
           route.handler(ctx, ws, state, frame.json, frame.id);

@@ -61,10 +61,12 @@ export const GROUPS_MESSAGES: readonly ChecklistEntry[] = [
     covers: [
       "packages/server/test/channels.test.ts",
       "packages/server/test/ws-envelope-rules.test.ts",
+      "packages/server/test/calls-access.test.ts",
+      "packages/server/test/calls-moderation.test.ts",
     ],
     status: "covered",
     context:
-      "Forumall advertises no `capabilities.calls`. Creating a `call` channel is `400` (`channels.test.ts`), each of the five call commands gets a correlated `bad_request` (`ws-envelope-rules.test.ts`), and every channel and DM call route answers `404`, on a text channel and on a stored legacy `call` channel (`channels.test.ts`).",
+      "Forumall hosts calls by default; with `CALLS_ENABLED=false` it advertises no `capabilities.calls` (`calls-access.test.ts`). Then creating a `call` channel is `400` (`channels.test.ts`), each of the five call commands gets a correlated `bad_request` (`ws-envelope-rules.test.ts`), and every channel and DM call route answers `404`, on a text channel and on a stored `call` channel (`channels.test.ts`, `calls-moderation.test.ts`).",
   },
   {
     item: "Support group membership: join/leave, member listing, roles, per-group nicknames, `member.updated`, and the `request` approval flow (§5.7)",

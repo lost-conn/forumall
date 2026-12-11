@@ -154,6 +154,11 @@ export const channels = sqliteTable(
      * and tier. Added in migration 0022.
      */
     permissions: text("permissions"),
+    /**
+     * A `call` channel's `callLimit` (§9.6): the most participants its call holds
+     * for an actor without `call:move`. Null/absent → none. Added in migration 0058.
+     */
+    callLimit: integer("call_limit", { mode: "number" }),
     /** Extension metadata list, stored as JSON (`MetadataList`). */
     metadata: text("metadata").notNull(),
     /** Creation time (epoch millis); rendered as RFC 3339 `createdAt`. */

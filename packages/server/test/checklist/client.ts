@@ -259,9 +259,20 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "When supporting calls: re-read a call's snapshot after connecting, reconnecting, or a `subscribe` answered with `truncated`; support both `mesh` and `sfu`; in `mesh`, make initial offers on the first negotiation only to participants who joined earlier and resolve renegotiation collisions by perfect negotiation, the earlier joiner polite; after a resume, lead each pair (restart ICE on a kept `stable` peer connection, close any other and offer from a new one, ignore the peer's offers until answered and answers carrying a closed connection's remote `sess-id`, disregard the old connection), and on another participant's `resumed` event follow its lead, which ends that ignoring towards it; tell an initial offer by its `sess-id` and replace the peer connection on one, whichever side is polite, unless two initial offers cross, which the polite/impolite roles settle; on an answer with an unexpected `sess-id`, discard it, close the peer connection and send an initial offer; discard any other answer it does not expect or cannot apply; process a pair's signals in the order received, and drop candidates for a closed connection or an ignored offer; label the tracks it sends in every `offer` and `answer`; set `camera` or `screen` and receive the acknowledgement before sending that track, and send no screen audio while `screen` is `false`; send no microphone audio while muted and no audio at all while server-muted or server-deafened, and in `mesh` play no audio from a server-muted or server-deafened participant, close its peer connection with a session that has left, and answer no offer from a session that is not a current participant; offer Opus and support VP8 (§9.2–§9.5)",
     level: "client-must",
-    covers: [],
-    status: "missing",
-    note: "The web client does not support calls (§9 is deferred, as on the provider), so the item's condition does not arise; nothing of it is built or tested.",
+    covers: [
+      "packages/web/test/calls-negotiation-machine.test.ts",
+      "packages/web/test/calls-mesh.test.ts",
+      "packages/web/test/calls-sfu.test.ts",
+      "packages/web/test/calls-peer-link.test.ts",
+      "packages/web/test/calls-sdp-codecs.test.ts",
+      "packages/web/test/call-controller.test.ts",
+      "packages/web/test/call-room-model.test.ts",
+      "e2e/tests/calls.spec.ts",
+      "e2e/tests/calls-two-providers.spec.ts",
+    ],
+    status: "covered",
+    context:
+      "The negotiation engine (`packages/web/src/lib/calls/`, its rules in `NEGOTIATION.md`) is one per-pair state machine shared by `mesh` and `sfu` (`calls-negotiation-machine.test.ts`: initial offers, perfect negotiation, the resume lead and its ignoring, `sess-id` rules, ordered signals, dropped candidates; `calls-mesh.test.ts` and `calls-sfu.test.ts` drive each topology, `calls-peer-link.test.ts` the peer connection, track labels and codecs, `calls-sdp-codecs.test.ts` Opus first and VP8). `call-controller.test.ts` has the snapshot re-reads (connect, reconnect, a truncated `subscribe`), the flag before the track (camera, screen and its audio), the mute enforcement (own audio, and no audio played from a server-muted or server-deafened participant) and the resume. Forumall's provider hosts `mesh` only, so `sfu` is simulated against a fake forwarding unit (`helpers/call-sim.ts`). In real Chrome (`calls.spec.ts`, `calls-two-providers.spec.ts`) every peer connection reaches `connected` with the other side's microphone track, also after a resume.",
   },
   {
     item: "Render metadata extensions when schemas known",
@@ -384,16 +395,25 @@ export const CLIENT: readonly ChecklistEntry[] = [
   {
     item: "Treat `dm_refused`, `dm_request_pending` and `contact_refused` as definitive answers, not retried automatically, and, when the user blocks an actor, hide that actor's content that other providers still serve (§6.8)",
     level: "client-should",
-    covers: ["packages/web/test/ofscp-client-retry.test.ts"],
+    covers: [
+      "packages/web/test/ofscp-client-retry.test.ts",
+      "packages/web/test/call-controller.test.ts",
+    ],
     status: "covered",
     context:
-      "`OfscpClient` retries only a `503` with `Retry-After` (§4.5), so a `403` `dm_refused`, `dm_request_pending` or `contact_refused` is surfaced to the caller at once and never resent, idempotent or not (`ofscp-client-retry.test.ts`); a DM send that fails is offered to the user as a manual retry only. Over WebSocket a refusal would come as an `error` to `typing.start` or `call.join`: DM typing goes over the home provider's socket (`sessionWs()` in `DmComposer.tsx`), which never refuses it, the client has no calls, and `OfscpWsClient` re-sends a frame only when the socket drops before its answer, never after an `error` (any correlated frame, an `error` included, clears it from the re-send set). The hiding clause holds vacuously: Forumall's provider supports no blocking (§6.8) and the client offers none, so a user never blocks an actor.",
+      "`OfscpClient` retries only a `503` with `Retry-After` (§4.5), so a `403` `dm_refused`, `dm_request_pending` or `contact_refused` is surfaced to the caller at once and never resent, idempotent or not (`ofscp-client-retry.test.ts`); a DM send that fails is offered to the user as a manual retry only. Over WebSocket a refusal would come as an `error` to `typing.start` or `call.join`: DM typing goes over the home provider's socket (`sessionWs()` in `DmComposer.tsx`), which never refuses it, a `call.join` answered with an `error` ends the attempt and is not sent again (only a resume refused `too_many_requests` waits out its `retryAfter`, §9.3; `call-controller.test.ts`), and `OfscpWsClient` re-sends a frame only when the socket drops before its answer, never after an `error` (any correlated frame, an `error` included, clears it from the re-send set). The hiding clause holds vacuously: Forumall's provider supports no blocking (§6.8) and the client offers none, so a user never blocks an actor.",
   },
   {
     item: "Resolve crossing direct calls by the §9.7 glare rule, and keep speaking indicators and push-to-talk client-side, without toggling `muted` on each key press (§9.5, §9.7)",
     level: "client-should",
-    covers: [],
-    status: "missing",
-    note: "The web client does not support calls (§9 is deferred), so it has no direct calls to resolve, no speaking indicators and no push-to-talk; nothing of it is built or tested.",
+    covers: [
+      "packages/web/test/call-direct.test.ts",
+      "packages/web/test/call-direct-ui.test.ts",
+      "packages/web/test/call-controller.test.ts",
+      "packages/web/test/call-room-model.test.ts",
+    ],
+    status: "covered",
+    context:
+      "Crossing rings are settled by the §9.7 glare rule in `call-direct.test.ts` (and the ring UI in `call-direct-ui.test.ts`). Push-to-talk sends the microphone only while the key is held, by `track.enabled` alone, with no `call.update` per press, and never unmutes a muted or server-muted participant (`call-controller.test.ts`); speaking indicators come from the audio level in the browser, with no signalling (the speaking gate, `call-room-model.test.ts`).",
   },
 ];

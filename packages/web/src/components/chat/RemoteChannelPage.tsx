@@ -13,7 +13,7 @@
  * group is not offered here.
  */
 import { type Channel, type Group, isCanonicalAuthority } from "@forumall/shared";
-import { A, Navigate, useParams } from "@solidjs/router";
+import { A, Navigate, useNavigate, useParams } from "@solidjs/router";
 import {
   type Component,
   Match,
@@ -24,11 +24,13 @@ import {
   onCleanup,
 } from "solid-js";
 import { groupPath, remoteGroupPath, routeParam } from "../../lib/app-paths.ts";
-import type { ChannelPlace } from "../../lib/channel-place.ts";
-import { channelRights } from "../../lib/channel-rights.ts";
-import { fetchChannel, fetchGroup, listMembers } from "../../lib/groups-api.ts";
+import { type ChannelPlace, placeKey } from "../../lib/channel-place.ts";
+import { callerRole, channelRights, roleLookup } from "../../lib/channel-rights.ts";
+import { fetchChannel, fetchGroup, listChannels, listMembers } from "../../lib/groups-api.ts";
+import { seedOccupancy, watchCallChannels } from "../../stores/call-occupancy.ts";
 import { isHomeHost, placeFor } from "../../stores/channel-places.ts";
 import { session } from "../../stores/session.ts";
+import { CallRoom } from "../calls/CallRoom.tsx";
 import { errorMessage } from "../groups/ui.tsx";
 import { Name } from "../shared/Name.tsx";
 import { ChatView } from "./ChatView.tsx";
@@ -76,10 +78,16 @@ interface Loaded {
   readonly channel: Channel;
   readonly group: Group;
   readonly role: string | undefined;
+  /** A `call` channel's room needs the group's channels (move targets) and member roles. */
+  readonly calls: {
+    readonly channels: readonly Channel[];
+    readonly roleOf: (actor: string) => string | undefined;
+  } | null;
 }
 
 const RemoteChannel: Component<{ target: RemoteChannelRef }> = (props) => {
   const { host, groupId, channelId } = props.target;
+  const navigate = useNavigate();
   // The screen's lifetime: the socket to the provider is leased until it ends.
   const lifetime = new AbortController();
   onCleanup(() => lifetime.abort());
@@ -91,8 +99,30 @@ const RemoteChannel: Component<{ target: RemoteChannelRef }> = (props) => {
         fetchChannel(place.client, groupId, channelId),
         fetchGroup(place.client, groupId),
       ]);
+      if (channel.type === "call") {
+        // A call channel is shown as its room (§9.6): who is in it comes from
+        // its summary and this provider's `call.*` events (§9.8).
+        const [channels, members] = await Promise.all([
+          listChannels(place.client, groupId).catch(() => [channel]),
+          listMembers(place.client, groupId).catch(() => []),
+        ]);
+        seedOccupancy(placeKey(place, channel.id), channel.call);
+        watchCallChannels(place, [channel.id], lifetime.signal, () => {
+          void fetchChannel(place.client, groupId, channelId).then(
+            (c) => seedOccupancy(placeKey(place, c.id), c.call),
+            () => {},
+          );
+        });
+        return {
+          place,
+          channel,
+          group,
+          role: callerRole(group, members, session.actor),
+          calls: { channels, roleOf: roleLookup(members) },
+        };
+      }
       const role = group.membership?.role ?? (await roleFromMembers(place, groupId));
-      return { place, channel, group, role };
+      return { place, channel, group, role, calls: null };
     } catch (err) {
       // The screen shows only the error from here on: keep no socket open for it.
       lifetime.abort();
@@ -126,6 +156,20 @@ const RemoteChannel: Component<{ target: RemoteChannelRef }> = (props) => {
         </Match>
         <Match when={ready()}>
           {(view) => {
+            const calls = view().calls;
+            if (calls) {
+              return (
+                <CallRoom
+                  place={view().place}
+                  group={view().group}
+                  channel={view().channel}
+                  channels={calls.channels}
+                  myRole={view().role}
+                  roleOf={calls.roleOf}
+                  onMinimize={() => navigate(remoteGroupPath(host, groupId))}
+                />
+              );
+            }
             const rights = channelRights(view().role, view().group, view().channel);
             return (
               <ChatView

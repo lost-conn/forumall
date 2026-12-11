@@ -4,7 +4,8 @@
  * endpoints, mounted at `/api/me`:
  *
  *  - `GET  /api/me/notifications?type=&limit=&cursor=` — the caller's newest-first
- *    feed (mentions + thread-replies), with per-type unseen `counts` for badges.
+ *    feed (mentions, thread-replies, `all`-mode messages and missed calls), with
+ *    per-type unseen `counts` for badges.
  *  - `POST /api/me/notifications/seen` — body `{ ids?: string[] }`; mark seen
  *    (omitted/empty = mark all unseen). Returns `{ affected, counts }`.
  *  - `POST /api/me/notifications/read` — body `{ ids?: string[] }`; mark read
@@ -15,11 +16,13 @@
  * is fanned from the message-create path, not here.
  */
 import {
+  FeedNotificationSchema,
   NotificationsMarkRequestSchema,
   NotificationsMarkResponseSchema,
   NotificationsResponseSchema,
 } from "@forumall/shared";
 import { type Context, Hono } from "hono";
+import { z } from "zod";
 
 import { getUserRow } from "../provider/guests.ts";
 import {
@@ -34,6 +37,15 @@ import { parsePageLimit } from "./page-query.ts";
 import { readQuery } from "./query-params.ts";
 import { requireLocalActor, requireLocalHandle, requireSignature } from "./signature.ts";
 import type { AppBindings } from "./types.ts";
+
+/**
+ * The page this provider serves: the shared one with `missedCall` entries
+ * among its `items` (§10.1, `notifications-response.json`), which a provider
+ * that hosts direct calls makes.
+ */
+const FeedPageSchema = NotificationsResponseSchema.extend({
+  items: z.array(FeedNotificationSchema),
+});
 
 /**
  * The caller-facing notifications router. Mounted at `/api/me`, so it serves
@@ -56,7 +68,12 @@ export function createMeNotificationsRouter() {
     const query = readQuery(c, ["type", "cursor", "limit"]);
     const typeRaw = query.type;
     const type =
-      typeRaw === "mention" || typeRaw === "reply" || typeRaw === "message" ? typeRaw : undefined;
+      typeRaw === "mention" ||
+      typeRaw === "reply" ||
+      typeRaw === "message" ||
+      typeRaw === "missedCall"
+        ? typeRaw
+        : undefined;
     const cursor = query.cursor ?? null;
     const limit = parsePageLimit(query.limit);
 
@@ -69,7 +86,7 @@ export function createMeNotificationsRouter() {
     const counts = unreadCounts(db, handle);
 
     return c.json(
-      NotificationsResponseSchema.parse({
+      FeedPageSchema.parse({
         items: page.items,
         counts,
         ...(page.nextCursor !== undefined ? { nextCursor: page.nextCursor } : {}),

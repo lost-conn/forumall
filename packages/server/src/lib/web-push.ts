@@ -255,8 +255,21 @@ export type PushRequestHeaders = {
   readonly "Content-Encoding": "aes128gcm";
   readonly "Content-Type": "application/octet-stream";
   readonly TTL: string;
+  /** RFC 8030 §5.3; absent = `normal`. */
+  readonly Urgency?: PushUrgency;
   readonly "Content-Length": string;
 };
+
+/** RFC 8030 §5.3 `Urgency`. */
+export type PushUrgency = "very-low" | "low" | "normal" | "high";
+
+/** How the push service is to treat one push (RFC 8030 §5.2, §5.3). */
+export interface PushDeliveryOptions {
+  /** How long it may hold the push for an offline device, seconds; default 28 days. */
+  readonly ttlSeconds?: number;
+  /** Absent = `normal` (no header). */
+  readonly urgency?: PushUrgency;
+}
 
 /** A ready-to-`fetch` push request (caller performs the network call). */
 export interface PushRequest {
@@ -279,6 +292,7 @@ export async function buildPushRequest(
   payload: Uint8Array,
   vapidKeys: VapidKeys,
   subject: string,
+  options: PushDeliveryOptions = {},
 ): Promise<PushRequest> {
   const { body } = await encryptPayload(payload, subscription.p256dh, subscription.auth);
   const headers: PushRequestHeaders = {
@@ -290,7 +304,8 @@ export async function buildPushRequest(
     ),
     "Content-Encoding": "aes128gcm",
     "Content-Type": "application/octet-stream",
-    TTL: String(PUSH_TTL_SECONDS),
+    TTL: String(options.ttlSeconds ?? PUSH_TTL_SECONDS),
+    ...(options.urgency !== undefined ? { Urgency: options.urgency } : {}),
     "Content-Length": String(body.length),
   };
   return { url: subscription.endpoint, headers, body };

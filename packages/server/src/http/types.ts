@@ -7,6 +7,7 @@
  */
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
+import type { CallRegistry } from "../provider/calls.ts";
 import type { RemoteDiscoveryCache } from "../provider/federation/discovery-cache.ts";
 import type { FederationFetch } from "../provider/federation/http.ts";
 import type { RemoteUserKeysCache } from "../provider/federation/user-keys-cache.ts";
@@ -92,6 +93,12 @@ export interface AppVariables {
    * the WS `presence.set` would, keeping the two surfaces consistent.
    */
   readonly presenceRegistry: PresenceRegistry;
+  /**
+   * The calls this provider hosts (§9), shared with the WS handlers: the REST
+   * side reads the channel `call` summary and `GET …/call` from it, and ends a
+   * deleted channel's call. Empty unless `config.callsEnabled`.
+   */
+  readonly calls: CallRegistry;
   /**
    * Injectable outbound federation fetch (§8). Routes a logical provider domain
    * to its transport; the default hits `https://{domain}/...` via global `fetch`,

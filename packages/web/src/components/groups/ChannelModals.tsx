@@ -1,17 +1,21 @@
 /**
- * Create / manage channel modals (P8, §5.5). Create takes name, tier, topic and
- * always makes a `text` channel: Forumall hosts no calls, so its provider
- * refuses `call` channels (§9.1). Manage edits name/tier/topic or deletes
- * (type is immutable server-side). Manager-only — gated by the caller in the
- * group view.
+ * Create / manage channel modals (P8, §5.5). Create takes name, type, tier and
+ * topic; `call` is offered only when the provider advertises
+ * `capabilities.calls` (§9.1: one that hosts no calls refuses `call`
+ * channels), with an optional `callLimit` (§9.6). Manage edits name / tier /
+ * topic (and a call channel's `callLimit`; empty = no limit) or deletes (type
+ * is immutable server-side). Manager-only — gated by the caller in the group
+ * view.
  */
 import type { Channel } from "@forumall/shared";
 import { useQuery } from "@tanstack/solid-query";
 import { type Component, For, Show, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
+import { parseCallLimit } from "../../lib/calls/call-limit.ts";
 import { createChannel, deleteChannel, updateChannel } from "../../lib/groups-api.ts";
-import { sessionClient } from "../../stores/session.ts";
-import { tiersQuery, useInvalidateGroup } from "./queries.ts";
+import { session, sessionClient } from "../../stores/session.ts";
+import { Icon } from "../Icon.tsx";
+import { hostsCallsQuery, tiersQuery, useInvalidateGroup } from "./queries.ts";
 import { ErrorLine, Field, Modal, TierSelect, errorMessage } from "./ui.tsx";
 
 /** Comma-separated role list → trimmed non-empty string[]. */
@@ -39,20 +43,31 @@ const PERMISSION_FIELDS: { key: string; label: string; hint: string }[] = [
 
 const REPLY_PARENT_TYPES = ["message", "memo", "article"] as const;
 
+const CALL_LIMIT_HINT = "most people in its call; empty = no limit";
+
 export const CreateChannelModal: Component<{
   groupId: string;
   onClose: () => void;
 }> = (props) => {
   const tiers = useQuery(tiersQuery);
   const invalidate = useInvalidateGroup();
+  const hostsCalls = useQuery(() => hostsCallsQuery(() => session.host));
   const [name, setName] = createSignal("");
+  const [type, setType] = createSignal<"text" | "call">("text");
   const [tier, setTier] = createSignal("group");
   const [topic, setTopic] = createSignal("");
+  const [callLimit, setCallLimit] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
   const submit = async (e: Event) => {
     e.preventDefault();
+    const isCall = type() === "call" && hostsCalls.data === true;
+    const limit = isCall ? parseCallLimit(callLimit()) : null;
+    if (limit === undefined) {
+      setError("The user limit must be a whole number of at least 1, or empty.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -60,9 +75,10 @@ export const CreateChannelModal: Component<{
       if (!client) throw new Error("not authenticated");
       await createChannel(client, props.groupId, {
         ...(name().trim() ? { name: name().trim() } : {}),
-        type: "text",
+        type: isCall ? "call" : "text",
         tier: tier(),
         ...(topic().trim() ? { topic: topic().trim() } : {}),
+        ...(isCall && limit !== null ? { callLimit: limit } : {}),
       });
       invalidate(props.groupId);
       props.onClose();
@@ -86,6 +102,44 @@ export const CreateChannelModal: Component<{
             data-testid="channel-name"
           />
         </Field>
+        <Show when={hostsCalls.data === true}>
+          <Field label="Type">
+            <div class="flex gap-2">
+              <For each={["text", "call"] as const}>
+                {(t) => (
+                  <button
+                    type="button"
+                    aria-pressed={type() === t}
+                    class="flex flex-1 items-center justify-center gap-2 rounded-md border-[1.5px] px-3 py-2 font-mono text-[12px] uppercase tracking-wide transition-colors"
+                    classList={{
+                      "border-accent bg-accent-soft text-accent": type() === t,
+                      "border-border-strong text-muted hover:text-ink": type() !== t,
+                    }}
+                    disabled={busy()}
+                    data-testid={`channel-type-${t}`}
+                    onClick={() => setType(t)}
+                  >
+                    <Icon name={t === "call" ? "speaker" : "hash"} size={14} />
+                    {t === "call" ? "Voice" : "Text"}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Field>
+        </Show>
+        <Show when={type() === "call" && hostsCalls.data === true}>
+          <Field label="User limit" hint={`(optional) ${CALL_LIMIT_HINT}`}>
+            <input
+              class="input"
+              inputmode="numeric"
+              placeholder="no limit"
+              value={callLimit()}
+              onInput={(e) => setCallLimit(e.currentTarget.value)}
+              disabled={busy()}
+              data-testid="channel-call-limit"
+            />
+          </Field>
+        </Show>
         <Field label="Tier">
           <TierSelect tiers={tiers.data} value={tier()} onChange={setTier} testid="channel-tier" />
         </Field>
@@ -127,6 +181,10 @@ export const ManageChannelModal: Component<{
   const [name, setName] = createSignal(props.channel.name ?? "");
   const [tier, setTier] = createSignal(props.channel.tier);
   const [topic, setTopic] = createSignal(props.channel.topic ?? "");
+  const isCall = props.channel.type === "call";
+  const [callLimit, setCallLimit] = createSignal(
+    props.channel.callLimit !== undefined ? String(props.channel.callLimit) : "",
+  );
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
@@ -155,6 +213,16 @@ export const ManageChannelModal: Component<{
 
   const save = async (e: Event) => {
     e.preventDefault();
+    const limit = isCall ? parseCallLimit(callLimit()) : null;
+    if (limit === undefined) {
+      setError("The user limit must be a whole number of at least 1, or empty.");
+      return;
+    }
+    // Empty removes a limit the channel has (`null`); with none, nothing is sent.
+    const limitChange =
+      !isCall || (limit === null && props.channel.callLimit === undefined)
+        ? {}
+        : { callLimit: limit };
     setBusy(true);
     setError(null);
     try {
@@ -165,6 +233,7 @@ export const ManageChannelModal: Component<{
         tier: tier(),
         topic: topic().trim(),
         permissions: buildPermissions(),
+        ...limitChange,
       });
       invalidate(props.groupId);
       props.onClose();
@@ -222,6 +291,19 @@ export const ManageChannelModal: Component<{
             disabled={busy()}
           />
         </Field>
+        <Show when={isCall}>
+          <Field label="User limit" hint={CALL_LIMIT_HINT}>
+            <input
+              class="input"
+              inputmode="numeric"
+              placeholder="no limit"
+              value={callLimit()}
+              onInput={(e) => setCallLimit(e.currentTarget.value)}
+              disabled={busy()}
+              data-testid="manage-channel-call-limit"
+            />
+          </Field>
+        </Show>
 
         {/* Per-channel permissions (§5.2.1). Roles are comma-separated; blank
             inherits the group/tier default. */}

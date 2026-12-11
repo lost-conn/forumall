@@ -7,8 +7,8 @@
  *    each channel's per-channel `view` override (§5.2.1) — not just tier +
  *    membership. → `{ items: [Channel] }`.
  *  - `POST /` (signed): caller must satisfy the group's `manage` action; `type`
- *    is REQUIRED + immutable, and `call` is refused `400` (§9.1: Forumall
- *    hosts no calls). → 201 the created `Channel`.
+ *    is REQUIRED + immutable, and `call` is refused `400` unless the provider
+ *    hosts calls (§9.1, `CALLS_ENABLED`). → 201 the created `Channel`.
  *  - `GET /:channelId` (optional auth): the §11.3 read gate — group tier,
  *    channel tier and any `view` override; a missing group → 404, and a channel
  *    that is missing or unreadable → the same 404 ("hidden channels answer as
@@ -17,7 +17,13 @@
  *    `manage` (403); partial update; `type` cannot change (attempts are
  *    rejected 400). → 200.
  *  - `DELETE /:channelId` (signed): the same read gate (404), then group
- *    `manage` (403) → 204.
+ *    `manage` (403) → 204. Its call, if any, ends `ended` first (§9.8).
+ *  - `GET /:channelId/call` (optional auth): a `call` channel's call snapshot,
+ *    or `{ state: "inactive" }` (§9.2); `404` for a channel the caller cannot
+ *    read or one that is not a `call` channel, and for every channel when the
+ *    provider hosts no calls (§9.1).
+ *  - `…/:channelId/call/{participants/{userRef}[/move],end}`: the call's
+ *    moderation routes (§9.6), in `call-moderation.ts`.
  *
  * Every route naming a channel resolves it through
  * {@link requireReadableChannel} (`channel-access.ts`), the gate messaging, WS
@@ -46,6 +52,7 @@ import {
 import { getGroupRow } from "../provider/groups.ts";
 import { canActor } from "../provider/permissions.ts";
 import { tierReadableBy } from "../provider/tiers.ts";
+import { callsOnly, createCallModerationRouter } from "./call-moderation.ts";
 import { requireReadableChannel } from "./channel-access.ts";
 import { AppError } from "./errors.ts";
 import { joinGroup } from "./group-join.ts";
@@ -90,7 +97,7 @@ export function createChannelsRouter() {
     // tier + membership — see canViewChannel's doc comment.
     const items = listChannelRows(db, groupId)
       .filter((row) => canViewChannel(db, row, actor))
-      .map(rowToChannel);
+      .map((row) => rowToChannel(row, c.var.calls));
     return c.json({ items });
   });
 
@@ -112,7 +119,7 @@ export function createChannelsRouter() {
     // §9.1: a provider that advertises no `capabilities.calls` hosts no calls
     // and MUST refuse to create a `call` channel. A body check, so it comes
     // with the other `400`s, before the group's `404` and `403`.
-    if (parsed.data.type === "call") {
+    if (parsed.data.type === "call" && !c.var.config.callsEnabled) {
       throw AppError.badRequest({ detail: "this provider hosts no calls: no `call` channels" });
     }
 
@@ -122,7 +129,7 @@ export function createChannelsRouter() {
       throw AppError.forbidden({ detail: "you may not manage this group" });
     }
 
-    const channel = createChannel(db, groupId, parsed.data);
+    const channel = createChannel(db, groupId, parsed.data, c.var.calls);
     return c.json(channel, 201);
   });
 
@@ -134,8 +141,28 @@ export function createChannelsRouter() {
 
     // Read gate (§11.3): an unreadable channel answers exactly as a missing one.
     const row = requireReadableChannel(db, groupId, channelId, c.var.actor?.actor ?? null);
-    return c.json(rowToChannel(row));
+    return c.json(rowToChannel(row, c.var.calls));
   });
+
+  // -- GET /api/groups/{groupId}/channels/{channelId}/call (§9.2, optional) --
+  //
+  // An anonymous-reader route like the channel's history (§4.5): the call
+  // snapshot for whoever can read the channel (§11.3), or `{ state:
+  // "inactive" }` with no call. A channel the caller cannot read and one that
+  // is not a `call` channel are `404`. With calls off the route answers `404`
+  // before anything else, signature checks included (§9.1).
+  router.get("/:channelId/call", callsOnly, optional, (c) => {
+    const { db, calls } = c.var;
+    const groupId = requireParam(c, "groupId");
+    const channelId = requireParam(c, "channelId");
+    const row = requireReadableChannel(db, groupId, channelId, c.var.actor?.actor ?? null);
+    if (row.type !== "call") throw AppError.notFound({ detail: "this is not a call channel" });
+    const call = calls.callForChannel(channelId);
+    return c.json(call ? calls.snapshot(call) : { state: "inactive" });
+  });
+
+  // The call's moderation routes (§9.6), under `/:channelId/call/...`.
+  router.route("/:channelId/call", createCallModerationRouter());
 
   // -- PATCH /api/groups/{groupId}/channels/{channelId} (§5.5, signed) -----
   router.patch("/:channelId", signed, async (c) => {
@@ -172,8 +199,12 @@ export function createChannelsRouter() {
       throw AppError.badRequest({ detail: "`callLimit` is for call channels only" });
     }
 
-    const updated = updateChannel(db, channelId, parsed.data);
+    const updated = updateChannel(db, channelId, parsed.data, c.var.calls);
     if (!updated) throw AppError.notFound({ detail: "no such channel" }); // raced delete
+    // A running call's `limits` follow the new `callLimit` at once; nobody is removed (§9.6).
+    if (parsed.data.callLimit !== undefined) {
+      c.var.calls.setCallLimit(channelId, parsed.data.callLimit);
+    }
     // A tier or `permissions.view` change can revoke read access for live subscribers.
     revalidateChannelSubscriptions(db, hub, [channelId]);
     return c.json(updated);
@@ -194,6 +225,10 @@ export function createChannelsRouter() {
       throw AppError.forbidden({ detail: "you may not manage this group" });
     }
 
+    // §9.8: its call ends around its participants (`left` `ended`, then
+    // `call.ended` `ended`, no `endedBy`) — before the row goes, so the
+    // channel's subscribers still pass the delivery gate for those events.
+    c.var.calls.endChannelCall(channelId);
     deleteChannel(db, channelId);
     // Every live subscription to the deleted channel ends (with the notice).
     revalidateChannelSubscriptions(db, hub, [channelId]);

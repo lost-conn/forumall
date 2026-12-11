@@ -33,6 +33,7 @@ import { baseUrlForHost } from "../lib/provider.ts";
 import { isSignedOut } from "../lib/sign-outs.ts";
 import { clearAttachmentConsent } from "./attachment-consent.ts";
 import { clearAttachmentRefreshes } from "./attachment-refresh.ts";
+import { clearCall, watchCallRings } from "./call.ts";
 import { closeRemotePlaces } from "./channel-places.ts";
 import { clearChat } from "./chat.ts";
 import { installDmConversationSync } from "./dm-conversation-sync.ts";
@@ -139,6 +140,9 @@ async function adopt(
   installDmConversationSync(ws, () => session.actor);
   // Wire `groups.updated` (§5.7): the group list changed on another device.
   installGroupListSync(ws);
+  // Hear this account's direct-call rings (§9.7: they arrive on the home socket,
+  // and one is sent again as the socket authenticates).
+  watchCallRings({ host: session.host, client: result.client, ws, home: true }, session.actor);
   // Fire-and-forget connect; the status dot reflects progress / retries.
   void ws.connect().catch(() => undefined);
 
@@ -265,6 +269,8 @@ onSignInEndedElsewhere(() => void endedElsewhere());
  * own history.
  */
 function clearAccount(): void {
+  // Left while its socket may still be open (the sign-in's end has usually done it).
+  clearCall();
   // The sockets to other providers authenticate as this account (§8.5).
   closeRemotePlaces();
   clearDms();

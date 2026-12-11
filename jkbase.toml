@@ -16,6 +16,14 @@
 # DOMAIN is load-bearing (OFSCP authority binding, §4.4.2): the provider signs
 # under config.domain, never the transport Host. The runtime clears the env, so
 # DATA_DIR/MEDIA_DIR (Dockerfile ENVs) are supplied as secrets here.
+#
+# Calls (§9, on by default): jkbase routes HTTP(S) only, with no UDP ingress,
+# so there is no TURN relay here (don't set TURN_URLS). Calls still work, peer
+# to peer over the default STUN server: media flows between the browsers, not
+# through jkbase. Callers behind symmetric NATs or strict firewalls (some
+# mobile and corporate networks) will fail to connect, and "Hide my IP
+# address" connects nothing. Set the secret CALLS_ENABLED=false to turn calls
+# off.
 
 [project]
 name = "forumall"

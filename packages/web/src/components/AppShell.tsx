@@ -14,11 +14,16 @@ import { groupPath } from "../lib/app-paths.ts";
 import { resolveAttachmentUrl } from "../lib/chat-api";
 import { isolatedName, nameInitials } from "../lib/names.ts";
 import { brandIconUrl, brandName } from "../stores/branding";
+import { callView } from "../stores/call";
 import { groupListRevision } from "../stores/group-list";
 import { displayNameFor, warmProfile } from "../stores/profiles";
 import { unreadForGroup } from "../stores/read-markers";
 import { session } from "../stores/session";
+import { dockHosted, roomShown } from "../stores/voice-ui";
 import { Icon, type IconName } from "./Icon";
+import { CallMedia } from "./calls/CallMedia";
+import { IncomingRings } from "./calls/IncomingRing";
+import { VoiceDock } from "./calls/VoiceDock";
 import { myGroupsQuery, refetchGroupLists } from "./groups/queries";
 import { UnreadBadge } from "./shared/UnreadBadge";
 import { Avatar } from "./social/Avatar";
@@ -195,6 +200,27 @@ export const AppShell: ParentComponent = (props) => {
 
       {/* Global, opened from anywhere via openUserProfile(actor). */}
       <UserProfileCard />
+
+      {/* The held call's audio, speaking monitor and push-to-talk key: they
+          outlive every route. */}
+      <CallMedia />
+
+      {/* Direct calls ringing this account (§9.7), over every route. */}
+      <IncomingRings />
+
+      {/* The voice dock, floating where no view hosts it (Home, DMs, Settings…)
+          and on phones; never over the held call's own room. */}
+      <Show
+        when={!roomShown() && (callView().phase !== "idle" || callView().ended || callView().error)}
+      >
+        <div
+          class="fixed bottom-16 left-2 right-2 z-30 md:bottom-3 md:left-[72px] md:right-auto md:w-[244px]"
+          classList={{ "md:hidden": dockHosted() }}
+          data-testid="voice-dock-floating"
+        >
+          <VoiceDock floating />
+        </div>
+      </Show>
     </div>
   );
 };

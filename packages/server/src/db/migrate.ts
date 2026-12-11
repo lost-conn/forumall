@@ -44,6 +44,7 @@ import {
   m0050GuestRolesReset,
   m0053GroupPointers,
   m0057GroupsHttpsAvatars,
+  m0058ChannelsCallLimit,
 } from "./migrations/groups.ts";
 import {
   m0001AppMeta,
@@ -77,6 +78,7 @@ import {
   m0030Push,
   m0031NotificationPreferences,
   m0052PushSubscriptionsDeviceKey,
+  m0059NotificationsVideo,
 } from "./migrations/notifications.ts";
 import {
   m0015Contacts,
@@ -163,6 +165,8 @@ export const migrations: readonly Migration[] = [
   m0055FurtherGroupOwners,
   m0056MessageEvents,
   m0057GroupsHttpsAvatars,
+  m0058ChannelsCallLimit,
+  m0059NotificationsVideo,
 ];
 
 const LEDGER_DDL = `

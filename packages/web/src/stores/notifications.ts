@@ -15,7 +15,7 @@
  *    listener onto the home WS client (idempotent) + re-hydrates on reconnect,
  *    mirroring the read-marker controller.
  */
-import type { Notification, NotificationCounts } from "@forumall/shared";
+import type { FeedNotification, NotificationCounts } from "@forumall/shared";
 import { createStore } from "solid-js/store";
 import {
   fetchNotifications,
@@ -25,28 +25,33 @@ import {
 import type { OfscpWsClient } from "../lib/ofscp-ws.ts";
 import { sessionClient } from "./session.ts";
 
+/** A feed entry kind the Inbox shows: a channel entry's, or `missedCall` (§10.1). */
+export type FeedType = FeedNotification["type"];
+
 interface NotificationState {
-  /** All loaded notifications, newest-first. */
-  items: Notification[];
+  /** All loaded notifications (channel entries and missed calls), newest-first. */
+  items: FeedNotification[];
   /** Per-type unseen counts (badge basis). */
   counts: NotificationCounts;
 }
 
+const EMPTY_COUNTS: NotificationCounts = { mention: 0, reply: 0, message: 0, missedCall: 0 };
+
 const [notifState, setNotifState] = createStore<NotificationState>({
   items: [],
-  counts: { mention: 0, reply: 0, message: 0 },
+  counts: { ...EMPTY_COUNTS },
 });
 
 export { notifState };
 
 /** Notifications of a given type (or all), newest-first. */
-export function notificationsFor(type?: "mention" | "reply" | "message"): Notification[] {
+export function notificationsFor(type?: FeedType): FeedNotification[] {
   if (!type) return notifState.items;
   return notifState.items.filter((n) => n.type === type);
 }
 
 /** Unseen count for a type (badge). */
-export function unseenCountFor(type: "mention" | "reply" | "message"): number {
+export function unseenCountFor(type: FeedType): number {
   return notifState.counts[type] ?? 0;
 }
 
@@ -68,17 +73,14 @@ export async function hydrateNotifications(): Promise<void> {
 }
 
 /** Fold an inbound `notification.created` event into the store (newest-first). */
-export function applyNotificationCreated(notification: Notification): void {
+export function applyNotificationCreated(notification: FeedNotification): void {
   // Dedupe by id (the event is at-least-once; a reconnect re-hydrate may overlap).
   if (notifState.items.some((n) => n.id === notification.id)) return;
   setNotifState("items", (prev) => [notification, ...prev]);
   // A freshly-created notification is unseen → bump the badge for its type.
-  if (
-    notification.type === "mention" ||
-    notification.type === "reply" ||
-    notification.type === "message"
-  ) {
-    setNotifState("counts", notification.type, (c) => (c ?? 0) + 1);
+  const type = notification.type;
+  if (type === "mention" || type === "reply" || type === "message" || type === "missedCall") {
+    setNotifState("counts", type, (c) => (c ?? 0) + 1);
   }
 }
 
@@ -120,7 +122,7 @@ export function markReadLocal(ids?: string[]): void {
 /** Apply a per-item transform to the targeted ids (or all when omitted). */
 function applyLocalStamp(
   ids: string[] | undefined,
-  transform: (n: Notification) => Notification,
+  transform: (n: FeedNotification) => FeedNotification,
 ): void {
   const idSet = ids && ids.length > 0 ? new Set(ids) : null;
   setNotifState("items", (prev) =>
@@ -133,18 +135,20 @@ function recomputeCounts(): void {
   let mention = 0;
   let reply = 0;
   let message = 0;
+  let missedCall = 0;
   for (const n of notifState.items) {
     if (n.seenAt) continue;
     if (n.type === "mention") mention += 1;
     else if (n.type === "reply") reply += 1;
     else if (n.type === "message") message += 1;
+    else if (n.type === "missedCall") missedCall += 1;
   }
-  setNotifState("counts", { mention, reply, message });
+  setNotifState("counts", { mention, reply, message, missedCall });
 }
 
 /** Clear all notification state (logout). */
 export function clearNotifications(): void {
-  setNotifState({ items: [], counts: { mention: 0, reply: 0, message: 0 } });
+  setNotifState({ items: [], counts: { ...EMPTY_COUNTS } });
 }
 
 // --- WS wiring --------------------------------------------------------------
@@ -161,7 +165,7 @@ export function installNotificationListener(ws: OfscpWsClient): void {
   if (installed.has(ws)) return;
   installed.add(ws);
   ws.on("notification.created", (e) => {
-    const data = (e as { data?: { notification?: Notification } }).data;
+    const data = (e as { data?: { notification?: FeedNotification } }).data;
     if (data?.notification) applyNotificationCreated(data.notification);
   });
   // Re-hydrate the feed after each (re)connect so a device that was offline

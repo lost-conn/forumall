@@ -159,6 +159,8 @@ export class Hub {
   private readonly byActor = new Map<string, Set<HubConnection>>();
   /** Optional delivery-time readability check (see {@link setDeliveryGate}). */
   private gate: ChannelDeliveryGate | null = null;
+  /** Run after channel access was re-checked (see {@link onAccessRevalidated}). */
+  private readonly accessListeners = new Set<(channelIds: readonly string[]) => void>();
 
   /**
    * Install the delivery-time readability check applied by
@@ -292,6 +294,43 @@ export class Hub {
   }
 
   /**
+   * Fan out `event` ONCE to every connection subscribed to `channelId` (through
+   * the delivery gate, as in {@link publishToChannel}) plus each connection in
+   * `connections`, whether or not it is subscribed. A connection in both gets
+   * one frame. Channel-call events use it (§9.8: "every connection subscribed to
+   * the channel, and every participant's connection").
+   */
+  publishToChannelAndConnections(
+    channelId: string,
+    connections: Iterable<HubConnection>,
+    event: OutboundEvent,
+  ): void {
+    const targets = new Set<HubConnection>(this.deliverableSubscribers(channelId));
+    for (const conn of connections) targets.add(conn);
+    if (targets.size === 0) return;
+    const frame = this.frame(event);
+    for (const conn of targets) this.write(conn.socket, frame);
+  }
+
+  /**
+   * Register `listener` to run whenever live access to channels was re-checked
+   * after a mutation that can reduce it (`provider/access-revocation.ts`), with
+   * the ids of the channels concerned, missing ones included. What else is tied
+   * to access hooks in here without every mutation knowing of it: call
+   * participations (§9.3 *Losing access*). Returns the unregister function.
+   */
+  onAccessRevalidated(listener: (channelIds: readonly string[]) => void): () => void {
+    this.accessListeners.add(listener);
+    return () => this.accessListeners.delete(listener);
+  }
+
+  /** Run the {@link onAccessRevalidated} listeners for `channelIds`. */
+  accessRevalidated(channelIds: readonly string[]): void {
+    if (channelIds.length === 0) return;
+    for (const listener of this.accessListeners) listener(channelIds);
+  }
+
+  /**
    * The subscribers of `channelId`, other than `except`, that may receive an
    * event on it now. Without
    * a delivery gate (or when the gate passes the channel) that is every
@@ -369,6 +408,22 @@ export class Hub {
   }
 
   /**
+   * Fan out `event` ONCE to every connection of each actor in `actors`, with no
+   * subscription needed (a connection is counted once however often its actor
+   * is named). Direct-call events use it (§9.8: "every authenticated connection
+   * of either participant").
+   */
+  publishToActors(actors: readonly string[], event: OutboundEvent): void {
+    const targets = new Set<HubConnection>();
+    for (const actor of actors) {
+      for (const conn of this.byActor.get(actor) ?? []) targets.add(conn);
+    }
+    if (targets.size === 0) return;
+    const frame = this.frame(event);
+    for (const conn of targets) this.write(conn.socket, frame);
+  }
+
+  /**
    * Fan out `event` to an audience made of two parts: every connection of each
    * actor in `audience.actors` (implicit, subscription-free delivery), and
    * every connection subscribed to `audience.channelId` whose actor is in
@@ -420,6 +475,16 @@ export class Hub {
    */
   liveConnectionCount(actor: string): number {
     return this.byActor.get(actor)?.size ?? 0;
+  }
+
+  /**
+   * Whether `actor` has a live, authenticated connection made with the device
+   * key `keyId` (§10.3: a ring push goes to each subscription whose device key
+   * has none).
+   */
+  hasLiveKeyConnection(actor: string, keyId: string): boolean {
+    for (const conn of this.byActor.get(actor) ?? []) if (conn.keyId === keyId) return true;
+    return false;
   }
 
   /** Connections currently subscribed to `channelId` (diagnostics / tests). */

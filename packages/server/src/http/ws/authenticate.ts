@@ -281,6 +281,10 @@ export async function handleAuthenticate(
     data: { actor },
   });
 
+  // §9.7: a device of the callee that authenticates while a direct call rings
+  // it rings too (nothing is ringing on a provider that hosts no calls).
+  ctx.calls.ringConnection(hubConn);
+
   // §7.5 connection-derived online: the actor's first live connection flips
   // them effectively online (their explicit away/dnd, if any, is preserved by
   // `effectivePresence` reading the stored value) and fans out a
